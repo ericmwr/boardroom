@@ -9,7 +9,7 @@ are kept in `docs/milestones/`.
 
 | Milestone | Current state |
 |---|---|
-| M0A | **In progress, open.** Plan approved ([docs/milestones/M0-plan.md](docs/milestones/M0-plan.md)); implementation submitted in Assignments 002 to 002.3; offline harness verified on native Windows (Assignment 002.4). Open pending containment of unobserved breakaway processes (Windows Job Object evaluation proposed) |
+| M0A | **Technically verified, pending Eric's formal acceptance and the merge of PR #4.** Offline harness verified on native Windows (002.4); Windows Job Object containment implemented (004A, 004A.3) and verified in Windows run 4: containment verdict ACCEPTED, 21 of 21 ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)) |
 | M0B | Not authorized |
 | M1 to M5 | Not started |
 
@@ -97,6 +97,16 @@ fake adapters.
 
 **Deliverables.** Storage schema and migrations, fake adapters,
 coordinator, terminal demo, offline test suite.
+
+**Accepted requirement carried into M1 (Architect, Assignment 004A.4;
+not implemented yet): response integrity.** A provider response must not
+become eligible for shared discussion or downstream agent context unless
+the attempt meets the required execution and containment integrity
+conditions. Attempt accounting is preserved: the attempt still counts
+against the budget and is never retried. The M1 plan defines the exact
+conditions (background in
+[docs/reviews/M0/M0A-windows-run-4-evidence.md](docs/reviews/M0/M0A-windows-run-4-evidence.md),
+section 9).
 
 **Acceptance criteria.**
 - Ask and Council proven with fixture replies.

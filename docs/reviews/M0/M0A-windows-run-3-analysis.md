@@ -96,5 +96,10 @@ No assertion was removed. T15b and T15c (Windows) gained assertions
 
 ## Windows run 4
 
+Run 4 (2026-12-18, fingerprint `83525dff63162dc2`) resolved every run 3
+finding: overall PASS, containment verdict ACCEPTED (21 of 21), 148 of 161
+tests passed with 13 expected skips, 0 violations. See
+[M0A-windows-run-4-evidence.md](M0A-windows-run-4-evidence.md).
+
 Steps and the acceptance matrix are in
 [M0A-windows-containment-verification.md](../../milestones/M0A-windows-containment-verification.md).

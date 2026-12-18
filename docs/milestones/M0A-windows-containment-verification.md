@@ -1,5 +1,12 @@
 # M0A Windows containment verification: Windows run 4 (Assignment 004A.3, for Eric)
 
+> **Result (2026-12-18):** run 4 met every row of the acceptance matrix:
+> overall PASS, containment verdict ACCEPTED (21 of 21), 148 of 161 tests
+> passed with the 13 expected skips, 0 violations, 0 unresolved processes.
+> See [M0A-windows-run-4-evidence.md](../reviews/M0/M0A-windows-run-4-evidence.md).
+> Row 1 was met by the source fingerprint; the copy was a ZIP download, so
+> no Git revision was recorded.
+
 This run checks the corrected Windows Job Object launcher on your PC. It
 uses the same one-command tool as before
 ([M0A-windows-verification-guide.md](M0A-windows-verification-guide.md)).

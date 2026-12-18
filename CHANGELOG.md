@@ -8,7 +8,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Assignment 004A.3 — Windows containment corrections and verification hardening (on PR #4, in review)
+### Assignment 004A.4 — Windows run 4 evidence and M0A closure preparation (documentation only, on PR #4)
+
+Native Windows run 4 of the 004A.3 code (fingerprint `83525dff63162dc2`):
+Overall PASS, Containment verdict ACCEPTED (21 of 21), 148 of 161 tests
+passed, 0 failed, 13 documented skips. M0A is technically verified,
+pending Eric's formal acceptance and the merge of PR #4. No code, test,
+binary or dependency change; fingerprint and executable hashes unchanged.
+
+#### Added
+- `docs/reviews/M0/M0A-windows-run-4-evidence.md`: sanitized run 4
+  evidence, every containment check, the 13 skips and their reasons, the
+  resolution of run 3 findings F-001 to F-006, Claude's independent
+  assessment, provider readiness and billing findings (kept separate from
+  containment), remaining limitations, review record (Architect; Grok
+  009A pending its text) and the accepted M1 response-integrity
+  requirement.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/milestones/M0-plan.md`,
+  `docs/milestones/M0A-windows-containment-verification.md`,
+  `docs/reviews/M0/README.md` and
+  `docs/reviews/M0/M0A-windows-run-3-analysis.md`: M0A marked technically
+  verified, pending formal acceptance and merge; run 4 results linked;
+  response-integrity requirement recorded for M1 (not implemented).
+
+### Assignment 004A.3 — Windows containment corrections and verification hardening (on PR #4)
 
 Corrections C-1 to C-9 from the approved 004A.2 investigation of Windows
 run 3 ([analysis](docs/reviews/M0/M0A-windows-run-3-analysis.md)). Cloud
