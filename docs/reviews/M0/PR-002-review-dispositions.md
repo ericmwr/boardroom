@@ -400,3 +400,19 @@ Node.js 24 LTS, TypeScript 6.0.3, zero runtime dependencies, native
 limit, the billing guard and environment-variable prefix restrictions,
 the cloud and Windows split, and the provisional provider output
 fixtures are all unchanged.
+
+## Assignment 002.3: first native Windows run
+
+The first native Windows run of the 002.2 code produced 7 failing tests
+(12 with parent groups). Each is root-caused and corrected in
+[M0A-windows-run-1-analysis.md](M0A-windows-run-1-analysis.md). In
+short: two test-fixture or platform-assumption defects (T1, T27), one
+Windows-specific environment behaviour (T8), one test timing defect
+(T26) and one Windows process behaviour (T31, T32) that also exposed a
+reporting defect in `safeCleanup` (cascade-ended processes were counted
+as natural exits). No assertion was weakened to pass: each corrected
+test still proves the safety property it covered, and several now prove
+more (outcome accounting, POSIX kill counts, no signal on a PID alone in
+every case). The F-001 to F-005 safeguards are unchanged. The Job Object
+question is answered by a recommendation only, in
+[../../research/windows-job-objects.md](../../research/windows-job-objects.md).

@@ -1,7 +1,8 @@
 # M0A Windows verification guide (for Eric)
 
 This guide runs the M0A **offline** checks on your Windows PC. It takes
-about 15 to 30 minutes, most of it waiting.
+about 15 to 25 minutes in total, most of it downloading and waiting;
+the verification command itself usually takes 4 to 6 minutes.
 
 What this does **not** do:
 
@@ -92,54 +93,78 @@ dir package.json
 `node --version` must print `v24.something`; `dir` must list
 `package.json`.
 
-## 4. Run the diagnostic utility (no install needed)
+## 4. Install the development tools (once)
 
 ```
-npm run diagnostics
+npm ci
 ```
 
-It usually takes about 2 to 4 minutes, and never more than about
-8 minutes. The check `SIM-BREAKAWAY-UNOBSERVED` normally pauses for
-about 20 seconds: it waits for a deliberately escaped test process to
-end on its own instead of force-stopping a process it cannot prove is
-its own. Each such wait is capped, so a check can pause for at most
-about 1.5 minutes. If the window seems frozen, wait up to 8 minutes
-before closing it. It prints each check as it runs, then a
-summary, then the two report paths:
+`npm ci` downloads exactly the two development packages pinned in
+`package-lock.json` (TypeScript and Node type definitions) into a
+`node_modules` folder inside the project folder. It needs internet
+access to the npm registry and takes under a minute. It does not change
+anything outside the project folder.
+
+## 5. Run the verification (one command)
 
 ```
-diagnostics-output\boardroom-diagnostics-<date-time>.md
-diagnostics-output\boardroom-diagnostics-<date-time>.json
+npm run verify:windows
 ```
+
+This single command (added in Assignment 002.3) runs, in order:
+
+1. a check of the prerequisites (Node.js 24, the tools from step 4, the
+   project files);
+2. the strict typecheck;
+3. the offline diagnostic utility;
+4. the offline test suite, with a sanitized copy of its output.
+
+It then prints a short summary and writes a consolidated summary file.
+
+**How long it takes:** usually about 4 to 6 minutes on Windows (about
+2 minutes in the cloud). Allow up to 12 minutes before assuming
+something is wrong. Long pauses are normal: several checks wait for a
+deliberately escaped test process to end on its own (for example
+`SIM-BREAKAWAY-UNOBSERVED` waits about 20 seconds) instead of
+force-stopping a process they cannot prove are their own. The test
+suite prints a dot for each line of progress.
+
+**Safety stop:** if the diagnostic step reports fake processes that
+could not be confirmed gone, the test suite is **not** run (it would
+start more processes). The summary then shows the test step as
+`BLOCKED` with the reason. This is deliberate, not a crash.
+
+At the end it lists the files to return, all in `diagnostics-output\`:
+
+```
+boardroom-verify-<date-time>.md          consolidated summary (read this first)
+boardroom-verify-<date-time>.json        the same summary, machine-readable
+boardroom-diagnostics-<date-time>.md     diagnostic report
+boardroom-diagnostics-<date-time>.json   diagnostic report, machine-readable
+boardroom-test-output-<date-time>.txt    sanitized test output
+```
+
+The summary's **Overall** line is `PASS` only when the prerequisites,
+typecheck, diagnostics (with no unresolved fake processes) and every
+test passed. Individual failing tests are each listed by name and file.
+Diagnostic checks marked FAIL are findings to read (see step 6); they
+do not by themselves make the overall result FAIL.
+
+**Which code ran:** the summary, the diagnostic report and the test
+output all show a **Source fingerprint** (16 characters). It is
+computed from the project files themselves, so it also works for a ZIP
+download. Compare it with the fingerprint given in the review packet
+for the pull request's latest commit. The **Source revision** is shown
+only when the folder is a Git clone; for a ZIP download it says
+"unavailable", which is expected.
 
 If Windows shows a firewall or SmartScreen prompt for Node.js, choose
 **Cancel / Don't allow**: nothing here needs the network.
 
-## 5. Install development tools and run the test suite
-
-These steps produce the Windows results for tests T1 to T32, including
-the Windows-specific T14, T15 and T22, and the process-identity and
-recovery tests T25 to T27, T30 and T32.
-
-```
-npm ci
-npm run typecheck
-npm run test:report
-```
-
-- `npm ci` downloads exactly the two development packages pinned in
-  `package-lock.json` (TypeScript and Node type definitions) into a
-  `node_modules` folder inside the project folder. It needs internet
-  access to the npm registry. It does not change anything outside the
-  project folder.
-- `npm run typecheck` should finish with no output. Any lines starting
-  with `error TS` are failures: copy them into your report.
-- `npm run test:report` runs the full offline suite and saves a **sanitized** copy of the
-  output as `diagnostics-output\boardroom-test-output-<date-time>.txt`.
-  (`npm test` runs the same tests but only prints to the screen.) It
-  takes about 2 minutes in the cloud; allow up to 10 minutes on Windows.
-  Several tests deliberately wait for test processes to end on their
-  own, so long pauses are normal.
+The individual commands still work on their own if you are asked to run
+one again: `npm run diagnostics` (no install needed), `npm run
+typecheck`, `npm run test:report` (sanitized test output) and `npm test`
+(the same tests, screen only).
 
 ## 6. Read the results
 
@@ -172,7 +197,7 @@ Results that **matter most** for M0A acceptance on Windows:
   variable **names** are set in your Windows environment. Only names
   are listed. Do not send the values to anyone.
 
-**Execution safety (new in tool version 0.2.0).** Near the top of the
+**Execution safety (tool version 0.2.0 and later).** Near the top of the
 Markdown report there is a row "Unresolved fake processes" and a section
 "Execution safety".
 
@@ -194,6 +219,10 @@ Markdown report there is a row "Unresolved fake processes" and a section
     diagnostic waits for them to end on their own (every test process
     has a built-in time limit).
   - `cleanupForcedGone` lists those confirmed gone after a force-stop.
+    `cleanupCascadeGone` (new in 0.3.0) lists processes that ended
+    together with a force-stopped parent and needed no force-stop of
+    their own; on Windows this is normal, because Node.js ends a
+    program's direct child processes when that program is stopped.
     `cleanupNaturalGone` lists those confirmed gone after ending on
     their own. `naturalObservationMs` shows how long it waited.
   - `cleanupRefused` lists processes that were still there, or could
@@ -202,7 +231,14 @@ Markdown report there is a row "Unresolved fake processes" and a section
 
 In the test output file, the last lines show `pass`, `fail` and
 `skipped` counts. Lines starting with `✖` are failing tests; lines
-with `# SKIP` show tests that do not apply on Windows and why.
+starting with `﹣` show tests that do not apply on Windows and why. The
+verification summary repeats each failing and skipped test by name.
+
+`SIM-ENV-ISOLATION` (tool 0.3.0) lists `runtimeAddedNames`: on
+Windows, Node.js itself adds a fixed set of system names (such as
+`HOMEDRIVE`, `USERNAME` and `SYSTEMDRIVE`) to every program it starts.
+These are expected and are not credentials. Only the names are listed,
+never their values. `unexpectedNames` must be empty.
 
 ## 7. Return the reports for review
 
@@ -214,10 +250,11 @@ with `# SKIP` show tests that do not apply on Windows and why.
    comfortable sharing, do not send that file; report what kind of
    content it was instead.
 3. Attach these files to the project conversation (drag and drop):
-   - `boardroom-diagnostics-<date-time>.md`
-   - `boardroom-diagnostics-<date-time>.json`
+   - `boardroom-verify-<date-time>.md` and `.json`
+   - `boardroom-diagnostics-<date-time>.md` and `.json`
    - `boardroom-test-output-<date-time>.txt`
-   - and, if it failed, a copy of the `npm run typecheck` error lines.
+   - if the command stopped before writing a summary, a copy of the
+     last lines it printed.
 
 Nothing is sent automatically.
 
@@ -241,6 +278,8 @@ Nothing is sent automatically.
 | `'node' is not recognized` | Node.js is not installed or the Command Prompt was opened before installing. Install Node.js 24 LTS, then open a new Command Prompt |
 | `node --version` shows v22 or older | Install Node.js 24 LTS; the diagnostic reports `ENV-NODE` as FAIL on older versions |
 | `npm ci` fails with a network error | Check internet access. `npm run diagnostics` still works without it |
+| `npm run verify:windows` says "Dependencies are not installed" | Run `npm ci` first (step 4), then run it again |
+| The summary shows the test suite as `BLOCKED` | Expected safety behaviour. Send the files listed. Wait two minutes, check Task Manager as in step 8, and only run again if asked to |
 | `npm ci` says the lockfile is out of sync | You may have a different branch or an edited folder. Download the ZIP again from the pull request branch |
 | Diagnostics print "Self-check found possibly sensitive content ... Reports were NOT written" | Copy that message (it contains no sensitive values) and send it instead of the reports |
 | Diagnostics print "WARNING: some fake processes could not be confirmed gone" | Expected safety behaviour, not a crash. Keep the reports and send them. Then wait two minutes (the fake processes end on their own), check Task Manager as in step 8, and only then run the diagnostics again if asked to |

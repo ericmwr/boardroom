@@ -131,9 +131,11 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
+| `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Runs on any OS but is Windows evidence only on Windows |
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
-build step). The harness may only start the fake provider; never add a
+build step). When an assignment changes the harness or the tools, update
+`ASSIGNMENT_ID` (and the tool version) in `tools/diagnostics/report.ts`. The harness may only start the fake provider; never add a
 code path that starts a genuine provider CLI without an approved
 assignment and call budget.
 

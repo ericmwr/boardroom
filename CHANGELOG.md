@@ -8,6 +8,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 002.3 — Native Windows compatibility analysis and targeted corrections (on PR #2, in review)
+
+Analysis of the first native Windows run (002.2 code):
+`docs/reviews/M0/M0A-windows-run-1-analysis.md`.
+
+#### Fixed
+- T1: the Windows emulation fixture forced POSIX path rules on native
+  Windows folders. `resolveExecutable` no longer accepts a separate path
+  module; directories are always checked with the host's path rules.
+- T8: Windows (libuv) adds fixed system names to every child
+  environment. Documented as `WINDOWS_RUNTIME_ADDED_NAMES` with
+  `classifyChildEnvName()` in `src/m0/child-env.ts`; the allowlist is
+  unchanged. T8 and `SIM-ENV-ISOLATION` accept them on Windows only and
+  reject any other name.
+- T26: waits (bounded, event-driven) for the asynchronous exit event of
+  an owned child on Windows before checking its handle.
+- T27: journal assertions separated from process observation; the
+  crash host writes sanitized stage instrumentation; Windows may end the
+  orphaned child with its crashed parent (libuv kill-on-close job).
+- T31, T32: assert verified outcomes instead of kill counts.
+  `safeCleanup` reports a new `cascadeGone` list (owned processes ended
+  with a terminated ancestor) instead of counting them as natural exits;
+  diagnostic evidence adds `cleanupCascadeGone`.
+- Diagnostic report metadata: tool 0.3.0, schema 3, assignment `002.3`
+  from one constant, `source` block (Git revision only when read from
+  `.git`; platform-independent source fingerprint), `osVersion`.
+
+#### Added
+- `npm run verify:windows` (`tools/diagnostics/verify-windows.ts`):
+  prerequisites, typecheck, diagnostics, test suite, consolidated
+  sanitized summary; the test suite is not run while diagnostic fake
+  processes are unresolved.
+- `tools/diagnostics/source-info.ts`.
+- Regression tests: T1 native-path subtest, T32 emulated Windows
+  cascade, diagnostics source identification, verification-summary
+  parsing (140 tests in total).
+- `docs/research/windows-job-objects.md` (recommendation only; no Job
+  Object implementation).
+
 ### Assignment 002.2 — Final diagnostic ownership safeguard (on PR #2, in review)
 
 #### Changed

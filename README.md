@@ -86,6 +86,7 @@ npm run diagnostics   # offline checks, sanitized reports in diagnostics-output/
 npm ci                # install the two pinned development dependencies
 npm test              # offline tests T1 to T32 with fake providers
 npm run typecheck     # strict TypeScript check
+npm run verify:windows  # all of the above in one run, with a consolidated sanitized summary
 ```
 
 ## Development workflow
