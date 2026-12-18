@@ -26,6 +26,7 @@ import { excerpt, redact } from './redact.ts';
 import { isDispatchableKind } from './resolve-executable.ts';
 import {
   DEFAULT_LIMITS,
+  isUncertainState,
   type AttemptResult,
   type ExecutionPolicy,
   type LaunchSpec,
@@ -49,6 +50,19 @@ export interface HarnessContext {
   graceMs?: number;
   verifyTimeoutMs?: number;
   platform?: NodeJS.Platform;
+  /**
+   * Fault injection for tests only (T27). Each hook runs synchronously at a
+   * point where a parent crash would leave the journal in a specific state.
+   * A hook that ends the process simulates that crash.
+   */
+  faultHooks?: {
+    /** After the 'dispatch' journal entry, before the process is created. */
+    afterDispatch?: () => void;
+    /** After the process is created, before its PID is journaled. */
+    afterSpawnBeforeRecord?: (pid: number) => void;
+    /** After the PID is journaled, before its start token is journaled. */
+    afterSpawnRecordedBeforeIdentity?: (pid: number) => void;
+  };
 }
 
 export interface LaunchRecord {
@@ -227,6 +241,11 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
   let termination: Promise<TreeTerminationEvidence> | null = null;
   let trackerRef: DescendantTracker | null = null;
 
+  // Durable marker: from here on a process may exist (F-003). Recovery treats an
+  // attempt with this entry but no PID entry as possibly launched.
+  ctx.registry.recordDispatch(attemptId);
+  ctx.faultHooks?.afterDispatch?.();
+
   const child = spawn(spec.executable.absolutePath, [...spec.args], {
     shell: false,
     windowsHide: true,
@@ -278,6 +297,13 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
   }
 
   const pid = child.pid;
+  ctx.faultHooks?.afterSpawnBeforeRecord?.(pid);
+  // Journal the PID at once (synchronously, before anything else is awaited),
+  // so a parent crash leaves the PID on record. The start token follows.
+  ctx.registry.recordSpawn(attemptId, pid, posixGroup);
+  ctx.faultHooks?.afterSpawnRecordedBeforeIdentity?.(pid);
+  /** True while this process holds the child's unreaped handle (ownership evidence, F-002). */
+  const rootHandleLive = (): boolean => exitInfo === null && child.exitCode === null && child.signalCode === null;
   // Deliver the prompt on stdin and close it.
   child.stdin.end(spec.stdinText === undefined ? undefined : Buffer.from(spec.stdinText, 'utf8'));
   // Identity (start time) is read without delaying the deadline or Stop handling.
@@ -292,7 +318,7 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
   spec.signal?.addEventListener('abort', onAbort, { once: true });
 
   const rootIdentity = await identityReady;
-  ctx.registry.recordSpawn(attemptId, rootIdentity, posixGroup);
+  ctx.registry.recordIdentity(attemptId, rootIdentity);
 
   const tracker = new DescendantTracker({
     rootPid: pid,
@@ -320,6 +346,7 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
         root,
         known,
         posixGroup,
+        rootHandleLive,
         graceMs: ctx.graceMs ?? DEFAULT_LIMITS.terminationGraceMs,
         verifyTimeoutMs: ctx.verifyTimeoutMs ?? DEFAULT_LIMITS.verifyTimeoutMs,
         platform,
@@ -348,6 +375,7 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
     const observed = await tracker.stop();
     const states = await probeStates(observed, platform);
     const lingering = observed.filter((o) => states.get(o.pid) === 'alive');
+    const uncertainObserved = observed.filter((o) => isUncertainState(states.get(o.pid)));
     let groupAlive = false;
     if (posixGroup) {
       try {
@@ -357,17 +385,20 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
         groupAlive = false;
       }
     }
-    if (lingering.length > 0 || groupAlive) {
+    if (lingering.length > 0 || uncertainObserved.length > 0 || groupAlive) {
       evidence = await terminateTree({
         root: rootIdentity,
         known: observed,
         posixGroup,
+        rootHandleLive,
         graceMs: ctx.graceMs ?? DEFAULT_LIMITS.terminationGraceMs,
         verifyTimeoutMs: ctx.verifyTimeoutMs ?? DEFAULT_LIMITS.verifyTimeoutMs,
         platform,
         ...(ctx.terminateDeps !== undefined ? { deps: ctx.terminateDeps } : {}),
       });
-      diagnostics.reasons.push(`lingering descendants after exit: ${lingering.length}${groupAlive ? ' (process group still populated)' : ''}`);
+      diagnostics.reasons.push(
+        `lingering descendants after exit: ${lingering.length}${uncertainObserved.length > 0 ? `, unverifiable: ${uncertainObserved.length}` : ''}${groupAlive ? ' (process group still populated)' : ''}`,
+      );
     }
   }
   diagnostics.observedDescendants = tracker.observed().length;
@@ -411,8 +442,8 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
     else if (evidence.status === 'survivors') treeTerminated = false;
     else treeTerminated = 'unknown';
     if (evidence.status !== 'contained') {
-      const pids = evidence.status === 'survivors' ? evidence.survivors : evidence.targets.filter((t) => t.finalState === 'unknown').map((t) => t.pid);
-      ctx.registry.markUnresolved(attemptId, pids);
+      const pids = [...new Set([...evidence.survivors, ...evidence.uncertain])];
+      ctx.registry.markUnresolved(attemptId, pids, evidence.status === 'survivors' ? 'survivors' : 'identity-uncertain');
       diagnostics.reasons.push(`unresolved work: ${pids.length} process(es) not confirmed terminated; further launches are blocked`);
     }
   }

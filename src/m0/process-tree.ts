@@ -18,11 +18,20 @@
  * as contained. Windows Job Objects would close that gap; they need a native
  * helper, which is out of scope (decision D6). This module only ever signals
  * processes whose identity still matches what was observed.
+ *
+ * Identity rules (Assignment 002.1, F-002): a PID alone never authorizes a
+ * signal. A process is signalled only when its recorded start token matches
+ * the running process ('alive'), or, for the root only, while this process
+ * still holds the root's unreaped child handle. A missing start token
+ * ('unverified') or a failed process list ('inspection-failed') leaves the
+ * target unsignalled and reported as uncertain, which the caller records as
+ * unresolved work. Residual risk: a check-then-signal race of a few
+ * milliseconds remains for descendants, as with any PID-based signal.
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ProcessIdentity, ProcessState, TerminationTarget, TreeTerminationEvidence } from './types.ts';
+import { isUncertainState, type ProcessIdentity, type ProcessState, type TerminationTarget, type TreeTerminationEvidence } from './types.ts';
 
 export interface ProcEntry {
   pid: number;
@@ -64,12 +73,17 @@ function execFileText(file: string, args: string[], timeoutMs: number): Promise<
 // Linux /proc
 // ---------------------------------------------------------------------------
 
+/** Thrown when /proc could not be read for a reason other than "no such process". */
+class InspectionError extends Error {}
+
 function readLinuxStat(pid: number): ProcEntry | null {
   let raw: string;
   try {
     raw = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-  } catch {
-    return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ESRCH') return null;
+    throw new InspectionError(`cannot read process ${pid}: ${code ?? 'error'}`);
   }
   // Format: pid (comm) state ppid pgrp ... ; comm may contain spaces and parentheses.
   const close = raw.lastIndexOf(')');
@@ -90,7 +104,12 @@ function snapshotLinux(): ProcessSnapshot {
   const entries = new Map<number, ProcEntry>();
   for (const name of fs.readdirSync('/proc')) {
     if (!/^\d+$/.test(name)) continue;
-    const e = readLinuxStat(Number(name));
+    let e: ProcEntry | null = null;
+    try {
+      e = readLinuxStat(Number(name));
+    } catch {
+      continue; // unreadable entry: not ours to judge here
+    }
     if (e !== null) entries.set(e.pid, e);
   }
   return { method: 'linux-proc', takenAt: nowIso(), entries };
@@ -157,15 +176,30 @@ export async function snapshotProcesses(platform: NodeJS.Platform = process.plat
   }
 }
 
-/** Identity of one process, or null if it is not running. */
-export async function getIdentity(pid: number, platform: NodeJS.Platform = process.platform): Promise<ProcessIdentity | null> {
-  if (platform === 'linux') {
-    const e = readLinuxStat(pid);
+/** Injectable process inspection (tests use it to simulate failed or ambiguous inspection). */
+export interface InspectDeps {
+  /** Replaces the platform process snapshot. Returning null simulates a failed inspection. */
+  snapshot?: (platform: NodeJS.Platform) => Promise<ProcessSnapshot | null>;
+}
+
+/**
+ * Identity of one process, or null if it is not running.
+ * startToken is null when the process exists but its start time could not
+ * be read; callers must treat such an identity as unverified (F-002).
+ */
+export async function getIdentity(pid: number, platform: NodeJS.Platform = process.platform, deps: InspectDeps = {}): Promise<ProcessIdentity | null> {
+  if (platform === 'linux' && deps.snapshot === undefined) {
+    let e: ProcEntry | null;
+    try {
+      e = readLinuxStat(pid);
+    } catch {
+      return { pid, startToken: null };
+    }
     if (e === null || e.zombie) return null;
     return { pid, startToken: e.startToken };
   }
   if (!pidExists(pid)) return null;
-  const snap = await snapshotProcesses(platform);
+  const snap = await (deps.snapshot ?? snapshotProcesses)(platform);
   const e = snap?.entries.get(pid);
   if (snap !== null && e === undefined) return null;
   return { pid, startToken: e?.startToken ?? null };
@@ -213,34 +247,46 @@ export function pidExists(pid: number): boolean {
   }
 }
 
-/** Liveness and identity of each process. Zombies count as dead (they no longer run). */
-export async function probeStates(ids: readonly ProcessIdentity[], platform: NodeJS.Platform = process.platform): Promise<Map<number, ProcessState>> {
+/** Compare an expected identity with what is currently at that PID (F-002). */
+export function classifyEntry(id: ProcessIdentity, e: ProcEntry | undefined): ProcessState {
+  if (e === undefined || e.zombie) return 'dead';
+  if (id.startToken === null || e.startToken === null) return 'unverified';
+  return e.startToken === id.startToken ? 'alive' : 'reused';
+}
+
+/**
+ * Liveness and identity of each process. Zombies count as dead (they no
+ * longer run). Only 'alive' means "confirmed original process, still
+ * running": a missing start token gives 'unverified' and a failed process
+ * list gives 'inspection-failed', and neither may authorize a signal.
+ */
+export async function probeStates(ids: readonly ProcessIdentity[], platform: NodeJS.Platform = process.platform, deps: InspectDeps = {}): Promise<Map<number, ProcessState>> {
   const states = new Map<number, ProcessState>();
-  if (platform === 'linux') {
+  if (platform === 'linux' && deps.snapshot === undefined) {
     for (const id of ids) {
-      const e = readLinuxStat(id.pid);
-      if (e === null || e.zombie) states.set(id.pid, 'dead');
-      else if (id.startToken !== null && e.startToken !== id.startToken) states.set(id.pid, 'reused');
-      else states.set(id.pid, 'alive');
+      try {
+        states.set(id.pid, classifyEntry(id, readLinuxStat(id.pid) ?? undefined));
+      } catch {
+        states.set(id.pid, 'inspection-failed');
+      }
     }
     return states;
   }
-  const maybeAlive: ProcessIdentity[] = [];
+  const present: ProcessIdentity[] = [];
   for (const id of ids) {
-    if (pidExists(id.pid)) maybeAlive.push(id);
+    // ESRCH: no process holds this PID, so the original is confirmed gone.
+    if (pidExists(id.pid)) present.push(id);
     else states.set(id.pid, 'dead');
   }
-  if (maybeAlive.length === 0) return states;
-  const snap = await snapshotProcesses(platform);
-  for (const id of maybeAlive) {
-    if (snap === null) {
-      states.set(id.pid, id.startToken === null ? 'alive' : 'unknown');
-      continue;
-    }
-    const e = snap.entries.get(id.pid);
-    if (e === undefined || e.zombie) states.set(id.pid, 'dead');
-    else if (id.startToken !== null && e.startToken !== null && e.startToken !== id.startToken) states.set(id.pid, 'reused');
-    else states.set(id.pid, 'alive');
+  if (present.length === 0) return states;
+  let snap: ProcessSnapshot | null;
+  try {
+    snap = await (deps.snapshot ?? snapshotProcesses)(platform);
+  } catch {
+    snap = null;
+  }
+  for (const id of present) {
+    states.set(id.pid, snap === null ? 'inspection-failed' : classifyEntry(id, snap.entries.get(id.pid)));
   }
   return states;
 }
@@ -318,7 +364,7 @@ export class DescendantTracker {
 // Termination
 // ---------------------------------------------------------------------------
 
-export interface TerminateDeps {
+export interface TerminateDeps extends InspectDeps {
   /** POSIX signal sender (tests may inject a failing sender to simulate an unkillable survivor). */
   sendSignal?: (pid: number, signal: NodeJS.Signals) => void;
   /** Windows taskkill runner. */
@@ -331,6 +377,15 @@ export interface TerminateParams {
   known?: readonly ProcessIdentity[];
   /** POSIX only: root was started as a process-group leader. */
   posixGroup: boolean;
+  /**
+   * Ownership evidence for the root that does not depend on start tokens:
+   * returns true while this Node process still holds the root's unreaped
+   * child handle. While that holds, the operating system cannot give the
+   * root's PID to another process (POSIX: the PID stays allocated until the
+   * parent reaps it; Windows: the PID is not reused while a handle is open).
+   * Absent after a parent restart, where only start tokens can prove identity.
+   */
+  rootHandleLive?: () => boolean;
   graceMs?: number;
   verifyTimeoutMs?: number;
   platform?: NodeJS.Platform;
@@ -348,31 +403,51 @@ export async function terminateTree(params: TerminateParams): Promise<TreeTermin
 
   const addTarget = (pid: number, role: TerminationTarget['role'], startToken: string | null): void => {
     if (pid <= 1 || pid === process.pid || targets.has(pid)) return;
-    targets.set(pid, { pid, role, startToken, finalState: 'unknown', goneObservedAt: null });
+    targets.set(pid, { pid, role, startToken, finalState: 'inspection-failed', goneObservedAt: null }); // replaced by the first refresh
   };
 
   addTarget(params.root.pid, 'root', params.root.startToken);
   for (const k of params.known ?? []) addTarget(k.pid, 'descendant', k.startToken);
 
-  const snap = await snapshotProcesses(platform);
+  const inspect: InspectDeps = params.deps?.snapshot !== undefined ? { snapshot: params.deps.snapshot } : {};
+  const takeSnapshot = async (): Promise<ProcessSnapshot | null> => {
+    try {
+      return await (inspect.snapshot ?? snapshotProcesses)(platform);
+    } catch {
+      return null;
+    }
+  };
+  const handleLive = (): boolean => params.rootHandleLive?.() === true;
+
+  /**
+   * Root authority (F-002): the root may be signalled, and its tree or group
+   * used, only when its identity is confirmed by start token, or this process
+   * still holds its unreaped handle. An unverified or uninspectable root is
+   * never signalled by PID.
+   */
+  const rootAuthorized = (s: ProcessState | undefined): boolean => s === 'alive' || handleLive();
+  /** POSIX group: usable when the root is confirmed, owned, or confirmed gone (POSIX does not reuse a PID while its process group exists). */
+  const groupAuthorized = (s: ProcessState | undefined): boolean => rootAuthorized(s) || s === 'dead';
+
+  const snap = await takeSnapshot();
   if (snap !== null) {
-    const rootEntry = snap.entries.get(params.root.pid);
-    const rootMatches = rootEntry !== undefined && (params.root.startToken === null || rootEntry.startToken === params.root.startToken);
-    if (rootMatches) {
+    const rootEntryState = classifyEntry(params.root, snap.entries.get(params.root.pid));
+    if (rootEntryState === 'alive' || (handleLive() && snap.entries.has(params.root.pid))) {
       for (const d of descendantsOf(snap, params.root.pid)) addTarget(d.pid, 'descendant', d.startToken);
     }
-    // The group is still meaningful after the leader exits, unless its PID was reused.
-    const rootReused = rootEntry !== undefined && !rootMatches;
-    if (platform !== 'win32' && params.posixGroup && !rootReused) {
+    if (platform !== 'win32' && params.posixGroup && groupAuthorized(rootEntryState)) {
       for (const g of groupMembers(snap, params.root.pid)) addTarget(g.pid, 'group-member', g.startToken);
     }
   }
 
   const ids = (): ProcessIdentity[] => [...targets.values()].map((t) => ({ pid: t.pid, startToken: t.startToken }));
   const refresh = async (): Promise<Map<number, ProcessState>> => {
-    const states = await probeStates(ids(), platform);
+    const states = await probeStates(ids(), platform, inspect);
+    // The owned handle confirms the root itself while it is unreaped.
+    const root = targets.get(params.root.pid);
+    if (root !== undefined && handleLive() && states.get(root.pid) !== 'dead') states.set(root.pid, 'alive');
     for (const t of targets.values()) {
-      const s = states.get(t.pid) ?? 'unknown';
+      const s = states.get(t.pid) ?? 'inspection-failed';
       if ((s === 'dead' || s === 'reused') && t.goneObservedAt === null) t.goneObservedAt = nowIso();
       t.finalState = s;
     }
@@ -381,16 +456,20 @@ export async function terminateTree(params: TerminateParams): Promise<TreeTermin
 
   let states = await refresh();
   const rootState = states.get(params.root.pid);
+  const rootAuthority: TreeTerminationEvidence['rootAuthority'] = handleLive() ? 'owned-handle' : rootState === 'alive' ? 'identity-match' : 'none';
+  for (const t of targets.values()) {
+    if (t.finalState === 'unverified' || t.finalState === 'inspection-failed') actions.push(`${t.role} ${t.finalState}: not signalled`);
+  }
 
   if (platform === 'win32') {
     const runTaskkill =
       params.deps?.runTaskkill ??
       (async (args: string[]) => (await execFileText(windowsTaskkillPath(), args, 30_000)).code);
-    if (rootState === 'alive') {
+    if (rootState === 'alive' && rootAuthorized(rootState)) {
       const code = await runTaskkill(['/PID', String(params.root.pid), '/T', '/F']);
       actions.push(`taskkill /PID <root> /T /F -> exit ${code}`);
     } else {
-      actions.push(`root ${rootState ?? 'unknown'}; tree kill of root skipped`);
+      actions.push(`root ${rootState ?? 'inspection-failed'}; tree kill of root skipped`);
     }
     states = await refresh();
     for (const t of targets.values()) {
@@ -406,7 +485,7 @@ export async function terminateTree(params: TerminateParams): Promise<TreeTermin
       });
     const signalAll = async (sig: NodeJS.Signals): Promise<void> => {
       states = await refresh();
-      if (params.posixGroup && states.get(params.root.pid) !== 'reused') {
+      if (params.posixGroup && groupAuthorized(states.get(params.root.pid))) {
         try {
           send(-params.root.pid, sig);
           actions.push(`${sig} -> process group`);
@@ -439,8 +518,8 @@ export async function terminateTree(params: TerminateParams): Promise<TreeTermin
   const verifyEnd = Date.now() + verifyTimeoutMs;
   let lastKillMs = Date.now();
   for (;;) {
-    if (platform !== 'win32' && params.posixGroup) {
-      const s2 = await snapshotProcesses(platform);
+    if (platform !== 'win32' && params.posixGroup && groupAuthorized(states.get(params.root.pid))) {
+      const s2 = await takeSnapshot();
       if (s2 !== null) for (const g of groupMembers(s2, params.root.pid)) if (!g.zombie) addTarget(g.pid, 'group-member', g.startToken);
     }
     states = await refresh();
@@ -470,7 +549,8 @@ export async function terminateTree(params: TerminateParams): Promise<TreeTermin
 
   const list = [...targets.values()];
   const survivors = list.filter((t) => t.finalState === 'alive').map((t) => t.pid);
-  const unknown = list.some((t) => t.finalState === 'unknown');
+  const uncertain = list.filter((t) => isUncertainState(t.finalState)).map((t) => t.pid);
+  const unknown = uncertain.length > 0;
   const endedMs = Date.now();
   return {
     platform,
@@ -482,6 +562,8 @@ export async function terminateTree(params: TerminateParams): Promise<TreeTermin
     targets: list,
     survivors,
     status: survivors.length > 0 ? 'survivors' : unknown ? 'unknown' : 'contained',
+    uncertain,
+    rootAuthority,
     coverage: 'observed-processes-only',
     actions,
   };

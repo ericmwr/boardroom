@@ -93,7 +93,21 @@ export interface ProcessIdentity {
   startToken: string | null;
 }
 
-export type ProcessState = 'alive' | 'dead' | 'reused' | 'unknown';
+/**
+ * What is known about one process identity (Assignment 002.1, F-002).
+ * - alive: confirmed to be the original process (start token matches), still running.
+ * - dead: confirmed terminated (no process holds the PID, or only a zombie).
+ * - reused: the PID now belongs to a different process; the original is gone.
+ * - unverified: a process holds the PID but its identity cannot be compared
+ *   (no recorded start token, or none readable). Never authorizes a signal.
+ * - inspection-failed: the process list could not be read. Never authorizes a signal.
+ */
+export type ProcessState = 'alive' | 'dead' | 'reused' | 'unverified' | 'inspection-failed';
+
+/** States that leave a process unaccounted for (not confirmed gone, not confirmed killable). */
+export function isUncertainState(s: ProcessState | undefined): boolean {
+  return s === undefined || s === 'unverified' || s === 'inspection-failed';
+}
 
 export interface TerminationTarget {
   pid: number;
@@ -116,9 +130,15 @@ export interface TreeTerminationEvidence {
   /**
    * contained: every observed target is gone.
    * survivors: at least one observed target is still alive.
-   * unknown: liveness could not be established for at least one target.
+   * unknown: identity or liveness could not be established for at least one
+   *   target (unverified or inspection-failed); nothing was signalled on that
+   *   uncertain evidence and the target is reported as unresolved.
    */
   status: 'contained' | 'survivors' | 'unknown';
+  /** PIDs whose state is unverified or inspection-failed at the end (F-002). */
+  uncertain: number[];
+  /** How the root was judged safe to signal (F-002 evidence). */
+  rootAuthority: 'identity-match' | 'owned-handle' | 'none';
   /** Always 'observed-processes-only': processes never observed cannot be claimed. */
   coverage: 'observed-processes-only';
   /** taskkill exit codes (Windows) or signals sent (POSIX), for evidence. */
