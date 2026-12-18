@@ -1,0 +1,4 @@
+# Native launcher binaries are reviewed and hashed byte for byte: never convert them.
+*.exe binary
+# Build script runs under bash.
+*.sh text eol=lf

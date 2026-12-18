@@ -30,7 +30,7 @@ async function main(): Promise<number> {
   let checks;
   const session = new DiagSession({ platform: process.platform });
   try {
-    checks = await runChecks({ platform: process.platform, tmpRoot, session }, (id) => process.stdout.write(`  running ${id} ...\n`));
+    checks = await runChecks({ platform: process.platform, tmpRoot, session, includeWmiLimitation: process.argv.includes('--include-wmi-limitation') }, (id) => process.stdout.write(`  running ${id} ...\n`));
   } finally {
     try {
       fs.rmSync(tmpRoot, { recursive: true, force: true });

@@ -12,6 +12,12 @@
  * and writes one consolidated, sanitized summary (Markdown and JSON) to
  * diagnostics-output/, next to the diagnostic reports and the test output.
  *
+ * Containment verdict (004A.3, C-7): the summary also carries a separate
+ * containment acceptance verdict computed from the diagnostic report
+ * (containment-verdict.ts). Overall is PASS only when every step passed AND
+ * the verdict is ACCEPTED, which requires native Windows. Elsewhere the
+ * verdict is NOT EVALUATED and overall is FAIL (never Windows evidence).
+ *
  * Safety:
  * - Only the fake provider is ever started (by the steps above). No genuine
  *   provider CLI is started, no credential value is read, nothing is sent.
@@ -22,8 +28,8 @@
  * - It also runs on Linux or macOS, but then it says clearly that the result
  *   is not Windows evidence.
  *
- * Exit codes: 0 = every step passed, 1 = at least one step failed, was
- * blocked or could not run, 2 = the summary was withheld by the self-check.
+ * Exit codes: 0 = every step passed and the containment verdict is ACCEPTED,
+ * 1 = otherwise, 2 = the summary was withheld by the self-check.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,6 +37,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { redact } from '../../src/m0/redact.ts';
 import { REPO_ROOT } from './checks.ts';
+import { computeContainmentVerdict, type VerdictResult } from './containment-verdict.ts';
 import { ASSIGNMENT_ID, selfCheck, TOOL_VERSION, type DiagnosticReport } from './report.ts';
 import { sourceInfo } from './source-info.ts';
 
@@ -119,6 +126,8 @@ async function main(): Promise<number> {
   const startedAt = new Date().toISOString();
   const steps: StepResult[] = [];
   const isWindows = process.platform === 'win32';
+  /** Computed from the diagnostic report; without a report the verdict is computed from nothing (NOT ACCEPTED). */
+  let verdict: VerdictResult | null = null;
   const src = sourceInfo(REPO_ROOT);
   process.stdout.write(`Boardroom M0A offline verification (assignment ${ASSIGNMENT_ID}, tools ${TOOL_VERSION})\n`);
   process.stdout.write('Offline only: only the fake provider is started; no credential values are read; nothing is sent anywhere.\n');
@@ -169,7 +178,9 @@ async function main(): Promise<number> {
     // 3. Diagnostics.
     process.stdout.write('\n[3/4] Offline diagnostics (about 1 minute) ...\n');
     const beforeDiag = listOut();
-    const dg = await runNode([path.join('tools', 'diagnostics', 'run.ts')], true);
+    // 004A: the opt-in W17 limitation demonstration is passed through unchanged.
+    const wmiOptIn = process.argv.includes('--include-wmi-limitation') ? ['--include-wmi-limitation'] : [];
+    const dg = await runNode([path.join('tools', 'diagnostics', 'run.ts'), ...wmiOptIn], true);
     const diagJson = [...listOut()].find((f) => !beforeDiag.has(f) && /^boardroom-diagnostics-.*\.json$/.test(f));
     const diagDetails: string[] = [];
     let unresolved = false;
@@ -178,13 +189,14 @@ async function main(): Promise<number> {
       const report = JSON.parse(fs.readFileSync(path.join(OUT_DIR, diagJson), 'utf8')) as DiagnosticReport;
       const s = report.summary;
       unresolved = report.executionSafety.unresolvedProcesses;
+      verdict = computeContainmentVerdict({ isWindows, checks: report.checks, unresolvedProcesses: unresolved });
       diagDetails.push(`result counts: PASS ${s.PASS}, FAIL ${s.FAIL}, UNKNOWN ${s.UNKNOWN}, NOT_APPLICABLE ${s.NOT_APPLICABLE}`);
       for (const c of report.checks.filter((x) => x.status === 'FAIL')) diagDetails.push(`check FAIL ${c.id}: ${c.reason}`);
       diagDetails.push(`unresolved fake processes: ${unresolved ? 'YES' : 'none'}`);
       if (unresolved) for (const b of report.executionSafety.sessionBlocks) diagDetails.push(`blocked by ${b.checkId}: ${b.reason}`);
       diagDetails.push(`report self-check: ${report.selfCheck.status}`);
-      // Check-level FAIL results are findings to read (for example a known containment gap or an
-      // environment setting), not a failure of the verification run itself.
+      // The step itself passes when the utility ran and left nothing unresolved. Whether the
+      // containment checks passed is decided separately by the containment verdict (C-7).
       diagStatus = unresolved ? 'FAIL' : 'PASS';
     } else if (dg.code === 2) {
       diagDetails.push('reports withheld by the self-check (possibly sensitive content); see the console message');
@@ -219,8 +231,9 @@ async function main(): Promise<number> {
     }
   }
 
-  // Consolidated summary.
-  const overall: StepStatus = steps.every((s) => s.status === 'PASS') ? 'PASS' : 'FAIL';
+  // Containment verdict (C-7) and overall result.
+  const v = verdict ?? computeContainmentVerdict({ isWindows, checks: null, unresolvedProcesses: null });
+  const overall: StepStatus = steps.every((s) => s.status === 'PASS') && v.verdict === 'ACCEPTED' ? 'PASS' : 'FAIL';
   const endedAt = new Date().toISOString();
   const summary = {
     kind: 'boardroom-m0a-verification',
@@ -232,12 +245,14 @@ async function main(): Promise<number> {
     environment: { platform: process.platform, arch: os.arch(), release: os.release(), osVersion: os.version(), node: process.version },
     source: src,
     overall,
+    containmentVerdict: v,
     steps,
   };
   const md: string[] = [];
   md.push('# Boardroom M0A offline verification summary', '');
   md.push('| Item | Value |', '|---|---|');
   md.push(`| Overall | **${overall}** |`);
+  md.push(`| Containment verdict | **${v.verdict}** |`);
   md.push(`| Windows evidence | ${isWindows ? 'yes (native Windows run)' : `NO (${process.platform}; not Windows evidence)`} |`);
   md.push(`| Assignment / tools | ${ASSIGNMENT_ID} / ${TOOL_VERSION} |`);
   md.push(`| Source revision | ${src.gitRevision ?? 'unavailable'} (${src.gitRevisionNote}) |`);
@@ -246,7 +261,7 @@ async function main(): Promise<number> {
   md.push(`| Node.js | ${process.version} |`);
   md.push(`| Started / ended (UTC) | ${startedAt} / ${endedAt} |`, '');
   md.push('> Offline only. Only the fake provider was started. No genuine provider CLI was started, no credential value was read and nothing was sent anywhere.');
-  md.push('> Diagnostic check results marked FAIL are findings to read (for example the known breakaway containment gap or an environment setting); they do not by themselves fail this verification.', '');
+  md.push('> Overall is PASS only when every step passed and the containment verdict is ACCEPTED (native Windows only). Provider-readiness and billing findings are listed separately and do not affect the containment verdict. The verdict is evidence for review, not acceptance: M0A acceptance is decided by the product owner.', '');
   md.push('| Step | Status | Exit | Duration | Evidence file |', '|---|---|---|---|---|');
   for (const s of steps) md.push(`| ${s.title} | **${s.status}** | ${s.exitCode ?? '—'} | ${Math.round(s.durationMs / 1000)} s | ${s.evidenceFile ?? '—'} |`);
   md.push('');
@@ -255,6 +270,20 @@ async function main(): Promise<number> {
     for (const d of s.details) md.push(`- ${d}`);
     md.push('');
   }
+  md.push(`## Containment verdict: ${v.verdict}`, '');
+  if (v.problems.length > 0) {
+    md.push('Why it is not ACCEPTED:', '');
+    for (const p of v.problems) md.push(`- ${p}`);
+    md.push('');
+  }
+  md.push('| Required check | Result |', '|---|---|');
+  for (const r of v.required) md.push(`| ${r.id} | ${r.result} |`);
+  md.push('', '### Optional (does not affect the verdict)', '');
+  for (const r of v.optional) md.push(`- ${r.id}: ${r.result}`);
+  md.push('', '### Provider-readiness and environment findings (do not affect the verdict)', '');
+  if (v.findings.length === 0) md.push('- none');
+  for (const r of v.findings) md.push(`- ${r.id}: ${r.result}`);
+  md.push('');
 
   const text = redact(md.join('\n'), { literals: [] });
   const json = redact(JSON.stringify(summary, null, 2), { literals: [] });
@@ -271,6 +300,8 @@ async function main(): Promise<number> {
   process.stdout.write('\n==================== Verification summary ====================\n');
   process.stdout.write(`Overall: ${overall}${isWindows ? '' : ' (NOT Windows evidence)'}\n`);
   for (const s of steps) process.stdout.write(`  ${s.status.padEnd(8)} ${s.title}\n`);
+  process.stdout.write(`Containment verdict: ${v.verdict}\n`);
+  for (const p of v.problems.slice(0, 25)) process.stdout.write(`    ${p}\n`);
   const fails = steps.find((s) => s.id === 'tests')?.details.filter((d) => d.startsWith('failed: ')) ?? [];
   for (const f of fails) process.stdout.write(`    ${f}\n`);
   process.stdout.write(`\nFiles to send (all in diagnostics-output/, review them before sharing):\n  ${base}.md\n  ${base}.json\n`);

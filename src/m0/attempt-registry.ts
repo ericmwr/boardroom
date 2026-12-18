@@ -46,6 +46,19 @@ export type AttemptState = 'reserved' | 'running' | 'closed' | 'interrupted';
  */
 export type InterruptionKind = 'never-dispatched' | 'launch-unaccounted' | 'identity-unrecorded' | 'running';
 
+/**
+ * Windows Job Object containment of an attempt (Assignment 004A). The root
+ * PID journaled by 'spawn' is then the launcher's; the provider runs inside
+ * the job the launcher holds the only handle to, so the provider and every
+ * descendant created inside the job ended when the launcher ended.
+ */
+export interface ContainmentRecord {
+  mode: 'windows-job';
+  providerPid: number;
+  /** Provider creation time as Windows FILETIME (decimal string), from the launcher. */
+  providerCreated: string;
+}
+
 export interface AttemptRecord {
   attemptId: string;
   runId: string;
@@ -61,6 +74,7 @@ export interface AttemptRecord {
   outcome: Outcome | null;
   resultAccepted: boolean;
   interruption: InterruptionKind | null;
+  containment: ContainmentRecord | null;
 }
 
 export interface RunRecord {
@@ -70,7 +84,8 @@ export interface RunRecord {
   paused: string | null;
 }
 
-export type UnresolvedReason = 'survivors' | 'identity-uncertain' | 'interrupted-running' | 'launch-unaccounted' | 'identity-unrecorded';
+/** 'containment-evidence-invalid' (004A.3, C-3): the Windows launcher broke the control protocol. */
+export type UnresolvedReason = 'survivors' | 'identity-uncertain' | 'interrupted-running' | 'launch-unaccounted' | 'identity-unrecorded' | 'containment-evidence-invalid';
 
 export interface UnresolvedWork {
   attemptId: string;
@@ -112,6 +127,7 @@ type JournalEvent =
   | { e: 'dispatch'; attemptId: string }
   | { e: 'spawn'; attemptId: string; pid: number; posixGroup: boolean }
   | { e: 'identity'; attemptId: string; startToken: string | null }
+  | { e: 'containment'; attemptId: string; mode: 'windows-job'; providerPid: number; providerCreated: string }
   | { e: 'desc'; attemptId: string; ids: ProcessIdentity[] }
   | { e: 'close'; attemptId: string; outcome: Outcome }
   | { e: 'accept'; attemptId: string }
@@ -123,7 +139,7 @@ type JournalEvent =
   | { e: 'torn'; line: number; sha256Prefix: string }
   | { e: 'integrity-ack'; lines: number[]; note: string };
 
-const UNRESOLVED_REASONS: readonly string[] = ['survivors', 'identity-uncertain', 'interrupted-running', 'launch-unaccounted', 'identity-unrecorded'];
+const UNRESOLVED_REASONS: readonly string[] = ['survivors', 'identity-uncertain', 'interrupted-running', 'launch-unaccounted', 'identity-unrecorded', 'containment-evidence-invalid'];
 const INTERRUPTION_KINDS: readonly string[] = ['never-dispatched', 'launch-unaccounted', 'identity-unrecorded', 'running'];
 
 function isStr(v: unknown): v is string {
@@ -154,6 +170,8 @@ function validEvent(v: unknown): v is JournalEvent {
       return isStr(o.attemptId) && isPid(o.pid) && typeof o.posixGroup === 'boolean';
     case 'identity':
       return isStr(o.attemptId) && (o.startToken === null || typeof o.startToken === 'string');
+    case 'containment':
+      return isStr(o.attemptId) && o.mode === 'windows-job' && isPid(o.providerPid) && typeof o.providerCreated === 'string' && /^\d{1,20}$/.test(o.providerCreated);
     case 'desc':
       return isStr(o.attemptId) && Array.isArray(o.ids) && o.ids.every(isIdentity);
     case 'close':
@@ -230,7 +248,7 @@ export class AttemptRegistry {
   }
 
   static #copy(a: AttemptRecord): AttemptRecord {
-    return { ...a, root: a.root === null ? null : { ...a.root }, descendants: a.descendants.map((d) => ({ ...d })) };
+    return { ...a, root: a.root === null ? null : { ...a.root }, descendants: a.descendants.map((d) => ({ ...d })), containment: a.containment === null ? null : { ...a.containment } };
   }
 
   /** True when anything blocks new launches: unresolved processes or an unreliable journal. */
@@ -298,6 +316,7 @@ export class AttemptRegistry {
       outcome: null,
       resultAccepted: false,
       interruption: null,
+      containment: null,
     });
   }
 
@@ -325,6 +344,14 @@ export class AttemptRegistry {
     if (a.root === null || a.root.pid !== identity.pid) throw new Error('identity does not match the recorded PID');
     this.#write({ e: 'identity', attemptId, startToken: identity.startToken });
     a.root = { pid: identity.pid, startToken: identity.startToken };
+  }
+
+  /** Windows (004A): the launcher reported the provider running inside the attempt's job. */
+  recordContainment(attemptId: string, c: ContainmentRecord): void {
+    const a = this.#mustGet(attemptId);
+    if (a.root === null || a.containment !== null) throw new Error('containment recorded out of order');
+    this.#write({ e: 'containment', attemptId, mode: c.mode, providerPid: c.providerPid, providerCreated: c.providerCreated });
+    a.containment = { ...c };
   }
 
   recordDescendants(attemptId: string, ids: ProcessIdentity[]): void {
@@ -434,6 +461,9 @@ export class AttemptRegistry {
         break;
       case 'identity':
         this.recordIdentity(ev.attemptId, { pid: this.#mustGet(ev.attemptId).root?.pid ?? -1, startToken: ev.startToken });
+        break;
+      case 'containment':
+        this.recordContainment(ev.attemptId, { mode: ev.mode, providerPid: ev.providerPid, providerCreated: ev.providerCreated });
         break;
       case 'desc':
         this.recordDescendants(ev.attemptId, ev.ids);

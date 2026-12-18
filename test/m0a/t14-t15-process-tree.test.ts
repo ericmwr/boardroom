@@ -5,7 +5,7 @@ import { descendantsOf, windowsTaskkillPath, type ProcessSnapshot } from '../../
 import { runAttempt } from '../../src/m0/spawn-attempt.ts';
 import type { TerminateDeps } from '../../src/m0/process-tree.ts';
 import { execFile } from 'node:child_process';
-import { IS_WINDOWS, cleanupWatched, fakeSpec, harness, newRunId, sleep, survivors, tempDir, watchPids } from './helpers.ts';
+import { IS_WINDOWS, cleanupWatched, fakeSpec, faultContainment, harness, newRunId, sleep, survivors, tempDir, watchPids } from './helpers.ts';
 
 test('T14 process-tree containment: root, child and grandchild all gone after Stop', async (t) => {
   const runId = newRunId('t14');
@@ -86,17 +86,35 @@ test('T15 orphaned / breakaway descendants', async (t) => {
     );
     const w = watchPids(pidFile, BREAKAWAY_LIFETIME_MS);
     await w.waitFor(3);
+    const claimedAt = Date.now();
     await sleep(800);
     const leaf = w.pid('leaf')!;
     ac.abort();
     const r = await p;
     try {
       const ev = r.diagnostics.termination!;
-      const leafAlive = (await survivors(w, ['leaf'])).alive.length === 1;
+      const leafCheck = await survivors(w, ['leaf']);
+      const leafAlive = leafCheck.alive.length === 1;
+      if (IS_WINDOWS) {
+        // Assignment 004A (W3): the attempt runs inside a Job Object, so the
+        // grandchild that escaped observation is contained by job membership.
+        t.diagnostic(`Windows job containment: unobserved breakaway grandchild alive after Stop = ${leafAlive}; coverage = ${ev.coverage}; basis = ${r.diagnostics.containment?.basis}`);
+        assert.equal(r.diagnostics.observedDescendants < 3, true, 'the scenario still escapes observation');
+        assert.equal(ev.coverage, 'job-object');
+        assert.equal(r.diagnostics.containment?.basis, 'job-empty');
+        // 004A.3 (C-6): the job-empty evidence path must be intact and must name the leaf as a member.
+        assert.equal(r.diagnostics.containment?.protocolViolation, null);
+        assert.equal(r.diagnostics.containment?.jobMembersComplete, true);
+        assert.ok(r.diagnostics.containment?.jobMembersAtTermination.includes(leaf), 'the unobserved leaf is listed as a job member');
+        assert.equal(leafAlive, false, 'the unobserved breakaway grandchild ended with the job');
+        assert.equal(leafCheck.uncertain.length, 0, 'confirmed gone by identity');
+        assert.ok(Date.now() - claimedAt < BREAKAWAY_LIFETIME_MS - 1_000, 'ended by job termination, well before its own lifetime');
+        assert.equal(ev.status, 'contained');
+        return;
+      }
       t.diagnostic(`known gap: unobserved breakaway grandchild alive after Stop = ${leafAlive}; harness coverage = ${ev.coverage}`);
       assert.equal(ev.coverage, 'observed-processes-only');
       assert.ok(!ev.targets.some((x) => x.pid === leaf), 'harness does not claim a process it never observed');
-      if (IS_WINDOWS) return; // Windows evidence is collected by the diagnostic utility
       // On POSIX the escaped grandchild runs in its own session, so group kill cannot reach it.
       assert.equal(leafAlive, true, 'documents the gap: an unobserved breakaway process survives');
     } finally {
@@ -124,7 +142,11 @@ test('T15 orphaned / breakaway descendants', async (t) => {
             process.kill(pid, sig);
           },
         };
-    const ctx = harness({ runIds: [runId], terminateDeps: deps, verifyTimeoutMs: 1_500 });
+    // Windows (004A): the job cannot be made to ignore termination, so the fault-injection
+    // build of the launcher skips TerminateJobObject and reports the job still populated.
+    const ctx = IS_WINDOWS
+      ? harness({ runIds: [runId], containment: faultContainment('skip-terminate'), verifyTimeoutMs: 1_500 })
+      : harness({ runIds: [runId], terminateDeps: deps, verifyTimeoutMs: 1_500 });
     const ac = new AbortController();
     const p = runAttempt(
       fakeSpec({ scenario: 'detached-grandchild', scenarioArgs: ['--pid-file', pidFile, '--middle-lifetime', String(MIDDLE_LIFETIME_MS)], runId, signal: ac.signal, deadlineMs: 60_000 }),
@@ -139,7 +161,17 @@ test('T15 orphaned / breakaway descendants', async (t) => {
     try {
       assert.equal(r.outcome, 'cancelled');
       assert.equal(r.treeTerminated, false, 'a survivor is never reported as contained');
-      assert.deepEqual(r.diagnostics.termination!.survivors, [leaf]);
+      if (IS_WINDOWS) {
+        assert.equal(r.diagnostics.containment?.basis, 'job-not-empty');
+        assert.equal(r.diagnostics.containment?.protocolViolation, null);
+        // 004A.3 (C-2): the fault build reports the members left at its bound; the
+        // launcher's own exit then closes the job, so the leaf may already be gone
+        // when Boardroom checks. The reported member list keeps it a survivor.
+        assert.ok(r.diagnostics.containment?.remainingMembers.includes(leaf), 'the leaf is listed as still in the job at the bound');
+        assert.ok(r.diagnostics.termination!.survivors.includes(leaf), 'the job member still running is a survivor');
+      } else {
+        assert.deepEqual(r.diagnostics.termination!.survivors, [leaf]);
+      }
       assert.equal(r.diagnostics.termination!.status, 'survivors');
       assert.equal(ctx.registry.hasUnresolvedWork(), true);
 

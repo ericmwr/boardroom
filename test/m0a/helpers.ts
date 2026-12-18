@@ -8,10 +8,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
+import { snapshotProcesses } from '../../src/m0/process-tree.ts';
 import { PidClaimWatcher, checkSurvivors, safeCleanup, type CleanupReport, type SurvivorCheck } from '../../src/m0/owned-processes.ts';
 import { resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import type { HarnessContext } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS, type ExecutionPolicy, type LaunchSpec, type OutputFormat, type ProviderId } from '../../src/m0/types.ts';
+import { sha256File, type ContainmentConfig } from '../../src/m0/windows-containment.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, '..', '..');
@@ -125,7 +127,68 @@ export function harness(opts: { budget?: number; runIds?: string[]; journalPath?
   if (opts.logPath !== undefined) ctx.logPath = opts.logPath;
   if (opts.terminateDeps !== undefined) ctx.terminateDeps = opts.terminateDeps;
   if (opts.trackerIntervalMs !== undefined) ctx.trackerIntervalMs = opts.trackerIntervalMs;
+  if (opts.containment !== undefined) ctx.containment = opts.containment;
+  if (opts.faultHooks !== undefined) ctx.faultHooks = opts.faultHooks;
+  if (opts.platform !== undefined) ctx.platform = opts.platform;
   return ctx;
+}
+
+/** Cloud fake of the Windows launcher (protocol only; NOT containment). */
+export const FAKE_LAUNCHER = path.join(REPO_ROOT, 'test', 'fixtures', 'fake-launcher.mjs');
+
+/**
+ * Containment configuration that runs the Windows branch of runAttempt on
+ * Linux against the protocol-faithful fake launcher. Refused on real Windows.
+ */
+export function cloudContainment(o: { mode?: string; readyTimeoutMs?: number; terminateTimeoutMs?: number; sha256?: string; osRelease?: string } = {}): ContainmentConfig {
+  const cfg: ContainmentConfig = {
+    launcherPath: FAKE_LAUNCHER,
+    expectedSha256: o.sha256 ?? sha256File(FAKE_LAUNCHER),
+    expectedVariant: 'cloud-fake',
+    interpreter: process.execPath,
+    osRelease: o.osRelease ?? '10.0.22631',
+    extraArgs: o.mode === undefined ? [] : ['--fake-mode', o.mode],
+  };
+  if (o.readyTimeoutMs !== undefined) cfg.readyTimeoutMs = o.readyTimeoutMs;
+  if (o.terminateTimeoutMs !== undefined) cfg.terminateTimeoutMs = o.terminateTimeoutMs;
+  return cfg;
+}
+
+/**
+ * Cloud runs of the Windows branch inspect processes with the host's own
+ * process list (a Windows process list cannot be read on Linux).
+ */
+export const HOST_INSPECTION = { snapshot: () => snapshotProcesses(process.platform) } as const;
+
+/** A fake-provider spec as the Windows branch sees it (the Node runtime classified as a native .exe). */
+export function winFakeSpec(o: FakeSpecOptions): LaunchSpec {
+  const spec = fakeSpec(o);
+  return { ...spec, executable: { ...spec.executable, launcherKind: 'exe' } };
+}
+
+/** Fault-injection build of the real launcher (native Windows tests only; never used by Boardroom itself). */
+export const FAULT_LAUNCHER = path.join(REPO_ROOT, 'test', 'fixtures', 'win-job-launcher', 'boardroom-job-launcher-faults.exe');
+export const BREAKAWAY_PROBE = path.join(REPO_ROOT, 'test', 'fixtures', 'win-job-launcher', 'breakaway-probe.exe');
+
+/** SHA-256 pinned for a test fixture binary in test/fixtures/win-job-launcher/SHA256SUMS. */
+export function pinnedFixtureSha256(fileName: string): string {
+  const sums = fs.readFileSync(path.join(REPO_ROOT, 'test', 'fixtures', 'win-job-launcher', 'SHA256SUMS'), 'utf8');
+  const line = sums.split(/\r?\n/).find((l) => l.endsWith(`  ${fileName}`));
+  if (line === undefined) throw new Error(`no pinned hash for ${fileName}`);
+  return line.slice(0, 64);
+}
+
+/** The real fault-injection launcher with one fault enabled (native Windows only). */
+export function faultContainment(fault: string | null, o: { readyTimeoutMs?: number; terminateTimeoutMs?: number } = {}): ContainmentConfig {
+  const cfg: ContainmentConfig = {
+    launcherPath: FAULT_LAUNCHER,
+    expectedSha256: pinnedFixtureSha256('boardroom-job-launcher-faults.exe'),
+    expectedVariant: 'faults',
+    extraArgs: fault === null ? [] : ['--fault', fault],
+  };
+  if (o.readyTimeoutMs !== undefined) cfg.readyTimeoutMs = o.readyTimeoutMs;
+  if (o.terminateTimeoutMs !== undefined) cfg.terminateTimeoutMs = o.terminateTimeoutMs;
+  return cfg;
 }
 
 export function sleep(ms: number): Promise<void> {

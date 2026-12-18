@@ -7,6 +7,8 @@
  * provider fixture (see ExecutionPolicy).
  */
 
+import type { ContainmentEvidence } from './windows-containment.ts';
+
 export type ProviderId = 'codex' | 'claude' | 'grok' | 'fake';
 
 /** Parser selected for a launch's stdout. */
@@ -111,7 +113,8 @@ export function isUncertainState(s: ProcessState | undefined): boolean {
 
 export interface TerminationTarget {
   pid: number;
-  role: 'root' | 'descendant' | 'group-member';
+  /** job-member (Windows, 004A): reported by the launcher as a member of the attempt's Job Object. */
+  role: 'root' | 'descendant' | 'group-member' | 'job-member';
   startToken: string | null;
   finalState: ProcessState;
   /** ISO time the process was first observed gone, if observed. */
@@ -120,7 +123,8 @@ export interface TerminationTarget {
 
 export interface TreeTerminationEvidence {
   platform: NodeJS.Platform;
-  method: 'posix-process-group' | 'windows-taskkill' | 'none';
+  /** windows-job-object (004A): Windows provider attempts; windows-taskkill remains for recovery of journaled processes only. */
+  method: 'posix-process-group' | 'windows-taskkill' | 'windows-job-object' | 'none';
   startedAt: string;
   endedAt: string;
   durationMs: number;
@@ -139,8 +143,14 @@ export interface TreeTerminationEvidence {
   uncertain: number[];
   /** How the root was judged safe to signal (F-002 evidence). */
   rootAuthority: 'identity-match' | 'owned-handle' | 'none';
-  /** Always 'observed-processes-only': processes never observed cannot be claimed. */
-  coverage: 'observed-processes-only';
+  /**
+   * observed-processes-only: processes never observed cannot be claimed (POSIX,
+   *   and Windows recovery of journaled processes).
+   * job-object (004A): every process created inside the attempt's Job Object is
+   *   covered by kernel job membership, observed or not. Processes created
+   *   outside the job (for example through WMI) are not covered.
+   */
+  coverage: 'observed-processes-only' | 'job-object';
   /** taskkill exit codes (Windows) or signals sent (POSIX), for evidence. */
   actions: string[];
 }
@@ -163,6 +173,8 @@ export interface RedactedDiagnostics {
   exitObservedAt: string | null;
   observedDescendants: number;
   termination: TreeTerminationEvidence | null;
+  /** Windows Job Object containment evidence (004A); null on POSIX. */
+  containment: ContainmentEvidence | null;
   /** Names-only reasons from the billing guard or registry. */
   reasons: string[];
   parseNote: string | null;
