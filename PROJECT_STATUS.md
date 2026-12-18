@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-18 (Assignment 000.3)
+Last updated: 2026-12-18 (Assignment 002)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -21,61 +21,72 @@ of every assignment.
 
 | Item | Value |
 |---|---|
-| Development phase | Project initialization (planning and documentation only) |
-| Current milestone | Project Initialization (precedes M0A) |
-| Current assignment | 000.3 — Repository baseline and development governance (pull request open, awaiting review) |
-| Approved master specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (historical; labelled "Proposed revision 0.2") |
-| Pending master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — Status: Pending baseline review |
-| Application code | **None. The application is not implemented.** |
+| Development phase | M0 technical feasibility |
+| Current milestone | **M0A — Offline feasibility and safety testing (pending)**. M0A stays pending until both the cloud results and the required Windows verification are accepted |
+| Current assignment | **002 — M0A offline execution harness and diagnostic utility** (implementation approved; pull request submitted for review) |
+| Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
+| Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
+| Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
+| Code in the repository | M0A offline harness (`src/m0/`), fake-provider tests (`test/`), diagnostic utility (`tools/diagnostics/`) — submitted in the Assignment 002 pull request. **The Boardroom application itself is not implemented** |
+| M0B live provider verification | **Not authorized** |
 
-When the 000.3 pull request is merged, Boardroom-v0.3.md becomes the
-approved baseline and this table should be updated (ADR-004).
+Note on Boardroom-v0.3.md: its header still reads "Pending baseline
+review. This revision becomes the approved baseline when Eric accepts
+and merges it." The condition has been met; the text is left unchanged
+on purpose (decision D10), and this file records the approval.
 
 ## Completed assignments
 
 | Assignment | Title | Outcome |
 |---|---|---|
-| 000 | Project initialization and environment audit | Read-only report delivered. Cloud environment confirmed; no Windows access from the cloud. |
-| 000.2 | Cloud development environment and GitHub verification | Read-only report delivered. Repository verified; three conflicts raised, resolved by Decisions 001–004. |
+| 000 | Project initialization and environment audit | Read-only report delivered. Cloud environment confirmed; no Windows access from the cloud |
+| 000.2 | Cloud development environment and GitHub verification | Read-only report delivered. Repository verified; three conflicts raised, resolved by Decisions 001–004 |
+| 000.3 | Repository baseline and development governance | PR #1 merged by Eric on 2026-12-18 (`46bf591`). Boardroom-v0.3.md became the approved baseline |
+| 001 | M0 technical feasibility proposal (C1) | Complete. Proposal reviewed by ChatGPT (architecture) and Grok (independent review); both approved M0A development. Preserved in [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) |
 
-Assignment 000.3 is in review and is not complete until Eric accepts
-and merges its pull request.
+Assignment 002 is in review and is not complete until Eric accepts
+and merges its pull request. M0A is not complete until the Windows
+verification is also accepted.
 
 ## Environment readiness
 
 | Area | Status | Basis |
 |---|---|---|
-| Cloud environment (git, Node.js, GitHub access) | Ready | Observed in Assignments 000 and 000.2 |
-| GitHub branch / commit / pull request workflow | Ready | Defined by ADR-001; exercised in 000.3 |
-| Local Windows environment | **Partial** | Assessed only from the cloud. Windows machine is known to exist; no command has been run on it. |
-| Installed provider CLIs (Codex, Claude Code, Grok Build) | Not verified | Requires native Windows verification (M0B) |
-| Individual subscription authentication and billing behaviour | Not verified | Requires native Windows verification and Eric's evidence (M0B) |
-| Windows process-tree control and isolation | Not verified | Requires native Windows verification (M0A Windows portion) |
-
-Full Windows verification remains outstanding.
+| Cloud environment (git, Node.js 24, GitHub access) | Ready | Observed in Assignment 002 (Node.js 24.22.3 available in the cloud) |
+| GitHub branch / commit / pull request workflow | Ready | ADR-001; exercised in 000.3 and 002 |
+| M0A offline harness, cloud results | Delivered for review | Cloud test and diagnostic evidence in [docs/reviews/M0/M0A-cloud-evidence.md](docs/reviews/M0/M0A-cloud-evidence.md) |
+| Local Windows environment | **Partial** | Not yet verified. Eric runs the diagnostic utility using [the Windows guide](docs/milestones/M0A-windows-verification-guide.md) |
+| Windows process-tree control and isolation (T14, T15, T22) | **Pending** | Requires Eric's Windows run; no Windows result exists yet |
+| Installed provider CLIs (Codex, Claude Code, Grok Build) | Not verified | The diagnostic locates them without running them; real verification is M0B (not authorized) |
+| Individual subscription authentication and billing behaviour | Not verified (UNKNOWN) | Software cannot verify account-side settings; requires M0B and Eric's evidence |
 
 ## Outstanding blockers
 
-None for the documentation baseline. For later milestones:
-
-1. Provider eligibility for personal scripted use and billing
+1. Windows verification of the M0A harness (Eric's run of the
+   diagnostic utility and test suite) blocks M0A acceptance.
+2. Provider eligibility for personal scripted use and billing
    precedence are unverified for all three providers (blocks M0B live
    tests and M2).
-2. No Windows diagnostic utility exists yet to gather sanitized
-   evidence (blocks M0A Windows portion and M0B). Its design belongs
-   to a future approved assignment.
+3. Containment of a process that escapes before it can be observed is
+   not guaranteed without an OS-level mechanism (Windows Job Object).
+   The harness reports this honestly as FAIL in the diagnostic; a
+   focused follow-up may be needed depending on the Windows evidence.
 
 ## Pending decisions
 
 | # | Decision | Owner |
 |---|---|---|
-| 1 | Accept and merge Boardroom-v0.3.md as the approved baseline | Eric |
-| 2 | Update the Project Operating Instructions (section 14 names v0.2 as master specification and M0 as current milestone) after merge | Eric |
-| 3 | Define Assignment 001 scope (expected: M0 plan, step C1, see ROADMAP.md) | ChatGPT, approved by Eric |
-| 4 | Council attempt budget: six attempts for six required turns means a single failure prevents completion. Carried unchanged into v0.3; flagged for M0/M1 planning | ChatGPT / Eric |
-| 5 | M0B live call budget (spec maximum: 3 echo launches + 3 cancel launches) requires Eric's explicit approval before any live call | Eric |
+| 1 | Accept and merge the Assignment 002 pull request | Eric |
+| 2 | Accept M0A after reviewing the Windows diagnostic and test reports | Eric (with ChatGPT and Grok review) |
+| 3 | Whether a Windows Job Object helper should be evaluated (depends on Windows T15 evidence) | ChatGPT / Eric |
+| 4 | Record dedicated provider home directories (approved as an integration strategy) as ADR-005 | ChatGPT / Eric |
+| 5 | Update the Project Operating Instructions (section 14 named v0.2 and M0) — the instructions now in use are version-independent; confirm whether this is resolved (proposal D12) | Eric |
+| 6 | Provider version checks (deferred until separately authorized) | Eric |
+| 7 | M0B account evidence (D7), terms interpretation (D9) and call budget (D11: 3 echo + 3 cancel launches) | Eric |
+| 8 | Grok production prompt transmission (argument vs ACP stdio) | ChatGPT / Eric, before M2 |
 
 ## Next planned assignment
 
-Assignment 001 — not yet defined. Expected to begin M0 planning (C1
-proposal covering M0A and M0B). Do not start until it is issued.
+Not yet defined. Expected: Eric's Windows verification run of the
+Assignment 002 utility, review of the results, and any corrections.
+M0B must not start until separately authorized.

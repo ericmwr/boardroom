@@ -13,8 +13,11 @@ platform. Agents from OpenAI (Codex), Anthropic (Claude Code) and xAI
 supervision, using the human's individual subscriptions through
 official CLIs. Boardroom has no dependency on any other project.
 
-**The application is not yet implemented.** See
-[PROJECT_STATUS.md](PROJECT_STATUS.md) for the current state.
+**The application is not yet implemented.** The repository contains the
+M0A offline execution harness, its fake-provider tests and a diagnostic
+utility (Assignment 002); these are feasibility tools, not the
+application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
+state.
 
 ## Roles
 
@@ -34,9 +37,10 @@ offer practical alternatives.
 1. Explicit current instructions from Eric
 2. This file
 3. [PROJECT_STATUS.md](PROJECT_STATUS.md)
-4. The current master specification (see PROJECT_STATUS.md for which
-   version is approved; [Boardroom-v0.3.md](Boardroom-v0.3.md) is
-   pending baseline review)
+4. The current approved master specification:
+   [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline since PR #1
+   was merged on 2026-12-18 ([Boardroom-v0.2.md](Boardroom-v0.2.md) is
+   historical). PROJECT_STATUS.md records which version is approved
 5. [ROADMAP.md](ROADMAP.md) and `docs/milestones/`
 6. Architectural decision records in [docs/decisions/](docs/decisions/)
 7. Review findings in `docs/reviews/`
@@ -117,6 +121,21 @@ Specifications are versioned files at the repository root
 (`Boardroom-vX.Y.md`). Never edit a superseded version; create a new
 version and explain every change to requirements. A new version
 becomes the approved baseline only when Eric accepts and merges it.
+
+## Commands (M0A)
+
+| Command | Purpose |
+|---|---|
+| `npm ci` | Install the two pinned development dependencies |
+| `npm test` | Offline test suite T1 to T24 (fake providers only) |
+| `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
+| `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
+| `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
+
+Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
+build step). The harness may only start the fake provider; never add a
+code path that starts a genuine provider CLI without an approved
+assignment and call budget.
 
 ## Documentation
 
