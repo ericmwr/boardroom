@@ -1,4 +1,4 @@
-# M0A cloud evidence (Assignments 002 and 002.1)
+# M0A cloud evidence (Assignments 002, 002.1 and 002.2)
 
 | Item | Value |
 |---|---|
@@ -56,6 +56,31 @@ diagnostic checks.
 | T22 | Parent crash | PASS | **PENDING (required)** | Parent killed with 3 fake processes alive; journal recovery marks attempt `interrupted`, blocks launches, identity-checked cleanup `contained`, launches resume after verification | **Windows behaviour (`SIM-PARENT-CRASH`)** |
 | T23 | Zero real launches | PASS (5) | PENDING | Stand-ins named codex/claude/grok refused before spawn and never executed; policy admits only Node + fake script; test PATH has no provider; launch log all `node`; single spawn site | — |
 | T24 | Independent Council inputs | PASS (4) | PENDING (not required) | Three frozen snapshots: no peer answers, no other channel, own marker only, immutable, unaffected by later history | Full Council behaviour is M1 |
+
+## Assignment 002.2: commands and observed results
+
+Run on 2026-12-18 in the same cloud container, after the claim-time
+ownership safeguard.
+
+| Command | Observed result |
+|---|---|
+| `npm run typecheck` | Exit 0, no diagnostics |
+| `npm test` | Exit 0. `tests 136, pass 136, fail 0, cancelled 0, skipped 0`, about 96 s (002.1: 130 tests, about 33 s). The extra time is deliberate waiting for natural termination: T32 (about 26 s), the end-to-end diagnostics test (about 20 s more) and T15b/T27 (about 6 s each). No fake process left running afterwards (`ps` check) |
+| `npm run diagnostics` | Exit 0, about 28 s (002.1: about 10 s). PASS 18, FAIL 3, UNKNOWN 7, NOT_APPLICABLE 2 (unchanged). Self-check PASS; no unresolved processes; no check skipped. `SIM-BREAKAWAY-UNOBSERVED`: FAIL (unchanged); escaped leaf `claim-time`, not force-stopped, ended on its own after about 18.5 s (`cleanupNaturalGone`). Tree, observed-breakaway and parent-crash checks: all 3 processes `parent-chain` |
+| `npm run test:report` | Exit 0; 136 pass, 0 fail; sanitized output file written |
+
+### Test T32 (Assignment 002.2)
+
+| Test | Description | Cloud result | Windows result | Evidence (cloud) | Outstanding verification |
+|---|---|---|---|---|---|
+| T32 | Claim-time ownership restriction | PASS (5) | PENDING | Claim-time identity never killed (recording kill unused); 3 of 3 ended naturally in about 3 s and were verified. Parent-chain ownership force-cleaned (3 of 3, no observation wait). A claim-time process that outlives the deadline is refused, blocks the next launching check, and the FAIL is preserved. The real breakaway diagnostic keeps FAIL with forced and natural cleanup kept separate. A `slow` fake with a 1.5 s lifetime ends on its own | How often identities are graded `claim-time` on Windows (process-list reads take about 1 s) |
+
+Existing tests modified in 002.2 (no assertion removed or weakened):
+T15b and T27 give their claim-time fakes a short `--lifetime` and wait
+for them to end on their own. T25's owned-process records now include
+`expectedExitBy`, and the two force-kill cases use the accurate
+`parent-chain` grade (the test process is the fake's parent). T31's
+unverifiable-identity case bounds observation to 300 ms.
 
 ## Assignment 002.1 corrections: commands and observed results
 

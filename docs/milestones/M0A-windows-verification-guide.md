@@ -98,7 +98,13 @@ dir package.json
 npm run diagnostics
 ```
 
-It takes about 1 to 3 minutes. It prints each check as it runs, then a
+It usually takes about 2 to 4 minutes, and never more than about
+8 minutes. The check `SIM-BREAKAWAY-UNOBSERVED` normally pauses for
+about 20 seconds: it waits for a deliberately escaped test process to
+end on its own instead of force-stopping a process it cannot prove is
+its own. Each such wait is capped, so a check can pause for at most
+about 1.5 minutes. If the window seems frozen, wait up to 8 minutes
+before closing it. It prints each check as it runs, then a
 summary, then the two report paths:
 
 ```
@@ -111,9 +117,9 @@ If Windows shows a firewall or SmartScreen prompt for Node.js, choose
 
 ## 5. Install development tools and run the test suite
 
-These steps produce the Windows results for tests T1 to T31, including
+These steps produce the Windows results for tests T1 to T32, including
 the Windows-specific T14, T15 and T22, and the process-identity and
-recovery tests T25 to T27 and T30.
+recovery tests T25 to T27, T30 and T32.
 
 ```
 npm ci
@@ -128,10 +134,12 @@ npm run test:report
   project folder.
 - `npm run typecheck` should finish with no output. Any lines starting
   with `error TS` are failures: copy them into your report.
-- `npm run test:report` runs the full offline suite (this can take
-  several minutes on Windows) and saves a **sanitized** copy of the
+- `npm run test:report` runs the full offline suite and saves a **sanitized** copy of the
   output as `diagnostics-output\boardroom-test-output-<date-time>.txt`.
-  (`npm test` runs the same tests but only prints to the screen.)
+  (`npm test` runs the same tests but only prints to the screen.) It
+  takes about 2 minutes in the cloud; allow up to 10 minutes on Windows.
+  Several tests deliberately wait for test processes to end on their
+  own, so long pauses are normal.
 
 ## 6. Read the results
 
@@ -177,10 +185,20 @@ Markdown report there is a row "Unresolved fake processes" and a section
   not a crash. Report it as it is, and follow step 8 to look for
   leftover `node.exe` processes before running anything again.
 - In each simulation check, `sessionCleanup` shows what the clean-up
-  did. `cleanupAttempted` lists processes it tried to stop.
-  `cleanupConfirmedGone` lists those confirmed stopped. `cleanupRefused`
-  lists those it deliberately did **not** stop because it could not
-  prove they were the test's own processes.
+  did:
+  - `cleanupAttempted` lists processes it force-stopped. It only does
+    that when it can show, from the Windows process list, that the
+    process descends from the diagnostic itself (`identityParentChain`).
+  - `ownershipUncertain` lists processes it could **not** prove were its
+    own (`identityClaimTime`). They are never force-stopped; the
+    diagnostic waits for them to end on their own (every test process
+    has a built-in time limit).
+  - `cleanupForcedGone` lists those confirmed gone after a force-stop.
+    `cleanupNaturalGone` lists those confirmed gone after ending on
+    their own. `naturalObservationMs` shows how long it waited.
+  - `cleanupRefused` lists processes that were still there, or could
+    not be checked, at the end. Any entry here stops the remaining
+    process-starting checks (see "Execution safety").
 
 In the test output file, the last lines show `pass`, `fail` and
 `skipped` counts. Lines starting with `✖` are failing tests; lines

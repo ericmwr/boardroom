@@ -38,6 +38,9 @@ test('T14 process-tree containment: root, child and grandchild all gone after St
 
 // Windows snapshots (PowerShell CIM) take about a second, so give the parent longer to live there.
 const MIDDLE_LIFETIME_MS = IS_WINDOWS ? 4_000 : 2_500;
+// Bounded lifetime of the escaping fake in T15(b): its ownership rests on its own PID-file
+// claim only, so cleanup may not force-terminate it and waits for it to exit on its own (002.2).
+const BREAKAWAY_LIFETIME_MS = IS_WINDOWS ? 10_000 : 6_000;
 
 test('T15 orphaned / breakaway descendants', async (t) => {
   await t.test('observed breakaway grandchild (parent exits after it is seen) is terminated individually', async () => {
@@ -78,10 +81,10 @@ test('T15 orphaned / breakaway descendants', async (t) => {
     const pidFile = path.join(tempDir('t15b'), 'pids.txt');
     const ac = new AbortController();
     const p = runAttempt(
-      fakeSpec({ scenario: 'detached-grandchild', scenarioArgs: ['--pid-file', pidFile, '--middle-lifetime', '0'], runId, signal: ac.signal, deadlineMs: 60_000 }),
+      fakeSpec({ scenario: 'detached-grandchild', scenarioArgs: ['--pid-file', pidFile, '--middle-lifetime', '0', '--lifetime', String(BREAKAWAY_LIFETIME_MS)], runId, signal: ac.signal, deadlineMs: 60_000 }),
       ctx,
     );
-    const w = watchPids(pidFile);
+    const w = watchPids(pidFile, BREAKAWAY_LIFETIME_MS);
     await w.waitFor(3);
     await sleep(800);
     const leaf = w.pid('leaf')!;

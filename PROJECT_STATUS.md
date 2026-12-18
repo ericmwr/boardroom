@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-18 (Assignment 002.1)
+Last updated: 2026-12-18 (Assignment 002.2)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,11 +23,11 @@ of every assignment.
 |---|---|
 | Development phase | M0 technical feasibility |
 | Current milestone | **M0A — Offline feasibility and safety testing (pending)**. M0A stays pending until both the cloud results and the required Windows verification are accepted |
-| Current assignment | **002.1 — Execution safety and recovery corrections** to PR #2 (targeted corrections after the ChatGPT and Grok reviews; submitted on the same pull request). Assignment 002 itself remains in review |
+| Current assignment | **002.2 — Final diagnostic ownership safeguard** on PR #2 (claim-time identities are never force-terminated). The 002.1 corrections to F-002 to F-005 were accepted. Windows verification is the intended next activity |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
-| Code in the repository | M0A offline harness (`src/m0/`), fake-provider tests T1 to T31 (`test/`), diagnostic utility (`tools/diagnostics/`) — submitted in PR #2 (Assignments 002 and 002.1). **The Boardroom application itself is not implemented** |
+| Code in the repository | M0A offline harness (`src/m0/`), fake-provider tests T1 to T32 (`test/`), diagnostic utility (`tools/diagnostics/`) — submitted in PR #2 (Assignments 002, 002.1 and 002.2). **The Boardroom application itself is not implemented** |
 | M0B live provider verification | **Not authorized** |
 
 Note on Boardroom-v0.3.md: its header still reads "Pending baseline
@@ -52,7 +52,10 @@ Review status of PR #2: ChatGPT (architecture) and Grok (independent
 review) both accepted the architecture and direction at `559233f`.
 They disagreed on whether five execution-safety findings (F-001 to
 F-005) had to be fixed before the Windows run. Assignment 002.1
-addressed them: four accepted, one partially accepted. The record is in
+addressed them: four accepted, one partially accepted. The 002.1 reviews
+accepted F-002 to F-005. Assignment 002.2 closed the remaining F-001
+concern: a process whose ownership rests only on its own PID-file claim
+is never force-terminated. The record is in
 [docs/reviews/M0/PR-002-review-dispositions.md](docs/reviews/M0/PR-002-review-dispositions.md).
 
 ## Environment readiness
@@ -61,7 +64,7 @@ addressed them: four accepted, one partially accepted. The record is in
 |---|---|---|
 | Cloud environment (git, Node.js 24, GitHub access) | Ready | Observed in Assignment 002 (Node.js 24.22.3 available in the cloud) |
 | GitHub branch / commit / pull request workflow | Ready | ADR-001; exercised in 000.3 and 002 |
-| M0A offline harness, cloud results | Delivered for review | 130 of 130 tests pass in the cloud after 002.1 (baseline 93). Evidence in [docs/reviews/M0/M0A-cloud-evidence.md](docs/reviews/M0/M0A-cloud-evidence.md) |
+| M0A offline harness, cloud results | Delivered for review | 136 of 136 tests pass in the cloud after 002.2 (002.1: 130; 002: 93). Evidence in [docs/reviews/M0/M0A-cloud-evidence.md](docs/reviews/M0/M0A-cloud-evidence.md) |
 | Local Windows environment | **Partial** | Not yet verified. Eric runs the diagnostic utility using [the Windows guide](docs/milestones/M0A-windows-verification-guide.md) |
 | Windows process-tree control and isolation (T14, T15, T22) | **Pending** | Requires Eric's Windows run; no Windows result exists yet |
 | Installed provider CLIs (Codex, Claude Code, Grok Build) | Not verified | The diagnostic locates them without running them; real verification is M0B (not authorized) |
@@ -97,7 +100,8 @@ addressed them: four accepted, one partially accepted. The record is in
 
 ## Next planned assignment
 
-Not yet defined. Expected: review of the 002.1 corrections, then Eric's
-Windows verification run of the utility (diagnostics tool 0.2.0,
-report schema 2), review of the results, and any corrections.
-M0B must not start until separately authorized.
+Windows verification is the intended next activity (Eric runs the
+[Windows guide](docs/milestones/M0A-windows-verification-guide.md);
+diagnostics tool 0.2.0, report schema 2), followed by review of the
+results and any corrections. M0B must not start until separately
+authorized.

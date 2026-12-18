@@ -138,8 +138,8 @@ export function sleep(ms: number): Promise<void> {
  * when the claim was first seen; liveness checks and cleanup go by identity,
  * never by PID alone.
  */
-export function watchPids(file: string): PidClaimWatcher {
-  return new PidClaimWatcher({ file });
+export function watchPids(file: string, lifetimeMs?: number): PidClaimWatcher {
+  return new PidClaimWatcher({ file, ...(lifetimeMs !== undefined ? { lifetimeMs } : {}) });
 }
 
 /** Independent liveness check of the watched processes (not the harness's own evidence). */

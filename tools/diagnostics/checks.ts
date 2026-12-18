@@ -124,9 +124,17 @@ function fakeSpec(runId: string, scenario: string, o: { args?: string[]; stdinTe
 }
 
 /** Watches a fake-provider PID file; identities are captured when each claim is first seen (F-001). */
-function watchPids(ctx: DiagContext, file: string): PidClaimWatcher {
-  return ctx.session.trackWatcher(new PidClaimWatcher({ file, platform: ctx.platform }));
+function watchPids(ctx: DiagContext, file: string, lifetimeMs: number): PidClaimWatcher {
+  return ctx.session.trackWatcher(new PidClaimWatcher({ file, platform: ctx.platform, lifetimeMs }));
 }
+
+/**
+ * Bounded lifetimes of the fake process trees (002.2). Each comfortably exceeds
+ * the time its check needs, so a natural exit can never be mistaken for
+ * containment, and bounds how long cleanup observes a process it may not
+ * force-terminate (ownership not independently established).
+ */
+export const FAKE_LIFETIME = { tree: 60_000, breakaway: 20_000, crash: 90_000 } as const;
 
 /** Independent liveness check by captured identity (never by PID alone). */
 function survivorsOf(w: PidClaimWatcher, ctx: DiagContext): Promise<SurvivorCheck> {
@@ -555,8 +563,8 @@ const simulationChecks: CheckDef[] = [
       const { h, runId } = harnessFor(ctx);
       const pidFile = path.join(fs.mkdtempSync(path.join(ctx.tmpRoot, 'pids-')), 'pids.txt');
       const ac = new AbortController();
-      const p = runAttempt(fakeSpec(runId, 'spawn-grandchild', { args: ['--pid-file', pidFile], signal: ac.signal, deadlineMs: 90_000 }), h);
-      const w = watchPids(ctx, pidFile);
+      const p = runAttempt(fakeSpec(runId, 'spawn-grandchild', { args: ['--pid-file', pidFile, '--lifetime', String(FAKE_LIFETIME.tree)], signal: ac.signal, deadlineMs: 90_000 }), h);
+      const w = watchPids(ctx, pidFile, FAKE_LIFETIME.tree);
       try {
         await w.waitFor(3);
       } catch (e) {
@@ -589,8 +597,8 @@ const simulationChecks: CheckDef[] = [
       const lifetime = ctx.platform === 'win32' ? 4_000 : 1_500;
       const pidFile = path.join(fs.mkdtempSync(path.join(ctx.tmpRoot, 'pids-')), 'pids.txt');
       const ac = new AbortController();
-      const p = runAttempt(fakeSpec(runId, 'detached-grandchild', { args: ['--pid-file', pidFile, '--middle-lifetime', String(lifetime)], signal: ac.signal, deadlineMs: 90_000 }), h);
-      const w = watchPids(ctx, pidFile);
+      const p = runAttempt(fakeSpec(runId, 'detached-grandchild', { args: ['--pid-file', pidFile, '--middle-lifetime', String(lifetime), '--lifetime', String(FAKE_LIFETIME.tree)], signal: ac.signal, deadlineMs: 90_000 }), h);
+      const w = watchPids(ctx, pidFile, FAKE_LIFETIME.tree);
       try {
         await w.waitFor(3);
       } catch (e) {
@@ -632,8 +640,8 @@ const simulationChecks: CheckDef[] = [
       const { h, runId } = harnessFor(ctx, { trackerIntervalMs: 120_000 });
       const pidFile = path.join(fs.mkdtempSync(path.join(ctx.tmpRoot, 'pids-')), 'pids.txt');
       const ac = new AbortController();
-      const p = runAttempt(fakeSpec(runId, 'detached-grandchild', { args: ['--pid-file', pidFile, '--middle-lifetime', '0'], signal: ac.signal, deadlineMs: 90_000 }), h);
-      const w = watchPids(ctx, pidFile);
+      const p = runAttempt(fakeSpec(runId, 'detached-grandchild', { args: ['--pid-file', pidFile, '--middle-lifetime', '0', '--lifetime', String(FAKE_LIFETIME.breakaway)], signal: ac.signal, deadlineMs: 90_000 }), h);
+      const w = watchPids(ctx, pidFile, FAKE_LIFETIME.breakaway);
       try {
         await w.waitFor(3);
       } catch (e) {
@@ -689,7 +697,7 @@ const simulationChecks: CheckDef[] = [
       const dir = fs.mkdtempSync(path.join(ctx.tmpRoot, 'crash-'));
       const journal = path.join(dir, 'journal.jsonl');
       const pidFile = path.join(dir, 'pids.txt');
-      const host = spawn(process.execPath, [CRASH_HOST, journal, pidFile, dir], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false });
+      const host = spawn(process.execPath, [CRASH_HOST, journal, pidFile, dir, 'none', String(FAKE_LIFETIME.crash)], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false });
       let out = '';
       let ready = await new Promise<boolean>((resolve) => {
         const to = setTimeout(() => resolve(false), 45_000);
@@ -701,7 +709,7 @@ const simulationChecks: CheckDef[] = [
           }
         });
       });
-      const w = watchPids(ctx, pidFile);
+      const w = watchPids(ctx, pidFile, FAKE_LIFETIME.crash);
       if (ready) {
         try {
           await w.waitFor(3, 10_000);

@@ -10,7 +10,9 @@
  * After each process-starting check the session settles it:
  * 1. Every fake process the check claimed (PID file, identity captured at
  *    claim time) is cleaned up with identity checks (safeCleanup): a reused
- *    PID, an unreadable identity or a failed process list is never signalled.
+ *    PID, an unreadable identity or a failed process list is never signalled,
+ *    and a process whose ownership rests on its own claim alone is never
+ *    force-terminated; it is observed until its bounded lifetime ends (002.2).
  * 2. Unresolved work recorded by the check's harness registry counts as
  *    settled only if each of its PIDs was independently confirmed gone by
  *    identity. Unresolved work without PIDs (launch-unaccounted) never is.
@@ -21,7 +23,7 @@
  * "attempted" (a kill was sent) from "confirmed gone" (re-verified by identity).
  */
 import type { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
-import { safeCleanup, type CleanupDeps, type CleanupReport, PidClaimWatcher } from '../../src/m0/owned-processes.ts';
+import { safeCleanup, type CleanupDeps, type CleanupOptions, type CleanupReport, PidClaimWatcher } from '../../src/m0/owned-processes.ts';
 
 export interface SessionBlock {
   checkId: string;
@@ -40,6 +42,14 @@ export interface SettleEvidence {
   goneBeforeCapture: number;
   cleanupAttempted: number[];
   cleanupConfirmedGone: number[];
+  /** Gone after a kill sent by the cleanup (forced). */
+  cleanupForcedGone: number[];
+  /** Exited on its own while observed, without a signal (natural termination). */
+  cleanupNaturalGone: number[];
+  /** Ownership not independently established: observed only, never force-terminated (002.2). */
+  ownershipUncertain: number[];
+  /** Longest wait for natural termination in this check, in ms. */
+  naturalObservationMs: number;
   cleanupStillAlive: number[];
   cleanupRefused: { pid: number; reason: string }[];
   harnessUnresolvedAttempts: number;
@@ -54,11 +64,13 @@ export class DiagSession {
   #watchers: PidClaimWatcher[] = [];
   #registries: AttemptRegistry[] = [];
   readonly #cleanupDeps: CleanupDeps | undefined;
+  readonly #cleanupTiming: Pick<CleanupOptions, 'observeGraceMs' | 'maxObserveMs' | 'pollMs'>;
   readonly #platform: NodeJS.Platform;
 
-  constructor(opts: { platform?: NodeJS.Platform; cleanupDeps?: CleanupDeps } = {}) {
+  constructor(opts: { platform?: NodeJS.Platform; cleanupDeps?: CleanupDeps; cleanupTiming?: Pick<CleanupOptions, 'observeGraceMs' | 'maxObserveMs' | 'pollMs'> } = {}) {
     this.#platform = opts.platform ?? process.platform;
     this.#cleanupDeps = opts.cleanupDeps;
+    this.#cleanupTiming = opts.cleanupTiming ?? {};
   }
 
   /** Starts tracking a new process-starting check. */
@@ -115,7 +127,7 @@ export class DiagSession {
       claimTime += owned.filter((o) => o.ownership === 'claim-time').length;
       unverified += w.unverified().length;
       goneEarly += w.goneBeforeCapture().length;
-      reports.push(await safeCleanup(owned, w.unverified(), { platform: this.#platform, ...(this.#cleanupDeps !== undefined ? { deps: this.#cleanupDeps } : {}) }));
+      reports.push(await safeCleanup(owned, w.unverified(), { platform: this.#platform, ...this.#cleanupTiming, ...(this.#cleanupDeps !== undefined ? { deps: this.#cleanupDeps } : {}) }));
     }
     const attempted = reports.flatMap((r) => r.attempted);
     const confirmedGone = reports.flatMap((r) => r.confirmedGone);
@@ -134,7 +146,7 @@ export class DiagSession {
       reason = `${stillAlive.length} fake process(es) are still running after identity-checked cleanup`;
       pids = stillAlive;
     } else if (refused.length > 0) {
-      reason = `${refused.length} fake process(es) could not be confirmed gone and were not signalled (identity unavailable or ambiguous)`;
+      reason = `${refused.length} fake process(es) could not be confirmed gone and were not signalled (identity or ownership not independently established)`;
       pids = refused.map((r) => r.pid);
     } else if (integrityProblems > 0) {
       reason = 'the check left an attempt journal that cannot be relied on';
@@ -152,6 +164,10 @@ export class DiagSession {
       goneBeforeCapture: goneEarly,
       cleanupAttempted: attempted,
       cleanupConfirmedGone: confirmedGone,
+      cleanupForcedGone: reports.flatMap((r) => r.forcedGone),
+      cleanupNaturalGone: reports.flatMap((r) => r.naturalGone),
+      ownershipUncertain: reports.flatMap((r) => r.ownershipUncertain),
+      naturalObservationMs: Math.max(0, ...reports.map((r) => r.observedMs)),
       cleanupStillAlive: stillAlive,
       cleanupRefused: refused,
       harnessUnresolvedAttempts: harnessUnresolved.length,

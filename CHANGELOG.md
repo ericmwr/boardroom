@@ -8,6 +8,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 002.2 — Final diagnostic ownership safeguard (on PR #2, in review)
+
+#### Changed
+- `src/m0/owned-processes.ts`: a process whose ownership rests only on
+  its own PID-file claim (`claim-time`), or whose identity was never
+  captured, is never force-terminated. It is observed until its bounded
+  lifetime ends (deadline plus grace, capped) and its natural exit is
+  verified. The cleanup report separates forced, natural and
+  already-gone processes and lists ownership-uncertain PIDs.
+- `test/fixtures/fake-provider.mjs`: `--lifetime <ms>` (1 to 120 s),
+  passed to every descendant including detached ones, plus a hard-cap
+  exit timer for every scenario. `crash-host.ts` passes a lifetime to its
+  fakes.
+- `tools/diagnostics/`: fake trees get explicit lifetimes (tree 60 s,
+  breakaway 20 s, parent crash 90 s). `sessionCleanup` evidence adds
+  `cleanupForcedGone`, `cleanupNaturalGone`, `ownershipUncertain` and
+  `naturalObservationMs`.
+- Tests T15b, T25, T27 and T31 were adapted to the rule (none weakened).
+
+#### Added
+- Test T32 (claim-time ownership restriction, 5 cases).
+
 ### Assignment 002.1 — Execution safety and recovery corrections (on PR #2, in review)
 
 Corrections for review findings F-001 to F-005 at `559233f`; record in

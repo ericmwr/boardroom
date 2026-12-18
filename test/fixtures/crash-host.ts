@@ -5,7 +5,7 @@
  * the attempt and its descendants are journaled, and then waits to be killed
  * by the test. It never launches anything except the fake provider.
  *
- * argv: <journalPath> <pidFile> <workRoot> [faultMode]
+ * argv: <journalPath> <pidFile> <workRoot> [faultMode|none] [fakeLifetimeMs]
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,10 @@ import { resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import { runAttempt } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS } from '../../src/m0/types.ts';
 
-const [journalPath, pidFile, workRoot, faultMode] = process.argv.slice(2);
+const [journalPath, pidFile, workRoot, faultArg, lifetimeArg] = process.argv.slice(2);
+const faultMode = faultArg === 'none' ? undefined : faultArg;
+/** Bounded lifetime passed to the fake processes (002.2). */
+const fakeLifetime = lifetimeArg !== undefined && /^\d+$/.test(lifetimeArg) ? lifetimeArg : '120000';
 /**
  * Optional fault injection (T27): end this process abruptly at a chosen point
  * of the launch sequence, as a crash would.
@@ -55,7 +58,7 @@ void runAttempt(
     provider: 'fake',
     outputFormat: 'claude',
     executable: resolveExplicit('node', process.execPath),
-    args: [fake, 'spawn-grandchild', '--pid-file', pidFile],
+    args: [fake, 'spawn-grandchild', '--pid-file', pidFile, '--lifetime', fakeLifetime],
     env: buildChildEnv({ provider: 'fake', parentEnv, pathOverride: path.dirname(process.execPath) }),
     parentEnvNames: Object.keys(parentEnv),
     deadlineMs: 60_000,

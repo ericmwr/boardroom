@@ -314,13 +314,81 @@ processes.
   confirmed, without changing FAIL. Unverifiable identities are refused
   and appear in the Markdown "Execution safety" section.
 
+## Assignment 002.2: final diagnostic ownership safeguard (F-001 residual)
+
+**Review outcome of 002.1 (from Eric's Assignment 002.2):** the
+corrections to F-002 to F-005 and the overall architecture are accepted.
+One residual F-001 concern remained. Grok considered the claim-time
+ownership window acceptable for offline diagnostics. The Project
+Architect preferred to remove it before the run on Eric's everyday
+Windows computer.
+
+**Claude's assessment: agree with the Architect, ACCEPT.** The residual
+risk was the one Claude listed as limitation 3 in the 002.1 packet. A
+`claim-time` identity is read from a PID file that the process writes
+itself. If the PID were reused between that write and the capture, the
+captured identity would belong to the wrong process, and 002.1 would
+still have killed it. The fix costs nothing in safety, because every
+fake process already has a bounded lifetime. It costs about 20 seconds
+of diagnostic time.
+
+**Invariant implemented:** a matching identity captured from a PID-file
+claim, without independently established ownership, never authorizes
+forceful termination.
+
+- `safeCleanup()` force-terminates only `parent-chain` processes (the
+  process list showed them descending from this Node process) whose
+  start token still matches.
+- `claim-time` processes and unverified claims are never signalled. They
+  are recorded in `ownershipUncertain` and observed until their bounded
+  lifetime has passed (`expectedExitBy` + 5 s grace, capped at 130 s).
+  Natural exit is then verified.
+- The report separates `forcedGone`, `naturalGone` and `alreadyGone`.
+  A process still present at the deadline is `refused`, with the reason
+  "ownership not independently established". `resolved` is false and the
+  diagnostic session blocks further process-starting checks.
+- Check statuses are unchanged by cleanup: `SIM-BREAKAWAY-UNOBSERVED`
+  still reports FAIL.
+- Test helpers use the same `safeCleanup()`, so they cannot bypass the
+  rule. Tests whose fakes are claim-time (T15b, T27) give those fakes a
+  short lifetime and wait for them.
+
+**Bounded lifetimes (audit):** `test/fixtures/fake-provider.mjs` now
+takes `--lifetime <ms>` (1 000 to 120 000, default 120 000). It passes
+the value to every descendant, including the detached grandchild, and
+arms a hard-cap exit timer for every scenario and exceptional path. The
+cap was previously missing for scenarios without an idle loop: `slow`
+relied on its 60 s reply and `__detach-middle` on its middle lifetime.
+`crash-host.ts` passes a lifetime to its fakes and exits by itself after
+60 s.
+
+Diagnostic lifetimes are 60 s for tree checks, 20 s for the breakaway
+check and 90 s for the parent-crash check. Each comfortably exceeds the
+time its check needs, so a natural exit cannot be mistaken for
+containment.
+
+**Regression test T32:**
+
+- A claim-time identity alone never triggers a kill (recording kill
+  never called); natural termination of all three processes is
+  recognized and verified.
+- Parent-chain ownership is still force-cleaned.
+- A claim-time process that outlives the deadline is refused and blocks
+  later checks, while the check's FAIL is preserved.
+- The real `SIM-BREAKAWAY-UNOBSERVED` check keeps FAIL and never lists an
+  ownership-uncertain process as forced.
+- A `slow` fake with a 1.5 s lifetime ends on its own.
+
 ## Known breakaway limitation (unchanged by design)
 
 No Job Object or native helper was added (assignment section 7).
 `SIM-BREAKAWAY-UNOBSERVED` is preserved and still reports **FAIL** when
 the escaped grandchild survives Stop. Its secondary cleanup now runs
-with identity checks, and the evidence shows the outcome (cloud run:
-leaf captured with `claim-time` identity, killed, confirmed gone).
+with identity checks, and the evidence shows the outcome. In the 002.1
+cloud run the leaf was captured with a `claim-time` identity, killed and
+confirmed gone. Since 002.2 such a leaf is no longer killed: it is
+observed until it ends on its own (cloud run: about 18.5 s, confirmed in
+`cleanupNaturalGone`).
 Unsafe or unknown cleanup is reported and blocks later checks. Windows
 containment evidence is still required before any architectural
 decision.

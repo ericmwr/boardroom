@@ -37,8 +37,14 @@ async function identityOf(c: ChildProcess): Promise<{ pid: number; startToken: s
   throw new Error('identity of the test fake was not readable');
 }
 
-function owned(pid: number, startToken: string): OwnedProcess {
-  return { role: 'root', pid, startToken, ownership: 'claim-time', capturedAt: new Date().toISOString() };
+/**
+ * An owned-process record. 'parent-chain' is accurate for startFake(): the test
+ * process is the fake's parent. 'claim-time' is used where ownership must not
+ * matter (no signal is expected either way).
+ */
+function owned(pid: number, startToken: string, ownership: OwnedProcess['ownership'] = 'parent-chain'): OwnedProcess {
+  const now = new Date().toISOString();
+  return { role: 'root', pid, startToken, ownership, capturedAt: now, expectedExitBy: now };
 }
 
 /** A recording kill that never signals anything. */
@@ -105,7 +111,7 @@ test('T25 PID reuse during diagnostic cleanup', async (t) => {
     const c = startFake();
     try {
       const rec = recordingKill();
-      const report = await safeCleanup([], [{ role: 'root', pid: c.pid!, reason: 'identity-unreadable' }], { deps: { kill: rec.kill } });
+      const report = await safeCleanup([], [{ role: 'root', pid: c.pid!, reason: 'identity-unreadable', expectedExitBy: new Date().toISOString() }], { deps: { kill: rec.kill }, observeGraceMs: 0 });
       assert.deepEqual(rec.calls, []);
       assert.equal(report.resolved, false);
       assert.equal(report.refused.length, 1);

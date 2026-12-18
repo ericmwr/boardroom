@@ -127,7 +127,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | Command | Purpose |
 |---|---|
 | `npm ci` | Install the two pinned development dependencies |
-| `npm test` | Offline test suite T1 to T31 (fake providers only) |
+| `npm test` | Offline test suite T1 to T32 (fake providers only) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |

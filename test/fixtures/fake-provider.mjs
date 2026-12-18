@@ -7,6 +7,13 @@
 // cannot leave a process running forever.
 //
 // Usage: node fake-provider.mjs <scenario> [options]
+//
+// Bounded lifetime (Assignment 002.2): every process exits on its own no
+// later than --lifetime <ms> after it starts (default 120000, accepted range
+// 1000 to 120000). The option is passed on to every descendant, including
+// detached ones, and a hard cap timer covers every scenario and exceptional
+// path. Cleanup code relies on this bound when it may not force-terminate a
+// process whose ownership cannot be independently established.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -15,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 const SELF = fileURLToPath(import.meta.url);
 const FIXTURES = path.join(path.dirname(SELF), 'provider-output');
-const SAFETY_LIFETIME_MS = 120_000;
+const DEFAULT_LIFETIME_MS = 120_000;
 
 const scenario = process.argv[2] ?? '';
 const rest = process.argv.slice(3);
@@ -24,6 +31,13 @@ function opt(name, fallback) {
   const i = rest.indexOf(`--${name}`);
   return i >= 0 && i + 1 < rest.length ? rest[i + 1] : fallback;
 }
+
+const SAFETY_LIFETIME_MS = (() => {
+  const v = Number(opt('lifetime', String(DEFAULT_LIFETIME_MS)));
+  return Number.isInteger(v) && v >= 1_000 && v <= DEFAULT_LIFETIME_MS ? v : DEFAULT_LIFETIME_MS;
+})();
+// Hard cap for every scenario (unref: it never keeps a finished process alive).
+setTimeout(() => process.exit(0), SAFETY_LIFETIME_MS).unref();
 
 const format = opt('format', 'claude');
 
@@ -62,7 +76,7 @@ function spawnSelf(role, extraArgs, options) {
 
 function passThrough() {
   const out = [];
-  for (const k of ['pid-file', 'middle-lifetime', 'format']) {
+  for (const k of ['pid-file', 'middle-lifetime', 'format', 'lifetime']) {
     const v = opt(k);
     if (v !== undefined) out.push(`--${k}`, v);
   }

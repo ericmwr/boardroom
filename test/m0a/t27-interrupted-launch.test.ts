@@ -18,11 +18,14 @@ import { REPO_ROOT, cleanupWatched, survivors, tempDir, watchPids } from './help
 
 const HOST = path.join(REPO_ROOT, 'test', 'fixtures', 'crash-host.ts');
 
+/** Bounded fake lifetime: after the parent crash the fakes' ownership is claim-time only, so cleanup waits for them to exit (002.2). */
+const FAKE_LIFETIME_MS = 6_000;
+
 async function crashAt(mode: string): Promise<{ journal: string; pidFile: string; exitCode: number | null }> {
   const dir = tempDir('t27');
   const journal = path.join(dir, 'journal.jsonl');
   const pidFile = path.join(dir, 'pids.txt');
-  const host = spawn(process.execPath, [HOST, journal, pidFile, dir, mode], { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true, shell: false });
+  const host = spawn(process.execPath, [HOST, journal, pidFile, dir, mode, String(FAKE_LIFETIME_MS)], { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true, shell: false });
   const exitCode = await new Promise<number | null>((r) => host.once('exit', (c) => r(c)));
   return { journal, pidFile, exitCode };
 }
@@ -70,7 +73,7 @@ test('T27 interruption between subprocess launch and durable process registratio
     const { journal, pidFile, exitCode } = await crashAt('crash-after-spawn');
     assert.equal(exitCode, 71);
     assert.deepEqual(journalKinds(journal), ['run', 'reserve', 'dispatch'], 'no PID was journaled');
-    const w = watchPids(pidFile);
+    const w = watchPids(pidFile, FAKE_LIFETIME_MS);
     try {
       // The orphaned fake starts its tree after the parent is gone (it was never given a prompt).
       await w.waitFor(3, 10_000);
@@ -101,7 +104,7 @@ test('T27 interruption between subprocess launch and durable process registratio
     const { journal, pidFile, exitCode } = await crashAt('crash-before-identity');
     assert.equal(exitCode, 71);
     assert.deepEqual(journalKinds(journal), ['run', 'reserve', 'dispatch', 'spawn']);
-    const w = watchPids(pidFile);
+    const w = watchPids(pidFile, FAKE_LIFETIME_MS);
     try {
       await w.waitFor(3, 10_000); // root, child and leaf: all must be known for cleanup
       const { registry, interrupted } = AttemptRegistry.recover(journal);

@@ -160,7 +160,8 @@ test('T31 diagnostic cleanup failure reporting', async (t) => {
     });
 
     await t.test('unverifiable identities are refused (never signalled) and reported explicitly', async () => {
-      const session = new DiagSession();
+      // Short observation bound: these fakes have the default 120 s lifetime and are cleaned up at the end of the file.
+      const session = new DiagSession({ cleanupTiming: { maxObserveMs: 300 } });
       const blind = check('BLIND', true, async (ctx) => {
         // Process list unreadable when the claims are first seen: identities cannot be captured.
         const w = ctx.session.trackWatcher(new PidClaimWatcher({ file: startFakeTree(), inspect: { snapshot: async () => null } }));
