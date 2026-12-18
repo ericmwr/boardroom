@@ -1,2 +1,106 @@
 # boardroom
 A multi-provider AI collaboration platform enabling structured conversations, independent analysis, debate and coordinated problem-solving between AI agents under human supervision.
+
+> **Status: not yet implemented.** This repository currently contains
+> planning and governance documents only. There is no application code,
+> no installer and nothing to run. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## Overview
+
+Boardroom is a planned local application for one person on a Windows
+PC. The user opens a private channel, posts a question, and watches
+agents from three providers (OpenAI Codex, Anthropic Claude Code and
+xAI Grok Build) answer, critique one another and summarize, with the
+user able to pause, stop or intervene at any time. Conversations are
+saved locally per channel.
+
+Boardroom is designed to use the user's existing individual
+subscriptions through each provider's official command-line client,
+without enterprise plans or extra API spending.
+
+## Product objectives
+
+- **Ask** one selected agent a question.
+- **Council**: independent answers from each enabled provider on the
+  same frozen context, followed by critique, rebuttal and a summary
+  for the user, within a fixed attempt budget.
+- **Observe and intervene**: see who is speaking and what budget
+  remains; pause, stop or redirect a run. Only the user starts work.
+- **History**: separate channels with explicit, previewed context
+  sharing and no cross-channel leakage.
+- **Safety**: no unexpected billing, no automatic paid fallback, no
+  credential extraction, no uncontrolled agent conversations.
+
+Open discussion with agent-selected speakers is planned after the
+first release (M5, post-MVP).
+
+## Development status
+
+| Item | State |
+|---|---|
+| Phase | Project initialization |
+| Next milestone | M0A — Offline feasibility and safety testing (not started) |
+| Master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md), pending baseline review; [Boardroom-v0.2.md](Boardroom-v0.2.md) kept as history |
+| Application | Not implemented |
+| Provider feasibility | Unverified for all three providers |
+
+## Proposed architecture
+
+Proposed in the master specification; nothing below exists yet.
+
+| Component | Responsibility |
+|---|---|
+| Local web app (React + Vite) | Channels, transcript, composer, context preview, run controls |
+| Coordinator (Node.js, TypeScript) | Turn order, input snapshots, deadlines, budgets, cancellation |
+| Provider adapters | Probe, invoke and cancel one official client each; normalize errors |
+| SQLite | Channels, messages, runs, attempts, events, migrations |
+| Event stream (server-sent events) | Browser updates without triggering new work |
+
+The server binds to loopback only and runs one active discussion at a
+time.
+
+## Documentation index
+
+| Document | Purpose |
+|---|---|
+| [CLAUDE.md](CLAUDE.md) | Operating instructions for Claude in this repository |
+| [PROJECT_STATUS.md](PROJECT_STATUS.md) | Single authoritative project status |
+| [ROADMAP.md](ROADMAP.md) | Milestones M0A–M5 with objectives and acceptance criteria |
+| [CHANGELOG.md](CHANGELOG.md) | Record of repository changes |
+| [Boardroom-v0.3.md](Boardroom-v0.3.md) | Master specification, revision 0.3 (pending baseline review) |
+| [Boardroom-v0.2.md](Boardroom-v0.2.md) | Master specification, revision 0.2 (historical, unchanged) |
+| [docs/decisions/](docs/decisions/README.md) | Architectural decision records |
+
+Planned folders, created when they first have content:
+`docs/architecture/`, `docs/milestones/`, `docs/reviews/`,
+`docs/research/`.
+
+## Development workflow
+
+- **Roles.** Eric is Product Owner and has final say and sole merge
+  authority. ChatGPT is Architect and Project Manager. Claude is Lead
+  Implementation Engineer. Grok is Independent Technical Critic.
+- **Assignments.** Work is done in numbered assignments with an
+  explicit scope. Each milestone goes through proposal, independent
+  review, Eric's approval, implementation, testing, review,
+  corrections and acceptance.
+- **GitHub.** This repository is the source of truth. Claude works on
+  assignment branches and opens pull requests; Eric reviews and
+  merges. See [ADR-001](docs/decisions/ADR-001-github-workflow-and-merge-authority.md).
+- **Environments.** Development and platform-independent tests happen
+  in Claude cloud projects. Checks of installed provider clients,
+  subscriptions, Windows processes and isolation run on Eric's Windows
+  PC through single-command diagnostic utilities that produce
+  sanitized reports. See [ADR-002](docs/decisions/ADR-002-cloud-development-and-windows-verification.md).
+
+## Current limitations
+
+- No application code exists; nothing can be installed or run.
+- Whether each provider permits personal scripted use of its client
+  under an individual plan, and how each handles billing, is not yet
+  verified.
+- Windows behaviour (provider clients, process cleanup, isolation) has
+  not been tested; the cloud environment cannot reach the Windows PC.
+- Windows diagnostic utilities have not been designed or built.
+- The first release will serve one user on one PC and will run only
+  while the local server is running.
