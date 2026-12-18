@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DIAG_SENTINELS, REPO_ROOT, runChecks } from './checks.ts';
+import { DiagSession } from './session.ts';
 import { renderMarkdown, sanitizeDeep, SCHEMA_VERSION, selfCheck, summarize, TOOL_NAME, TOOL_VERSION, type DiagnosticReport } from './report.ts';
 
 async function main(): Promise<number> {
@@ -26,8 +27,9 @@ async function main(): Promise<number> {
   process.stdout.write('Offline only: no AI provider is started, no credential values are read, nothing is sent anywhere.\n\n');
 
   let checks;
+  const session = new DiagSession({ platform: process.platform });
   try {
-    checks = await runChecks({ platform: process.platform, tmpRoot }, (id) => process.stdout.write(`  running ${id} ...\n`));
+    checks = await runChecks({ platform: process.platform, tmpRoot, session }, (id) => process.stdout.write(`  running ${id} ...\n`));
   } finally {
     try {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -41,7 +43,7 @@ async function main(): Promise<number> {
     schemaVersion: SCHEMA_VERSION,
     tool: TOOL_NAME,
     toolVersion: TOOL_VERSION,
-    assignment: '002',
+    assignment: '002.1',
     milestone: 'M0A',
     startedAt,
     endedAt: new Date().toISOString(),
@@ -53,6 +55,11 @@ async function main(): Promise<number> {
       'Account eligibility and actual billing behaviour remain UNKNOWN until M0B.',
     ],
     summary: summarize(checks),
+    executionSafety: {
+      unresolvedProcesses: session.blocks().length > 0,
+      sessionBlocks: session.blocks(),
+      skippedChecks: session.skipped(),
+    },
     checks,
     selfCheck: { status: 'UNKNOWN', findings: [] },
   };
@@ -82,6 +89,9 @@ async function main(): Promise<number> {
   const s = report.summary;
   process.stdout.write(`\nResult counts: PASS ${s.PASS}, FAIL ${s.FAIL}, UNKNOWN ${s.UNKNOWN}, NOT_APPLICABLE ${s.NOT_APPLICABLE}\n`);
   for (const c of report.checks) if (c.status === 'FAIL') process.stdout.write(`  FAIL ${c.id}: ${c.reason}\n`);
+  if (report.executionSafety.unresolvedProcesses) {
+    process.stdout.write(`\nWARNING: some fake processes could not be confirmed gone. ${report.executionSafety.skippedChecks.length} later check(s) were skipped. See "Execution safety" in the report.\n`);
+  }
   process.stdout.write(`\nReports written (review them before sharing):\n  ${path.relative(process.cwd(), mdPath)}\n  ${path.relative(process.cwd(), jsonPath)}\n`);
   return 0;
 }

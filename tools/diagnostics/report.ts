@@ -9,22 +9,26 @@
 import os from 'node:os';
 import { identifyingUserName, redact, scanForSecrets } from '../../src/m0/redact.ts';
 import type { CheckResult, EvidenceValue, Status } from './checks.ts';
+import type { SessionBlock } from './session.ts';
 
-export const SCHEMA_VERSION = 1;
+/** Schema 2 (Assignment 002.1): adds executionSafety and per-check sessionCleanup evidence. */
+export const SCHEMA_VERSION = 2;
 export const TOOL_NAME = 'boardroom-m0a-diagnostics';
-export const TOOL_VERSION = '0.1.0';
+export const TOOL_VERSION = '0.2.0';
 
 export interface DiagnosticReport {
   schemaVersion: number;
   tool: string;
   toolVersion: string;
-  assignment: '002';
+  assignment: string;
   milestone: 'M0A';
   startedAt: string;
   endedAt: string;
   environment: { platform: string; arch: string; release: string; node: string };
   notice: string[];
   summary: Record<Status, number>;
+  /** Session-level execution safety (F-005). */
+  executionSafety: { unresolvedProcesses: boolean; sessionBlocks: SessionBlock[]; skippedChecks: string[] };
   checks: CheckResult[];
   selfCheck: { status: Status; findings: string[] };
 }
@@ -98,8 +102,19 @@ export function renderMarkdown(r: DiagnosticReport): string {
   lines.push(`| Node.js | ${r.environment.node} |`);
   lines.push(`| Result counts | PASS ${r.summary.PASS} · FAIL ${r.summary.FAIL} · UNKNOWN ${r.summary.UNKNOWN} · NOT_APPLICABLE ${r.summary.NOT_APPLICABLE} |`);
   lines.push(`| Report self-check | ${r.selfCheck.status} |`);
+  lines.push(`| Unresolved fake processes | ${r.executionSafety.unresolvedProcesses ? `YES (${r.executionSafety.skippedChecks.length} later check(s) skipped)` : 'none'} |`);
   lines.push('');
   for (const n of r.notice) lines.push(`> ${n}`);
+  lines.push('');
+  lines.push('## Execution safety');
+  lines.push('');
+  if (!r.executionSafety.unresolvedProcesses) {
+    lines.push('Every fake process started by the checks was confirmed gone by identity. No check was skipped.');
+  } else {
+    lines.push('Some fake processes could not be confirmed gone, so later checks that start processes were skipped.');
+    for (const b of r.executionSafety.sessionBlocks) lines.push(`- ${b.checkId}: ${b.reason}${b.pids.length > 0 ? ` (PIDs ${b.pids.join(', ')})` : ''}`);
+    if (r.executionSafety.skippedChecks.length > 0) lines.push(`- Skipped: ${r.executionSafety.skippedChecks.join(', ')}`);
+  }
   lines.push('');
   lines.push('## Summary');
   lines.push('');

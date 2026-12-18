@@ -21,10 +21,12 @@ import { fileURLToPath } from 'node:url';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { CREDENTIAL_VARIABLE_NAMES, PROVIDER_HOME_VARIABLES, PROXY_VARIABLE_NAMES, isDenylistedName, providerForVariable } from '../../src/m0/billing-guard.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
-import { probeStates, snapshotProcesses, terminateTree, windowsPowerShellPath, windowsTaskkillPath } from '../../src/m0/process-tree.ts';
+import { checkSurvivors, PidClaimWatcher, type SurvivorCheck } from '../../src/m0/owned-processes.ts';
+import { snapshotProcesses, terminateTree, windowsPowerShellPath, windowsTaskkillPath } from '../../src/m0/process-tree.ts';
 import { isDispatchableKind, resolveExecutable, resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import { getLaunchLog, runAttempt, type HarnessContext } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS, type AttemptResult, type LaunchSpec, type ProviderId, type TreeTerminationEvidence } from '../../src/m0/types.ts';
+import { DiagSession } from './session.ts';
 
 export type Status = 'PASS' | 'FAIL' | 'UNKNOWN' | 'NOT_APPLICABLE';
 
@@ -60,6 +62,8 @@ export const DIAG_SENTINELS: Readonly<Record<string, string>> = {
 export interface DiagContext {
   platform: NodeJS.Platform;
   tmpRoot: string;
+  /** Session-level execution safety (F-005): unresolved processes block later process-starting checks. */
+  session: DiagSession;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -79,7 +83,7 @@ let runSeq = 0;
 function harnessFor(ctx: DiagContext, extra: Partial<HarnessContext> = {}): { h: HarnessContext; runId: string } {
   runSeq++;
   const runId = `diag-run-${runSeq}`;
-  const registry = extra.registry ?? new AttemptRegistry();
+  const registry = ctx.session.trackRegistry(extra.registry ?? new AttemptRegistry());
   registry.createRun(runId, 6);
   const workRoot = fs.mkdtempSync(path.join(ctx.tmpRoot, 'work-'));
   return {
@@ -119,45 +123,18 @@ function fakeSpec(runId: string, scenario: string, o: { args?: string[]; stdinTe
   return spec;
 }
 
-function readPids(file: string): Map<string, number[]> {
-  const out = new Map<string, number[]>();
-  if (!fs.existsSync(file)) return out;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const [role, pid] = line.trim().split(' ');
-    if (role === undefined || pid === undefined) continue;
-    out.set(role, [...(out.get(role) ?? []), Number(pid)]);
-  }
-  return out;
+/** Watches a fake-provider PID file; identities are captured when each claim is first seen (F-001). */
+function watchPids(ctx: DiagContext, file: string): PidClaimWatcher {
+  return ctx.session.trackWatcher(new PidClaimWatcher({ file, platform: ctx.platform }));
 }
 
-async function waitPids(file: string, n: number, timeoutMs = 30_000): Promise<number[]> {
-  const end = Date.now() + timeoutMs;
-  for (;;) {
-    const all = [...readPids(file).values()].flat();
-    if (all.length >= n) return all;
-    if (Date.now() > end) throw new Error(`fake processes did not start (${all.length}/${n})`);
-    await sleep(50);
-  }
+/** Independent liveness check by captured identity (never by PID alone). */
+function survivorsOf(w: PidClaimWatcher, ctx: DiagContext): Promise<SurvivorCheck> {
+  return checkSurvivors(w.owned(), w.unverified(), { platform: ctx.platform });
 }
 
-/** Independent liveness check (identity-agnostic, conservative). */
-async function aliveOf(pids: number[]): Promise<number[]> {
-  const states = await probeStates(pids.map((pid) => ({ pid, startToken: null })));
-  return pids.filter((p) => states.get(p) === 'alive');
-}
-
-/** Cleanup of fake processes left alive by a failing check. */
-async function cleanup(pids: number[]): Promise<{ attempted: number; stillAlive: number }> {
-  const alive = await aliveOf(pids);
-  for (const pid of alive) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      /* gone */
-    }
-  }
-  await sleep(500);
-  return { attempted: alive.length, stillAlive: (await aliveOf(pids)).length };
+function independentEvidence(s: SurvivorCheck): Record<string, EvidenceValue> {
+  return { independentSurvivorCount: s.alive.length, independentUncertainCount: s.uncertain.length, independentConfirmedGone: s.gone.length };
 }
 
 function terminationEvidence(ev: TreeTerminationEvidence | null, stopMs: number | null, pidRoles: Map<string, number[]>): Record<string, EvidenceValue> {
@@ -184,14 +161,16 @@ function terminationEvidence(ev: TreeTerminationEvidence | null, stopMs: number 
   };
 }
 
-type CheckFn = (ctx: DiagContext) => Promise<Omit<CheckResult, 'id' | 'category' | 'title' | 'testRefs' | 'durationMs'>>;
+export type CheckFn = (ctx: DiagContext) => Promise<Omit<CheckResult, 'id' | 'category' | 'title' | 'testRefs' | 'durationMs'>>;
 
-interface CheckDef {
+export interface CheckDef {
   id: string;
   category: CheckResult['category'];
   title: string;
   testRefs: string[];
   run: CheckFn;
+  /** Starts a process (or reaches the launch path): skipped while the session has unresolved processes. */
+  launches?: boolean;
 }
 
 const ok = (reason: string, evidence: Record<string, EvidenceValue> = {}, action: string | null = null) => ({ status: 'PASS' as const, reason, action, evidence });
@@ -457,6 +436,7 @@ function brief(r: AttemptResult): Record<string, EvidenceValue> {
 const simulationChecks: CheckDef[] = [
   {
     id: 'SIM-ECHO',
+    launches: true,
     category: 'simulation',
     title: 'Fake provider round trip through the launch path (stdin, stdout, parsing)',
     testRefs: ['T2', 'T4', 'T5'],
@@ -471,6 +451,7 @@ const simulationChecks: CheckDef[] = [
   },
   {
     id: 'SIM-ARGS',
+    launches: true,
     category: 'simulation',
     title: 'Hostile arguments reach the child unchanged (no shell interpretation)',
     testRefs: ['T3'],
@@ -490,6 +471,7 @@ const simulationChecks: CheckDef[] = [
   },
   {
     id: 'SIM-ENV-ISOLATION',
+    launches: true,
     category: 'safety',
     title: 'Child environment allowlist with synthetic sentinel credentials',
     testRefs: ['T8', 'T9'],
@@ -511,6 +493,7 @@ const simulationChecks: CheckDef[] = [
   },
   {
     id: 'SIM-BILLING-GUARD',
+    launches: true,
     category: 'safety',
     title: 'Billing guard refuses an ambiguous configuration before any process starts',
     testRefs: ['T10'],
@@ -527,6 +510,7 @@ const simulationChecks: CheckDef[] = [
   },
   {
     id: 'SIM-TIMEOUT',
+    launches: true,
     category: 'simulation',
     title: 'Deadline: slow fake is terminated and reported as timed_out',
     testRefs: ['T12'],
@@ -542,6 +526,7 @@ const simulationChecks: CheckDef[] = [
   },
   {
     id: 'SIM-CANCEL',
+    launches: true,
     category: 'simulation',
     title: 'Manual Stop of a streaming fake',
     testRefs: ['T13'],
@@ -562,6 +547,7 @@ const simulationChecks: CheckDef[] = [
   },
   {
     id: 'SIM-TREE-CONTAINMENT',
+    launches: true,
     category: 'simulation',
     title: 'Process-tree containment: root, child and grandchild after Stop',
     testRefs: ['T14'],
@@ -570,9 +556,9 @@ const simulationChecks: CheckDef[] = [
       const pidFile = path.join(fs.mkdtempSync(path.join(ctx.tmpRoot, 'pids-')), 'pids.txt');
       const ac = new AbortController();
       const p = runAttempt(fakeSpec(runId, 'spawn-grandchild', { args: ['--pid-file', pidFile], signal: ac.signal, deadlineMs: 90_000 }), h);
-      let pids: number[] = [];
+      const w = watchPids(ctx, pidFile);
       try {
-        pids = await waitPids(pidFile, 3);
+        await w.waitFor(3);
       } catch (e) {
         ac.abort();
         await p;
@@ -582,18 +568,19 @@ const simulationChecks: CheckDef[] = [
       const stopMs = Date.now();
       ac.abort();
       const r = await p;
-      const survivors = await aliveOf(pids);
-      const ev = { ...brief(r), independentSurvivorCount: survivors.length, ...terminationEvidence(r.diagnostics.termination, stopMs, readPids(pidFile)) };
-      if (survivors.length > 0) {
-        const c = await cleanup(survivors);
-        return fail(`${survivors.length} fake process(es) survived Stop.`, 'Report this result. Reliable containment may need a Windows Job Object helper (focused follow-up).', { ...ev, cleanupAttempted: c.attempted, stillAliveAfterCleanup: c.stillAlive });
+      const s = await survivorsOf(w, ctx);
+      const ev = { ...brief(r), ...independentEvidence(s), ...terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()) };
+      if (s.alive.length > 0) {
+        return fail(`${s.alive.length} fake process(es) survived Stop. Secondary cleanup is reported separately (sessionCleanup) and does not change this result.`, 'Report this result. Reliable containment may need a Windows Job Object helper (focused follow-up).', ev);
       }
+      if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, 'Report this result.', ev);
       if (r.treeTerminated !== true) return unknown('No survivor found independently, but the harness could not confirm termination.', 'Report this result.', ev);
       return ok(`All 3 fake processes were gone ${Date.now() - stopMs} ms after Stop.`, ev);
     },
   },
   {
     id: 'SIM-BREAKAWAY-OBSERVED',
+    launches: true,
     category: 'simulation',
     title: 'Orphaned grandchild that was observed before its parent exited',
     testRefs: ['T15'],
@@ -603,9 +590,9 @@ const simulationChecks: CheckDef[] = [
       const pidFile = path.join(fs.mkdtempSync(path.join(ctx.tmpRoot, 'pids-')), 'pids.txt');
       const ac = new AbortController();
       const p = runAttempt(fakeSpec(runId, 'detached-grandchild', { args: ['--pid-file', pidFile, '--middle-lifetime', String(lifetime)], signal: ac.signal, deadlineMs: 90_000 }), h);
-      let pids: number[] = [];
+      const w = watchPids(ctx, pidFile);
       try {
-        pids = await waitPids(pidFile, 3);
+        await w.waitFor(3);
       } catch (e) {
         ac.abort();
         await p;
@@ -615,27 +602,28 @@ const simulationChecks: CheckDef[] = [
       const stopMs = Date.now();
       ac.abort();
       const r = await p;
-      const survivors = await aliveOf(pids);
+      const s = await survivorsOf(w, ctx);
       const ev = {
         ...brief(r),
         observedDescendants: r.diagnostics.observedDescendants,
         unresolvedWorkRecorded: h.registry.hasUnresolvedWork(),
-        independentSurvivorCount: survivors.length,
-        ...terminationEvidence(r.diagnostics.termination, stopMs, readPids(pidFile)),
+        ...independentEvidence(s),
+        ...terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()),
       };
-      if (survivors.length > 0) {
-        const c = await cleanup(survivors);
+      if (s.alive.length > 0) {
         return fail(
-          `${survivors.length} process(es) survived Stop. Unresolved work recorded by the harness: ${h.registry.hasUnresolvedWork() ? 'yes (next launch blocked)' : 'NO'}.`,
+          `${s.alive.length} process(es) survived Stop. Unresolved work recorded by the harness: ${h.registry.hasUnresolvedWork() ? 'yes (next launch blocked)' : 'NO'}. Secondary cleanup is reported separately (sessionCleanup).`,
           'Report this result. Recommend a focused follow-up evaluating a Windows Job Object helper.',
-          { ...ev, cleanupAttempted: c.attempted, stillAliveAfterCleanup: c.stillAlive },
+          ev,
         );
       }
+      if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, 'Report this result.', ev);
       return ok('The orphaned grandchild was observed while running and terminated individually.', ev);
     },
   },
   {
     id: 'SIM-BREAKAWAY-UNOBSERVED',
+    launches: true,
     category: 'simulation',
     title: 'Grandchild that escapes before it can be observed (known containment gap)',
     testRefs: ['T15'],
@@ -645,9 +633,9 @@ const simulationChecks: CheckDef[] = [
       const pidFile = path.join(fs.mkdtempSync(path.join(ctx.tmpRoot, 'pids-')), 'pids.txt');
       const ac = new AbortController();
       const p = runAttempt(fakeSpec(runId, 'detached-grandchild', { args: ['--pid-file', pidFile, '--middle-lifetime', '0'], signal: ac.signal, deadlineMs: 90_000 }), h);
-      let pids: number[] = [];
+      const w = watchPids(ctx, pidFile);
       try {
-        pids = await waitPids(pidFile, 3);
+        await w.waitFor(3);
       } catch (e) {
         ac.abort();
         await p;
@@ -657,22 +645,23 @@ const simulationChecks: CheckDef[] = [
       const stopMs = Date.now();
       ac.abort();
       const r = await p;
-      const survivors = await aliveOf(pids);
-      const claimed = r.diagnostics.termination?.targets.some((t) => survivors.includes(t.pid)) ?? false;
-      const ev = { ...brief(r), independentSurvivorCount: survivors.length, harnessClaimedSurvivor: claimed, ...terminationEvidence(r.diagnostics.termination, stopMs, readPids(pidFile)) };
-      if (survivors.length > 0) {
-        const c = await cleanup(survivors);
+      const s = await survivorsOf(w, ctx);
+      const claimed = r.diagnostics.termination?.targets.some((t) => s.alive.includes(t.pid)) ?? false;
+      const ev = { ...brief(r), ...independentEvidence(s), harnessClaimedSurvivor: claimed, harnessRecordedUnresolved: h.registry.hasUnresolvedWork(), ...terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()) };
+      if (s.alive.length > 0) {
         return fail(
-          'A grandchild that broke away before any snapshot survived Stop. The harness did not claim it as contained (coverage: observed processes only), but it was not contained.',
+          'A grandchild that broke away before any snapshot survived Stop. The harness did not claim it as contained (coverage: observed processes only), but it was not contained. Secondary identity-checked cleanup is reported separately (sessionCleanup) and does not change this result.',
           'Expected gap without OS-level containment. Recommend a focused follow-up evaluating a Windows Job Object (kill-on-close) helper; no native helper is introduced in this assignment.',
-          { ...ev, cleanupAttempted: c.attempted, stillAliveAfterCleanup: c.stillAlive },
+          ev,
         );
       }
+      if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, 'Report this result.', ev);
       return ok('No escaped process survived in this run.', ev);
     },
   },
   {
     id: 'SIM-LATE-OUTPUT',
+    launches: true,
     category: 'simulation',
     title: 'Output arriving after Stop is discarded',
     testRefs: ['T17'],
@@ -692,6 +681,7 @@ const simulationChecks: CheckDef[] = [
   },
   {
     id: 'SIM-PARENT-CRASH',
+    launches: true,
     category: 'simulation',
     title: 'Parent crash: journal recovery, surviving children found and cleaned up',
     testRefs: ['T22'],
@@ -701,7 +691,7 @@ const simulationChecks: CheckDef[] = [
       const pidFile = path.join(dir, 'pids.txt');
       const host = spawn(process.execPath, [CRASH_HOST, journal, pidFile, dir], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false });
       let out = '';
-      const ready = await new Promise<boolean>((resolve) => {
+      let ready = await new Promise<boolean>((resolve) => {
         const to = setTimeout(() => resolve(false), 45_000);
         host.stdout.on('data', (c: Buffer) => {
           out += c.toString();
@@ -711,37 +701,47 @@ const simulationChecks: CheckDef[] = [
           }
         });
       });
-      const pids = [...readPids(pidFile).values()].flat();
+      const w = watchPids(ctx, pidFile);
+      if (ready) {
+        try {
+          await w.waitFor(3, 10_000);
+        } catch {
+          ready = false;
+        }
+      }
       if (!ready) {
         host.kill('SIGKILL');
-        await cleanup(pids);
         return fail('The simulated parent did not reach the ready state.', 'Report this result.');
       }
       const exited = new Promise((r) => host.once('exit', r));
       const crashMs = Date.now();
       host.kill('SIGKILL');
       await exited;
-      const aliveAfterCrash = (await aliveOf(pids)).length;
+      const aliveAfterCrash = (await survivorsOf(w, ctx)).alive.length;
       const { registry, interrupted } = AttemptRegistry.recover(journal);
+      ctx.session.trackRegistry(registry);
       const a = interrupted[0];
       const blocked = registry.reserve('crash-run', 'turn-2');
       const ev: Record<string, EvidenceValue> = {
         fakeProcessesAliveAfterCrash: aliveAfterCrash,
         interruptedAttempts: interrupted.length,
+        interruptionKind: a?.interruption ?? null,
+        journalIntegrity: registry.integrity().status,
         newLaunchBlocked: !blocked.ok,
       };
       if (a === undefined || a.root === null) {
-        await cleanup(pids);
         return fail('Recovery did not find the interrupted attempt in the journal.', 'Report this result.', ev);
       }
       const term = await terminateTree({ root: a.root, known: a.descendants, posixGroup: a.posixGroup, graceMs: 400, verifyTimeoutMs: 10_000 });
-      const survivors = await aliveOf(pids);
-      Object.assign(ev, { independentSurvivorCount: survivors.length }, terminationEvidence(term, crashMs, readPids(pidFile)));
-      if (survivors.length > 0) {
-        const c = await cleanup(survivors);
-        return fail('Children of the crashed parent survived recovery cleanup.', 'Report this result.', { ...ev, cleanupAttempted: c.attempted, stillAliveAfterCleanup: c.stillAlive });
+      const s = await survivorsOf(w, ctx);
+      Object.assign(ev, independentEvidence(s), terminationEvidence(term, crashMs, w.pidsByRole()));
+      if (s.alive.length > 0) {
+        return fail('Children of the crashed parent survived recovery cleanup. Secondary cleanup is reported separately (sessionCleanup).', 'Report this result.', ev);
       }
+      if (s.uncertain.length > 0 || term.status !== 'contained') return unknown('Recovery cleanup could not confirm every child gone by identity; the work stays unresolved.', 'Report this result.', ev);
       if (blocked.ok) return fail('A new launch was allowed while recovered work was unresolved.', 'Report this result.', ev);
+      // Every journaled process is confirmed gone by identity: resolve the recovered work.
+      registry.markResolved(a.attemptId);
       return ok('Attempt marked interrupted, launches blocked until cleanup, and all surviving children terminated.', ev);
     },
   },
@@ -778,18 +778,42 @@ const staticChecks: CheckDef[] = [
 
 export const ALL_CHECKS: readonly CheckDef[] = [...environmentChecks, ...providerChecks(), ...billingChecks, ...simulationChecks, ...staticChecks];
 
-export async function runChecks(ctx: DiagContext, onProgress?: (id: string) => void): Promise<CheckResult[]> {
+export async function runChecks(ctx: DiagContext, onProgress?: (id: string) => void, checks: readonly CheckDef[] = ALL_CHECKS): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
-  for (const def of ALL_CHECKS) {
+  for (const def of checks) {
     onProgress?.(def.id);
     const t0 = Date.now();
+    const meta = { id: def.id, category: def.category, title: def.title, testRefs: def.testRefs };
+    if (def.launches === true) {
+      const block = ctx.session.blockedBy();
+      if (block !== null) {
+        // F-005: never start another process while earlier processes are unaccounted for.
+        ctx.session.noteSkipped(def.id);
+        results.push({
+          ...meta,
+          durationMs: 0,
+          status: 'UNKNOWN',
+          reason: `Skipped: not run because ${block.checkId} left processes that are not confirmed gone (${block.reason}).`,
+          action: 'Resolve the earlier result first: check for leftover node.exe processes (Task Manager) or reboot, then run the diagnostics again.',
+          evidence: { skipped: true, blockedBy: block.checkId, blockedPids: block.pids },
+        });
+        continue;
+      }
+      ctx.session.beginCheck();
+    }
     let r: Awaited<ReturnType<CheckFn>>;
+    let threw = false;
     try {
       r = await def.run(ctx);
     } catch (e) {
+      threw = true;
       r = { status: 'FAIL', reason: `Check failed unexpectedly: ${(e as Error).message}`, action: 'Report this result.', evidence: {} };
     }
-    results.push({ id: def.id, category: def.category, title: def.title, testRefs: def.testRefs, durationMs: Date.now() - t0, ...r });
+    if (def.launches === true) {
+      // Cleanup evidence is added; the check's own status is never changed by it.
+      r = { ...r, evidence: { ...r.evidence, sessionCleanup: await ctx.session.settle(def.id, { threw }) } };
+    }
+    results.push({ ...meta, durationMs: Date.now() - t0, ...r });
   }
   return results;
 }
