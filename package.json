@@ -1,0 +1,22 @@
+{
+  "name": "boardroom",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Boardroom M0A offline execution harness and diagnostic utility (no application code yet).",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/m0a/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "diagnostics": "node tools/diagnostics/run.ts",
+    "test:report": "node tools/diagnostics/test-report.ts",
+    "verify:windows": "node tools/diagnostics/verify-windows.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  }
+}

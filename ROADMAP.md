@@ -1,10 +1,17 @@
 # Boardroom — Roadmap
 
-Status: Pending baseline review (with [Boardroom-v0.3.md](Boardroom-v0.3.md))
+Status: Approved baseline, with [Boardroom-v0.3.md](Boardroom-v0.3.md)
+(PR #1 merged 2026-12-18)
 
-Milestones follow the lifecycle in [CLAUDE.md](CLAUDE.md). None has
-started. No milestone advances without Eric's approval. Detailed
-milestone plans will be kept in `docs/milestones/` once approved.
+Milestones follow the lifecycle in [CLAUDE.md](CLAUDE.md). No
+milestone advances without Eric's approval. Detailed milestone plans
+are kept in `docs/milestones/`.
+
+| Milestone | Current state |
+|---|---|
+| M0A | **In progress, open.** Plan approved ([docs/milestones/M0-plan.md](docs/milestones/M0-plan.md)); implementation submitted in Assignments 002 to 002.3; offline harness verified on native Windows (Assignment 002.4). Open pending containment of unobserved breakaway processes (Windows Job Object evaluation proposed) |
+| M0B | Not authorized |
+| M1 to M5 | Not started |
 
 "Cloud" and "Windows" refer to the environments defined in
 [ADR-002](docs/decisions/ADR-002-cloud-development-and-windows-verification.md).
@@ -31,7 +38,9 @@ launch path enforces billing safety, secret hygiene, isolation inputs
 and cancellation before any real client is involved.
 
 **Dependencies.** Approved Boardroom-v0.3 baseline; approved M0 plan
-(C1) after Grok review (G1) and Eric's approval.
+(C1) after Grok review (G1) and Eric's approval. Both met: see
+[docs/milestones/M0-plan.md](docs/milestones/M0-plan.md). Windows steps:
+[docs/milestones/M0A-windows-verification-guide.md](docs/milestones/M0A-windows-verification-guide.md).
 
 **Deliverables.**
 - M0 plan with the per-provider verification matrix (C1 output).

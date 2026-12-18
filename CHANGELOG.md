@@ -8,7 +8,182 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
+### Assignment 002.4 — Native Windows verification evidence (documentation only, on PR #2)
+
+#### Added
+- `docs/reviews/M0/M0A-windows-verification-evidence.md`: second native
+  Windows run of the 002.3 code (supplied and reviewed by Eric and
+  ChatGPT): `npm run verify:windows` Overall PASS, 135 of 140 passed,
+  0 failed, 5 platform skips; source fingerprint matches `67b4174`;
+  all seven run-1 failures resolved; offline harness verification
+  separated from the unresolved production containment requirement.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/milestones/M0-plan.md` and
+  the M0 review documents: Windows harness verification recorded; M0A
+  stays open pending containment of unobserved breakaway processes;
+  Windows Job Object evaluation recorded as the next proposed
+  assignment; M0B stays unauthorized. No code changed.
+
+### Assignment 002.3 — Native Windows compatibility analysis and targeted corrections (on PR #2, in review)
+
+Analysis of the first native Windows run (002.2 code):
+`docs/reviews/M0/M0A-windows-run-1-analysis.md`.
+
+#### Fixed
+- T1: the Windows emulation fixture forced POSIX path rules on native
+  Windows folders. `resolveExecutable` no longer accepts a separate path
+  module; directories are always checked with the host's path rules.
+- T8: Windows (libuv) adds fixed system names to every child
+  environment. Documented as `WINDOWS_RUNTIME_ADDED_NAMES` with
+  `classifyChildEnvName()` in `src/m0/child-env.ts`; the allowlist is
+  unchanged. T8 and `SIM-ENV-ISOLATION` accept them on Windows only and
+  reject any other name.
+- T26: waits (bounded, event-driven) for the asynchronous exit event of
+  an owned child on Windows before checking its handle.
+- T27: journal assertions separated from process observation; the
+  crash host writes sanitized stage instrumentation; Windows may end the
+  orphaned child with its crashed parent (libuv kill-on-close job).
+- T31, T32: assert verified outcomes instead of kill counts.
+  `safeCleanup` reports a new `cascadeGone` list (owned processes ended
+  with a terminated ancestor) instead of counting them as natural exits;
+  diagnostic evidence adds `cleanupCascadeGone`.
+- Diagnostic report metadata: tool 0.3.0, schema 3, assignment `002.3`
+  from one constant, `source` block (Git revision only when read from
+  `.git`; platform-independent source fingerprint), `osVersion`.
+
+#### Added
+- `npm run verify:windows` (`tools/diagnostics/verify-windows.ts`):
+  prerequisites, typecheck, diagnostics, test suite, consolidated
+  sanitized summary; the test suite is not run while diagnostic fake
+  processes are unresolved.
+- `tools/diagnostics/source-info.ts`.
+- Regression tests: T1 native-path subtest, T32 emulated Windows
+  cascade, diagnostics source identification, verification-summary
+  parsing (140 tests in total).
+- `docs/research/windows-job-objects.md` (recommendation only; no Job
+  Object implementation).
+
+### Assignment 002.2 — Final diagnostic ownership safeguard (on PR #2, in review)
+
+#### Changed
+- `src/m0/owned-processes.ts`: a process whose ownership rests only on
+  its own PID-file claim (`claim-time`), or whose identity was never
+  captured, is never force-terminated. It is observed until its bounded
+  lifetime ends (deadline plus grace, capped) and its natural exit is
+  verified. The cleanup report separates forced, natural and
+  already-gone processes and lists ownership-uncertain PIDs.
+- `test/fixtures/fake-provider.mjs`: `--lifetime <ms>` (1 to 120 s),
+  passed to every descendant including detached ones, plus a hard-cap
+  exit timer for every scenario. `crash-host.ts` passes a lifetime to its
+  fakes.
+- `tools/diagnostics/`: fake trees get explicit lifetimes (tree 60 s,
+  breakaway 20 s, parent crash 90 s). `sessionCleanup` evidence adds
+  `cleanupForcedGone`, `cleanupNaturalGone`, `ownershipUncertain` and
+  `naturalObservationMs`.
+- Tests T15b, T25, T27 and T31 were adapted to the rule (none weakened).
+
+#### Added
+- Test T32 (claim-time ownership restriction, 5 cases).
+
+### Assignment 002.1 — Execution safety and recovery corrections (on PR #2, in review)
+
+Corrections for review findings F-001 to F-005 at `559233f`; record in
+`docs/reviews/M0/PR-002-review-dispositions.md`.
+
+#### Added
+- `src/m0/owned-processes.ts`: identity-safe bookkeeping and cleanup
+  of fake-provider processes (identity captured at claim time,
+  ownership graded, kill only on a matching start token, results split
+  into attempted / confirmed gone / still alive / refused) (F-001).
+- `tools/diagnostics/session.ts`: diagnostic-session execution safety.
+  Unresolved processes block later process-starting checks, which are
+  reported as skipped (F-005).
+- Tests T25 to T31 (37 new test cases): `t25-t26-process-identity`,
+  `t27-interrupted-launch`, `t28-t29-journal-integrity`,
+  `t30-t31-diagnostic-session`.
+- `docs/reviews/M0/PR-002-review-dispositions.md`.
+
+#### Changed
+- `src/m0/process-tree.ts`, `src/m0/types.ts`: process states are now
+  `alive | dead | reused | unverified | inspection-failed`. Unverified
+  or uninspectable processes are never signalled. The root may be
+  signalled through its owned, unreaped child handle. Evidence adds
+  `uncertain` and `rootAuthority` (F-002).
+- `src/m0/attempt-registry.ts`: `dispatch`, `spawn` (PID) and
+  `identity` journal entries; recovery classifies interrupted attempts
+  (never-dispatched, launch-unaccounted, identity-unrecorded, running)
+  and blocks on the uncertain ones. Operator acknowledgement requires a
+  note. Journal integrity checking distinguishes an incomplete final
+  write from corruption; both block and the evidence is preserved
+  (F-003, F-004).
+- `src/m0/spawn-attempt.ts`: dispatch journaled before `spawn()`, PID
+  journaled synchronously after it, owned-handle authority passed to
+  termination, uncertain targets recorded as unresolved. Test-only
+  fault hooks (F-002, F-003).
+- `tools/diagnostics/checks.ts`, `report.ts`, `run.ts`: identity-based
+  survivor checks and cleanup, a per-check `sessionCleanup` evidence
+  field, and an "Execution safety" report section. Report schema 2,
+  tool version 0.2.0 (F-001, F-005).
+- T14, T15, T22, T16 to T18 and the diagnostics report test were
+  updated to the new APIs and identity-based checks (no assertion
+  removed or weakened).
+- `PROJECT_STATUS.md`, `CLAUDE.md`, `README.md`, the cloud evidence and
+  the Windows verification guide were updated for 002.1. M0A remains
+  pending.
+
+### Assignment 002 — M0A offline execution harness and diagnostics (pull request in review)
+
+#### Added
+- `package.json`, `package-lock.json`, `tsconfig.json`: Node.js 24 LTS
+  target, strict TypeScript, native `node:test`; zero runtime
+  dependencies; development dependencies `typescript` 6.0.3 and
+  `@types/node` 24.19.5 (lockfile committed).
+- `src/m0/`: offline execution harness — executable resolution,
+  child-environment allowlist, billing guard, single launch path
+  (`shell: false`), process-tree observation and termination (POSIX
+  process groups; Windows `taskkill /T /F` with identity checks),
+  attempt registry with journal, output parsers, redaction, and
+  independent Council input snapshots.
+- `test/fixtures/fake-provider.mjs`, `test/fixtures/crash-host.ts` and
+  hand-written provider output fixtures (documented shapes; Grok
+  provisional).
+- `test/m0a/`: tests T1 to T24 plus diagnostic report tests.
+- `tools/diagnostics/`: `npm run diagnostics` (offline checks;
+  sanitized Markdown and JSON reports in `diagnostics-output/`) and
+  `npm run test:report` (sanitized copy of the test output).
+- `docs/milestones/M0-plan.md`: approved M0 plan (Assignment 001
+  proposal preserved, with Assignment 002 decisions and review
+  dispositions).
+- `docs/milestones/M0A-windows-verification-guide.md`: step-by-step
+  Windows verification guide.
+- `docs/reviews/M0/`: review outcomes and cloud evidence.
+
+#### Changed
+- `PROJECT_STATUS.md`: PR #1 merged; Boardroom-v0.3.md approved
+  baseline; v0.2 historical; Assignment 001 complete; Assignment 002
+  active; M0A pending until cloud and Windows verification are
+  accepted.
+- `CLAUDE.md`: approved-baseline wording; M0A commands.
+- `ROADMAP.md`: approved status; milestone state table; links to the
+  M0 plan and Windows guide.
+- `README.md`: status corrected (approved baseline; M0A tools exist;
+  application still not implemented).
+- `.gitignore`: `diagnostics-output/` (`node_modules/` was already
+  ignored).
+
+#### Unchanged
+- `Boardroom-v0.2.md` and `Boardroom-v0.3.md` (historical
+  specification texts are not edited).
+
+#### Not implemented
+- The Boardroom application (no server, database, UI, conversation
+  engine or provider adapters), M0B live provider verification,
+  provider version checks, ACP, and any Windows Job Object helper.
+
+### Assignment 000.3 — repository baseline (merged in PR #1, 2026-12-18)
+
+#### Added
 - `CLAUDE.md`: repository operating instructions for Claude, based on
   the Boardroom Project Operating Instructions v1.0 and ADR-001 to
   ADR-004 (Assignment 000.3).
@@ -25,15 +200,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   neutral acceptance scenario.
 - This changelog.
 
-### Changed
+#### Changed
 - `README.md`: expanded with overview, objectives, status, proposed
   architecture, documentation index, workflow and limitations. States
   that the application is not implemented.
 
-### Unchanged
+#### Unchanged
 - `Boardroom-v0.2.md` is preserved as a historical document.
 
-### Not implemented
+#### Not implemented
 - No application code, diagnostic utilities, dependencies, frameworks
   or CI workflows exist.
 

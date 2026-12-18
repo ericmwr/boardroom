@@ -1,9 +1,10 @@
 # boardroom
 A multi-provider AI collaboration platform enabling structured conversations, independent analysis, debate and coordinated problem-solving between AI agents under human supervision.
 
-> **Status: not yet implemented.** This repository currently contains
-> planning and governance documents only. There is no application code,
-> no installer and nothing to run. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+> **Status: not yet implemented.** This repository contains planning and
+> governance documents and the M0A feasibility tools (an offline test
+> harness with fake providers and a diagnostic utility). There is no
+> Boardroom application and no installer. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Overview
 
@@ -38,9 +39,9 @@ first release (M5, post-MVP).
 
 | Item | State |
 |---|---|
-| Phase | Project initialization |
-| Next milestone | M0A — Offline feasibility and safety testing (not started) |
-| Master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md), pending baseline review; [Boardroom-v0.2.md](Boardroom-v0.2.md) kept as history |
+| Phase | M0 technical feasibility |
+| Current milestone | M0A — Offline feasibility and safety testing (in progress; pending Windows verification) |
+| Master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline; [Boardroom-v0.2.md](Boardroom-v0.2.md) kept as history |
 | Application | Not implemented |
 | Provider feasibility | Unverified for all three providers |
 
@@ -67,13 +68,26 @@ time.
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | Single authoritative project status |
 | [ROADMAP.md](ROADMAP.md) | Milestones M0A–M5 with objectives and acceptance criteria |
 | [CHANGELOG.md](CHANGELOG.md) | Record of repository changes |
-| [Boardroom-v0.3.md](Boardroom-v0.3.md) | Master specification, revision 0.3 (pending baseline review) |
+| [Boardroom-v0.3.md](Boardroom-v0.3.md) | Master specification, revision 0.3 (approved baseline) |
+| [docs/milestones/](docs/milestones/M0-plan.md) | Milestone plans (M0 plan, M0A Windows verification guide) |
+| [docs/reviews/M0/](docs/reviews/M0/README.md) | M0 review outcomes and evidence |
 | [Boardroom-v0.2.md](Boardroom-v0.2.md) | Master specification, revision 0.2 (historical, unchanged) |
 | [docs/decisions/](docs/decisions/README.md) | Architectural decision records |
 
 Planned folders, created when they first have content:
-`docs/architecture/`, `docs/milestones/`, `docs/reviews/`,
-`docs/research/`.
+`docs/architecture/`, `docs/research/`.
+
+## M0A tools (feasibility only)
+
+Requires Node.js 24 LTS. No AI provider is started by any of these.
+
+```
+npm run diagnostics   # offline checks, sanitized reports in diagnostics-output/
+npm ci                # install the two pinned development dependencies
+npm test              # offline tests T1 to T32 with fake providers
+npm run typecheck     # strict TypeScript check
+npm run verify:windows  # all of the above in one run, with a consolidated sanitized summary
+```
 
 ## Development workflow
 
@@ -95,12 +109,14 @@ Planned folders, created when they first have content:
 
 ## Current limitations
 
-- No application code exists; nothing can be installed or run.
+- No application code exists. Only the M0A feasibility tools can be
+  run.
 - Whether each provider permits personal scripted use of its client
   under an individual plan, and how each handles billing, is not yet
   verified.
 - Windows behaviour (provider clients, process cleanup, isolation) has
   not been tested; the cloud environment cannot reach the Windows PC.
-- Windows diagnostic utilities have not been designed or built.
+- The M0A diagnostic utility exists but has not yet been run on
+  Windows.
 - The first release will serve one user on one PC and will run only
   while the local server is running.
