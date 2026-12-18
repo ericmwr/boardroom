@@ -20,7 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { CREDENTIAL_VARIABLE_NAMES, PROVIDER_HOME_VARIABLES, PROXY_VARIABLE_NAMES, isDenylistedName, providerForVariable } from '../../src/m0/billing-guard.ts';
-import { buildChildEnv } from '../../src/m0/child-env.ts';
+import { buildChildEnv, classifyChildEnvName } from '../../src/m0/child-env.ts';
 import { checkSurvivors, PidClaimWatcher, type SurvivorCheck } from '../../src/m0/owned-processes.ts';
 import { snapshotProcesses, terminateTree, windowsPowerShellPath, windowsTaskkillPath } from '../../src/m0/process-tree.ts';
 import { isDispatchableKind, resolveExecutable, resolveExplicit } from '../../src/m0/resolve-executable.ts';
@@ -493,10 +493,27 @@ const simulationChecks: CheckDef[] = [
         /* handled below */
       }
       const leakedNames = dump.names.filter((n) => isDenylistedName(n));
-      const ev = { ...brief(r), childVariableNames: dump.names, leakedCredentialNames: leakedNames, sentinelValuesSeenByChild: dump.sentinelValueCount };
-      return r.outcome === 'success' && leakedNames.length === 0 && dump.sentinelValueCount === 0
-        ? ok('Only allowlisted names reached the child; no synthetic sentinel reached it.', ev)
-        : fail('A credential name or sentinel value reached the child.', 'Report this result.', ev);
+      // 002.3: names the Windows process-creation layer (libuv) adds on its own are reported separately.
+      const runtimeAdded = dump.names.filter((n) => classifyChildEnvName(n, ctx.platform) === 'runtime-added');
+      const unexpected = dump.names.filter((n) => classifyChildEnvName(n, ctx.platform) === 'unexpected' && !leakedNames.includes(n));
+      const ev = {
+        ...brief(r),
+        childVariableNames: dump.names,
+        runtimeAddedNames: runtimeAdded,
+        unexpectedNames: unexpected,
+        leakedCredentialNames: leakedNames,
+        sentinelValuesSeenByChild: dump.sentinelValueCount,
+      };
+      if (r.outcome !== 'success' || leakedNames.length > 0 || dump.sentinelValueCount !== 0) {
+        return fail('A credential name or sentinel value reached the child.', 'Report this result.', ev);
+      }
+      if (unexpected.length > 0) return fail('A name outside the allowlist reached the child.', 'Report this result.', ev);
+      return ok(
+        runtimeAdded.length > 0
+          ? 'Only allowlisted names and the fixed set of names Windows process creation adds on its own reached the child; no synthetic sentinel reached it.'
+          : 'Only allowlisted names reached the child; no synthetic sentinel reached it.',
+        ev,
+      );
     },
   },
   {

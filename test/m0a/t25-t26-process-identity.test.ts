@@ -219,9 +219,23 @@ test('T26 unavailable or ambiguous process identity', async (t) => {
     const c = startFake();
     await identityOf(c);
     const handleLive = (): boolean => c.exitCode === null && c.signalCode === null;
+    // Listen before terminating so the exit notification cannot be missed.
+    const exitSeen = new Promise<'exit'>((r) => c.once('exit', () => r('exit')));
     const ev = await terminateTree({ root: { pid: c.pid!, startToken: null }, posixGroup: !IS_WINDOWS, rootHandleLive: handleLive, graceMs: 200, verifyTimeoutMs: 5_000 });
     assert.equal(ev.rootAuthority, 'owned-handle');
     assert.equal(ev.status, 'contained');
+    // "contained" rests on operating-system evidence (no live process holds the PID), not on the handle flag.
+    assert.equal(ev.targets.find((x) => x.role === 'root')!.finalState, 'dead');
+    // 002.3: on Windows, Node.js learns about the exit through an asynchronous
+    // wait callback, so the handle can still read "live" for a moment after the
+    // OS has confirmed the exit. Wait for the exit event itself (bounded, no
+    // fixed sleep), then require the handle to agree.
+    let bound: NodeJS.Timeout | undefined;
+    const outcome = handleLive()
+      ? await Promise.race([exitSeen, new Promise<'timeout'>((r) => (bound = setTimeout(() => r('timeout'), 5_000)))])
+      : 'exit';
+    clearTimeout(bound);
+    assert.equal(outcome, 'exit', 'the exit event for the owned handle arrives within 5 s of confirmed termination');
     assert.equal(handleLive(), false);
   });
 

@@ -153,9 +153,22 @@ test('T31 diagnostic cleanup failure reporting', async (t) => {
       const session = new DiagSession();
       const [r] = await runChecks(ctxWith(session), undefined, [leaveProcesses('FAIL')]);
       const ev = r!.evidence.sessionCleanup as Record<string, unknown>;
-      assert.equal(r!.status, 'FAIL');
-      assert.equal((ev.cleanupAttempted as number[]).length, 3);
-      assert.equal((ev.cleanupConfirmedGone as number[]).length, 3);
+      assert.equal(r!.status, 'FAIL', 'secondary cleanup never turns a FAIL into PASS');
+      // 002.3: verified outcomes, not operation counts. On Windows, ending the
+      // root also ends its non-detached children (Node.js kill-on-close job), so
+      // fewer kills may be needed; on POSIX each process needs its own kill.
+      const attempted = ev.cleanupAttempted as number[];
+      const cascade = ev.cleanupCascadeGone as number[];
+      assert.equal(ev.identityParentChain, 3, 'all three processes have independently established ownership');
+      assert.equal((ev.cleanupConfirmedGone as number[]).length, 3, 'every claimed process is confirmed gone');
+      assert.ok(attempted.length >= 1, 'at least one forced termination was needed');
+      const confirmed = [...(ev.cleanupConfirmedGone as number[])].sort();
+      assert.ok(attempted.every((pid) => confirmed.includes(pid)), 'only the claimed (owned) processes were signalled, and each is confirmed gone');
+      assert.deepEqual([...attempted, ...cascade].sort(), confirmed, 'each process is accounted for: forced, or ended with its terminated ancestor');
+      assert.deepEqual(ev.cleanupNaturalGone, [], 'nothing is misreported as a natural exit');
+      assert.deepEqual(ev.cleanupStillAlive, []);
+      assert.deepEqual(ev.cleanupRefused, []);
+      if (!IS_WINDOWS) assert.equal(attempted.length, 3, 'POSIX: the detached root\'s children are not ended with it');
       assert.equal(ev.sessionBlocked, false);
     });
 

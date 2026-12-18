@@ -17,8 +17,6 @@ export interface ResolveOptions {
   pathValue?: string;
   /** PATHEXT value (Windows). Defaults to the process value or a safe default. */
   pathExt?: string;
-  /** Path helpers. Defaults to node:path for the host. Tests may emulate Windows rules on POSIX paths. */
-  pathModule?: typeof nodePath.posix;
   /** PATH list delimiter. Defaults to ';' on win32 and ':' elsewhere. */
   pathDelimiter?: string;
 }
@@ -110,7 +108,11 @@ export function isDispatchableKind(kind: LauncherKind, platform: NodeJS.Platform
 
 export function resolveExecutable(name: string, options: ResolveOptions = {}): ResolvedExecutable {
   const platform = options.platform ?? process.platform;
-  const p = options.pathModule ?? nodePath;
+  // Directory entries are always interpreted with the host path rules,
+  // because they are checked against the host file system. (A separate path
+  // module option was removed in 002.3: a POSIX module given native Windows
+  // directories rejected every entry as relative and reported "missing".)
+  const p = nodePath;
   const delimiter = options.pathDelimiter ?? (platform === 'win32' ? ';' : ':');
   const base: ResolvedExecutable = {
     name,

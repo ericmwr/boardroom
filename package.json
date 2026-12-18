@@ -12,7 +12,8 @@
     "test": "node --test --test-concurrency=1 \"test/m0a/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
     "diagnostics": "node tools/diagnostics/run.ts",
-    "test:report": "node tools/diagnostics/test-report.ts"
+    "test:report": "node tools/diagnostics/test-report.ts",
+    "verify:windows": "node tools/diagnostics/verify-windows.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

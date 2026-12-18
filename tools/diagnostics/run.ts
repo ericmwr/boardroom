@@ -17,7 +17,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { DIAG_SENTINELS, REPO_ROOT, runChecks } from './checks.ts';
 import { DiagSession } from './session.ts';
-import { renderMarkdown, sanitizeDeep, SCHEMA_VERSION, selfCheck, summarize, TOOL_NAME, TOOL_VERSION, type DiagnosticReport } from './report.ts';
+import { sourceInfo } from './source-info.ts';
+import { ASSIGNMENT_ID, renderMarkdown, sanitizeDeep, SCHEMA_VERSION, selfCheck, summarize, TOOL_NAME, TOOL_VERSION, type DiagnosticReport } from './report.ts';
 
 async function main(): Promise<number> {
   const startedAt = new Date().toISOString();
@@ -43,11 +44,12 @@ async function main(): Promise<number> {
     schemaVersion: SCHEMA_VERSION,
     tool: TOOL_NAME,
     toolVersion: TOOL_VERSION,
-    assignment: '002.1',
+    assignment: ASSIGNMENT_ID,
     milestone: 'M0A',
     startedAt,
     endedAt: new Date().toISOString(),
-    environment: { platform: process.platform, arch: os.arch(), release: os.release(), node: process.version },
+    environment: { platform: process.platform, arch: os.arch(), release: os.release(), node: process.version, osVersion: os.version() },
+    source: sourceInfo(REPO_ROOT),
     notice: [
       'Offline diagnostics. No genuine provider CLI was started (version checks are deferred until separately authorized).',
       'Credential variables were checked by name only; values were never read. Provider configuration files were checked for existence only.',

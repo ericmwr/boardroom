@@ -44,6 +44,8 @@ export interface SettleEvidence {
   cleanupConfirmedGone: number[];
   /** Gone after a kill sent by the cleanup (forced). */
   cleanupForcedGone: number[];
+  /** Owned processes that ended when the cleanup terminated another owned process (for example their ancestor); not signalled themselves (002.3). */
+  cleanupCascadeGone: number[];
   /** Exited on its own while observed, without a signal (natural termination). */
   cleanupNaturalGone: number[];
   /** Ownership not independently established: observed only, never force-terminated (002.2). */
@@ -165,6 +167,7 @@ export class DiagSession {
       cleanupAttempted: attempted,
       cleanupConfirmedGone: confirmedGone,
       cleanupForcedGone: reports.flatMap((r) => r.forcedGone),
+      cleanupCascadeGone: reports.flatMap((r) => r.cascadeGone),
       cleanupNaturalGone: reports.flatMap((r) => r.naturalGone),
       ownershipUncertain: reports.flatMap((r) => r.ownershipUncertain),
       naturalObservationMs: Math.max(0, ...reports.map((r) => r.observedMs)),

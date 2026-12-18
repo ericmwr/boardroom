@@ -29,6 +29,49 @@ export const ENV_ALLOWLIST: readonly string[] = [
   'LC_ALL',
 ];
 
+/**
+ * Names the Windows process-creation layer adds to a child environment by
+ * itself (Assignment 002.3, Windows evidence for T8).
+ *
+ * Node.js passes the custom environment to libuv, and libuv's Windows
+ * make_program_env() (deps/uv/src/win/process.c, the `required_vars` table,
+ * libuv 1.52.1 bundled with Node.js 24) adds each of these names when the
+ * given block lacks it, copying the value from the Boardroom process's own
+ * environment with GetEnvironmentVariableW. They therefore reach the child
+ * without passing through ENV_ALLOWLIST. None is a credential or a paid-
+ * routing name (checked by test T8), and the list is not part of the
+ * allowlist: Boardroom never copies them on purpose. Names that begin with
+ * '=' (per-drive current directories) are Windows-internal and are treated
+ * the same way.
+ */
+export const WINDOWS_RUNTIME_ADDED_NAMES: readonly string[] = [
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'LOGONSERVER',
+  'PATH',
+  'SYSTEMDRIVE',
+  'SYSTEMROOT',
+  'TEMP',
+  'USERDOMAIN',
+  'USERNAME',
+  'USERPROFILE',
+  'WINDIR',
+];
+
+/**
+ * Classify a variable name seen in a child environment (names only; values
+ * are never inspected). 'runtime-added' is only possible on Windows.
+ */
+export function classifyChildEnvName(name: string, platform: NodeJS.Platform = process.platform): 'allowlisted' | 'boardroom' | 'runtime-added' | 'unexpected' {
+  const upper = name.toUpperCase();
+  // Boardroom adds these itself (provider homes are never inherited, but are set by Boardroom).
+  if (BOARDROOM_ADDABLE_NAMES.includes(name) || Object.values(PROVIDER_HOME_VARIABLES).includes(name)) return 'boardroom';
+  if (isDenylistedName(name)) return 'unexpected';
+  if (ENV_ALLOWLIST.includes(upper)) return 'allowlisted';
+  if (platform === 'win32' && (WINDOWS_RUNTIME_ADDED_NAMES.includes(upper) || name.startsWith('='))) return 'runtime-added';
+  return 'unexpected';
+}
+
 /** Boardroom-owned names that may be added explicitly. */
 export const BOARDROOM_ADDABLE_NAMES: readonly string[] = ['BOARDROOM_CHANNEL_MARKER', 'BOARDROOM_ATTEMPT_ID'];
 

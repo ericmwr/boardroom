@@ -14,11 +14,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { redact } from '../../src/m0/redact.ts';
 import { REPO_ROOT } from './checks.ts';
-import { selfCheck } from './report.ts';
+import { ASSIGNMENT_ID, selfCheck, TOOL_VERSION } from './report.ts';
+import { sourceInfo } from './source-info.ts';
 
 
 async function main(): Promise<number> {
   const startedAt = new Date().toISOString();
+  const src = sourceInfo(REPO_ROOT);
   process.stdout.write('Running the offline M0A test suite (fake providers only). This can take a few minutes on Windows.\n');
   const child = spawn(process.execPath, ['--test', '--test-concurrency=1', 'test/m0a/*.test.ts'], { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false });
   let out = '';
@@ -31,7 +33,9 @@ async function main(): Promise<number> {
   const header = [
     `# Boardroom M0A offline test output`,
     `# started ${startedAt}, ended ${new Date().toISOString()}`,
-    `# platform ${process.platform} ${os.release()} ${os.arch()}, node ${process.version}`,
+    `# platform ${process.platform} ${os.release()} ${os.arch()} (${os.version()}), node ${process.version}`,
+    `# assignment ${ASSIGNMENT_ID}, tool ${TOOL_VERSION}`,
+    `# source revision ${src.gitRevision ?? 'unavailable'} (${src.gitRevisionNote}); source fingerprint ${src.sourceFingerprint} (${src.fingerprintFiles} files)`,
     `# test runner exit code ${code}`,
     '',
   ].join('\n');

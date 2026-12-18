@@ -3,17 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { checkBillingGuard, CREDENTIAL_VARIABLE_NAMES, isDenylistedName } from '../../src/m0/billing-guard.ts';
-import { buildChildEnv, ENV_ALLOWLIST } from '../../src/m0/child-env.ts';
+import { buildChildEnv, classifyChildEnvName, ENV_ALLOWLIST, WINDOWS_RUNTIME_ADDED_NAMES } from '../../src/m0/child-env.ts';
 import { scanForSecrets } from '../../src/m0/redact.ts';
 import { getLaunchLog, runAttempt } from '../../src/m0/spawn-attempt.ts';
-import { SENTINELS, SENTINEL_VALUES, fakeSpec, harness, newRunId, parseReplyJson, syntheticParentEnv, tempDir } from './helpers.ts';
+import { IS_WINDOWS, SENTINELS, SENTINEL_VALUES, fakeSpec, harness, newRunId, parseReplyJson, syntheticParentEnv, tempDir } from './helpers.ts';
 
 interface EnvDump {
   names: string[];
   sentinelValueCount: number;
 }
 
-test('T8 environment allowlist: only allowlisted names reach the child on every launch', async () => {
+test('T8 environment allowlist: only allowlisted names reach the child on every launch', async (t) => {
   const runId = newRunId('t8');
   const ctx = harness({ runIds: [runId] });
   const parent = syntheticParentEnv({
@@ -32,15 +32,35 @@ test('T8 environment allowlist: only allowlisted names reach the child on every 
     );
     assert.equal(r.outcome, 'success');
     const dump = parseReplyJson<EnvDump>(r.replyText);
-    // Windows may add a few process-level names (for example SYSTEMDRIVE) on its own; anything else is a failure.
-    const unexpected = dump.names.filter((n) => !allowedUpper.has(n.toUpperCase()) && !/^(SYSTEMDRIVE|=.*)$/i.test(n));
+    // Platform-specific expectation (002.3): on Windows, libuv adds a fixed set of
+    // process-level names when the block lacks them (WINDOWS_RUNTIME_ADDED_NAMES,
+    // from deps/uv/src/win/process.c). Nothing else may appear, and on other
+    // platforms nothing at all may appear beyond the allowlist.
+    const runtimeAdded = dump.names.filter((n) => !allowedUpper.has(n.toUpperCase()) && IS_WINDOWS && (WINDOWS_RUNTIME_ADDED_NAMES.includes(n.toUpperCase()) || n.startsWith('=')));
+    const unexpected = dump.names.filter((n) => !allowedUpper.has(n.toUpperCase()) && !runtimeAdded.includes(n));
     assert.deepEqual(unexpected, [], `launch ${i}: unexpected names`);
+    for (const n of dump.names) {
+      const kind = classifyChildEnvName(n, process.platform);
+      assert.notEqual(kind, 'unexpected', `launch ${i}: ${n} is classified`);
+    }
+    if (i === 0) t.diagnostic(`runtime-added names (Windows only): ${runtimeAdded.length === 0 ? '(none)' : runtimeAdded.sort().join(', ')}`);
     for (const forbidden of ['RANDOM_APP_SETTING', 'NODE_OPTIONS', 'GIT_ASKPASS', 'HTTPS_PROXY', 'SSH_AUTH_SOCK']) {
       assert.ok(!dump.names.includes(forbidden), forbidden);
     }
     assert.ok(dump.names.includes('CLAUDE_CONFIG_DIR'), 'dedicated provider home is provided');
     assert.ok(!dump.names.includes('CODEX_HOME') && !dump.names.includes('GROK_HOME'), 'other providers\' homes are not provided');
   }
+  // The Windows runtime-added names are never credential or paid-routing names,
+  // and they are not part of the allowlist (Boardroom never copies them on purpose).
+  for (const n of WINDOWS_RUNTIME_ADDED_NAMES) {
+    assert.equal(isDenylistedName(n), false, `${n} is not a credential name`);
+    assert.equal(classifyChildEnvName(n, 'linux') === 'runtime-added', false, 'runtime-added only applies on Windows');
+  }
+  for (const n of ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'USERDOMAIN', 'USERNAME', 'SYSTEMDRIVE']) {
+    assert.ok(!ENV_ALLOWLIST.includes(n), `${n} was not added to the allowlist`);
+    assert.equal(buildChildEnv({ provider: 'fake', parentEnv: { [n]: 'synthetic' } }).env[n], undefined, `${n} is not copied by Boardroom`);
+  }
+  assert.equal(classifyChildEnvName('OPENAI_API_KEY', 'win32'), 'unexpected', 'a credential name is never runtime-added');
   assert.throws(() => buildChildEnv({ provider: 'fake', parentEnv: {}, extra: { ANTHROPIC_API_KEY: 'x' } }), /refusing/);
   assert.throws(() => buildChildEnv({ provider: 'fake', parentEnv: {}, extra: { NODE_OPTIONS: 'x' } }), /refusing/);
 });

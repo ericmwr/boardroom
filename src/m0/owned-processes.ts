@@ -213,10 +213,19 @@ export async function checkSurvivors(owned: readonly OwnedProcess[], unverified:
 export interface CleanupReport {
   /** Processes a kill was sent to (independent ownership and identity confirmed immediately before). */
   attempted: number[];
-  /** Every claimed process confirmed gone by the end (union of the three lists below). */
+  /** Every claimed process confirmed gone by the end (union of forcedGone, cascadeGone, naturalGone and alreadyGone). */
   confirmedGone: number[];
   /** Gone after a kill this cleanup sent (forced cleanup). */
   forcedGone: number[];
+  /**
+   * Independently owned (parent-chain) processes that were alive when cleanup
+   * began and were found gone at their own signal-time re-check, after this
+   * cleanup had already terminated another owned process (for example their
+   * ancestor). Typical on Windows, where ending a Node.js parent closes its
+   * kill-on-close job and ends its non-detached children (002.3). They were
+   * not signalled individually, and they are not counted as natural exits.
+   */
+  cascadeGone: number[];
   /** Exited on its own while observed, with no signal from this cleanup (natural termination). */
   naturalGone: number[];
   /** Already gone when cleanup started. */
@@ -269,6 +278,7 @@ export async function safeCleanup(owned: readonly OwnedProcess[], unverified: re
     attempted: [],
     confirmedGone: [],
     forcedGone: [],
+    cascadeGone: [],
     naturalGone: [],
     alreadyGone: [],
     ownershipUncertain: [],
@@ -304,6 +314,7 @@ export async function safeCleanup(owned: readonly OwnedProcess[], unverified: re
     const now = (await probeStates([{ pid, startToken: o.startToken }], platform, inspect)).get(pid);
     if (now !== 'alive') {
       if (now !== 'dead' && now !== 'reused') notSignalled.set(pid, `identity ${now ?? 'inspection-failed'} at signal time; not signalled`);
+      else if (report.attempted.length > 0) report.cascadeGone.push(pid);
       continue;
     }
     try {
@@ -337,7 +348,8 @@ export async function safeCleanup(owned: readonly OwnedProcess[], unverified: re
   const goneAfter = new Set(after.gone);
   report.confirmedGone = after.gone;
   report.forcedGone = report.attempted.filter((p) => goneAfter.has(p));
-  report.naturalGone = after.gone.filter((p) => !report.alreadyGone.includes(p) && !report.attempted.includes(p));
+  report.cascadeGone = report.cascadeGone.filter((p) => goneAfter.has(p));
+  report.naturalGone = after.gone.filter((p) => !report.alreadyGone.includes(p) && !report.attempted.includes(p) && !report.cascadeGone.includes(p));
   report.stillAlive = after.alive.filter((p) => !report.ownershipUncertain.includes(p));
   for (const pid of after.alive) {
     if (report.ownershipUncertain.includes(pid)) report.refused.push({ pid, reason: notSignalled.get(pid)! });

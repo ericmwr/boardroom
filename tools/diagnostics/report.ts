@@ -11,10 +11,16 @@ import { identifyingUserName, redact, scanForSecrets } from '../../src/m0/redact
 import type { CheckResult, EvidenceValue, Status } from './checks.ts';
 import type { SessionBlock } from './session.ts';
 
-/** Schema 2 (Assignment 002.1): adds executionSafety and per-check sessionCleanup evidence. */
-export const SCHEMA_VERSION = 2;
+/**
+ * Schema 2 (Assignment 002.1): adds executionSafety and per-check sessionCleanup evidence.
+ * Schema 3 (Assignment 002.3): adds source (Git revision when reliably available,
+ * source fingerprint), environment.osVersion and sessionCleanup.cleanupCascadeGone.
+ */
+export const SCHEMA_VERSION = 3;
 export const TOOL_NAME = 'boardroom-m0a-diagnostics';
-export const TOOL_VERSION = '0.2.0';
+export const TOOL_VERSION = '0.3.0';
+/** The assignment whose code produced the report. Update with every assignment that changes the harness or the tools. */
+export const ASSIGNMENT_ID = '002.3';
 
 export interface DiagnosticReport {
   schemaVersion: number;
@@ -24,7 +30,9 @@ export interface DiagnosticReport {
   milestone: 'M0A';
   startedAt: string;
   endedAt: string;
-  environment: { platform: string; arch: string; release: string; node: string };
+  environment: { platform: string; arch: string; release: string; node: string; osVersion?: string };
+  /** Which code produced the report (schema 3). gitRevision is null when it cannot be read reliably (for example a ZIP download). */
+  source?: { gitRevision: string | null; gitRevisionNote: string; sourceFingerprint: string; fingerprintFiles: number };
   notice: string[];
   summary: Record<Status, number>;
   /** Session-level execution safety (F-005). */
@@ -98,7 +106,11 @@ export function renderMarkdown(r: DiagnosticReport): string {
   lines.push(`| Assignment / milestone | ${r.assignment} / ${r.milestone} |`);
   lines.push(`| Started (UTC) | ${r.startedAt} |`);
   lines.push(`| Ended (UTC) | ${r.endedAt} |`);
-  lines.push(`| Platform | ${r.environment.platform} ${r.environment.release} (${r.environment.arch}) |`);
+  if (r.source !== undefined) {
+    lines.push(`| Source revision | ${r.source.gitRevision ?? 'unavailable'} (${r.source.gitRevisionNote}) |`);
+    lines.push(`| Source fingerprint | ${r.source.sourceFingerprint} (${r.source.fingerprintFiles} files) |`);
+  }
+  lines.push(`| Platform | ${r.environment.platform} ${r.environment.release} (${r.environment.arch})${r.environment.osVersion !== undefined ? `, ${r.environment.osVersion}` : ''} |`);
   lines.push(`| Node.js | ${r.environment.node} |`);
   lines.push(`| Result counts | PASS ${r.summary.PASS} · FAIL ${r.summary.FAIL} · UNKNOWN ${r.summary.UNKNOWN} · NOT_APPLICABLE ${r.summary.NOT_APPLICABLE} |`);
   lines.push(`| Report self-check | ${r.selfCheck.status} |`);

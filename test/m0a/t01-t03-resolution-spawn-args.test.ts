@@ -77,7 +77,7 @@ test('T1 executable resolution', async (t) => {
     const d = tempDir('t1win');
     makeFile(d, 'codex.cmd', '@echo off\r\n');
     makeFile(d, 'codex.ps1', 'Write-Output 1\r\n');
-    const shimOnly = resolveExecutable('codex', { platform: 'win32', pathValue: d, pathDelimiter: '|', pathExt: '.COM;.EXE;.BAT;.CMD', pathModule: path.posix });
+    const shimOnly = resolveExecutable('codex', { platform: 'win32', pathValue: d, pathDelimiter: '|', pathExt: '.COM;.EXE;.BAT;.CMD' });
     assert.equal(shimOnly.launcherKind, 'cmd');
     assert.equal(shimOnly.isShim, true);
     assert.equal(isDispatchableKind(shimOnly.launcherKind, 'win32'), false);
@@ -86,17 +86,43 @@ test('T1 executable resolution', async (t) => {
     const d2 = tempDir('t1win2');
     makeFile(d, 'claude.cmd', '@echo off\r\n');
     makeFile(d2, 'claude.exe', Buffer.from([0x4d, 0x5a, 0x90, 0x00]));
-    const both = resolveExecutable('claude', { platform: 'win32', pathValue: [d, d2].join('|'), pathDelimiter: '|', pathExt: '.EXE;.CMD', pathModule: path.posix });
+    // Default Windows delimiter (';'), as on a real Windows PATH.
+    const both = resolveExecutable('claude', { platform: 'win32', pathValue: [d, d2].join(';'), pathExt: '.EXE;.CMD' });
     assert.equal(both.launcherKind, 'exe', 'a real .exe later on PATH is preferred over an earlier .cmd shim');
     assert.ok(both.otherCandidates.some((c) => c.endsWith('claude.cmd')), 'the shim is still reported');
-    const exe = resolveExecutable('claude', { platform: 'win32', pathValue: d2, pathDelimiter: '|', pathExt: '.EXE;.CMD', pathModule: path.posix });
+    const exe = resolveExecutable('claude', { platform: 'win32', pathValue: d2, pathDelimiter: '|', pathExt: '.EXE;.CMD' });
     assert.equal(exe.launcherKind, 'exe');
     assert.equal(exe.isShim, 'unknown', 'a native .exe is not identifiable as a shim without a .shim sidecar');
     makeFile(d2, 'claude.shim', 'path = x\r\n');
-    assert.equal(resolveExecutable('claude', { platform: 'win32', pathValue: d2, pathDelimiter: '|', pathExt: '.EXE', pathModule: path.posix }).isShim, true);
+    assert.equal(resolveExecutable('claude', { platform: 'win32', pathValue: d2, pathDelimiter: '|', pathExt: '.EXE' }).isShim, true);
 
     makeFile(d2, 'grok.exe', 'not a PE file');
-    assert.equal(resolveExecutable('grok', { platform: 'win32', pathValue: d2, pathDelimiter: '|', pathExt: '.EXE', pathModule: path.posix }).launcherKind, 'other');
+    assert.equal(resolveExecutable('grok', { platform: 'win32', pathValue: d2, pathDelimiter: '|', pathExt: '.EXE' }).launcherKind, 'other');
+  });
+
+  await t.test('Windows PATH handling uses host-native directories: quoted and relative entries, PATHEXT case, delimiter (002.3)', () => {
+    // Regression for the 002.2 Windows failure: directories come from the host
+    // (C:\... on Windows, /tmp/... elsewhere) and must be accepted as absolute.
+    const d = tempDir('t1winpath');
+    makeFile(d, 'shimtool.CMD', '@echo off\r\n');
+    makeFile(d, 'tool.exe', Buffer.from([0x4d, 0x5a, 0x90, 0x00]));
+    assert.equal(path.isAbsolute(d), true, 'the temporary directory is absolute for the host');
+    const pathValue = ['', 'relative-dir', '.', `"${d}"`].join(';');
+    const r = resolveExecutable('tool', { platform: 'win32', pathValue, pathExt: '.com;.exe' });
+    assert.equal(r.launcherKind, 'exe', 'a quoted absolute entry is searched; empty, "." and relative entries are ignored');
+    assert.equal(r.absolutePath, path.join(d, 'tool.exe'));
+    assert.equal(resolveExecutable('tool', { platform: 'win32', pathValue: 'relative-dir;.', pathExt: '.EXE' }).launcherKind, 'missing');
+    // A shim stays a shim, whatever the case of its extension, and is never dispatchable.
+    const shim = resolveExecutable('shimtool', { platform: 'win32', pathValue: d, pathExt: '.EXE;.CMD' });
+    if (shim.launcherKind !== 'missing') {
+      // Case-sensitive file systems (Linux) do not match "shimtool.cmd" to "shimtool.CMD".
+      assert.equal(isDispatchableKind(shim.launcherKind, 'win32'), false);
+    }
+    if (IS_WINDOWS) {
+      // Native Windows: the host defaults (';' delimiter, process PATHEXT) resolve the same file.
+      assert.equal(resolveExecutable('tool', { pathValue: d }).launcherKind, 'exe');
+      assert.equal(resolveExecutable('shimtool', { pathValue: d }).launcherKind, 'cmd');
+    }
   });
 });
 

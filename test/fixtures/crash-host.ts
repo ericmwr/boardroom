@@ -7,6 +7,7 @@
  *
  * argv: <journalPath> <pidFile> <workRoot> [faultMode|none] [fakeLifetimeMs]
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
@@ -26,14 +27,33 @@ const fakeLifetime = lifetimeArg !== undefined && /^\d+$/.test(lifetimeArg) ? li
  *   crash-after-spawn             process created, PID not yet journaled
  *   crash-before-identity         PID journaled, start token not yet journaled
  */
-const crash = (): never => process.exit(71);
+/**
+ * Stage instrumentation (002.3): before ending, append one sanitized line to
+ * <workRoot>/stage.jsonl naming the stage reached and, once it exists, the
+ * child's PID. It holds no environment, path or user data. Tests use it to
+ * tell "the child was never created" apart from "the child was created and
+ * then ended" when no PID file appears.
+ */
+const stageFile = workRoot !== undefined ? path.join(workRoot, 'stage.jsonl') : undefined;
+const stage = (name: string, childPid?: number): void => {
+  if (stageFile === undefined) return;
+  try {
+    fs.appendFileSync(stageFile, JSON.stringify({ stage: name, ...(childPid !== undefined ? { childPid } : {}), platform: process.platform }) + '\n');
+  } catch {
+    /* instrumentation must never change the fault being injected */
+  }
+};
+const crash = (name: string) => (childPid?: number): never => {
+  stage(name, childPid);
+  return process.exit(71);
+};
 const faultHooks =
   faultMode === 'crash-after-dispatch'
-    ? { afterDispatch: crash }
+    ? { afterDispatch: crash('after-dispatch') }
     : faultMode === 'crash-after-spawn'
-      ? { afterSpawnBeforeRecord: crash }
+      ? { afterSpawnBeforeRecord: crash('after-spawn-before-record') }
       : faultMode === 'crash-before-identity'
-        ? { afterSpawnRecordedBeforeIdentity: crash }
+        ? { afterSpawnRecordedBeforeIdentity: crash('after-spawn-recorded-before-identity') }
         : undefined;
 if (faultMode !== undefined && faultHooks === undefined) {
   process.stderr.write('unknown fault mode\n');

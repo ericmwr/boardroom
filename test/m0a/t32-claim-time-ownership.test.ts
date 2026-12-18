@@ -15,7 +15,8 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
-import { PidClaimWatcher, safeCleanup } from '../../src/m0/owned-processes.ts';
+import { PidClaimWatcher, safeCleanup, type OwnedProcess } from '../../src/m0/owned-processes.ts';
+import { getIdentity, snapshotProcesses } from '../../src/m0/process-tree.ts';
 import { ALL_CHECKS, runChecks, type CheckDef, type DiagContext } from '../../tools/diagnostics/checks.ts';
 import { DiagSession } from '../../tools/diagnostics/session.ts';
 import { FAKE_PROVIDER, IS_WINDOWS, sleep, tempDir } from './helpers.ts';
@@ -77,14 +78,69 @@ test('T32 claim-time ownership restriction', async (t) => {
       const file = startTree(60_000);
       const w = new PidClaimWatcher({ file });
       await w.waitFor(3);
-      assert.deepEqual(w.owned().map((o) => o.ownership), ['parent-chain', 'parent-chain', 'parent-chain']);
-      const r = await safeCleanup(w.owned(), w.unverified());
-      assert.equal(r.attempted.length, 3);
-      assert.equal(r.forcedGone.length, 3, 'forced cleanup confirmed');
-      assert.deepEqual(r.naturalGone, []);
+      const owned = w.owned();
+      assert.deepEqual(owned.map((o) => o.ownership), ['parent-chain', 'parent-chain', 'parent-chain']);
+      const r = await safeCleanup(owned, w.unverified());
+      t.diagnostic(`attempted=${r.attempted.length} forced=${r.forcedGone.length} cascade=${r.cascadeGone.length} natural=${r.naturalGone.length}`);
+      // 002.3: verified final outcomes rather than operation counts (Windows
+      // ends non-detached children with their parent, so one kill can suffice).
+      const ownedPids = owned.map((o) => o.pid).sort();
+      assert.ok(r.attempted.every((pid) => ownedPids.includes(pid)), 'no process outside the owned tree was targeted');
+      assert.ok(r.attempted.length >= 1, 'forced cleanup was used');
+      assert.deepEqual(r.forcedGone.sort(), [...r.attempted].sort(), 'every forced termination is confirmed');
+      assert.deepEqual([...r.forcedGone, ...r.cascadeGone].sort(), ownedPids, 'all three accounted for: forced, or ended with their terminated ancestor');
+      assert.deepEqual(r.confirmedGone.sort(), ownedPids);
+      assert.deepEqual(r.naturalGone, [], 'nothing is misreported as a natural exit');
       assert.deepEqual(r.ownershipUncertain, []);
       assert.equal(r.observedMs, 0, 'no observation wait was needed');
       assert.equal(r.resolved, true);
+      if (!IS_WINDOWS) assert.equal(r.attempted.length, 3, 'POSIX: each process of the detached tree needs its own kill');
+    });
+
+    await t.test('Windows-style cascade (emulated on any OS): owned processes ended with their terminated ancestor are accounted for, not called natural (002.3)', async () => {
+      // Three real fake processes, each a direct child of this test (ownership is genuinely parent-chain).
+      // The injected kill ends the first one and, through the test's own handles, the other two:
+      // the effect a kill-on-close job has on Windows when a Node.js parent is ended.
+      const kids = [0, 1, 2].map(() => spawn(process.execPath, [FAKE_PROVIDER, 'slow', '--lifetime', '60000'], { stdio: 'ignore', windowsHide: true, shell: false }));
+      try {
+        const owned: OwnedProcess[] = [];
+        for (const [i, k] of kids.entries()) {
+          let token: string | null = null;
+          for (let n = 0; n < 40 && token === null; n++) {
+            token = (await getIdentity(k.pid!))?.startToken ?? null;
+            if (token === null) await sleep(50);
+          }
+          assert.ok(token !== null, 'identity captured');
+          const now = new Date();
+          owned.push({ role: ['root', 'middle', 'leaf'][i]!, pid: k.pid!, startToken: token, ownership: 'parent-chain', capturedAt: now.toISOString(), expectedExitBy: new Date(now.getTime() + 60_000).toISOString() });
+        }
+        const exited = kids.map((k) => new Promise((r) => k.once('exit', r)));
+        const calls: number[] = [];
+        const r = await safeCleanup(owned, [], {
+          deps: {
+            kill: (pid) => {
+              calls.push(pid);
+              for (const k of kids) k.kill('SIGKILL'); // by handle: cannot hit another process
+            },
+            // As on Windows (a process-list read takes about a second there), the cascade has
+            // completed before the next read: once a kill was sent, wait for the exit events first.
+            snapshot: async (platform) => {
+              if (calls.length > 0) await Promise.all(exited);
+              return snapshotProcesses(platform);
+            },
+          },
+        });
+        await Promise.all(exited);
+        assert.deepEqual(calls, [owned[0]!.pid], 'one kill; the others were found gone at their own signal-time re-check');
+        assert.deepEqual(r.attempted, [owned[0]!.pid]);
+        assert.deepEqual(r.forcedGone, [owned[0]!.pid]);
+        assert.deepEqual(r.cascadeGone.sort(), [owned[1]!.pid, owned[2]!.pid].sort());
+        assert.deepEqual(r.naturalGone, [], 'not misreported as natural exits');
+        assert.equal(r.confirmedGone.length, 3);
+        assert.equal(r.resolved, true);
+      } finally {
+        for (const k of kids) if (k.exitCode === null && k.signalCode === null) k.kill('SIGKILL');
+      }
     });
 
     await t.test('a claim-time process that outlives the observation deadline is unresolved and blocks further execution', async () => {
@@ -117,6 +173,7 @@ test('T32 claim-time ownership restriction', async (t) => {
       if (Number(r!.evidence.independentSurvivorCount) > 0) assert.equal(r!.status, 'FAIL', 'a surviving escaped process is FAIL whatever the cleanup did');
       const forced = ev.cleanupForcedGone as number[];
       for (const pid of ev.ownershipUncertain as number[]) assert.ok(!forced.includes(pid), 'an ownership-uncertain process is never in the forced list');
+      for (const pid of ev.ownershipUncertain as number[]) assert.ok(!(ev.cleanupCascadeGone as number[]).includes(pid), 'nor in the cascade list');
       for (const pid of ev.ownershipUncertain as number[]) assert.ok(!(ev.cleanupAttempted as number[]).includes(pid));
       assert.equal(ev.sessionBlocked, false, 'every process confirmed gone (forced or natural) within the bound');
     });
