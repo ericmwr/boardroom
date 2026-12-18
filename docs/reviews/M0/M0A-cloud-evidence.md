@@ -147,3 +147,25 @@ working. Full sanitized sample reports are in the PR-002 review packet.
 | SIM-ECHO, SIM-ARGS, SIM-ENV-ISOLATION, SIM-BILLING-GUARD, SIM-TIMEOUT, SIM-CANCEL, SIM-TREE-CONTAINMENT, SIM-BREAKAWAY-OBSERVED, SIM-LATE-OUTPUT, SIM-PARENT-CRASH | PASS | |
 | SIM-BREAKAWAY-UNOBSERVED | **FAIL** | Known gap: escaped grandchild survived Stop; not claimed as contained; cleaned up by the diagnostic afterwards |
 | SAFE-NO-NETWORK | PASS | No network module in the harness, diagnostics or fake provider |
+
+## Assignment 002.3: commands and observed results
+
+Run on 2026-12-18 in the cloud container (Linux, Node.js 24.22.3) at
+code commit `0873129` (docs commit `2f8d916` on top). These are **not**
+Windows results.
+
+| Command | Observed result |
+|---|---|
+| `npm run verify:windows` | Exit 0, about 2 minutes. Overall PASS, marked "NOT Windows evidence". Prerequisites PASS; typecheck PASS (exit 0, 2 s); diagnostics PASS (exit 0, 28 s; PASS 18, FAIL 3, UNKNOWN 7, NOT_APPLICABLE 2, the same three expected cloud FAILs, no unresolved processes, self-check PASS); test suite PASS (exit 0, 96 s; `tests 140, pass 140, fail 0, skipped 0`) |
+| Source identification | Source fingerprint `712a7f121f9d9069` (54 files). The same value was computed from a `git archive` export of the commit (no `.git` folder, as in a ZIP download), where the revision is correctly reported as unavailable |
+| Leftover processes | None (`ps` check after the run) |
+
+New and changed test evidence (cloud): T1 native-path subtest PASS;
+T8 reports no runtime-added names on Linux; T27 reports
+`after crash: tree-running (claims seen 3/3)` in both crash cases (the
+POSIX expectation); T32 parent-chain cleanup `attempted=3 forced=3
+cascade=0 natural=0` (POSIX: 3 kills required); the emulated Windows
+cascade subtest shows 1 kill, 2 cascade, 0 natural.
+
+Windows re-verification is required for T1, T8, T26, T27, T31, T32 and
+`SIM-ENV-ISOLATION` (see the analysis document).
