@@ -102,6 +102,10 @@ test('T15 orphaned / breakaway descendants', async (t) => {
         assert.equal(r.diagnostics.observedDescendants < 3, true, 'the scenario still escapes observation');
         assert.equal(ev.coverage, 'job-object');
         assert.equal(r.diagnostics.containment?.basis, 'job-empty');
+        // 004A.3 (C-6): the job-empty evidence path must be intact and must name the leaf as a member.
+        assert.equal(r.diagnostics.containment?.protocolViolation, null);
+        assert.equal(r.diagnostics.containment?.jobMembersComplete, true);
+        assert.ok(r.diagnostics.containment?.jobMembersAtTermination.includes(leaf), 'the unobserved leaf is listed as a job member');
         assert.equal(leafAlive, false, 'the unobserved breakaway grandchild ended with the job');
         assert.equal(leafCheck.uncertain.length, 0, 'confirmed gone by identity');
         assert.ok(Date.now() - claimedAt < BREAKAWAY_LIFETIME_MS - 1_000, 'ended by job termination, well before its own lifetime');
@@ -159,6 +163,11 @@ test('T15 orphaned / breakaway descendants', async (t) => {
       assert.equal(r.treeTerminated, false, 'a survivor is never reported as contained');
       if (IS_WINDOWS) {
         assert.equal(r.diagnostics.containment?.basis, 'job-not-empty');
+        assert.equal(r.diagnostics.containment?.protocolViolation, null);
+        // 004A.3 (C-2): the fault build reports the members left at its bound; the
+        // launcher's own exit then closes the job, so the leaf may already be gone
+        // when Boardroom checks. The reported member list keeps it a survivor.
+        assert.ok(r.diagnostics.containment?.remainingMembers.includes(leaf), 'the leaf is listed as still in the job at the bound');
         assert.ok(r.diagnostics.termination!.survivors.includes(leaf), 'the job member still running is a survivor');
       } else {
         assert.deepEqual(r.diagnostics.termination!.survivors, [leaf]);

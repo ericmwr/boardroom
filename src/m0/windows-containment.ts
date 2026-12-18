@@ -26,14 +26,14 @@ import { fileURLToPath } from 'node:url';
 import { buildWindowsCommandLine, MAX_WINDOWS_CMDLINE_UNITS } from './windows-cmdline.ts';
 
 export const LAUNCHER_PROTOCOL = 1;
-export const LAUNCHER_VERSION = '1.0.0';
+export const LAUNCHER_VERSION = '1.1.0';
 export const LAUNCHER_FILE_NAME = 'boardroom-job-launcher.exe';
 /**
  * SHA-256 of native/win-job-launcher/bin/boardroom-job-launcher.exe, built by
  * native/win-job-launcher/build.sh (see BUILD-INFO.md). Must equal bin/SHA256SUMS
  * (test T40 checks both). A launcher with any other hash is never started.
  */
-export const PINNED_LAUNCHER_SHA256 = 'da0743d47aa96bcc6eb2cb855441a3d2f218a82920664ff0638ee0bfd140ba7e';
+export const PINNED_LAUNCHER_SHA256 = '85abf9ff63c85e26a24000ca05d5da261ecced9e2742c8a7dfa5d09fe4e30c09';
 /** PROC_THREAD_ATTRIBUTE_JOB_LIST needs Windows 10 (build 10240) or later. */
 export const MIN_WINDOWS_BUILD = 10_240;
 
@@ -189,6 +189,8 @@ export interface TerminatingMsg {
   active: number;
   pids: number[];
   pidsTotal: number | null;
+  /** True only when every job member is listed (004A.3, C-1). */
+  pidsComplete: boolean;
 }
 export interface JobEmptyMsg {
   t: 'job-empty';
@@ -199,6 +201,10 @@ export interface JobNotEmptyMsg {
   t: 'job-not-empty';
   active: number;
   ms: number;
+  /** Members still in the job at the bound, as the kernel lists them (004A.3, C-2). */
+  pids: number[];
+  pidsTotal: number | null;
+  pidsComplete: boolean;
 }
 export interface ProtocolErrorMsg {
   t: 'protocol-error';
@@ -209,6 +215,22 @@ export type LauncherMsg = ReadyMsg | SetupFailedMsg | ExitedMsg | TerminatingMsg
 const isU32 = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff;
 const isToken = (v: unknown, max = 64): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && /^[A-Za-z0-9._,-]+$/.test(v);
 const hasOnly = (o: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(o).every((k) => keys.includes(k)) && keys.every((k) => k in o);
+
+/**
+ * A job member list (004A.3, C-1): at most 64 distinct valid PIDs; a null
+ * total only with an incomplete list; a complete list holds exactly the
+ * total. Anything else is malformed.
+ */
+function pidList(o: Record<string, unknown>): { pids: number[]; pidsTotal: number | null; pidsComplete: boolean } | null {
+  const { pids, pidsTotal, pidsComplete } = o;
+  if (!Array.isArray(pids) || pids.length > 64 || !pids.every((p) => isU32(p) && p > 0)) return null;
+  if (new Set(pids).size !== pids.length) return null;
+  if (typeof pidsComplete !== 'boolean') return null;
+  if (pidsTotal === null) return pidsComplete || pids.length > 0 ? null : { pids: [], pidsTotal: null, pidsComplete: false };
+  if (!isU32(pidsTotal)) return null;
+  if (pidsComplete && pids.length !== pidsTotal) return null;
+  return { pids: pids as number[], pidsTotal, pidsComplete };
+}
 
 /**
  * Parses and validates one line. Returns null for anything that is not
@@ -239,15 +261,22 @@ export function parseLauncherLine(line: string): LauncherMsg | null {
       if (!hasOnly(o, ['t', 'code', 'active']) || !isU32(o.code) || !isU32(o.active)) return null;
       return { t: 'exited', code: o.code, active: o.active };
     case 'terminating':
-      if (!hasOnly(o, ['t', 'reason', 'active', 'pids', 'pidsTotal']) || !isToken(o.reason) || !isU32(o.active)) return null;
-      if (!Array.isArray(o.pids) || o.pids.length > 64 || !o.pids.every((p) => isU32(p) && p > 0) || !(o.pidsTotal === null || isU32(o.pidsTotal))) return null;
-      return { t: 'terminating', reason: o.reason, active: o.active, pids: o.pids as number[], pidsTotal: o.pidsTotal as number | null };
+    {
+      if (!hasOnly(o, ['t', 'reason', 'active', 'pids', 'pidsTotal', 'pidsComplete']) || !isToken(o.reason) || !isU32(o.active)) return null;
+      const list = pidList(o);
+      if (list === null) return null;
+      return { t: 'terminating', reason: o.reason, active: o.active, ...list };
+    }
     case 'job-empty':
       if (!hasOnly(o, ['t', 'activeBefore', 'ms']) || !isU32(o.activeBefore) || !isU32(o.ms)) return null;
       return { t: 'job-empty', activeBefore: o.activeBefore, ms: o.ms };
     case 'job-not-empty':
-      if (!hasOnly(o, ['t', 'active', 'ms']) || !isU32(o.active) || o.active === 0 || !isU32(o.ms)) return null;
-      return { t: 'job-not-empty', active: o.active, ms: o.ms };
+    {
+      if (!hasOnly(o, ['t', 'active', 'ms', 'pids', 'pidsTotal', 'pidsComplete']) || !isU32(o.active) || o.active === 0 || !isU32(o.ms)) return null;
+      const list = pidList(o);
+      if (list === null) return null;
+      return { t: 'job-not-empty', active: o.active, ms: o.ms, ...list };
+    }
     case 'protocol-error':
       if (!hasOnly(o, ['t', 'detail']) || !isToken(o.detail)) return null;
       return { t: 'protocol-error', detail: o.detail };
@@ -411,7 +440,14 @@ export class LauncherChannel {
 export interface ContainmentEvidence {
   mechanism: 'windows-job-object';
   launcherVariant: string | null;
-  launcherSha256: string;
+  /**
+   * The launcher file's full SHA-256 matched the pinned value before launch
+   * (check 4b). Only a 16-character prefix is recorded here (004A.3, C-5): a
+   * full 64-character digest in results is indistinguishable from a secret
+   * to the credential scanner, which stays unchanged.
+   */
+  launcherHashVerified: boolean;
+  launcherSha256Prefix: string;
   launcherPid: number | null;
   providerPid: number | null;
   /** Provider creation time as Windows FILETIME (decimal string), from the launcher. */
@@ -424,6 +460,12 @@ export interface ContainmentEvidence {
   /** Job members reported by the launcher just before termination (at most 64 PIDs). */
   jobMembersAtTermination: number[];
   jobMembersTotal: number | null;
+  /** The termination member list was complete (every member listed). */
+  jobMembersComplete: boolean | null;
+  /** job-not-empty: members still present at the launcher's bound (C-2). */
+  remainingMembers: number[];
+  remainingMembersTotal: number | null;
+  remainingMembersComplete: boolean | null;
   activeAtProviderExit: number | null;
   terminateReason: string | null;
   /**
@@ -431,9 +473,12 @@ export interface ContainmentEvidence {
    * kill-on-close: the launcher ended (it held the only job handle), so the
    *   kernel terminated every job member; members are not individually confirmed.
    * job-not-empty: the count did not reach zero within the launcher's bound.
+   * protocol-violation: the launcher sent something outside the protocol
+   *   (004A.3, C-3). Boardroom ended it, so kill-on-close applies, but the
+   *   evidence is not trusted: status unknown, unresolved work.
    * none: no containment evidence.
    */
-  basis: 'job-empty' | 'kill-on-close' | 'job-not-empty' | 'none';
+  basis: 'job-empty' | 'kill-on-close' | 'job-not-empty' | 'protocol-violation' | 'none';
   jobEmptyMs: number | null;
   protocolViolation: string | null;
   messages: string[];

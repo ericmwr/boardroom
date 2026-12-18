@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-18 (Assignment 004A)
+Last updated: 2026-12-18 (Assignment 004A.3)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,7 +23,7 @@ of every assignment.
 |---|---|
 | Development phase | M0 technical feasibility |
 | Current milestone | **M0A — Offline feasibility and safety testing (open)**. The offline harness is verified in the cloud and on native Windows. M0A stays open pending native Windows acceptance of the 004A containment launcher (unobserved-breakaway requirement) |
-| Current assignment | **004A — Native Windows Job Object containment** (implementation, in review): per-attempt Job Object launcher (`native/win-job-launcher/`, [ADR-006](docs/decisions/ADR-006-windows-job-object-containment.md)) integrated into the harness, tests T33 to T40, Windows checks W1 to W19. Cloud evidence only; native Windows run pending ([guide](docs/milestones/M0A-windows-containment-verification.md)). Assignment 004B (provider readiness) runs in parallel on its own branch. Previous: 002.4 Windows verification evidence (PR #2, merged) |
+| Current assignment | **004A.3 — Windows containment corrections and verification hardening** (implementation, in review on PR #4): corrections C-1 to C-9 from the approved 004A.2 investigation of Windows run 3 (launcher 1.1.0 PID-list fix, protocol-violation handling, W9a/W9b, containment verdict in `verify:windows`, rebuilt binaries). Cloud evidence only; Windows run 4 pending ([guide and acceptance matrix](docs/milestones/M0A-windows-containment-verification.md)). Previous: 004A (launcher, PR #4), 004A.1 (verification only), 004A.2 (run 3 investigation only). Assignment 004B (provider readiness) runs in parallel on its own branch |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
@@ -44,9 +44,9 @@ on purpose (decision D10), and this file records the approval.
 | 000.3 | Repository baseline and development governance | PR #1 merged by Eric on 2026-12-18 (`46bf591`). Boardroom-v0.3.md became the approved baseline |
 | 001 | M0 technical feasibility proposal (C1) | Complete. Proposal reviewed by ChatGPT (architecture) and Grok (independent review); both approved M0A development. Preserved in [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) |
 
-Assignment 002 (with the 002.1 corrections) is in review and is not
-complete until Eric accepts and merges PR #2. M0A is not complete until
-the Windows verification is also accepted.
+Assignments 002 to 002.4 were merged by Eric with PR #2 on 2026-12-18.
+M0A is not complete until the Windows containment evidence (PR #4,
+Windows run 4) is also accepted.
 
 Review status of PR #2: ChatGPT (architecture) and Grok (independent
 review) both accepted the architecture and direction at `559233f`.
@@ -68,34 +68,30 @@ plus one reporting defect; no safety defect). The record is in
 | GitHub branch / commit / pull request workflow | Ready | ADR-001; exercised in 000.3 and 002 |
 | M0A offline harness, cloud results | Delivered for review | 140 of 140 tests pass in the cloud after 002.3 (002.2: 136; 002.1: 130; 002: 93). Evidence in [docs/reviews/M0/M0A-cloud-evidence.md](docs/reviews/M0/M0A-cloud-evidence.md) |
 | Local Windows environment | **Verified for the offline harness** | Run 2 on 2026-12-18 (Windows 11, Node.js 24.20.0, 002.3 code, fingerprint `712a7f121f9d9069` matching `67b4174`): `npm run verify:windows` Overall PASS; 140 tests, 135 passed, 0 failed, 5 platform skips; diagnostics 18 PASS, 4 FAIL, 7 UNKNOWN, 1 N/A, no unresolved processes. Supplied and reviewed by Eric and ChatGPT ([evidence](docs/reviews/M0/M0A-windows-verification-evidence.md)). Run 1 (002.2 code) failures are all resolved |
-| Windows process-tree control and isolation (T14, T15, T22) | **Observed processes: verified. Unobserved breakaway: not contained** | T14, T15 observed cases and T22 pass natively (runs 1 and 2). A detached grandchild that is never observed escapes (`SIM-BREAKAWAY-UNOBSERVED` FAIL); in the test it ended only because of the fake's time limit. This is an unresolved **production** containment requirement, not a harness defect |
+| Windows process-tree control and isolation (T14, T15, T22) | **Job Object launcher: not yet accepted** | Run 3 (2026-12-18, 004A code `1ebf88f`, Windows 11 build 26300): 140 tests passed, 4 failing subtests; every stopped tree was confirmed gone by identity and 0 processes were left unresolved, but the evidence path was degraded by a launcher defect (RC-1, malformed member list with 2 or more job members) and the W9 probe did not test what W9 requires. Corrected in 004A.3 ([analysis](docs/reviews/M0/M0A-windows-run-3-analysis.md)); run 4 pending |
 | Installed provider CLIs (Codex, Claude Code, Grok Build) | Not verified | The diagnostic locates them without running them; real verification is M0B (not authorized) |
 | Individual subscription authentication and billing behaviour | Not verified (UNKNOWN) | Software cannot verify account-side settings; requires M0B and Eric's evidence |
 
 ## Outstanding blockers
 
-1. Containment of unobserved breakaway processes on Windows keeps M0A
-   open. The offline harness verification itself is complete (cloud and
-   native Windows).
+1. M0A stays open until Windows run 4 of the 004A.3 code reaches
+   Containment verdict ACCEPTED and Eric accepts the evidence. The
+   offline harness verification itself is complete (cloud and native
+   Windows run 2).
 2. Provider eligibility for personal scripted use and billing
    precedence are unverified for all three providers (blocks M0B live
    tests and M2).
-3. Containment of a process that escapes before it can be observed is
-   not guaranteed without an OS-level mechanism (Windows Job Object).
-   Confirmed on Windows (`SIM-BREAKAWAY-UNOBSERVED` FAIL). The
-   recommendation is in
-   [docs/research/windows-job-objects.md](docs/research/windows-job-objects.md).
-   Since 002.1, the diagnostic cleans up such a process only when its
-   identity is confirmed, and any process it cannot account for stops
-   the remaining process-starting checks.
+3. Residual containment limitation, by design: a process created
+   through another service (for example WMI) is not a descendant and is
+   outside the job (W17, documented in ADR-006).
 
 ## Pending decisions
 
 | # | Decision | Owner |
 |---|---|---|
-| 1 | Merge PR #2 (Assignments 002 to 002.4) | Eric |
+| 1 | Merge PR #4 (Assignments 004A and 004A.3) after review and run 4 | Eric |
 | 2 | Close M0A once the containment requirement is resolved | Eric (with ChatGPT and Grok review) |
-| 3 | Authorize the proposed Windows Job Object evaluation assignment (recommendation in [docs/research/windows-job-objects.md](docs/research/windows-job-objects.md)) | ChatGPT / Eric |
+| 3 | Review of PR #4 at the 004A.3 head (Grok, Architect), then Windows run 4 and acceptance of its evidence | Grok / ChatGPT / Eric |
 | 4 | Record dedicated provider home directories (approved as an integration strategy) as ADR-005 | ChatGPT / Eric |
 | 5 | Update the Project Operating Instructions (section 14 named v0.2 and M0) — the instructions now in use are version-independent; confirm whether this is resolved (proposal D12) | Eric |
 | 6 | Provider version checks (deferred until separately authorized) | Eric |
@@ -104,9 +100,8 @@ plus one reporting defect; no safety defect). The record is in
 
 ## Next planned assignment
 
-**Proposed (not authorized):** a Windows Job Object containment
-evaluation, following the milestone lifecycle (proposal, independent
-review, approval, then implementation), starting from
-[docs/research/windows-job-objects.md](docs/research/windows-job-objects.md).
-M0A stays open until containment is resolved. M0B remains
+**Next activity (not an assignment):** independent review of the 004A.3
+corrections on PR #4, then Windows run 4 by Eric with the
+[run 4 guide](docs/milestones/M0A-windows-containment-verification.md).
+M0A stays open until that evidence is accepted. M0B remains
 unauthorized and must not start until separately authorized.

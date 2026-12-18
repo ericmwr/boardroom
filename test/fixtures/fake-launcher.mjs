@@ -15,7 +15,8 @@
 //            --attempt <id> [--fake-mode <mode>]
 // Modes:     normal (default) | setup-failed:<stage> | no-ready | ignore-terminate |
 //            skip-terminate | malformed-ready | oversized-message | wrong-variant |
-//            crash-after-ready | exit-without-report | extra-field
+//            crash-after-ready | exit-without-report | extra-field |
+//            run3-malformed-terminating (the 004A RC-1 line)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -128,7 +129,7 @@ if (mode === 'no-ready') {
     send({ t: 'exited', code: providerCode, active: groupPids().length });
   });
 
-  const ready = { t: 'ready', protocol: 1, v: '1.0.0', variant: mode === 'wrong-variant' ? 'production' : 'cloud-fake', attempt, pid: pgid, created: 0, limits: 'kill-on-close,die-on-unhandled-exception,no-breakaway', inJob: true, launcherInJob: false };
+  const ready = { t: 'ready', protocol: 1, v: '1.1.0', variant: mode === 'wrong-variant' ? 'production' : 'cloud-fake', attempt, pid: pgid, created: 0, limits: 'kill-on-close,die-on-unhandled-exception,no-breakaway', inJob: true, launcherInJob: false };
   if (mode === 'malformed-ready') send('{"t":"ready",');
   else if (mode === 'oversized-message') send('x'.repeat(4096));
   else if (mode === 'extra-field') send({ ...ready, extra: 1 });
@@ -150,7 +151,12 @@ if (mode === 'no-ready') {
     terminating = true;
     if (mode === 'ignore-terminate' && reason !== 'channel-closed') return; // hangs until killed
     const pids = groupPids();
-    send({ t: 'terminating', reason, active: pids.length, pids: pids.slice(0, 64), pidsTotal: pids.length });
+    if (mode === 'run3-malformed-terminating') {
+      // The exact shape the 004A launcher (RC-1) produced with two or more job members.
+      send(`{"t":"terminating","reason":"${reason}","active":${pids.length},"pids":[${pids[0] ?? 1},,"pids":[],"pidsTotal":null}`);
+    } else {
+      send({ t: 'terminating', reason, active: pids.length, pids: pids.slice(0, 64), pidsTotal: pids.length, pidsComplete: pids.length <= 64 });
+    }
     const t0 = Date.now();
     if (mode !== 'skip-terminate') {
       try {
@@ -166,7 +172,10 @@ if (mode === 'no-ready') {
       left = groupPids().length;
     }
     if (left === 0) await send({ t: 'job-empty', activeBefore: pids.length, ms: Date.now() - t0 });
-    else await send({ t: 'job-not-empty', active: left, ms: Date.now() - t0 });
+    else {
+      const rest = groupPids();
+      await send({ t: 'job-not-empty', active: left, ms: Date.now() - t0, pids: rest.slice(0, 64), pidsTotal: rest.length, pidsComplete: rest.length <= 64 });
+    }
     if (left > 0) {
       // As with the real launcher, closing the job kills what is left.
       try {

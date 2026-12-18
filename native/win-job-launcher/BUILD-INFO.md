@@ -1,15 +1,20 @@
 # Build information and provenance
 
-Assignment 004A. Everything needed to rebuild the launcher from the
-reviewed source and compare it byte for byte.
+Assignment 004A, rebuilt in 004A.3 (correction C-8: launcher 1.1.0 with the
+PID-list fix, and the rewritten breakaway probe). Everything needed to
+rebuild the launcher from the reviewed source and compare it byte for byte.
 
 ## What is built
 
 | Output | Purpose | Size | SHA-256 |
 |---|---|---|---|
-| `native/win-job-launcher/bin/boardroom-job-launcher.exe` | Production launcher. The only build Boardroom uses; its hash is pinned in `src/m0/windows-containment.ts` (`PINNED_LAUNCHER_SHA256`) | 12,288 bytes | `da0743d47aa96bcc6eb2cb855441a3d2f218a82920664ff0638ee0bfd140ba7e` |
-| `test/fixtures/win-job-launcher/boardroom-job-launcher-faults.exe` | Test-only build of the same source with `-DBOARDROOM_LAUNCHER_FAULTS` (fault injection). Never used by Boardroom itself | 13,312 bytes | `10760e309c437fcd5df17b7bc0ff51fd2bb87c0a8454d64726e0ea02c68a2f11` |
-| `test/fixtures/win-job-launcher/breakaway-probe.exe` | Test-only probe (W9 breakaway attempt, W13 job-handle scan) from `test-fixtures/breakaway-probe.c` | 4,608 bytes | `8a0bd97bbfd2391cc4a5fe2b9b407a5b9af12a38a4a94e32a45c345c330602f1` |
+| `native/win-job-launcher/bin/boardroom-job-launcher.exe` | Production launcher. The only build Boardroom uses; its hash is pinned in `src/m0/windows-containment.ts` (`PINNED_LAUNCHER_SHA256`) | 13,312 bytes | `85abf9ff63c85e26a24000ca05d5da261ecced9e2742c8a7dfa5d09fe4e30c09` |
+| `test/fixtures/win-job-launcher/boardroom-job-launcher-faults.exe` | Test-only build of the same source with `-DBOARDROOM_LAUNCHER_FAULTS` (fault injection). Never used by Boardroom itself | 13,824 bytes | `2f7bf2e05a4e9d40a4497995357f30ea0320afeecbc8f90550cb0137a77aa71d` |
+| `test/fixtures/win-job-launcher/breakaway-probe.exe` | Test-only probe (W9a direct and W9b nested breakaway, W13 job-handle scan) from `test-fixtures/breakaway-probe.c` | 5,120 bytes | `ff4256d74065e1c8aa91704b46442c1aecb0eb55ca877f16027e5cb2c7596008` |
+
+Superseded 004A hashes (for reference only; these binaries contain the
+RC-1 defect and are no longer committed): launcher `da0743d4…40ba7e`,
+fault build `10760e30…68a2f11`, probe `8a0bd97b…0602f1`.
 
 The hashes are also in `native/win-job-launcher/bin/SHA256SUMS` and
 `test/fixtures/win-job-launcher/SHA256SUMS`.
@@ -87,6 +92,10 @@ not use anything produced by the original build.
 A different compiler or binutils version will probably produce different
 bytes; that is a version difference, not evidence of tampering. In that
 case pin the versions above (Ubuntu snapshot archive) and rebuild.
+
+Source files that go into the launcher: `launcher.c` and `launcher-msg.h`
+(message formatting, also compiled for the host by test T41). The probe:
+`test-fixtures/breakaway-probe.c`.
 
 Cloud evidence for this assignment (not Windows evidence):
 - `build.sh --check` printed OK (byte-identical rebuild).

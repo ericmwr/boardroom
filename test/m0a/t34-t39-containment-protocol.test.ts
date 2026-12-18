@@ -20,6 +20,7 @@ import { test } from 'node:test';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { getLaunchLog, runAttempt, stopAllAttempts } from '../../src/m0/spawn-attempt.ts';
 import { checkContainmentAvailable, LauncherChannel, parseLauncherLine, sha256File } from '../../src/m0/windows-containment.ts';
+import { scanForSecrets } from '../../src/m0/redact.ts';
 import { PassThrough } from 'node:stream';
 import { FAKE_LAUNCHER, HOST_INSPECTION, IS_WINDOWS, cleanupWatched, cloudContainment, harness, newRunId, parseReplyJson, sleep, survivors, tempDir, watchPids, winFakeSpec } from './helpers.ts';
 
@@ -50,7 +51,14 @@ test('T34 contained launch: ready, prompt, exit, attempt-end, job-empty', { skip
     assert.equal(c.providerInJob, true);
     assert.equal(c.limits, 'kill-on-close,die-on-unhandled-exception,no-breakaway');
     assert.equal(c.terminateReason, 'attempt-end', 'the job lives exactly as long as the attempt');
-    assert.equal(c.launcherSha256, sha256File(FAKE_LAUNCHER));
+    // C-5 (004A.3): the full hash is compared before launch; the result keeps a flag and a 16-character prefix.
+    assert.equal(c.launcherHashVerified, true);
+    assert.equal(c.launcherSha256Prefix, sha256File(FAKE_LAUNCHER).slice(0, 16));
+    assert.equal(c.jobMembersComplete, true, 'the termination member list is complete');
+    // The T9 artifact scan, on the Windows result shape (run 3 finding F-003). The scanner is unchanged.
+    const artifacts = { 'attempt result': JSON.stringify(r), 'registry dump': JSON.stringify(ctx.registry.attempts()), journal: fs.readFileSync(journal, 'utf8') };
+    for (const [what, text] of Object.entries(artifacts)) assert.deepEqual(scanForSecrets(text), [], `${what} secret scan`);
+    assert.ok(!JSON.stringify(r).includes(sha256File(FAKE_LAUNCHER)), 'the full launcher hash is not in the result');
     assert.equal(r.pid, c.providerPid, 'the result names the provider, not the launcher');
     const ev = r.diagnostics.termination!;
     assert.equal(ev.method, 'windows-job-object');
@@ -122,9 +130,22 @@ test('T36 protocol robustness: missing, malformed or unexpected reports end the 
       const w = watchPids(pidFile, 5_000);
       try {
         assert.equal(r.outcome, 'unsupported');
-        assert.deepEqual(r.diagnostics.reasons, [`containment-setup-failed:${stage}`]);
+        assert.equal(r.diagnostics.reasons[0], `containment-setup-failed:${stage}`);
         assert.ok(Date.now() - t0 < 12_000, 'bounded');
-        assert.equal(ctx.registry.hasUnresolvedWork(), false, 'the launcher was confirmed ended');
+        if (stage === 'protocol') {
+          // C-3 (004A.3): a protocol violation never counts as accounted for. The launcher was
+          // ended (kill-on-close applies), but containment is unknown and work stays unresolved.
+          assert.equal(r.treeTerminated, 'unknown');
+          assert.equal(r.diagnostics.containment?.basis, 'protocol-violation');
+          assert.equal(ctx.registry.hasUnresolvedWork(), true, 'unresolved until an operator accounts for it');
+          assert.equal(ctx.registry.unresolved()[0]?.reason, 'containment-evidence-invalid');
+          const blocked = await runAttempt(winFakeSpec({ scenario: 'echo', runId, turnKey: 'next', stdinText: 'x' }), ctx);
+          assert.equal(blocked.outcome, 'blocked_unresolved_work');
+        } else {
+          assert.deepEqual(r.diagnostics.reasons, [`containment-setup-failed:${stage}`]);
+          assert.equal(r.treeTerminated, 'not-needed');
+          assert.equal(ctx.registry.hasUnresolvedWork(), false, 'the launcher was confirmed ended');
+        }
         await w.poll();
         const s = await survivors(w);
         assert.equal(s.alive.length, 0, 'nothing of the attempt keeps running');
@@ -134,8 +155,62 @@ test('T36 protocol robustness: missing, malformed or unexpected reports end the 
     });
   }
 
+  await t.test('the exact run-3 malformed terminating line: status unknown, unresolved, never contained (C-3)', async () => {
+    const runId = newRunId('t36-run3');
+    const ctx = winHarness(runId, 'run3-malformed-terminating');
+    const ac = new AbortController();
+    const pidFile = path.join(tempDir('t36r3'), 'pids.txt');
+    const p = runAttempt(winFakeSpec({ scenario: 'spawn-grandchild', scenarioArgs: ['--pid-file', pidFile, '--lifetime', '8000'], runId, signal: ac.signal, deadlineMs: 30_000 }), ctx);
+    const w = watchPids(pidFile, 8_000);
+    try {
+      await w.waitFor(3);
+      ac.abort();
+      const r = await p;
+      assert.equal(r.outcome, 'cancelled');
+      const c = r.diagnostics.containment!;
+      assert.equal(c.basis, 'protocol-violation');
+      assert.match(c.protocolViolation ?? '', /malformed/);
+      assert.equal(r.diagnostics.termination?.status, 'unknown', 'a protocol violation is never contained');
+      assert.equal(r.treeTerminated, 'unknown');
+      assert.ok(r.diagnostics.reasons.some((x) => /broke the control protocol/.test(x)));
+      const u = ctx.registry.unresolved();
+      assert.equal(u.length, 1);
+      assert.equal(u[0]!.reason, 'containment-evidence-invalid');
+      assert.ok(u[0]!.pids.includes(c.providerPid!), 'the provider root stays on record');
+      const blocked = await runAttempt(winFakeSpec({ scenario: 'echo', runId, turnKey: 'next', stdinText: 'x' }), ctx);
+      assert.equal(blocked.outcome, 'blocked_unresolved_work');
+      assert.equal(blocked.dispatched, false);
+    } finally {
+      await cleanupWatched(w);
+    }
+  });
+
+  await t.test('job member lists (unit, C-1/C-2)', () => {
+    const run3 = '{"t":"terminating","reason":"cancelled","active":2,"pids":[43196,,"pids":[],"pidsTotal":null}';
+    assert.equal(parseLauncherLine(run3), null, 'the run-3 line is rejected');
+    for (const reason of ['cancelled', 'timed_out', 'attempt-end', 'shutdown']) {
+      const m = parseLauncherLine(`{"t":"terminating","reason":"${reason}","active":3,"pids":[11,22,33],"pidsTotal":3,"pidsComplete":true}`);
+      assert.deepEqual(m, { t: 'terminating', reason, active: 3, pids: [11, 22, 33], pidsTotal: 3, pidsComplete: true }, reason);
+    }
+    const term = (pids: string, total: string, complete: string): unknown => parseLauncherLine(`{"t":"terminating","reason":"cancelled","active":1,"pids":${pids},"pidsTotal":${total},"pidsComplete":${complete}}`);
+    assert.notEqual(term('[]', 'null', 'false'), null, 'unreadable list');
+    assert.notEqual(term('[]', '0', 'true'), null, 'empty job');
+    assert.notEqual(term('[5]', '70', 'false'), null, 'truncated list');
+    assert.equal(term('[]', 'null', 'true'), null, 'complete with unknown total');
+    assert.equal(term('[5]', 'null', 'false'), null, 'PIDs with unknown total');
+    assert.equal(term('[5]', '2', 'true'), null, 'complete but count differs from total');
+    assert.equal(term('[5,5]', '2', 'true'), null, 'duplicate PID');
+    assert.equal(term('[0]', '1', 'true'), null, 'PID 0');
+    assert.equal(term('[4294967296]', '1', 'true'), null, 'PID above 32 bits');
+    assert.equal(term(`[${Array.from({ length: 65 }, (_, i) => i + 1).join(',')}]`, '65', 'true'), null, 'more than 64 PIDs');
+    assert.equal(term('[5]', '1', '"yes"'), null, 'pidsComplete must be boolean');
+    assert.equal(parseLauncherLine('{"t":"terminating","reason":"cancelled","active":1,"pids":[5],"pidsTotal":1}'), null, 'pidsComplete is required');
+    assert.deepEqual(parseLauncherLine('{"t":"job-not-empty","active":2,"ms":5000,"pids":[7,8],"pidsTotal":2,"pidsComplete":true}'), { t: 'job-not-empty', active: 2, ms: 5000, pids: [7, 8], pidsTotal: 2, pidsComplete: true });
+    assert.equal(parseLauncherLine('{"t":"job-not-empty","active":2,"ms":5000}'), null, 'job-not-empty needs its member list (C-2)');
+  });
+
   await t.test('message validation (unit)', () => {
-    const ready = '{"t":"ready","protocol":1,"v":"1.0.0","variant":"production","attempt":"a-1","pid":42,"created":133795498223456789,"limits":"kill-on-close,die-on-unhandled-exception,no-breakaway","inJob":true,"launcherInJob":true}';
+    const ready = '{"t":"ready","protocol":1,"v":"1.1.0","variant":"production","attempt":"a-1","pid":42,"created":133795498223456789,"limits":"kill-on-close,die-on-unhandled-exception,no-breakaway","inJob":true,"launcherInJob":true}';
     const r = parseLauncherLine(ready);
     assert.equal(r?.t, 'ready');
     assert.equal(r?.t === 'ready' && r.created, '133795498223456789', 'FILETIME kept exact as a string');
@@ -143,8 +218,8 @@ test('T36 protocol robustness: missing, malformed or unexpected reports end the 
     assert.equal(parseLauncherLine(ready.replace('"pid":42', '"pid":0')), null);
     assert.equal(parseLauncherLine(ready.replace('}', ',"x":1}')), null, 'extra field');
     assert.equal(parseLauncherLine(ready.replace('"inJob":true', '"inJob":"yes"')), null);
-    assert.equal(parseLauncherLine('{"t":"job-not-empty","active":0,"ms":1}'), null, 'job-not-empty needs a positive count');
-    assert.equal(parseLauncherLine('{"t":"terminating","reason":"cancelled","active":1,"pids":[0],"pidsTotal":1}'), null);
+    assert.equal(parseLauncherLine('{"t":"job-not-empty","active":0,"ms":1,"pids":[],"pidsTotal":0,"pidsComplete":true}'), null, 'job-not-empty needs a positive count');
+    assert.equal(parseLauncherLine('{"t":"terminating","reason":"cancelled","active":1,"pids":[0],"pidsTotal":1,"pidsComplete":true}'), null);
     assert.equal(parseLauncherLine('{"t":"unknown"}'), null);
     assert.equal(parseLauncherLine('[1]'), null);
     assert.equal(parseLauncherLine('not json'), null);
@@ -190,10 +265,19 @@ test('T37 job not emptied, or launcher ended without a report: never claimed as 
       ac.abort();
       const r = await p;
       assert.equal(r.outcome, 'cancelled');
-      assert.equal(r.diagnostics.containment?.basis, 'job-not-empty');
+      const c = r.diagnostics.containment!;
+      assert.equal(c.basis, 'job-not-empty');
       assert.equal(r.diagnostics.termination?.status, 'survivors');
       assert.equal(r.treeTerminated, false);
       assert.equal(ctx.registry.hasUnresolvedWork(), true);
+      // C-2 (004A.3): the members still listed at the bound are reported as survivors.
+      assert.ok(c.remainingMembers.length >= 1, 'job-not-empty carries the remaining members');
+      assert.equal(c.remainingMembersComplete, true);
+      assert.equal(c.remainingMembersTotal, c.remainingMembers.length);
+      for (const p of c.remainingMembers) assert.ok(r.diagnostics.termination!.survivors.includes(p), `remaining member ${p} reported as a survivor`);
+      const u = ctx.registry.unresolved()[0]!;
+      assert.equal(u.reason, 'survivors');
+      for (const p of c.remainingMembers) assert.ok(u.pids.includes(p), `remaining member ${p} recorded as unresolved`);
       const blocked = await runAttempt(winFakeSpec({ scenario: 'echo', runId, turnKey: 'next', stdinText: 'x' }), ctx);
       assert.equal(blocked.outcome, 'blocked_unresolved_work');
       assert.equal(blocked.dispatched, false);

@@ -84,7 +84,8 @@ export interface RunRecord {
   paused: string | null;
 }
 
-export type UnresolvedReason = 'survivors' | 'identity-uncertain' | 'interrupted-running' | 'launch-unaccounted' | 'identity-unrecorded';
+/** 'containment-evidence-invalid' (004A.3, C-3): the Windows launcher broke the control protocol. */
+export type UnresolvedReason = 'survivors' | 'identity-uncertain' | 'interrupted-running' | 'launch-unaccounted' | 'identity-unrecorded' | 'containment-evidence-invalid';
 
 export interface UnresolvedWork {
   attemptId: string;
@@ -138,7 +139,7 @@ type JournalEvent =
   | { e: 'torn'; line: number; sha256Prefix: string }
   | { e: 'integrity-ack'; lines: number[]; note: string };
 
-const UNRESOLVED_REASONS: readonly string[] = ['survivors', 'identity-uncertain', 'interrupted-running', 'launch-unaccounted', 'identity-unrecorded'];
+const UNRESOLVED_REASONS: readonly string[] = ['survivors', 'identity-uncertain', 'interrupted-running', 'launch-unaccounted', 'identity-unrecorded', 'containment-evidence-invalid'];
 const INTERRUPTION_KINDS: readonly string[] = ['never-dispatched', 'launch-unaccounted', 'identity-unrecorded', 'running'];
 
 function isStr(v: unknown): v is string {

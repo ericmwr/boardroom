@@ -13,6 +13,14 @@
  * evidence. All process execution uses the fake provider, the launcher builds
  * pinned by SHA-256 in this repository and the test-only breakaway probe.
  *
+ * 004A.3 (C-4, C-6): W9 is split into W9a (direct breakaway refused) and W9b
+ * (breakaway from a nested job stays in Boardroom's job). On Windows, every
+ * check that stops a tree also requires the normal evidence path: launcher
+ * report job-empty, no protocol violation, a complete member list, and every
+ * process that was alive just before Stop listed as a member of Boardroom's
+ * job (jobEvidenceProblems). Processes that exited on their own before Stop
+ * are counted separately and are not expected in the list.
+ *
  * Process-ending rules (002.1, 004A D7): nothing is ended by PID. A launcher
  * this module starts directly is ended only through its own child handle
  * (`child.kill()`); everything else is ended by the attempt's job.
@@ -86,12 +94,47 @@ export function containmentBrief(r: AttemptResult): Record<string, EvidenceValue
     activeAtProviderExit: c.activeAtProviderExit,
     jobMembersAtTermination: c.jobMembersAtTermination.length,
     jobMembersTotal: c.jobMembersTotal,
+    jobMembersComplete: c.jobMembersComplete,
+    remainingMembers: c.remainingMembers.length,
+    launcherHashVerified: c.launcherHashVerified,
     jobEmptyMs: c.jobEmptyMs,
     terminateReason: c.terminateReason,
     protocolViolation: c.protocolViolation,
     method: t?.method ?? null,
     coverage: t?.coverage ?? null,
     harnessStatus: t?.status ?? null,
+  };
+}
+
+/**
+ * The Windows evidence-path requirements for a check that stops a tree
+ * (004A.3, C-6). Returns the problems found (empty when the evidence is
+ * complete) and the evidence to report.
+ *
+ * expectedMembers: PIDs confirmed alive by identity just before Stop (or just
+ * before the attempt ended). Each must appear in the member list the launcher
+ * read from Boardroom's job at termination. A process that exited earlier is
+ * not expected there.
+ */
+export function jobEvidenceProblems(r: AttemptResult, expectedMembers: readonly number[]): { problems: string[]; evidence: Record<string, EvidenceValue> } {
+  const c = r.diagnostics.containment;
+  if (c === null) return { problems: ['no containment evidence: the attempt did not run through the launcher'], evidence: { expectedMembers: expectedMembers.length } };
+  const members = c.jobMembersAtTermination;
+  const missing = expectedMembers.filter((p) => !members.includes(p));
+  const problems: string[] = [];
+  if (c.protocolViolation !== null || c.basis === 'protocol-violation') problems.push('containment evidence path degraded: the launcher broke the control protocol');
+  else if (c.basis !== 'job-empty') problems.push(`containment evidence path degraded: basis ${c.basis}, not job-empty`);
+  if (c.jobMembersComplete !== true) problems.push('the job member list at termination was incomplete or unreadable');
+  if (missing.length > 0) problems.push(`${missing.length} process(es) confirmed alive before termination were not listed as members of Boardroom's job`);
+  return {
+    problems,
+    evidence: {
+      expectedMembers: expectedMembers.length,
+      expectedMembersListed: expectedMembers.length - missing.length,
+      missingMembers: missing.length,
+      jobMembersComplete: c.jobMembersComplete,
+      protocolViolationPresent: c.protocolViolation !== null,
+    },
   };
 }
 
@@ -242,12 +285,88 @@ export function containmentChecks(d: ContainmentCheckDeps): CheckDef[] {
     } catch (e) {
       claimsError = (e as Error).message;
     }
+    const claimsMs = Date.now();
+    // Which claimed processes are alive just before Stop (by identity): those must be job members.
+    const pre = claimsError === null ? await d.survivorsOf(w, ctx) : null;
     if (claimsError === null) await opts.afterClaims?.(h);
     const stopMs = Date.now();
     if (opts.stop !== false || claimsError !== null) ac.abort();
     const r = await attempt;
     const s = await d.survivorsOf(w, ctx);
-    return { h, r, s, w, stopMs, claimsError };
+    const checkedMs = Date.now();
+    return { h, r, s, w, stopMs, claimsError, aliveBeforeStop: pre?.alive ?? [], exitedBeforeStop: pre?.gone ?? [], withinLifetime: checkedMs - claimsMs < d.fakeLifetime.tree - 5_000, msFromClaimsToCheck: checkedMs - claimsMs };
+  }
+
+  /** Runs the breakaway probe in W9a (direct) or W9b (nested) mode inside a Stop-terminated attempt. */
+  async function probeAttempt(ctx: DiagContext, mode: '--direct' | '--nested', probeFile: string) {
+    const HOLD = 20_000;
+    const { h, runId } = d.harnessFor(ctx);
+    const dir = fs.mkdtempSync(path.join(ctx.tmpRoot, 'probe-'));
+    const pidFile = path.join(dir, 'pids.txt');
+    const outFile = path.join(dir, 'probe.json');
+    const ac = new AbortController();
+    const attempt = runAttempt(
+      d.fakeSpec(runId, 'probe', { args: ['--probe', probeFile, '--probe-mode', mode, '--probe-hold-ms', String(HOLD), '--pid-file', pidFile, '--probe-out', outFile, '--lifetime', '30000'], signal: ac.signal, deadlineMs: 90_000 }),
+      h,
+    );
+    const w = d.watchPids(ctx, pidFile, 30_000);
+    type ChildRes = { created?: boolean; win32?: number; childPid?: number; childInSomeJob?: boolean };
+    type ProbeOut = { probe?: { probePid?: number; inSomeJob?: boolean; breakaway?: ChildRes; control?: ChildRes } | null; claims?: number };
+    const readOut = (): ProbeOut | null => {
+      try {
+        return JSON.parse(fs.readFileSync(outFile, 'utf8')) as ProbeOut;
+      } catch {
+        return null;
+      }
+    };
+    let out = readOut();
+    const t0 = Date.now();
+    while (out === null && Date.now() - t0 < 20_000) {
+      await sleep(100);
+      out = readOut();
+    }
+    let claimsError: string | null = out === null ? 'the probe did not report within 20 s' : null;
+    if (out !== null) {
+      try {
+        await w.waitFor(1 + (out.claims ?? 0), 10_000);
+      } catch (e) {
+        claimsError = (e as Error).message;
+      }
+    }
+    const claimsMs = Date.now();
+    const pr = out?.probe ?? null;
+    // W9b: the nested probe exits right after reporting; wait (bounded) until it is gone, so the
+    // processes alive before Stop are only those that must still be job members.
+    let probeExitedBeforeStop: boolean | null = null;
+    if (mode === '--nested' && pr?.probePid !== undefined) {
+      for (let i = 0; i < 25; i++) {
+        const st = await d.survivorsOf(w, ctx);
+        if (!st.alive.includes(pr.probePid)) {
+          probeExitedBeforeStop = true;
+          break;
+        }
+        probeExitedBeforeStop = false;
+        await sleep(200);
+      }
+    }
+    const pre = await d.survivorsOf(w, ctx);
+    const stopMs = Date.now();
+    ac.abort();
+    const r = await attempt;
+    const s = await d.survivorsOf(w, ctx);
+    const checkedMs = Date.now();
+    return { h, r, s, w, pr, stopMs, claimsError, aliveBeforeStop: pre.alive, exitedBeforeStop: pre.gone, probeExitedBeforeStop, withinHold: checkedMs - claimsMs < HOLD - 2_000, msFromClaimsToCheck: checkedMs - claimsMs, hold: HOLD };
+  }
+
+  /** Common FAIL/UNKNOWN rules for a stopped tree on Windows; null when they all hold. */
+  function treeVerdict(o: { r: AttemptResult; s: SurvivorCheck; aliveBeforeStop: number[]; withinLifetime: boolean }, ev: Record<string, EvidenceValue>): Outcome | null {
+    if (o.s.alive.length > 0) return fail(`${o.s.alive.length} fake process(es) survived Stop.`, REPORT, ev);
+    if (o.s.uncertain.length > 0) return unknown(`${o.s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, REPORT, ev);
+    const j = jobEvidenceProblems(o.r, o.aliveBeforeStop);
+    Object.assign(ev, j.evidence);
+    if (j.problems.length > 0) return fail(`Every process ended, but ${j.problems.join('; ')}.`, REPORT, ev);
+    if (!o.withinLifetime) return unknown('The processes are gone, but the check ran too late to rule out that they ended on their own.', 'Run the diagnostics again; report this result if it repeats.', ev);
+    return null;
   }
 
   const checks: CheckDef[] = [
@@ -409,30 +528,103 @@ export function containmentChecks(d: ContainmentCheckDeps): CheckDef[] {
       },
     },
     {
-      id: 'SIM-CONTAIN-BREAKAWAY-EXPLICIT',
+      id: 'SIM-CONTAIN-BREAKAWAY-DIRECT',
       launches: true,
       category: 'simulation',
-      title: 'W9 Explicit breakaway (CREATE_BREAKAWAY_FROM_JOB) from inside the job is refused',
-      testRefs: ['W9'],
+      title: 'W9a Direct breakaway: with Boardroom\'s job as the immediate job, CREATE_BREAKAWAY_FROM_JOB is refused (error 5)',
+      testRefs: ['W9a'],
       run: async (ctx) => {
         if (ctx.platform !== 'win32') return na(WINDOWS_ONLY);
         const probe = fixtureMatches(d.repoRoot, 'breakaway-probe.exe');
         if (!probe.matches) return fail('The breakaway probe does not match its pinned hash; it was not run.', REPORT);
-        const { h, runId } = d.harnessFor(ctx);
-        const r = await runAttempt(d.fakeSpec(runId, 'probe', { args: ['--probe', probe.file, '--probe-mode', '--breakaway'] }), h);
-        let reply: { probe?: { inJob?: boolean; created?: boolean; win32?: number } | null } = {};
-        try {
-          reply = JSON.parse(r.replyText ?? '{}') as typeof reply;
-        } catch {
-          /* handled below */
+        // The fake provider starts the probe DETACHED: Node (libuv) does not put a detached
+        // child in its own job, so the probe's immediate job is Boardroom's job.
+        const o = await probeAttempt(ctx, '--direct', probe.file);
+        const pr = o.pr;
+        const members = o.r.diagnostics.containment?.jobMembersAtTermination ?? [];
+        const probePid = pr?.probePid ?? null;
+        const controlPid = pr?.control?.childPid ?? null;
+        const breakawayPid = pr?.breakaway?.childPid ?? null;
+        const ev: Record<string, EvidenceValue> = {
+          ...d.brief(o.r),
+          ...containmentBrief(o.r),
+          probeReported: pr !== null,
+          probeInSomeJob: pr?.inSomeJob ?? null,
+          probeListedAsMember: probePid !== null && members.includes(probePid),
+          breakawayCreated: pr?.breakaway?.created ?? null,
+          breakawayWin32Error: pr?.breakaway?.win32 ?? null,
+          breakawayChildListedAsMember: breakawayPid !== null && breakawayPid !== 0 && members.includes(breakawayPid),
+          controlCreated: pr?.control?.created ?? null,
+          controlWin32Error: pr?.control?.win32 ?? null,
+          controlChildListedAsMember: controlPid !== null && controlPid !== 0 && members.includes(controlPid),
+          aliveBeforeStop: o.aliveBeforeStop.length,
+          msFromClaimsToCheck: o.msFromClaimsToCheck,
+          ...d.independentEvidence(o.s),
+        };
+        if (o.claimsError !== null || pr === null) return unknown(`The probe evidence is missing: ${o.claimsError ?? 'no result'}.`, REPORT, ev);
+        if (pr.breakaway?.created === true) {
+          return fail('A process was created with CREATE_BREAKAWAY_FROM_JOB while Boardroom\'s job was the immediate job: the job permits breakaway.', REPORT, ev);
         }
-        const pr = reply.probe ?? null;
-        const ev = { ...d.brief(r), ...containmentBrief(r), probeInJob: pr?.inJob ?? null, breakawayCreated: pr?.created ?? null, breakawayWin32Error: pr?.win32 ?? null };
-        if (pr === null || pr === undefined) return unknown('The probe did not report a result.', REPORT, ev);
-        if (pr.created === true) return fail('A process was created with CREATE_BREAKAWAY_FROM_JOB from inside the job: the job allows breakaway.', REPORT, ev);
-        if (pr.inJob !== true) return fail('The probe was not inside the attempt job.', REPORT, ev);
-        if (pr.win32 !== 5) return unknown(`Breakaway was refused, but with Windows error ${pr.win32 ?? 'none'} instead of access denied (5).`, REPORT, ev);
-        return ok('The breakaway request was refused with access denied (5); no process left the job.', ev);
+        if (pr.control?.created !== true) {
+          return unknown(`The control child (same request without breakaway) was not created (Windows error ${pr.control?.win32 ?? 'none'}), so the refusal cannot be attributed to the breakaway request.`, REPORT, ev);
+        }
+        if (pr.breakaway?.win32 !== 5) return unknown(`Breakaway was refused, but with Windows error ${pr.breakaway?.win32 ?? 'none'} instead of access denied (5).`, REPORT, ev);
+        // The intended arrangement: the probe and its control child are members of Boardroom's job.
+        if (!ev.probeListedAsMember || !ev.controlChildListedAsMember) {
+          return fail('The probe or its control child was not listed as a member of Boardroom\'s job, so the intended immediate-job arrangement is not established.', REPORT, ev);
+        }
+        const v = treeVerdict({ r: o.r, s: o.s, aliveBeforeStop: o.aliveBeforeStop, withinLifetime: o.withinHold }, ev);
+        if (v !== null) return v;
+        return ok('With Boardroom\'s job as the immediate job, breakaway was refused with access denied (5); the same child without the breakaway request was created, listed as a job member and ended at Stop.', ev);
+      },
+    },
+    {
+      id: 'SIM-CONTAIN-BREAKAWAY-NESTED',
+      launches: true,
+      category: 'simulation',
+      title: 'W9b Nested breakaway: a child that breaks away from Node\'s own job stays in Boardroom\'s job and ends at Stop',
+      testRefs: ['W9b'],
+      run: async (ctx) => {
+        if (ctx.platform !== 'win32') return na(WINDOWS_ONLY);
+        const probe = fixtureMatches(d.repoRoot, 'breakaway-probe.exe');
+        if (!probe.matches) return fail('The breakaway probe does not match its pinned hash; it was not run.', REPORT);
+        // The fake provider starts the probe normally: it sits in Node's own job (breakaway
+        // permitted), which is nested in Boardroom's job (breakaway not permitted).
+        const o = await probeAttempt(ctx, '--nested', probe.file);
+        const pr = o.pr;
+        const members = o.r.diagnostics.containment?.jobMembersAtTermination ?? [];
+        const child = pr?.breakaway?.childPid ?? 0;
+        const ev: Record<string, EvidenceValue> = {
+          ...d.brief(o.r),
+          ...containmentBrief(o.r),
+          probeReported: pr !== null,
+          probeInSomeJob: pr?.inSomeJob ?? null,
+          probeExitedBeforeStop: o.probeExitedBeforeStop,
+          breakawayCreated: pr?.breakaway?.created ?? null,
+          breakawayWin32Error: pr?.breakaway?.win32 ?? null,
+          breakawayChildInSomeJob: pr?.breakaway?.childInSomeJob ?? null,
+          breakawayChildAliveBeforeStop: child !== 0 && o.aliveBeforeStop.includes(child),
+          breakawayChildListedAsMember: child !== 0 && members.includes(child),
+          breakawayChildConfirmedGone: child !== 0 && o.s.gone.includes(child),
+          breakawayChildHoldMs: o.hold,
+          msFromClaimsToCheck: o.msFromClaimsToCheck,
+          ...d.independentEvidence(o.s),
+        };
+        if (o.claimsError !== null || pr === null) return unknown(`The probe evidence is missing: ${o.claimsError ?? 'no result'}.`, REPORT, ev);
+        if (pr.breakaway?.created !== true) {
+          return unknown(
+            `The nested case was not reproduced: the breakaway request was refused (Windows error ${pr.breakaway?.win32 ?? 'none'}). Nothing escaped, but the evidence W9b requires (a created child listed in Boardroom's job and gone after Stop) does not exist.`,
+            REPORT,
+            ev,
+          );
+        }
+        if (child !== 0 && o.s.alive.includes(child)) return fail('The child that broke away from Node\'s job is still running after Stop: it escaped Boardroom\'s job.', REPORT, ev);
+        if (!ev.breakawayChildAliveBeforeStop) return unknown('The breakaway child was not confirmed alive just before Stop, so its job membership at Stop is not evidence.', REPORT, ev);
+        if (!ev.breakawayChildListedAsMember) return fail('The breakaway child was alive before Stop but is not listed as a member of Boardroom\'s job.', REPORT, ev);
+        if (!ev.breakawayChildConfirmedGone) return unknown('The breakaway child could not be confirmed gone by identity after Stop.', REPORT, ev);
+        const v = treeVerdict({ r: o.r, s: o.s, aliveBeforeStop: o.aliveBeforeStop, withinLifetime: o.withinHold }, ev);
+        if (v !== null) return v;
+        return ok('The child created with CREATE_BREAKAWAY_FROM_JOB from inside Node\'s nested job was listed as a member of Boardroom\'s job and was confirmed gone by identity after Stop, well before its own hold time.', ev);
       },
     },
     {
@@ -445,23 +637,47 @@ export function containmentChecks(d: ContainmentCheckDeps): CheckDef[] {
         if (ctx.platform !== 'win32') return na(WINDOWS_ONLY);
         const { h, runId } = d.harnessFor(ctx);
         const pidFile = pidFileIn(ctx);
-        const r = await runAttempt(d.fakeSpec(runId, 'exit-leave-detached', { args: ['--pid-file', pidFile, '--lifetime', String(d.fakeLifetime.breakaway)] }), h);
+        let attemptEnded = false;
+        const attempt = runAttempt(d.fakeSpec(runId, 'exit-leave-detached', { args: ['--pid-file', pidFile, '--lifetime', String(d.fakeLifetime.breakaway)] }), h).then((x) => {
+          attemptEnded = true;
+          return x;
+        });
         const w = d.watchPids(ctx, pidFile, d.fakeLifetime.breakaway);
+        let claimsError: string | null = null;
         try {
-          await w.waitFor(2, 5_000);
+          // 004A.3 (C-6): independent identities are captured while the attempt is still running.
+          await w.waitFor(2, 10_000);
         } catch (e) {
-          return fail(`The fake did not record its root and detached leaf: ${(e as Error).message}`, REPORT, { ...d.brief(r), ...containmentBrief(r) });
+          claimsError = (e as Error).message;
         }
+        const claimsBeforeAttemptEnd = claimsError === null && !attemptEnded;
+        const claimsMs = Date.now();
+        const r = await attempt;
         const s = await d.survivorsOf(w, ctx);
+        const checkedMs = Date.now();
         const c = r.diagnostics.containment;
-        const ev = { ...d.brief(r), ...containmentBrief(r), ...d.independentEvidence(s) };
+        const leaf = w.pid('leaf');
+        const ev: Record<string, EvidenceValue> = {
+          ...d.brief(r),
+          ...containmentBrief(r),
+          claimsCapturedBeforeAttemptEnd: claimsBeforeAttemptEnd,
+          leafListedAsMember: leaf !== undefined && (c?.jobMembersAtTermination ?? []).includes(leaf),
+          msFromClaimsToCheck: checkedMs - claimsMs,
+          ...d.independentEvidence(s),
+        };
+        if (claimsError !== null) return fail(`The fake did not record its root and detached leaf: ${claimsError}`, REPORT, ev);
+        if (!claimsBeforeAttemptEnd) return unknown('The fake processes were not identified before the attempt ended, so there is no independent evidence for this run.', 'Run the diagnostics again; report this result if it repeats.', ev);
         if (s.alive.length > 0) return fail('The detached process outlived the attempt.', REPORT, ev);
         if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, REPORT, ev);
+        if (leaf === undefined || !s.gone.includes(leaf)) return unknown('The detached leaf was not confirmed gone by identity.', REPORT, ev);
         if (r.outcome !== 'success') return fail(`Expected success, got ${r.outcome}.`, REPORT, ev);
-        if (c === null || (c.activeAtProviderExit ?? 0) < 1 || c.basis !== 'job-empty') {
-          return unknown('The leaf is gone, but the launcher evidence did not show it in the job at provider exit followed by job-empty.', REPORT, ev);
-        }
-        return ok(`The provider exited with ${c.activeAtProviderExit} process(es) still in the job; the job was emptied at attempt end and the leaf is gone.`, ev);
+        // The root exited on its own (normal exit); only the leaf is expected in the job at attempt end.
+        const j = jobEvidenceProblems(r, [leaf]);
+        Object.assign(ev, j.evidence);
+        if (j.problems.length > 0) return fail(`The leaf is gone, but ${j.problems.join('; ')}.`, REPORT, ev);
+        if (c === null || (c.activeAtProviderExit ?? 0) < 1) return fail('The launcher did not report the leaf still in the job when the provider exited.', REPORT, ev);
+        if (checkedMs - claimsMs >= d.fakeLifetime.breakaway - 2_000) return unknown('The leaf is gone, but the check ran too late to rule out that it ended on its own.', 'Run the diagnostics again; report this result if it repeats.', ev);
+        return ok(`The provider exited with ${c.activeAtProviderExit} process(es) still in the job; the leaf was listed as a job member at attempt end, the job was emptied and the leaf was confirmed gone by identity.`, ev);
       },
     },
     {
@@ -472,23 +688,29 @@ export function containmentChecks(d: ContainmentCheckDeps): CheckDef[] {
       testRefs: ['W11'],
       run: async (ctx) => {
         if (ctx.platform !== 'win32') return na(WINDOWS_ONLY);
-        const { r, s, w, stopMs, claimsError } = await stoppedTree(ctx, {});
+        const o = await stoppedTree(ctx, {});
+        const { r, s, w, stopMs, claimsError } = o;
         if (claimsError !== null) return fail(claimsError, REPORT);
         const members = r.diagnostics.containment?.jobMembersAtTermination ?? [];
         const claimed = [...w.pidsByRole().values()].flat();
         const inJob = claimed.filter((p) => members.includes(p)).length;
-        const ev = {
+        const ev: Record<string, EvidenceValue> = {
           ...d.brief(r),
           ...containmentBrief(r),
           fakeProcessesClaimed: claimed.length,
+          fakeProcessesAliveBeforeStop: o.aliveBeforeStop.length,
+          fakeProcessesExitedBeforeStop: o.exitedBeforeStop.length,
           fakeProcessesListedAsJobMembers: inJob,
+          msFromClaimsToCheck: o.msFromClaimsToCheck,
           ...d.independentEvidence(s),
           ...d.terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()),
         };
-        if (s.alive.length > 0) return fail(`${s.alive.length} fake process(es) survived Stop.`, REPORT, ev);
-        if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, REPORT, ev);
-        if (inJob < 3) return unknown(`Every process ended, but only ${inJob} of the 3 Node processes were listed as job members at termination.`, REPORT, ev);
-        return ok('Root, middle and leaf (each a Node process with its own libuv job) were listed as members of the attempt job and ended with it.', ev);
+        // 004A.3 (C-6): all three Node processes must be alive before Stop and listed as members.
+        if (o.aliveBeforeStop.length < 3 && s.alive.length === 0) return unknown(`Only ${o.aliveBeforeStop.length} of the 3 Node processes were confirmed alive before Stop, so membership of all three cannot be shown.`, REPORT, ev);
+        const v = treeVerdict(o, ev);
+        if (v !== null) return v;
+        if (inJob < 3) return fail(`Only ${inJob} of the 3 Node processes were listed as job members at termination.`, REPORT, ev);
+        return ok('Root, middle and leaf (each a Node process with its own libuv job) were alive before Stop, listed as members of the attempt job and ended with it (job-empty).', ev);
       },
     },
     {
@@ -501,13 +723,27 @@ export function containmentChecks(d: ContainmentCheckDeps): CheckDef[] {
         if (ctx.platform !== 'win32') return na(WINDOWS_ONLY);
         const dir = fs.mkdtempSync(path.join(ctx.tmpRoot, 'outer-'));
         const pidFile = path.join(dir, 'pids.txt');
+        const goFile = path.join(dir, 'stop-now');
         const host = path.join(d.repoRoot, 'test', 'fixtures', 'outer-job-host.ts');
         // The outer job is made by a second copy of the production launcher, started directly.
         const env = d.basicParentEnv();
-        const dl = startDirectLauncher(defaultContainmentConfig(), process.execPath, [host, pidFile, dir, String(d.fakeLifetime.tree)], env, `outer-${Date.now()}`);
+        const dl = startDirectLauncher(defaultContainmentConfig(), process.execPath, [host, pidFile, dir, String(d.fakeLifetime.tree), goFile], env, `outer-${Date.now()}`);
         if ('refused' in dl) return fail(`The outer launcher could not be prepared: ${dl.refused}.`, REPORT);
         const w = d.watchPids(ctx, pidFile, d.fakeLifetime.tree);
         const ready = await dl.channel.waitFor(() => dl.channel.find('ready') ?? dl.channel.find('setup-failed'), 10_000);
+        // 004A.3 (C-6): independent evidence. The host presses Stop only after this check has
+        // captured the identities of the three fake processes and seen them alive.
+        let claimsError: string | null = ready?.t === 'ready' ? null : 'outer launcher not ready';
+        if (claimsError === null) {
+          try {
+            await w.waitFor(3, 30_000);
+          } catch (e) {
+            claimsError = (e as Error).message;
+          }
+        }
+        const claimsMs = Date.now();
+        const pre = claimsError === null ? await d.survivorsOf(w, ctx) : null;
+        fs.writeFileSync(goFile, 'stop\n');
         const exitedMsg = ready?.t === 'ready' ? await dl.channel.waitFor(() => dl.channel.find('exited'), 60_000) : null;
         if (exitedMsg !== null) dl.channel.sendTerminate('attempt-end');
         const report = exitedMsg !== null ? await dl.channel.waitFor(() => dl.channel.find('job-empty') ?? dl.channel.find('job-not-empty'), 8_000) : null;
@@ -517,30 +753,45 @@ export function containmentChecks(d: ContainmentCheckDeps): CheckDef[] {
           await withTimeout(dl.exited, 5_000);
         }
         const s = await d.survivorsOf(w, ctx);
-        let inner: { outcome?: string; treeTerminated?: string; basis?: string | null; coverage?: string | null; launcherInJob?: boolean | null } = {};
+        const checkedMs = Date.now();
+        let inner: { outcome?: string; treeTerminated?: string; basis?: string | null; coverage?: string | null; launcherInJob?: boolean | null; members?: number[]; membersComplete?: boolean | null; protocolViolation?: boolean } = {};
         const line = dl.stdout().split(/\r?\n/).find((l) => l.startsWith('OUTER-JOB-RESULT '));
         try {
           inner = line === undefined ? {} : (JSON.parse(line.slice('OUTER-JOB-RESULT '.length)) as typeof inner);
         } catch {
           inner = {};
         }
+        const aliveBeforeStop = pre?.alive ?? [];
+        const innerMembers = Array.isArray(inner.members) ? inner.members : [];
+        const listed = aliveBeforeStop.filter((p) => innerMembers.includes(p)).length;
         const ev: Record<string, EvidenceValue> = {
           outerReady: ready?.t === 'ready',
           outerReport: report?.t ?? null,
+          protocolViolationOuter: dl.channel.violation !== null,
           innerOutcome: inner.outcome ?? null,
           innerTreeTerminated: inner.treeTerminated ?? null,
           innerBasis: inner.basis ?? null,
           innerCoverage: inner.coverage ?? null,
           innerLauncherInOuterJob: inner.launcherInJob ?? null,
+          innerMembersComplete: inner.membersComplete ?? null,
+          innerProtocolViolation: inner.protocolViolation ?? null,
+          fakeProcessesAliveBeforeStop: aliveBeforeStop.length,
+          fakeProcessesListedAsInnerMembers: listed,
+          msFromClaimsToCheck: checkedMs - claimsMs,
           ...d.independentEvidence(s),
         };
         if (ready?.t !== 'ready') return fail('The outer launcher did not create its job.', REPORT, ev);
+        if (claimsError !== null) return fail(`The fake processes were not identified before Stop: ${claimsError}.`, REPORT, ev);
         if (s.alive.length > 0) return fail(`${s.alive.length} fake process(es) survived.`, REPORT, ev);
         if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, REPORT, ev);
-        if (inner.outcome !== 'cancelled' || inner.treeTerminated !== 'true' || inner.basis !== 'job-empty') {
-          return fail('Inside the outer job, the attempt was not contained as expected (see inner evidence).', REPORT, ev);
+        if (aliveBeforeStop.length < 3 || s.gone.length < 3) return unknown('Independent evidence is incomplete: the 3 fake processes were not all confirmed alive before Stop and gone after it.', REPORT, ev);
+        if (inner.outcome !== 'cancelled' || inner.treeTerminated !== 'true' || inner.basis !== 'job-empty' || inner.protocolViolation !== false || inner.membersComplete !== true) {
+          return fail('Inside the outer job, the attempt was not contained through the normal evidence path (see inner evidence).', REPORT, ev);
         }
-        return ok('Inside an outer kill-on-close job, the inner launcher created its nested job, Stop emptied it, and the outer job was empty afterwards.', ev);
+        if (listed < 3) return fail(`Only ${listed} of the 3 fake processes were listed as members of the inner job.`, REPORT, ev);
+        if (report?.t !== 'job-empty' || dl.channel.violation !== null) return fail('The outer job did not report job-empty through the normal evidence path.', REPORT, ev);
+        if (checkedMs - claimsMs >= d.fakeLifetime.tree - 5_000) return unknown('The check ran too late to rule out that the processes ended on their own.', REPORT, ev);
+        return ok('Inside an outer kill-on-close job, the inner launcher created its nested job; all 3 fake processes, identified independently before Stop, were listed as inner job members, the inner job was emptied at Stop and the outer job was empty afterwards.', ev);
       },
     },
     {
@@ -584,15 +835,29 @@ export function containmentChecks(d: ContainmentCheckDeps): CheckDef[] {
           decoy.once('error', () => r());
         });
         await sleep(500);
-        const { r, s, w, stopMs, claimsError } = await stoppedTree(ctx, {});
+        const o = await stoppedTree(ctx, {});
+        const { r, s, w, stopMs, claimsError } = o;
         const decoyAlive = decoy.exitCode === null && decoy.signalCode === null;
+        const decoyListed = decoy.pid !== undefined && (r.diagnostics.containment?.jobMembersAtTermination ?? []).includes(decoy.pid);
         decoy.kill();
         await withTimeout(decoyExited, 5_000);
         if (claimsError !== null) return fail(claimsError, REPORT);
-        const ev = { ...d.brief(r), ...containmentBrief(r), decoyAliveAfterStop: decoyAlive, ...d.independentEvidence(s), ...d.terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()) };
+        const ev: Record<string, EvidenceValue> = {
+          ...d.brief(r),
+          ...containmentBrief(r),
+          decoyAliveAfterStop: decoyAlive,
+          decoyListedAsMember: decoyListed,
+          fakeProcessesAliveBeforeStop: o.aliveBeforeStop.length,
+          msFromClaimsToCheck: o.msFromClaimsToCheck,
+          ...d.independentEvidence(s),
+          ...d.terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()),
+        };
         if (!decoyAlive) return fail('The unrelated decoy process ended during the attempt.', REPORT, ev);
-        if (s.alive.length > 0) return fail(`${s.alive.length} fake process(es) of the attempt survived Stop.`, REPORT, ev);
-        return ok('The attempt tree ended at Stop; the unrelated node.exe started outside Boardroom was untouched.', ev);
+        if (decoyListed) return fail('The unrelated decoy process was listed as a member of the attempt job.', REPORT, ev);
+        if (o.aliveBeforeStop.length < 3 && s.alive.length === 0) return unknown(`Only ${o.aliveBeforeStop.length} of the 3 attempt processes were confirmed alive before Stop.`, REPORT, ev);
+        const v = treeVerdict(o, ev);
+        if (v !== null) return v;
+        return ok('The attempt tree (listed in the job and emptied at Stop) ended; the unrelated node.exe started outside Boardroom was untouched and never a job member.', ev);
       },
     },
     {

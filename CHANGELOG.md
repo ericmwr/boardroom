@@ -8,6 +8,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004A.3 — Windows containment corrections and verification hardening (on PR #4, in review)
+
+Corrections C-1 to C-9 from the approved 004A.2 investigation of Windows
+run 3 ([analysis](docs/reviews/M0/M0A-windows-run-3-analysis.md)). Cloud
+evidence only; Windows run 4 pending.
+
+#### Added
+- `native/win-job-launcher/launcher-msg.h`: control-message formatting
+  with a bounds-checked, `memcpy`-based job PID list (fixes RC-1, the
+  undefined `ProcessIdList[1]` indexing) and `pidsComplete`.
+- T41 (`test/m0a/t41-launcher-messages.test.ts`,
+  `test/native/launcher-msg-driver.c`): the real message code compiled for
+  the host at -O0, -O2 and with sanitizers, 0 to 65 members and invalid
+  cases, checked against Boardroom's parser.
+- `tools/diagnostics/containment-verdict.ts`: containment acceptance
+  verdict (21 enumerated required checks; W17 optional).
+- W9a `SIM-CONTAIN-BREAKAWAY-DIRECT` and W9b
+  `SIM-CONTAIN-BREAKAWAY-NESTED` (replace `SIM-CONTAIN-BREAKAWAY-EXPLICIT`).
+- `docs/reviews/M0/M0A-windows-run-3-analysis.md`.
+
+#### Changed
+- Launcher 1.1.0: `terminating` and `job-not-empty` carry
+  `pids`/`pidsTotal`/`pidsComplete`. All three executables rebuilt
+  (production `85abf9ff…e30c09`); byte-identical rebuild confirmed.
+- Protocol violations give basis `protocol-violation`, status `unknown`
+  and unresolved work `containment-evidence-invalid` (C-3);
+  `job-not-empty` members are reported as survivors (C-2).
+- Results record `launcherHashVerified` and `launcherSha256Prefix`
+  instead of the full hash (C-5); scanner unchanged.
+- Windows checks W3, W4, W10, W11, W12, W14 and W15 require the
+  job-empty evidence path, a complete member list and membership of every
+  process alive before Stop; W10 and W12 capture identities before the
+  attempt ends (C-6).
+- `verify:windows`: overall PASS requires containment verdict ACCEPTED;
+  obsolete "known breakaway containment gap" wording removed (C-7).
+- Breakaway probe rewritten (`--direct`, `--nested`, bounded child hold);
+  fake provider `probe` scenario extended; outer-job host waits for the
+  diagnostic before Stop.
+- Diagnostics tool 0.5.0, assignment id `004A.3`. T15, T34, T36, T37 and
+  T40 extended. Documentation: `PROTOCOL.md`, `BUILD-INFO.md`,
+  `README.md`, Windows run 4 guide and acceptance matrix,
+  `PROJECT_STATUS.md`, `CLAUDE.md`.
+
 ### Assignment 004A — Native Windows Job Object containment (in review)
 
 #### Added

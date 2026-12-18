@@ -2,7 +2,11 @@
 
 The protocol between Boardroom (`src/m0/spawn-attempt.ts`,
 `src/m0/windows-containment.ts`) and `boardroom-job-launcher.exe`
-(`launcher.c`). Assignment 004A, design 003A option B1.
+(`launcher.c`). Assignment 004A, design 003A option B1. Launcher version
+1.1.0 (Assignment 004A.3): job member lists carry `pidsComplete`, and
+`job-not-empty` carries the remaining members. The protocol number stays 1:
+Boardroom and the launcher are pinned together, and Boardroom accepts only
+the exact field sets below.
 
 ## Process layout
 
@@ -46,10 +50,30 @@ absolute `--app` path. Any problem is a setup failure at stage
 | `setup-failed` | `stage`, `win32` (Windows error code), `simulated` (fault build only true) | Containment could not be established. The provider never ran. The launcher then exits |
 | `ready` | `protocol`, `v`, `variant` (`production` or `faults`), `attempt`, `pid`, `created` (provider creation time, FILETIME as a decimal string-safe integer), `limits` (`kill-on-close,die-on-unhandled-exception,no-breakaway`), `inJob` (true), `launcherInJob` | The provider exists, is suspended, and is verified to be in the job. The provider is resumed right after this line is written |
 | `exited` | `code`, `active` (processes still in the job) | The provider process ended on its own |
-| `terminating` | `reason`, `active`, `pids` (up to 64 job member PIDs), `pidsTotal` | The launcher is about to call `TerminateJobObject` |
+| `terminating` | `reason`, `active`, `pids`, `pidsTotal`, `pidsComplete` (a job member list, see below) | The launcher is about to call `TerminateJobObject` |
 | `job-empty` | `activeBefore`, `ms` | The job's active-process count reached zero |
-| `job-not-empty` | `active`, `ms` | The count did not reach zero within 5 s |
+| `job-not-empty` | `active`, `ms`, `pids`, `pidsTotal`, `pidsComplete` (members still in the job at the bound) | The count did not reach zero within 5 s |
 | `protocol-error` | `detail` | An unexpected inbound line; the job is terminated |
+
+### Job member lists (004A.3)
+
+The launcher reads `JobObjectBasicProcessIdList` through its own job
+handle into a raw buffer with room for 65 entries, and copies each entry
+out with `memcpy` at a computed, bounds-checked offset
+(`launcher-msg.h`). It never indexes the header's one-element
+`ProcessIdList[1]` array: doing so was undefined behaviour and caused the
+malformed messages of Windows run 3 (RC-1).
+
+| Field | Meaning |
+|---|---|
+| `pids` | At most 64 distinct PIDs, each 1 to 4294967295, in the kernel's order |
+| `pidsTotal` | `NumberOfAssignedProcesses`, or `null` when the list could not be read |
+| `pidsComplete` | `true` only when every assigned process is listed: the query succeeded without `ERROR_MORE_DATA`, the listed and assigned counts agree, every entry lies inside the buffer and is a valid PID, and no more than 64 were present |
+
+Boardroom rejects (protocol violation) a list with more than 64 PIDs, a
+duplicate or invalid PID, `pidsComplete: true` with a count different from
+`pidsTotal`, or `pidsTotal: null` with PIDs or with `pidsComplete: true`.
+An incomplete list is valid but is never treated as full evidence.
 
 Setup stages, in order: `control-channel`, `arguments`, `create-job`,
 `set-limits`, `verify-limits`, `stdio`, `attributes`, `create-process`,
@@ -89,8 +113,13 @@ not from the launcher's exit code.
 |---|---|
 | `job-empty` | The launcher reported the job empty after termination |
 | `kill-on-close` | The launcher ended after `ready` without a report; Windows closes the job and ends every member |
-| `job-not-empty` | Members remained; the attempt is reported with survivors and stays unresolved |
+| `job-not-empty` | Members remained; the PIDs listed in the message are reported as survivors (even if they ended afterwards, when the launcher's exit closed the job), the attempt stays unresolved and further launches are blocked. These PIDs are evidence only: nothing is ever ended by them |
+| `protocol-violation` | The launcher sent something outside this protocol (004A.3). Boardroom ends the launcher through its own handle (so kill-on-close applies), but trusts none of its reports: status `unknown`, unresolved work with reason `containment-evidence-invalid`, further launches blocked until an operator accounts for it. This takes precedence over every other basis |
 | `none` | No usable evidence; status `unknown` |
+
+The launcher's file hash is recorded as `launcherHashVerified` (the full
+SHA-256 matched the pin before launch) and `launcherSha256Prefix` (16
+characters). The full digest is not repeated in results (004A.3, C-5).
 
 Termination evidence uses method `windows-job-object` and coverage
 `job-object`. No process is ended by PID on the contained path: the job

@@ -37,7 +37,13 @@
 #endif
 #include <windows.h>
 
-#define LAUNCHER_VERSION "1.0.0"
+#include "launcher-msg.h"
+
+_Static_assert(sizeof(ULONG_PTR) == PIDLIST_ENTRY_BYTES, "64-bit build expected");
+_Static_assert(offsetof(JOBOBJECT_BASIC_PROCESS_ID_LIST, NumberOfProcessIdsInList) == 4, "process-ID list layout");
+_Static_assert(offsetof(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) == PIDLIST_HEADER_BYTES, "process-ID list layout");
+
+#define LAUNCHER_VERSION "1.1.0"
 #define PROTOCOL_VERSION 1
 
 #ifdef BOARDROOM_LAUNCHER_FAULTS
@@ -55,8 +61,7 @@
 
 #define TERMINATE_BOUND_MS 5000u
 #define POLL_MS 20u
-#define MAX_LINE 1024u
-#define MAX_REPORTED_PIDS 64u
+#define MAX_LINE MSG_MAX_LINE
 #define MAX_CMDLINE_CHARS 32766u
 #define MAX_B64_CHARS 87400u
 #define CONTROL_FD 3
@@ -91,45 +96,7 @@ static BOOL str_eq(const char *a, const char *b) {
   }
 }
 
-/* Bounded output buffer for one control message. Overflow marks it invalid. */
-typedef struct {
-  char data[MAX_LINE + 1];
-  SIZE_T len;
-  BOOL overflow;
-} Line;
-
-static void line_init(Line *l) {
-  l->len = 0;
-  l->overflow = FALSE;
-  l->data[0] = '\0';
-}
-
-static void put_str(Line *l, const char *s) {
-  while (*s != '\0') {
-    if (l->len >= MAX_LINE) {
-      l->overflow = TRUE;
-      return;
-    }
-    l->data[l->len++] = *s++;
-  }
-  l->data[l->len] = '\0';
-}
-
-static void put_u64(Line *l, unsigned long long v) {
-  char tmp[24];
-  int i = 0;
-  do {
-    tmp[i++] = (char)('0' + (v % 10u));
-    v /= 10u;
-  } while (v != 0u && i < 23);
-  char out[24];
-  int j = 0;
-  while (i > 0) out[j++] = tmp[--i];
-  out[j] = '\0';
-  put_str(l, out);
-}
-
-static void put_bool(Line *l, BOOL b) { put_str(l, b ? "true" : "false"); }
+/* Message formatting (Line, put_*, msg_*) lives in launcher-msg.h, shared with test T41. */
 
 /* ------------------------------------------------------------------------- */
 /* Control channel (C runtime fd 3, a pipe created by Node.js / libuv).      */
@@ -391,28 +358,25 @@ static DWORD job_active(HANDLE job) {
   return acct.ActiveProcesses;
 }
 
-typedef struct {
-  JOBOBJECT_BASIC_PROCESS_ID_LIST head;
-  ULONG_PTR more[MAX_REPORTED_PIDS];
-} PidList;
+/*
+ * Reads the job's process-ID list into a raw, suitably aligned byte buffer.
+ * The list is never accessed through ProcessIdList[i] (see launcher-msg.h).
+ */
+static union {
+  unsigned char bytes[PIDLIST_BUFFER_BYTES];
+  ULONG_PTR align;
+} g_pidbuf;
 
-static void put_job_pids(Line *l, HANDLE job) {
-  static PidList list;
-  memset(&list, 0, sizeof list);
-  BOOL ok = QueryInformationJobObject(job, JobObjectBasicProcessIdList, &list, sizeof list, NULL);
-  if (!ok && GetLastError() != ERROR_MORE_DATA) {
-    put_str(l, ",\"pids\":[],\"pidsTotal\":null");
-    return;
-  }
-  DWORD shown = list.head.NumberOfProcessIdsInList;
-  if (shown > MAX_REPORTED_PIDS) shown = MAX_REPORTED_PIDS;
-  put_str(l, ",\"pids\":[");
-  for (DWORD i = 0; i < shown; i++) {
-    if (i > 0) put_str(l, ",");
-    put_u64(l, (unsigned long long)list.head.ProcessIdList[i]);
-  }
-  put_str(l, "],\"pidsTotal\":");
-  put_u64(l, (unsigned long long)list.head.NumberOfAssignedProcesses);
+static PidListQuery query_job_pids(HANDLE job) {
+  PidListQuery q;
+  memset(&g_pidbuf, 0, sizeof g_pidbuf);
+  BOOL ok = QueryInformationJobObject(job, JobObjectBasicProcessIdList, g_pidbuf.bytes, (DWORD)sizeof g_pidbuf.bytes, NULL);
+  DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+  q.buf = g_pidbuf.bytes;
+  q.bytes = sizeof g_pidbuf.bytes;
+  q.more_data = !ok && err == ERROR_MORE_DATA;
+  q.readable = ok || q.more_data;
+  return q;
 }
 
 static void send_setup_failed(const char *stage, DWORD win32, BOOL simulated) {
@@ -448,13 +412,8 @@ static DWORD finish_job(HANDLE job, DWORD *active_before_out) {
   Line l;
   DWORD active_before = job_active(job);
   *active_before_out = active_before;
-  line_init(&l);
-  put_str(&l, "{\"t\":\"terminating\",\"reason\":\"");
-  put_str(&l, g_term_reason);
-  put_str(&l, "\",\"active\":");
-  put_u64(&l, active_before);
-  put_job_pids(&l, job);
-  put_str(&l, "}");
+  PidListQuery members = query_job_pids(job);
+  msg_terminating(&l, g_term_reason, active_before, &members);
   send_line(&l);
 
   DWORD t0 = GetTickCount();
@@ -465,17 +424,13 @@ static DWORD finish_job(HANDLE job, DWORD *active_before_out) {
     active = job_active(job);
   }
   DWORD ms = GetTickCount() - t0;
-  line_init(&l);
   if (active == 0) {
-    put_str(&l, "{\"t\":\"job-empty\",\"activeBefore\":");
-    put_u64(&l, active_before);
+    msg_job_empty(&l, active_before, ms);
   } else {
-    put_str(&l, "{\"t\":\"job-not-empty\",\"active\":");
-    put_u64(&l, active);
+    /* C-2: the members still present at the bound, as the kernel lists them. */
+    PidListQuery left = query_job_pids(job);
+    msg_job_not_empty(&l, active, ms, &left);
   }
-  put_str(&l, ",\"ms\":");
-  put_u64(&l, ms);
-  put_str(&l, "}");
   send_line(&l);
   return active;
 }

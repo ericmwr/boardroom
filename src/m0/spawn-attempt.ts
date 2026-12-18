@@ -241,7 +241,9 @@ function emptyContainment(sha256: string): ContainmentEvidence {
   return {
     mechanism: 'windows-job-object',
     launcherVariant: null,
-    launcherSha256: sha256,
+    // C-5: the full hash was compared before launch; only a short prefix is recorded.
+    launcherHashVerified: /^[0-9a-f]{64}$/.test(sha256),
+    launcherSha256Prefix: sha256.slice(0, 16),
     launcherPid: null,
     providerPid: null,
     providerCreatedFiletime: null,
@@ -252,6 +254,10 @@ function emptyContainment(sha256: string): ContainmentEvidence {
     setupFailedWin32: null,
     jobMembersAtTermination: [],
     jobMembersTotal: null,
+    jobMembersComplete: null,
+    remainingMembers: [],
+    remainingMembersTotal: null,
+    remainingMembersComplete: null,
     activeAtProviderExit: null,
     terminateReason: null,
     basis: 'none',
@@ -282,11 +288,11 @@ function summarizeMessage(m: LauncherMsg): string {
     case 'exited':
       return `exited code=${m.code} active=${m.active}`;
     case 'terminating':
-      return `terminating reason=${m.reason} active=${m.active} members=${m.pidsTotal ?? 'unknown'}`;
+      return `terminating reason=${m.reason} active=${m.active} members=${m.pidsTotal ?? 'unknown'} listed=${m.pids.length}${m.pidsComplete ? '' : ' (list incomplete)'}`;
     case 'job-empty':
       return `job-empty activeBefore=${m.activeBefore} ms=${m.ms}`;
     case 'job-not-empty':
-      return `job-not-empty active=${m.active} ms=${m.ms}`;
+      return `job-not-empty active=${m.active} ms=${m.ms} remaining=${m.pidsTotal ?? 'unknown'} listed=${m.pids.length}${m.pidsComplete ? '' : ' (list incomplete)'}`;
     case 'protocol-error':
       return `protocol-error ${m.detail}`;
   }
@@ -327,12 +333,26 @@ async function jobEvidence(o: {
   if (o.endedThroughHandle) actions.push('launcher ended through its own process handle (kill-on-close ends the job)');
   if (channel.violation !== null) actions.push(`control channel violation: ${channel.violation}`);
 
+  // C-3 (004A.3): any protocol violation overrides every other basis. The
+  // launcher was ended (kill-on-close applies), but its reports are not trusted.
   const basis: ContainmentEvidence['basis'] =
-    empty !== undefined && o.launcherExited ? 'job-empty' : notEmpty !== undefined ? 'job-not-empty' : o.launcherExited && ready !== undefined ? 'kill-on-close' : 'none';
+    channel.violation !== null
+      ? 'protocol-violation'
+      : empty !== undefined && o.launcherExited
+        ? 'job-empty'
+        : notEmpty !== undefined
+          ? 'job-not-empty'
+          : o.launcherExited && ready !== undefined
+            ? 'kill-on-close'
+            : 'none';
   containment.basis = basis;
   containment.jobEmptyMs = empty?.ms ?? null;
   containment.jobMembersAtTermination = terminating?.pids ?? [];
   containment.jobMembersTotal = terminating?.pidsTotal ?? null;
+  containment.jobMembersComplete = terminating?.pidsComplete ?? null;
+  containment.remainingMembers = notEmpty?.pids ?? [];
+  containment.remainingMembersTotal = notEmpty?.pidsTotal ?? null;
+  containment.remainingMembersComplete = notEmpty?.pidsComplete ?? null;
   containment.terminateReason = terminating?.reason ?? channel.terminateSent;
   containment.protocolViolation = channel.violation;
   containment.messages = channel.messages.map((m) => summarizeMessage(m.msg));
@@ -351,6 +371,7 @@ async function jobEvidence(o: {
   };
   if (ready !== undefined) add(ready.pid, 'root', null, true, false);
   for (const pid of terminating?.pids ?? []) add(pid, 'job-member', null, true, false);
+  for (const pid of notEmpty?.pids ?? []) add(pid, 'job-member', null, true, false);
   for (const k of o.known) add(k.pid, 'descendant', k.startToken, false, true);
 
   const list = [...targets.values()];
@@ -384,11 +405,18 @@ async function jobEvidence(o: {
     await new Promise((r) => setTimeout(r, 100));
   }
 
-  const survivors = list.filter((t) => t.finalState === 'alive' || (basis === 'job-not-empty' && t.member && t.finalState !== 'dead' && t.finalState !== 'reused')).map((t) => t.pid);
+  // C-2: on job-not-empty the members the kernel still listed at the launcher's
+  // bound are survivors, even if they ended afterwards (when the launcher
+  // exited and kill-on-close applied). The list is evidence for the record and
+  // for blocking further launches only; nothing is ever terminated by these PIDs.
+  const remaining = new Set(notEmpty?.pids ?? []);
+  const survivors = list
+    .filter((t) => t.finalState === 'alive' || remaining.has(t.pid) || (basis === 'job-not-empty' && t.member && t.finalState !== 'dead' && t.finalState !== 'reused'))
+    .map((t) => t.pid);
   const uncertain = list.filter((t) => isUncertainState(t.finalState) && !survivors.includes(t.pid)).map((t) => t.pid);
   let status: TreeTerminationEvidence['status'];
   if (basis === 'job-not-empty' || survivors.length > 0) status = 'survivors';
-  else if (basis === 'none' || uncertain.length > 0) status = 'unknown';
+  else if (basis === 'none' || basis === 'protocol-violation' || uncertain.length > 0) status = 'unknown';
   else status = 'contained';
   const endedMs = Date.now();
   return {
@@ -653,7 +681,17 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
       const gone = await waitFor(exited, CONTAINMENT_LIMITS.launcherExitTimeoutMs);
       ctx.registry.close(attemptId, 'unsupported');
       const reasons = [`containment-setup-failed:${problem}`];
-      if (!gone) {
+      // C-3 (004A.3): a protocol violation before or at ready is unexpected
+      // launcher behaviour. The launcher was ended through its own handle, so
+      // kill-on-close applies, but no report from it is trusted: the attempt
+      // stays unresolved (containment unknown) until an operator accounts for it.
+      const violated = channel.violation !== null || problem === 'protocol';
+      if (violated) {
+        containmentEv.basis = 'protocol-violation';
+        const pids = [...new Set([pid, ...(ready !== null ? [ready.pid] : [])])];
+        ctx.registry.markUnresolved(attemptId, pids, 'containment-evidence-invalid');
+        reasons.push('containment status unknown: the launcher broke the control protocol; unresolved work recorded and further launches are blocked');
+      } else if (!gone) {
         ctx.registry.markUnresolved(attemptId, [pid], 'survivors');
         reasons.push('unresolved work: the containment launcher could not be confirmed ended; further launches are blocked');
       }
@@ -662,7 +700,7 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
         child.stderr!.destroy();
       }
       writeLog(ctx, { event: 'containment-failed', attemptId, runId: spec.runId, stage: problem });
-      return { ...base, attemptId, outcome: 'unsupported', dispatched: true, endedAt: nowIso(), treeTerminated: gone ? 'not-needed' : 'unknown', cwd, diagnostics: { ...diagnostics, reasons } };
+      return { ...base, attemptId, outcome: 'unsupported', dispatched: true, endedAt: nowIso(), treeTerminated: gone && !violated ? 'not-needed' : 'unknown', cwd, diagnostics: { ...diagnostics, reasons } };
     }
     if (ready !== null && stopReason === null) {
       ctx.registry.recordContainment(attemptId, { mode: 'windows-job', providerPid: ready.pid, providerCreated: ready.created });
@@ -862,8 +900,12 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
     else if (evidence.status === 'survivors') treeTerminated = false;
     else treeTerminated = 'unknown';
     if (evidence.status !== 'contained') {
-      const pids = [...new Set([...evidence.survivors, ...evidence.uncertain])];
-      ctx.registry.markUnresolved(attemptId, pids, evidence.status === 'survivors' ? 'survivors' : 'identity-uncertain');
+      // C-3: a protocol violation keeps the provider root on record until it is independently confirmed gone.
+      const violated = containmentEv?.basis === 'protocol-violation';
+      const rootPids = violated && containmentEv?.providerPid != null ? [containmentEv.providerPid] : [];
+      const pids = [...new Set([...evidence.survivors, ...evidence.uncertain, ...rootPids])];
+      ctx.registry.markUnresolved(attemptId, pids, violated ? 'containment-evidence-invalid' : evidence.status === 'survivors' ? 'survivors' : 'identity-uncertain');
+      if (violated) diagnostics.reasons.push('containment status unknown: the launcher broke the control protocol (its reports are not trusted)');
       diagnostics.reasons.push(`unresolved work: ${pids.length} process(es) not confirmed terminated; further launches are blocked`);
     }
   }

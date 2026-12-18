@@ -12,8 +12,9 @@ reason, Windows ends every process in the job.
 
 | File | Content |
 |---|---|
-| `launcher.c` | The launcher (about 750 lines of C, no C runtime, kernel32 only) |
-| `test-fixtures/breakaway-probe.c` | Test-only probe used by W9 and W13 |
+| `launcher.c` | The launcher (C, no C runtime, kernel32 only) |
+| `launcher-msg.h` | Control-message formatting, including the bounds-checked job member list (004A.3). No Windows dependency, so test T41 compiles and checks the same code in the cloud |
+| `test-fixtures/breakaway-probe.c` | Test-only probe used by W9a, W9b and W13 |
 | `build.sh` | Fixed, reproducible cross-build; `--check` rebuilds and compares |
 | `bin/boardroom-job-launcher.exe` | The reviewed production binary (hash pinned in `src/m0/windows-containment.ts`) |
 | `PROTOCOL.md` | Command line, control-channel messages, exit codes, evidence |
@@ -52,7 +53,8 @@ reason, Windows ends every process in the job.
 | Launcher killed or crashes | Its job handle closes; kill-on-close ends the whole tree. Boardroom reports basis `kill-on-close` |
 | Manual Stop / deadline | `terminate` with reason `cancelled` / `timed_out`; `job-empty` evidence |
 | Detached or unobserved descendants | Still in the job (created by a job member, breakaway not allowed); ended with the job whether or not Boardroom ever saw them |
-| Explicit breakaway (`CREATE_BREAKAWAY_FROM_JOB`) | Refused by Windows with access denied |
+| Explicit breakaway (`CREATE_BREAKAWAY_FROM_JOB`) from a process whose immediate job is the attempt job | Refused by Windows with access denied (W9a) |
+| Breakaway from a nested job that permits it (Node/libuv puts its children in such a job) | Creation may succeed, but per Microsoft's nested-job rules the child stays in the first job up the chain that forbids breakaway: the attempt job. W9b requires the child to be listed in the attempt job's member list and gone after Stop. Pending Windows run 4 |
 | Nested jobs (Node/libuv children create their own) | Nested inside the attempt job (Windows 8 and later); ended with it |
 | Handle lifetime | The job handle is unnamed and non-inheritable; only the launcher holds it. The control pipe is made non-inheritable first. Only stdin, stdout and stderr are passed to the provider |
 | Process creation / containment setup failure | `setup-failed` with the stage; a created but unverified provider is ended through its own handle while still suspended |
@@ -69,12 +71,18 @@ reason, Windows ends every process in the job.
   (opt-in). Fixing it would need OS-level sandboxing (AppContainer or a
   separate user), which is out of scope.
 - **No cloud execution evidence.** The launcher has only been compiled
-  and statically checked in the cloud. Wine 9.0 aborted in the cloud
-  sandbox, so not even an emulated run exists. Every behaviour claim in
-  this file is pending the native Windows run.
+  and statically checked in the cloud; its message formatting code is also
+  compiled for the host and tested (T41). Wine 9.0 aborted in the cloud
+  sandbox, so not even an emulated run exists. Windows runs 1 to 3 used
+  earlier code; the 004A.3 corrections are pending Windows run 4.
 - **Unsigned binary.** See below.
-- The `terminating` message lists at most 64 job member PIDs (the total
-  is always reported).
+- The `terminating` and `job-not-empty` messages list at most 64 job
+  member PIDs; the total is always reported and `pidsComplete` says
+  whether the list is complete. An incomplete list is never treated as
+  full membership evidence.
+- A launcher that breaks the control protocol is ended, but its evidence
+  is not trusted: the attempt's containment is `unknown` and the work stays
+  unresolved until an operator accounts for it (004A.3).
 - Job accounting is polled every 25 ms for up to 5 s after termination;
   a job that stays non-empty longer is reported, not hidden.
 

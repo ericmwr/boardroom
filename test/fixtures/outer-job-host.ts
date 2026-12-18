@@ -3,11 +3,12 @@
  * is itself running inside an outer Job Object (the diagnostic starts this
  * file through a second copy of the containment launcher). It runs one
  * fake-provider "spawn-grandchild" attempt through the normal launch path,
- * presses Stop once the three fake processes are recorded, prints one
- * OUTER-JOB-RESULT line and exits. It never launches anything except the fake
+ * presses Stop once the three fake processes are recorded and the diagnostic
+ * has created <goFile> (004A.3: the diagnostic first captures the processes'
+ * identities itself), prints one OUTER-JOB-RESULT line and exits. It never launches anything except the fake
  * provider.
  *
- * argv: <pidFile> <workRoot> [fakeLifetimeMs]
+ * argv: <pidFile> <workRoot> [fakeLifetimeMs] [goFile]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +19,7 @@ import { resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import { runAttempt } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS } from '../../src/m0/types.ts';
 
-const [pidFile, workRoot, lifetimeArg] = process.argv.slice(2);
+const [pidFile, workRoot, lifetimeArg, goFile] = process.argv.slice(2);
 if (pidFile === undefined || workRoot === undefined) {
   process.stderr.write('usage: outer-job-host <pidFile> <workRoot> [lifetimeMs]\n');
   process.exit(64);
@@ -59,7 +60,8 @@ const timer = setInterval(() => {
   } catch {
     lines = 0;
   }
-  if (lines >= 3 || Date.now() - started > 30_000) {
+  const go = goFile === undefined || fs.existsSync(goFile);
+  if ((lines >= 3 && go) || Date.now() - started > 40_000) {
     clearInterval(timer);
     // Give the 1 s tracker a moment, as the other tree checks do.
     setTimeout(() => ac.abort(), 1_500);
@@ -74,6 +76,9 @@ process.stdout.write(
     basis: c?.basis ?? null,
     coverage: r.diagnostics.termination?.coverage ?? null,
     launcherInJob: c?.launcherInJob ?? null,
+    members: c?.jobMembersAtTermination ?? [],
+    membersComplete: c?.jobMembersComplete ?? null,
+    protocolViolation: c === null ? null : c.protocolViolation !== null,
   })}\n`,
 );
 process.exit(0);

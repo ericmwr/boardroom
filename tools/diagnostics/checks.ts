@@ -26,7 +26,7 @@ import { snapshotProcesses, terminateTree, windowsPowerShellPath, windowsTaskkil
 import { isDispatchableKind, resolveExecutable, resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import { getLaunchLog, runAttempt, type HarnessContext } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS, type AttemptResult, type LaunchSpec, type ProviderId, type TreeTerminationEvidence } from '../../src/m0/types.ts';
-import { containmentChecks } from './containment-checks.ts';
+import { containmentChecks, jobEvidenceProblems } from './containment-checks.ts';
 import { DiagSession } from './session.ts';
 
 export type Status = 'PASS' | 'FAIL' | 'UNKNOWN' | 'NOT_APPLICABLE';
@@ -448,6 +448,19 @@ function brief(r: AttemptResult): Record<string, EvidenceValue> {
   return base;
 }
 
+/**
+ * 004A.3 (C-6): on Windows a check that stops a tree passes only through the
+ * normal containment evidence path (job-empty, no protocol violation, complete
+ * member list, every process alive before Stop listed). Returns a FAIL result
+ * to use, or null. Off Windows nothing changes.
+ */
+function windowsEvidenceFailure(ctx: DiagContext, r: AttemptResult, aliveBeforeStop: readonly number[], ev: Record<string, EvidenceValue>): ReturnType<typeof fail> | null {
+  if (ctx.platform !== 'win32') return null;
+  const j = jobEvidenceProblems(r, aliveBeforeStop);
+  Object.assign(ev, j.evidence);
+  return j.problems.length === 0 ? null : fail(`The processes ended, but ${j.problems.join('; ')}.`, 'Report this result.', ev);
+}
+
 const simulationChecks: CheckDef[] = [
   {
     id: 'SIM-ECHO',
@@ -551,6 +564,8 @@ const simulationChecks: CheckDef[] = [
       const r = await runAttempt(fakeSpec(runId, 'slow', { deadlineMs: 1_500 }), h);
       const ev = { ...brief(r), deadlineMs: 1_500, deadlineReachedAt: r.diagnostics.deadlineReachedAt, ...terminationEvidence(r.diagnostics.termination, r.diagnostics.deadlineReachedAt === null ? null : Date.parse(r.diagnostics.deadlineReachedAt), new Map()) };
       if (r.outcome !== 'timed_out') return fail(`Expected timed_out, got ${r.outcome}.`, 'Report this result.', ev);
+      const wf = r.treeTerminated === true ? windowsEvidenceFailure(ctx, r, [], ev) : null;
+      if (wf !== null) return wf;
       if (r.treeTerminated === true) return ok('Timed out at the deadline and every observed process was confirmed gone.', ev);
       if (r.treeTerminated === 'unknown') return unknown('Timed out, but termination could not be confirmed.', 'Report this result.', ev);
       return fail('Timed out, but a process survived termination.', 'Report this result.', ev);
@@ -572,6 +587,8 @@ const simulationChecks: CheckDef[] = [
       const r = await p;
       const ev = { ...brief(r), ...terminationEvidence(r.diagnostics.termination, stopMs, new Map()) };
       if (r.outcome !== 'cancelled') return fail(`Expected cancelled, got ${r.outcome}.`, 'Report this result.', ev);
+      const wf = r.treeTerminated === true ? windowsEvidenceFailure(ctx, r, [], ev) : null;
+      if (wf !== null) return wf;
       if (r.treeTerminated === true) return ok('Cancelled; every observed process was confirmed gone.', ev);
       if (r.treeTerminated === 'unknown') return unknown('Cancelled, but termination could not be confirmed.', 'Report this result.', ev);
       return fail('Cancelled, but a process survived.', 'Report this result.', ev);
@@ -597,15 +614,19 @@ const simulationChecks: CheckDef[] = [
         return fail(String((e as Error).message), 'Report this result.');
       }
       if (ctx.platform === 'win32') await sleep(2_500); // let the 1 s Windows tracker observe the tree
+      const pre = await survivorsOf(w, ctx);
       const stopMs = Date.now();
       ac.abort();
       const r = await p;
       const s = await survivorsOf(w, ctx);
-      const ev = { ...brief(r), ...independentEvidence(s), ...terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()) };
+      const ev: Record<string, EvidenceValue> = { ...brief(r), fakeProcessesAliveBeforeStop: pre.alive.length, ...independentEvidence(s), ...terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()) };
       if (s.alive.length > 0) {
-        return fail(`${s.alive.length} fake process(es) survived Stop. Secondary cleanup is reported separately (sessionCleanup) and does not change this result.`, 'Report this result. Reliable containment may need a Windows Job Object helper (focused follow-up).', ev);
+        return fail(`${s.alive.length} fake process(es) survived Stop. Secondary cleanup is reported separately (sessionCleanup) and does not change this result.`, 'Report this result.', ev);
       }
       if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, 'Report this result.', ev);
+      if (pre.alive.length < 3) return unknown(`Only ${pre.alive.length} of the 3 fake processes were confirmed alive just before Stop, so this run does not show all three ended by Stop.`, 'Run the diagnostics again; report this result if it repeats.', ev);
+      const wf = windowsEvidenceFailure(ctx, r, pre.alive, ev);
+      if (wf !== null) return wf;
       if (r.treeTerminated !== true) return unknown('No survivor found independently, but the harness could not confirm termination.', 'Report this result.', ev);
       return ok(`All 3 fake processes were gone ${Date.now() - stopMs} ms after Stop.`, ev);
     },
@@ -631,12 +652,15 @@ const simulationChecks: CheckDef[] = [
         return fail(String((e as Error).message), 'Report this result.');
       }
       await sleep(lifetime + 1_500);
+      const pre = await survivorsOf(w, ctx);
       const stopMs = Date.now();
       ac.abort();
       const r = await p;
       const s = await survivorsOf(w, ctx);
-      const ev = {
+      const ev: Record<string, EvidenceValue> = {
         ...brief(r),
+        fakeProcessesAliveBeforeStop: pre.alive.length,
+        fakeProcessesExitedBeforeStop: pre.gone.length,
         observedDescendants: r.diagnostics.observedDescendants,
         unresolvedWorkRecorded: h.registry.hasUnresolvedWork(),
         ...independentEvidence(s),
@@ -650,7 +674,12 @@ const simulationChecks: CheckDef[] = [
         );
       }
       if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, 'Report this result.', ev);
-      return ok('The orphaned grandchild was observed while running and terminated individually.', ev);
+      const leafPid = w.pid('leaf');
+      if (leafPid === undefined || !pre.alive.includes(leafPid)) return unknown('The orphaned grandchild was not confirmed alive just before Stop.', 'Run the diagnostics again; report this result if it repeats.', ev);
+      const wf = windowsEvidenceFailure(ctx, r, pre.alive, ev);
+      if (wf !== null) return wf;
+      if (r.treeTerminated !== true) return unknown('No survivor found independently, but the harness could not confirm termination.', 'Report this result.', ev);
+      return ok(ctx.platform === 'win32' ? 'The orphaned grandchild was alive at Stop, listed as a job member, and ended when the job was emptied.' : 'The orphaned grandchild was observed while running and terminated individually.', ev);
     },
   },
   {
@@ -675,6 +704,7 @@ const simulationChecks: CheckDef[] = [
       }
       const claimsMs = Date.now();
       await sleep(1_500);
+      const pre = await survivorsOf(w, ctx);
       const stopMs = Date.now();
       ac.abort();
       const r = await p;
@@ -688,9 +718,14 @@ const simulationChecks: CheckDef[] = [
       const leafPids = w.pidsByRole().get('leaf') ?? [];
       const leafObservedByTracker = r.diagnostics.termination?.targets.some((t) => t.role === 'descendant' && leafPids.includes(t.pid)) ?? false;
       const leafCheckedWithinLifetime = checkedMs - claimsMs < FAKE_LIFETIME.breakaway - 2_000;
-      const ev = {
+      const leafPid = leafPids[0];
+      const ev: Record<string, EvidenceValue> = {
         ...brief(r),
         ...independentEvidence(s),
+        fakeProcessesAliveBeforeStop: pre.alive.length,
+        fakeProcessesExitedBeforeStop: pre.gone.length,
+        leafAliveBeforeStop: leafPid !== undefined && pre.alive.includes(leafPid),
+        leafListedAsJobMember: leafPid !== undefined && (r.diagnostics.containment?.jobMembersAtTermination ?? []).includes(leafPid),
         harnessClaimedSurvivor: claimed,
         harnessRecordedUnresolved: h.registry.hasUnresolvedWork(),
         leafObservedByTracker,
@@ -710,6 +745,11 @@ const simulationChecks: CheckDef[] = [
       if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, 'Report this result.', ev);
       if (leafObservedByTracker) return unknown('The grandchild was observed by the tracker, so this run did not exercise the unobserved case.', 'Run the diagnostics again; report this result if it repeats.', ev);
       if (!leafCheckedWithinLifetime) return unknown('The grandchild is gone, but the check ran too late to rule out that it ended on its own.', 'Run the diagnostics again; report this result if it repeats.', ev);
+      if (leafPid === undefined || !pre.alive.includes(leafPid)) return unknown('The grandchild was not confirmed alive just before Stop, so its end is not evidence of Stop.', 'Run the diagnostics again; report this result if it repeats.', ev);
+      if (leafPid !== undefined && !s.gone.includes(leafPid)) return unknown('The grandchild was not confirmed gone by identity.', 'Report this result.', ev);
+      // W3 on Windows: the unobserved leaf must be listed as a member of Boardroom's job (job-empty path).
+      const wf = windowsEvidenceFailure(ctx, r, pre.alive, ev);
+      if (wf !== null) return wf;
       return ok(`The unobserved grandchild was gone ${checkedMs - stopMs} ms after Stop, long before its ${FAKE_LIFETIME.breakaway} ms lifetime.`, ev);
     },
   },

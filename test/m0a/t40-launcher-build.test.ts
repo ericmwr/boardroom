@@ -1,5 +1,5 @@
 /**
- * T40 (Assignment 004A): the committed launcher binaries match their pinned
+ * T40 (Assignment 004A, extended in 004A.3): the committed launcher binaries match their pinned
  * hashes, contain what the reviewed source says, and (where the cross
  * compiler is installed) rebuild byte-identically from that source.
  *
@@ -103,6 +103,17 @@ test('T40 launcher binaries: pinned hashes, imports, build variants, reproducibl
     // Breakaway limits appear only in the fault-injection path.
     const lines = code.split('\n').filter((l) => /BREAKAWAY_OK/.test(l));
     assert.ok(lines.every((l) => /fault\("weaken-limits"\)/.test(l)), lines.join('\n'));
+  });
+
+  await t.test('job PID list is never read by indexing the one-element ProcessIdList array (004A.3, RC-1)', () => {
+    for (const f of ['launcher.c', 'launcher-msg.h']) {
+      const src = fs.readFileSync(path.join(NATIVE, f), 'utf8');
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      assert.doesNotMatch(code, /ProcessIdList\s*\[/, `${f} indexes ProcessIdList`);
+    }
+    const msg = fs.readFileSync(path.join(NATIVE, 'launcher-msg.h'), 'utf8');
+    assert.match(msg, /memcpy\s*\(/, 'entries are copied out of the raw buffer');
+    assert.match(fs.readFileSync(path.join(NATIVE, 'launcher.c'), 'utf8'), /#include "launcher-msg\.h"/);
   });
 
   await t.test('rebuild from source is byte-identical (needs the cloud cross compiler)', { skip: compilerAvailable() ? false : 'x86_64-w64-mingw32-gcc-win32 not installed (expected on Windows; see BUILD-INFO.md for the independent rebuild procedure)' }, () => {

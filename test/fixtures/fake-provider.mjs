@@ -204,11 +204,19 @@ async function main() {
       return;
     }
     case 'probe': {
-      // Runs the test-only breakaway-probe.exe inside the attempt and replies with its JSON line (W9, W13).
+      // Runs the test-only breakaway-probe.exe inside the attempt (W9a, W9b, W13).
+      //   --probe-mode --job-handles  replies with the probe's JSON line when it exits (W13).
+      //   --probe-mode --direct       W9a: the probe is started DETACHED, so Node does not put
+      //                               it in its own job and Boardroom's job is its immediate job.
+      //   --probe-mode --nested       W9b: the probe is started normally, inside Node's own job
+      //                               (which permits breakaway), nested in Boardroom's job.
+      // For --direct and --nested (004A.3, C-4) the probe's line is written to --probe-out, the
+      // PIDs it reports are claimed in --pid-file (roles probe, breakaway-child, control-child),
+      // and this root stays alive until Stop (bounded by --lifetime).
       recordPid('root');
       const probe = opt('probe');
-      const mode = opt('probe-mode', '--breakaway');
-      if (!probe || !['--breakaway', '--job-handles'].includes(mode)) {
+      const mode = opt('probe-mode', '--job-handles');
+      if (!probe || !['--job-handles', '--direct', '--nested'].includes(mode)) {
         process.stderr.write('fake-provider: probe path or mode missing\n');
         process.exitCode = 64;
         return;
@@ -221,19 +229,60 @@ async function main() {
       } catch (e) {
         fd3 = e && e.code === 'EBADF' ? 'closed' : `error:${e && e.code}`;
       }
-      const child = spawn(probe, [mode], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
-      const chunks = [];
-      child.stdout.on('data', (c) => chunks.push(c));
-      child.on('exit', () => {
+      if (mode === '--job-handles') {
+        const child = spawn(probe, [mode], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+        const chunks = [];
+        child.stdout.on('data', (c) => chunks.push(c));
+        child.on('exit', () => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(Buffer.concat(chunks).toString('utf8').trim());
+          } catch {
+            parsed = null;
+          }
+          reply(JSON.stringify({ probe: parsed, fd3 }));
+        });
+        child.on('error', (e) => reply(JSON.stringify({ probe: null, error: e.code ?? 'spawn-failed', fd3 })));
+        return;
+      }
+      const outFile = opt('probe-out');
+      const hold = String(Math.min(20_000, Math.max(0, Number(opt('probe-hold-ms', '20000')) || 0)));
+      if (!outFile || !opt('pid-file')) {
+        process.stderr.write('fake-provider: --probe-out and --pid-file are required\n');
+        process.exitCode = 64;
+        return;
+      }
+      const child = spawn(probe, [mode, '--hold-ms', hold], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, detached: mode === '--direct' });
+      let buf = '';
+      let done = false;
+      const finish = (obj) => {
+        if (done) return;
+        done = true;
+        const file = opt('pid-file');
+        const lines = [];
+        if (obj && Number.isInteger(obj.probePid) && obj.probePid > 0) lines.push(`probe ${obj.probePid}`);
+        for (const [key, role] of [['breakaway', 'breakaway-child'], ['control', 'control-child']]) {
+          const pid = obj && obj[key] && obj[key].childPid;
+          if (Number.isInteger(pid) && pid > 0) lines.push(`${role} ${pid}`);
+        }
+        if (lines.length > 0) fs.appendFileSync(file, lines.join('\n') + '\n');
+        fs.writeFileSync(outFile, JSON.stringify({ probe: obj, fd3, claims: lines.length }));
+        idleForever();
+      };
+      child.stdout.on('data', (c) => {
+        buf += c.toString('utf8');
+        const nl = buf.indexOf('\n');
+        if (nl < 0) return;
         let parsed = null;
         try {
-          parsed = JSON.parse(Buffer.concat(chunks).toString('utf8').trim());
+          parsed = JSON.parse(buf.slice(0, nl));
         } catch {
           parsed = null;
         }
-        reply(JSON.stringify({ probe: parsed, fd3 }));
+        finish(parsed);
       });
-      child.on('error', (e) => reply(JSON.stringify({ probe: null, error: e.code ?? 'spawn-failed', fd3 })));
+      child.on('exit', () => finish(null));
+      child.on('error', () => finish(null));
       return;
     }
     case 'wmi-escape': {

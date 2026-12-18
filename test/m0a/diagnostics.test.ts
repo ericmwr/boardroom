@@ -9,6 +9,7 @@ import { DIAG_SENTINELS } from '../../tools/diagnostics/checks.ts';
 import { ASSIGNMENT_ID, renderMarkdown, sanitizeDeep, selfCheck, summarize, TOOL_VERSION, type DiagnosticReport } from '../../tools/diagnostics/report.ts';
 import { readGitRevision, sourceFingerprint } from '../../tools/diagnostics/source-info.ts';
 import { parseCounts, parseFailedTests, parseSkipped } from '../../tools/diagnostics/verify-windows.ts';
+import { computeContainmentVerdict, OPTIONAL_CONTAINMENT_CHECKS, REQUIRED_CONTAINMENT_CHECKS } from '../../tools/diagnostics/containment-verdict.ts';
 import { REPO_ROOT } from './helpers.ts';
 
 const STATUSES = new Set(['PASS', 'FAIL', 'UNKNOWN', 'NOT_APPLICABLE']);
@@ -58,6 +59,16 @@ test('Diagnostics utility: offline run produces sanitized Markdown and JSON repo
     assert.ok(c.reason.length > 0, `${c.id} has a reason`);
   }
   assert.deepEqual(report.summary, summarize(report.checks));
+  // 004A.3 (C-7): the verdict's explicit list matches the checks the tool really produces.
+  for (const id of [...REQUIRED_CONTAINMENT_CHECKS, ...OPTIONAL_CONTAINMENT_CHECKS]) {
+    assert.equal(report.checks.filter((x) => x.id === id).length, 1, `${id} appears exactly once in the report`);
+  }
+  const asWindows = computeContainmentVerdict({ isWindows: true, checks: report.checks, unresolvedProcesses: report.executionSafety.unresolvedProcesses });
+  assert.ok(!asWindows.problems.some((p) => /missing|duplicate|unexpected containment check/.test(p)), asWindows.problems.join('; '));
+  if (process.platform !== 'win32') {
+    assert.equal(computeContainmentVerdict({ isWindows: false, checks: report.checks, unresolvedProcesses: false }).verdict, 'NOT EVALUATED');
+    assert.equal(asWindows.verdict, 'NOT ACCEPTED', 'a cloud report (containment checks NOT_APPLICABLE) can never be accepted');
+  }
   for (const id of ['SIM-TREE-CONTAINMENT', 'SIM-BREAKAWAY-OBSERVED', 'SIM-BREAKAWAY-UNOBSERVED', 'SIM-PARENT-CRASH']) {
     const c = report.checks.find((x) => x.id === id)!;
     assert.ok(c, id);
@@ -165,4 +176,65 @@ test('verify:windows summary: parses individual failures and only runs the exist
   assert.deepEqual(scripts, ["tsc, '-p', 'tsconfig.json'", "path.join('tools', 'diagnostics', 'run.ts'), ...wmiOptIn", "path.join('tools', 'diagnostics', 'test-report.ts')"], 'only the typecheck, diagnostics and test-report scripts');
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   assert.equal(pkg.scripts['verify:windows'], 'node tools/diagnostics/verify-windows.ts');
+});
+
+test('Containment verdict (004A.3, C-7): only a complete set of PASS results on Windows is ACCEPTED', () => {
+  const pass = (id: string) => ({ id, category: 'simulation', status: 'PASS', reason: 'ok', evidence: {} });
+  const all = () => REQUIRED_CONTAINMENT_CHECKS.map(pass);
+  const ok = computeContainmentVerdict({ isWindows: true, checks: all(), unresolvedProcesses: false });
+  assert.equal(ok.verdict, 'ACCEPTED');
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.required.length, REQUIRED_CONTAINMENT_CHECKS.length);
+  assert.ok(REQUIRED_CONTAINMENT_CHECKS.includes('SIM-CONTAIN-BREAKAWAY-DIRECT') && REQUIRED_CONTAINMENT_CHECKS.includes('SIM-CONTAIN-BREAKAWAY-NESTED'), 'W9a and W9b are required');
+  assert.ok(!REQUIRED_CONTAINMENT_CHECKS.includes('SIM-CONTAIN-WMI-LIMITATION'), 'W17 is never required');
+
+  // Each required check, in turn: FAIL, UNKNOWN, NOT_APPLICABLE, skipped, missing or duplicated => NOT ACCEPTED.
+  for (const id of REQUIRED_CONTAINMENT_CHECKS) {
+    for (const status of ['FAIL', 'UNKNOWN', 'NOT_APPLICABLE']) {
+      const v = computeContainmentVerdict({ isWindows: true, checks: all().map((c) => (c.id === id ? { ...c, status } : c)), unresolvedProcesses: false });
+      assert.equal(v.verdict, 'NOT ACCEPTED', `${id} ${status}`);
+      assert.deepEqual(v.problems, [`${id}: ${status}`]);
+    }
+    const skipped = computeContainmentVerdict({ isWindows: true, checks: all().map((c) => (c.id === id ? { ...c, status: 'PASS', evidence: { skipped: true } } : c)), unresolvedProcesses: false });
+    assert.equal(skipped.verdict, 'NOT ACCEPTED', `${id} skipped`);
+    const missing = computeContainmentVerdict({ isWindows: true, checks: all().filter((c) => c.id !== id), unresolvedProcesses: false });
+    assert.equal(missing.verdict, 'NOT ACCEPTED', `${id} missing`);
+    assert.equal(missing.required.find((r) => r.id === id)?.result, 'MISSING');
+    const dup = computeContainmentVerdict({ isWindows: true, checks: [...all(), pass(id)], unresolvedProcesses: false });
+    assert.equal(dup.verdict, 'NOT ACCEPTED', `${id} duplicate`);
+    assert.equal(dup.required.find((r) => r.id === id)?.result, 'DUPLICATE');
+  }
+  // A duplicate where one copy FAILs is still not accepted.
+  assert.equal(computeContainmentVerdict({ isWindows: true, checks: [...all(), { ...pass('SIM-CONTAIN-DECOY'), status: 'FAIL' }], unresolvedProcesses: false }).verdict, 'NOT ACCEPTED');
+  // Unresolved processes, an unknown unresolved state, or no report at all.
+  assert.equal(computeContainmentVerdict({ isWindows: true, checks: all(), unresolvedProcesses: true }).verdict, 'NOT ACCEPTED');
+  assert.equal(computeContainmentVerdict({ isWindows: true, checks: all(), unresolvedProcesses: null }).verdict, 'NOT ACCEPTED');
+  assert.equal(computeContainmentVerdict({ isWindows: true, checks: null, unresolvedProcesses: null }).verdict, 'NOT ACCEPTED');
+  assert.equal(computeContainmentVerdict({ isWindows: true, checks: [], unresolvedProcesses: false }).verdict, 'NOT ACCEPTED');
+  // An unexpected containment check id (lists out of step with the tool).
+  assert.equal(computeContainmentVerdict({ isWindows: true, checks: [...all(), pass('SIM-CONTAIN-SOMETHING-NEW')], unresolvedProcesses: false }).verdict, 'NOT ACCEPTED');
+  // The old single W9 id is no longer accepted in place of W9a/W9b.
+  const oldW9 = all().filter((c) => !c.id.startsWith('SIM-CONTAIN-BREAKAWAY-'));
+  assert.equal(computeContainmentVerdict({ isWindows: true, checks: [...oldW9, pass('SIM-CONTAIN-BREAKAWAY-EXPLICIT')], unresolvedProcesses: false }).verdict, 'NOT ACCEPTED');
+  // Off Windows: never evaluated, even with every result PASS.
+  assert.equal(computeContainmentVerdict({ isWindows: false, checks: all(), unresolvedProcesses: false }).verdict, 'NOT EVALUATED');
+
+  // W17 (optional) and provider-readiness findings never change the verdict.
+  for (const w17 of ['FAIL', 'UNKNOWN', 'NOT_APPLICABLE']) {
+    const v = computeContainmentVerdict({ isWindows: true, checks: [...all(), { id: 'SIM-CONTAIN-WMI-LIMITATION', category: 'simulation', status: w17, reason: 'x', evidence: { resultCategory: 'LIMITATION-CONFIRMED' } }], unresolvedProcesses: false });
+    assert.equal(v.verdict, 'ACCEPTED', `W17 ${w17}`);
+    assert.equal(v.optional[0]?.result, 'LIMITATION-CONFIRMED');
+  }
+  const withFindings = computeContainmentVerdict({
+    isWindows: true,
+    checks: [...all(), { id: 'PROV-CLAUDE-EXECUTABLE', category: 'provider', status: 'FAIL', reason: 'cmd shim' }, { id: 'ENV-CREDENTIAL-NAMES', category: 'billing', status: 'FAIL', reason: 'names set' }],
+    unresolvedProcesses: false,
+  });
+  assert.equal(withFindings.verdict, 'ACCEPTED');
+  assert.deepEqual(withFindings.findings.map((f) => f.id), ['PROV-CLAUDE-EXECUTABLE', 'ENV-CREDENTIAL-NAMES']);
+
+  // verify:windows: overall PASS requires the verdict; the obsolete wording is gone.
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'tools', 'diagnostics', 'verify-windows.ts'), 'utf8');
+  assert.match(src, /steps\.every\(\(s\) => s\.status === 'PASS'\) && v\.verdict === 'ACCEPTED'/);
+  assert.doesNotMatch(src, /known breakaway/);
 });
