@@ -1,0 +1,89 @@
+/**
+ * Child environment allowlist (proposal section 7.2, tests T8, T9, T19).
+ *
+ * The child never inherits process.env. Only allowlisted names are copied
+ * from the given parent environment; everything else is dropped. Credential
+ * and routing names can never be added, even explicitly. process.env is never
+ * mutated.
+ */
+import { isDenylistedName, PROVIDER_HOME_VARIABLES } from './billing-guard.ts';
+import type { ChildEnvPlan, ProviderId } from './types.ts';
+
+/** Names copied from the parent when present (compared case-insensitively). */
+export const ENV_ALLOWLIST: readonly string[] = [
+  // Windows
+  'SYSTEMROOT',
+  'WINDIR',
+  'PATH',
+  'PATHEXT',
+  'TEMP',
+  'TMP',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'COMSPEC',
+  // POSIX
+  'HOME',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+];
+
+/** Boardroom-owned names that may be added explicitly. */
+export const BOARDROOM_ADDABLE_NAMES: readonly string[] = ['BOARDROOM_CHANNEL_MARKER', 'BOARDROOM_ATTEMPT_ID'];
+
+export interface ChildEnvOptions {
+  /** Parent environment to copy allowlisted names from. Defaults to process.env. */
+  parentEnv?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+  provider: ProviderId;
+  /** Dedicated provider home directory (simulated in M0A). */
+  providerHome?: string;
+  /** Override PATH for the child (tests use a PATH with no provider directories). */
+  pathOverride?: string;
+  /** Extra Boardroom-owned variables (names must be in BOARDROOM_ADDABLE_NAMES). */
+  extra?: Record<string, string>;
+}
+
+export function buildChildEnv(options: ChildEnvOptions): ChildEnvPlan {
+  const parent = options.parentEnv ?? process.env;
+  const env: Record<string, string> = {};
+  const passedNames: string[] = [];
+  const droppedNames: string[] = [];
+  const addedNames: string[] = [];
+
+  for (const name of Object.keys(parent)) {
+    const value = parent[name];
+    if (value === undefined) continue;
+    const allowed = ENV_ALLOWLIST.includes(name.toUpperCase()) && !isDenylistedName(name);
+    if (!allowed) {
+      droppedNames.push(name);
+      continue;
+    }
+    if (options.pathOverride !== undefined && name.toUpperCase() === 'PATH') continue;
+    env[name] = value;
+    passedNames.push(name);
+  }
+
+  if (options.pathOverride !== undefined) {
+    env.PATH = options.pathOverride;
+    addedNames.push('PATH');
+  }
+
+  if (options.provider !== 'fake' && options.providerHome !== undefined) {
+    const homeVar = PROVIDER_HOME_VARIABLES[options.provider];
+    env[homeVar] = options.providerHome;
+    addedNames.push(homeVar);
+  }
+
+  for (const [name, value] of Object.entries(options.extra ?? {})) {
+    if (!BOARDROOM_ADDABLE_NAMES.includes(name) || isDenylistedName(name)) {
+      throw new Error(`refusing to add non-Boardroom variable to child environment: ${name.slice(0, 40)}`);
+    }
+    env[name] = value;
+    addedNames.push(name);
+  }
+
+  passedNames.sort();
+  droppedNames.sort();
+  return { env, passedNames, droppedNames, addedNames };
+}

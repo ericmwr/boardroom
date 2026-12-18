@@ -1,0 +1,226 @@
+/**
+ * Shared types for the M0A offline execution harness.
+ *
+ * Scope: M0A only (Assignment 002). Nothing in src/m0 talks to a real AI
+ * provider. Provider labels ('codex', 'claude', 'grok') select billing-guard
+ * rules and output parsers; in M0A every launch is executed by the fake
+ * provider fixture (see ExecutionPolicy).
+ */
+
+export type ProviderId = 'codex' | 'claude' | 'grok' | 'fake';
+
+/** Parser selected for a launch's stdout. */
+export type OutputFormat = 'claude' | 'codex' | 'grok';
+
+/**
+ * How an executable is launched.
+ * - exe:    Windows native executable (.exe / .com)
+ * - native: POSIX binary (ELF or Mach-O)
+ * - script: POSIX file starting with "#!" (interpreter script; may be a shim)
+ * - cmd / bat / ps1: Windows script launchers (shims); refused for dispatch
+ * - other:  anything else that was found but not recognised
+ * - missing: not found
+ */
+export type LauncherKind = 'exe' | 'native' | 'script' | 'cmd' | 'bat' | 'ps1' | 'other' | 'missing';
+
+export interface ResolvedExecutable {
+  /** Requested command name, e.g. "codex". */
+  name: string;
+  /** Absolute path, or null when missing / rejected. */
+  absolutePath: string | null;
+  launcherKind: LauncherKind;
+  /** Where the path came from. */
+  source: 'explicit' | 'path-search' | 'none';
+  /** True when the launcher is a shim or script rather than a native binary (where identifiable). */
+  isShim: boolean | 'unknown';
+  /** Other matches seen on PATH (absolute paths), for diagnostics only. */
+  otherCandidates: string[];
+  /** Set when resolution refused the request (for example a relative explicit path). */
+  rejectedReason?: string;
+}
+
+/** Result of building a child environment from the allowlist. Never contains denylisted names. */
+export interface ChildEnvPlan {
+  env: Record<string, string>;
+  /** Names copied from the parent (values are not recorded here). */
+  passedNames: string[];
+  /** Names present in the parent that were dropped. Names only. */
+  droppedNames: string[];
+  /** Names explicitly added by Boardroom (provider home, channel marker...). */
+  addedNames: string[];
+}
+
+export type Outcome =
+  | 'success'
+  | 'refusal'
+  | 'invalid_output'
+  | 'timed_out'
+  | 'cancelled'
+  | 'login_required'
+  | 'quota_reached'
+  | 'unavailable'
+  | 'unsupported'
+  | 'blocked_billing'
+  | 'interrupted'
+  | 'unknown_failure'
+  // Added in Assignment 002 (documented deviation): refusals decided by the
+  // attempt registry or input validation before any process is created.
+  | 'rejected_duplicate'
+  | 'blocked_unresolved_work'
+  | 'budget_exhausted'
+  | 'run_paused'
+  | 'rejected_input';
+
+/** Outcomes decided before dispatch: no process was created for them. */
+export const PRE_DISPATCH_OUTCOMES: readonly Outcome[] = [
+  'blocked_billing',
+  'unsupported',
+  'unavailable',
+  'rejected_duplicate',
+  'blocked_unresolved_work',
+  'budget_exhausted',
+  'run_paused',
+  'rejected_input',
+];
+
+export interface ProcessIdentity {
+  pid: number;
+  /**
+   * Platform start token used to detect PID reuse
+   * (Linux: /proc starttime; macOS: ps lstart; Windows: CIM CreationDate).
+   * null when it could not be read.
+   */
+  startToken: string | null;
+}
+
+export type ProcessState = 'alive' | 'dead' | 'reused' | 'unknown';
+
+export interface TerminationTarget {
+  pid: number;
+  role: 'root' | 'descendant' | 'group-member';
+  startToken: string | null;
+  finalState: ProcessState;
+  /** ISO time the process was first observed gone, if observed. */
+  goneObservedAt: string | null;
+}
+
+export interface TreeTerminationEvidence {
+  platform: NodeJS.Platform;
+  method: 'posix-process-group' | 'windows-taskkill' | 'none';
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  rootPid: number;
+  targets: TerminationTarget[];
+  survivors: number[];
+  /**
+   * contained: every observed target is gone.
+   * survivors: at least one observed target is still alive.
+   * unknown: liveness could not be established for at least one target.
+   */
+  status: 'contained' | 'survivors' | 'unknown';
+  /** Always 'observed-processes-only': processes never observed cannot be claimed. */
+  coverage: 'observed-processes-only';
+  /** taskkill exit codes (Windows) or signals sent (POSIX), for evidence. */
+  actions: string[];
+}
+
+export interface RedactedDiagnostics {
+  promptBytes: number;
+  /** First 12 hex chars of SHA-256 of the stdin prompt; never the prompt itself. */
+  promptSha256Prefix: string | null;
+  argCount: number;
+  stdoutBytes: number;
+  stderrBytes: number;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  /** Redacted, length-limited stderr excerpt. Never used as a reply. */
+  stderrExcerpt: string;
+  lateChunksDiscarded: number;
+  lateBytesDiscarded: number;
+  cancelRequestedAt: string | null;
+  deadlineReachedAt: string | null;
+  exitObservedAt: string | null;
+  observedDescendants: number;
+  termination: TreeTerminationEvidence | null;
+  /** Names-only reasons from the billing guard or registry. */
+  reasons: string[];
+  parseNote: string | null;
+}
+
+export interface AttemptResult {
+  /** null when the launch was refused before a reservation was made. */
+  attemptId: string | null;
+  runId: string;
+  turnKey: string;
+  provider: ProviderId;
+  outcome: Outcome;
+  /** True only when the registry accepted this result for its live reservation. */
+  accepted: boolean;
+  /** True when a child process was created for this attempt. */
+  dispatched: boolean;
+  pid: number | null;
+  exitCode: number | null;
+  signal: string | null;
+  startedAt: string;
+  endedAt: string;
+  treeTerminated: boolean | 'unknown' | 'not-needed';
+  /** Parsed reply (success) or refusal text. Absent for every other outcome. */
+  replyText?: string;
+  cwd: string | null;
+  diagnostics: RedactedDiagnostics;
+}
+
+/**
+ * M0A execution policy. Only 'fake-only' exists: the harness refuses to start
+ * any executable other than the Node runtime running the fake provider script.
+ * A live mode is deliberately not defined (M0B is not authorized).
+ */
+export interface ExecutionPolicy {
+  mode: 'fake-only';
+  /** Absolute path of test/fixtures/fake-provider.mjs. */
+  fakeProviderScript: string;
+  /** Absolute path of the Node runtime allowed to run it (normally process.execPath). */
+  nodeExecutable: string;
+}
+
+export interface LaunchSpec {
+  runId: string;
+  /** Identifies the turn within the run; one attempt per (runId, turnKey). */
+  turnKey: string;
+  provider: ProviderId;
+  /** Which parser reads stdout. */
+  outputFormat: OutputFormat;
+  executable: ResolvedExecutable;
+  /** Argument array. Never a command string; never passed through a shell. */
+  args: readonly string[];
+  stdinText?: string;
+  env: ChildEnvPlan;
+  /**
+   * Names (only) of variables present in the parent environment, used by the
+   * billing guard. Values are never needed or read.
+   */
+  parentEnvNames: readonly string[];
+  /** Dedicated (simulated in M0A) provider home directory, if any. */
+  providerHome?: string;
+  deadlineMs: number;
+  maxStdinBytes: number;
+  maxStdoutBytes: number;
+  maxStderrBytes: number;
+  signal?: AbortSignal;
+}
+
+export const DEFAULT_LIMITS = {
+  /** v0.3: 120 seconds per launch. */
+  deadlineMs: 120_000,
+  maxStdinBytes: 256 * 1024,
+  maxStdoutBytes: 1024 * 1024,
+  maxStderrBytes: 64 * 1024,
+  /** SIGTERM grace before SIGKILL on POSIX. */
+  terminationGraceMs: 500,
+  /** How long to keep checking that terminated processes are gone. */
+  verifyTimeoutMs: 10_000,
+} as const;
+
+/** v0.3 Council execution budget (preserved unchanged; no recovery functionality). */
+export const COUNCIL_ATTEMPT_LIMIT = 6;
