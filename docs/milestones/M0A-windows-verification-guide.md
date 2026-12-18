@@ -111,8 +111,9 @@ If Windows shows a firewall or SmartScreen prompt for Node.js, choose
 
 ## 5. Install development tools and run the test suite
 
-These steps produce the Windows results for tests T1 to T24, including
-the Windows-specific T14, T15 and T22.
+These steps produce the Windows results for tests T1 to T31, including
+the Windows-specific T14, T15 and T22, and the process-identity and
+recovery tests T25 to T27 and T30.
 
 ```
 npm ci
@@ -150,7 +151,7 @@ Results you should **expect**, which are not problems with your PC:
 | `PROV-*-EXECUTABLE` | PASS or UNKNOWN | UNKNOWN only means the CLI was not found on PATH. It is not evidence of incompatibility. FAIL means only a `.cmd`/`.ps1` shim was found (see the recommended action) |
 | `PROV-*-VERSION` | UNKNOWN | Version commands are not authorized yet |
 | `BILL-CODEX`, `BILL-CLAUDE`, `BILL-GROK` | UNKNOWN | Account billing settings can only be confirmed by you, in M0B. FAIL means a key or routing variable name is set for that provider |
-| `SIM-BREAKAWAY-UNOBSERVED` | Probably FAIL | A deliberately "escaping" fake process that the harness never saw. This is the known gap that a Windows Job Object would close. The result is evidence for that recommendation |
+| `SIM-BREAKAWAY-UNOBSERVED` | Probably FAIL | A deliberately "escaping" fake process that the harness never saw. This is the known gap that a Windows Job Object would close. The result is evidence for that recommendation. It stays FAIL even when the clean-up afterwards worked; the clean-up result is listed separately under `sessionCleanup` |
 
 Results that **matter most** for M0A acceptance on Windows:
 
@@ -162,6 +163,24 @@ Results that **matter most** for M0A acceptance on Windows:
 - `ENV-CREDENTIAL-NAMES`: FAIL means one or more API-key or routing
   variable **names** are set in your Windows environment. Only names
   are listed. Do not send the values to anyone.
+
+**Execution safety (new in tool version 0.2.0).** Near the top of the
+Markdown report there is a row "Unresolved fake processes" and a section
+"Execution safety".
+
+- `none` means every fake test process was confirmed gone, checked by
+  its start time and not just its process number.
+- `YES` means at least one fake process could not be confirmed gone.
+  The utility then **skips** the remaining checks that would start
+  processes. Each skipped check shows `UNKNOWN` with a reason that
+  starts "Skipped:". Read-only checks still run. This is a safety stop,
+  not a crash. Report it as it is, and follow step 8 to look for
+  leftover `node.exe` processes before running anything again.
+- In each simulation check, `sessionCleanup` shows what the clean-up
+  did. `cleanupAttempted` lists processes it tried to stop.
+  `cleanupConfirmedGone` lists those confirmed stopped. `cleanupRefused`
+  lists those it deliberately did **not** stop because it could not
+  prove they were the test's own processes.
 
 In the test output file, the last lines show `pass`, `fail` and
 `skipped` counts. Lines starting with `✖` are failing tests; lines
@@ -206,3 +225,4 @@ Nothing is sent automatically.
 | `npm ci` fails with a network error | Check internet access. `npm run diagnostics` still works without it |
 | `npm ci` says the lockfile is out of sync | You may have a different branch or an edited folder. Download the ZIP again from the pull request branch |
 | Diagnostics print "Self-check found possibly sensitive content ... Reports were NOT written" | Copy that message (it contains no sensitive values) and send it instead of the reports |
+| Diagnostics print "WARNING: some fake processes could not be confirmed gone" | Expected safety behaviour, not a crash. Keep the reports and send them. Then wait two minutes (the fake processes end on their own), check Task Manager as in step 8, and only then run the diagnostics again if asked to |

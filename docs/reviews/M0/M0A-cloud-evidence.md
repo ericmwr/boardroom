@@ -1,4 +1,4 @@
-# M0A cloud evidence (Assignment 002)
+# M0A cloud evidence (Assignments 002 and 002.1)
 
 | Item | Value |
 |---|---|
@@ -28,7 +28,7 @@ T17 late-output writers, T23 shell-script stand-in, T1 POSIX file
 modes); the Windows-only behaviour they correspond to is covered by the
 diagnostic checks.
 
-## Test matrix T1 to T24
+## Test matrix T1 to T24 (Assignment 002)
 
 | Test | Description | Cloud result | Windows result | Evidence (cloud) | Outstanding verification |
 |---|---|---|---|---|---|
@@ -56,6 +56,50 @@ diagnostic checks.
 | T22 | Parent crash | PASS | **PENDING (required)** | Parent killed with 3 fake processes alive; journal recovery marks attempt `interrupted`, blocks launches, identity-checked cleanup `contained`, launches resume after verification | **Windows behaviour (`SIM-PARENT-CRASH`)** |
 | T23 | Zero real launches | PASS (5) | PENDING | Stand-ins named codex/claude/grok refused before spawn and never executed; policy admits only Node + fake script; test PATH has no provider; launch log all `node`; single spawn site | — |
 | T24 | Independent Council inputs | PASS (4) | PENDING (not required) | Three frozen snapshots: no peer answers, no other channel, own marker only, immutable, unaffected by later history | Full Council behaviour is M1 |
+
+## Assignment 002.1 corrections: commands and observed results
+
+Run on 2026-12-18 in the same cloud container, after the corrections
+for review findings F-001 to F-005 (see
+[PR-002-review-dispositions.md](PR-002-review-dispositions.md)).
+
+| Command | Observed result |
+|---|---|
+| `npm run typecheck` | Exit 0, no diagnostics |
+| `npm test` | Exit 0. `tests 130, pass 130, fail 0, cancelled 0, skipped 0`, about 33 s (baseline before 002.1: 93 tests, all passing). No fake process left running afterwards (`ps` check) |
+| `npm run diagnostics` | Exit 0. PASS 18, FAIL 3, UNKNOWN 7, NOT_APPLICABLE 2 (same counts and the same three FAILs as the 002 baseline); report self-check PASS; execution safety: no unresolved processes, no check skipped |
+| `npm run test:report` | Exit 0; 130 pass, 0 fail; sanitized output file written; no sentinel strings |
+
+During development one run had 1 of 130 failing (the existing report
+self-check test built a schema 1 report without the new
+`executionSafety` field). The fixture was updated to schema 2, that
+file was re-run, then the full suite was run once more (result above).
+
+### Test matrix T25 to T31 (Assignment 002.1)
+
+| Test | Description | Cloud result | Windows result | Evidence (cloud) | Outstanding verification |
+|---|---|---|---|---|---|
+| T25 | PID reuse during diagnostic cleanup | PASS (6) | PENDING | A recorded start token that no longer matches is never signalled and the process holding the PID keeps running. Reuse between the check and the signal is caught by the re-check (injected process list). Confirmed identities are cleaned up and confirmed. Unverifiable claims are refused. Ownership graded `parent-chain` for a real fake tree. No null-token identity or `process.kill` remains in the diagnostics, session or test helpers | Windows start tokens come from CIM `CreationDate` (about 1 s per snapshot), which widens the claim-time capture window |
+| T26 | Unavailable or ambiguous process identity | PASS (5) | PENDING | `alive`, `dead`, `reused`, `unverified` and `inspection-failed` distinguished. No signal for a root without a start token and without a handle, or when the process list is unreadable. The owned child handle authorizes Stop (`rootAuthority=owned-handle`). Uncertain targets are never reported as contained and block the next launch | Windows handle semantics (PID not reused while a handle is open) are documented OS behaviour, not yet observed here |
+| T27 | Interruption between launch and durable registration | PASS (4) | PENDING | Real parent ended at three injected points. Journal contents checked exactly. Never-dispatched, launch-unaccounted (3 of 3 fake processes alive with no PID on record) and identity-unrecorded classified correctly. Launches blocked. Acknowledgement requires a note and persists. No signal on an unverifiable PID | Windows: whether children outlive an abruptly ended parent |
+| T28 | Corrupted intermediate journal entry | PASS (5) | PENDING (platform-independent) | Malformed, invalid-shape and inconsistent entries make the journal corrupt and block launches. Original bytes preserved. A corrupt journal cannot be acknowledged. An incomplete final write is recognized across restarts, acknowledged and persists. A final entry missing only its newline is replayed | — |
+| T29 | Interrupted recovery across repeated restarts | PASS (4) | PENDING (platform-independent) | Identical unresolved work, budget and records after three restarts. A crash during recovery loses nothing. Acknowledgement persists. Corruption is detected on every restart | — |
+| T30 | Unresolved execution across diagnostic scenarios | PASS (3) | PENDING | Unkillable fake processes block later launching checks (never run, reported `UNKNOWN`, `skipped`) while read-only checks run. A thrown check blocks. Harness unresolved work blocks unless independently confirmed gone | Real Windows run of `npm run diagnostics` |
+| T31 | Diagnostic cleanup failure reporting | PASS (3) | PENDING | Failed cleanup reported as attempted, not confirmed. Successful cleanup reported as confirmed, with FAIL kept. Unverifiable identities refused and shown in the Markdown "Execution safety" section | — |
+
+Existing tests modified in 002.1 (assertions kept or strengthened, none
+removed or weakened):
+
+- T14, T15, T22 now use identity-based liveness checks and cleanup
+  instead of PID-only helpers. T14 and T22 additionally assert that an
+  identity was captured for all three fake processes. T22 additionally
+  asserts that the interruption kind is `running`.
+- T16 to T18 (registry sub-tests) use the new
+  `recordDispatch` and `recordSpawn(attemptId, pid, posixGroup)` calls.
+- The diagnostics report test expects schema 2, and its self-check
+  fixture includes the new `executionSafety` field. It also asserts
+  that every simulation check carries `sessionCleanup` evidence and
+  that a surviving breakaway process stays FAIL.
 
 Additional tests (not numbered in the proposal): diagnostic report
 sanitization end to end, and the self-check refusing an unsanitized

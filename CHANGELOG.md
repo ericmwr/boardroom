@@ -8,6 +8,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 002.1 — Execution safety and recovery corrections (on PR #2, in review)
+
+Corrections for review findings F-001 to F-005 at `559233f`; record in
+`docs/reviews/M0/PR-002-review-dispositions.md`.
+
+#### Added
+- `src/m0/owned-processes.ts`: identity-safe bookkeeping and cleanup
+  of fake-provider processes (identity captured at claim time,
+  ownership graded, kill only on a matching start token, results split
+  into attempted / confirmed gone / still alive / refused) (F-001).
+- `tools/diagnostics/session.ts`: diagnostic-session execution safety.
+  Unresolved processes block later process-starting checks, which are
+  reported as skipped (F-005).
+- Tests T25 to T31 (37 new test cases): `t25-t26-process-identity`,
+  `t27-interrupted-launch`, `t28-t29-journal-integrity`,
+  `t30-t31-diagnostic-session`.
+- `docs/reviews/M0/PR-002-review-dispositions.md`.
+
+#### Changed
+- `src/m0/process-tree.ts`, `src/m0/types.ts`: process states are now
+  `alive | dead | reused | unverified | inspection-failed`. Unverified
+  or uninspectable processes are never signalled. The root may be
+  signalled through its owned, unreaped child handle. Evidence adds
+  `uncertain` and `rootAuthority` (F-002).
+- `src/m0/attempt-registry.ts`: `dispatch`, `spawn` (PID) and
+  `identity` journal entries; recovery classifies interrupted attempts
+  (never-dispatched, launch-unaccounted, identity-unrecorded, running)
+  and blocks on the uncertain ones. Operator acknowledgement requires a
+  note. Journal integrity checking distinguishes an incomplete final
+  write from corruption; both block and the evidence is preserved
+  (F-003, F-004).
+- `src/m0/spawn-attempt.ts`: dispatch journaled before `spawn()`, PID
+  journaled synchronously after it, owned-handle authority passed to
+  termination, uncertain targets recorded as unresolved. Test-only
+  fault hooks (F-002, F-003).
+- `tools/diagnostics/checks.ts`, `report.ts`, `run.ts`: identity-based
+  survivor checks and cleanup, a per-check `sessionCleanup` evidence
+  field, and an "Execution safety" report section. Report schema 2,
+  tool version 0.2.0 (F-001, F-005).
+- T14, T15, T22, T16 to T18 and the diagnostics report test were
+  updated to the new APIs and identity-based checks (no assertion
+  removed or weakened).
+- `PROJECT_STATUS.md`, `CLAUDE.md`, `README.md`, the cloud evidence and
+  the Windows verification guide were updated for 002.1. M0A remains
+  pending.
+
 ### Assignment 002 — M0A offline execution harness and diagnostics (pull request in review)
 
 #### Added

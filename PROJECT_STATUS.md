@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-18 (Assignment 002)
+Last updated: 2026-12-18 (Assignment 002.1)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,11 +23,11 @@ of every assignment.
 |---|---|
 | Development phase | M0 technical feasibility |
 | Current milestone | **M0A — Offline feasibility and safety testing (pending)**. M0A stays pending until both the cloud results and the required Windows verification are accepted |
-| Current assignment | **002 — M0A offline execution harness and diagnostic utility** (implementation approved; pull request submitted for review) |
+| Current assignment | **002.1 — Execution safety and recovery corrections** to PR #2 (targeted corrections after the ChatGPT and Grok reviews; submitted on the same pull request). Assignment 002 itself remains in review |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
-| Code in the repository | M0A offline harness (`src/m0/`), fake-provider tests (`test/`), diagnostic utility (`tools/diagnostics/`) — submitted in the Assignment 002 pull request. **The Boardroom application itself is not implemented** |
+| Code in the repository | M0A offline harness (`src/m0/`), fake-provider tests T1 to T31 (`test/`), diagnostic utility (`tools/diagnostics/`) — submitted in PR #2 (Assignments 002 and 002.1). **The Boardroom application itself is not implemented** |
 | M0B live provider verification | **Not authorized** |
 
 Note on Boardroom-v0.3.md: its header still reads "Pending baseline
@@ -44,9 +44,16 @@ on purpose (decision D10), and this file records the approval.
 | 000.3 | Repository baseline and development governance | PR #1 merged by Eric on 2026-12-18 (`46bf591`). Boardroom-v0.3.md became the approved baseline |
 | 001 | M0 technical feasibility proposal (C1) | Complete. Proposal reviewed by ChatGPT (architecture) and Grok (independent review); both approved M0A development. Preserved in [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) |
 
-Assignment 002 is in review and is not complete until Eric accepts
-and merges its pull request. M0A is not complete until the Windows
-verification is also accepted.
+Assignment 002 (with the 002.1 corrections) is in review and is not
+complete until Eric accepts and merges PR #2. M0A is not complete until
+the Windows verification is also accepted.
+
+Review status of PR #2: ChatGPT (architecture) and Grok (independent
+review) both accepted the architecture and direction at `559233f`.
+They disagreed on whether five execution-safety findings (F-001 to
+F-005) had to be fixed before the Windows run. Assignment 002.1
+addressed them: four accepted, one partially accepted. The record is in
+[docs/reviews/M0/PR-002-review-dispositions.md](docs/reviews/M0/PR-002-review-dispositions.md).
 
 ## Environment readiness
 
@@ -54,7 +61,7 @@ verification is also accepted.
 |---|---|---|
 | Cloud environment (git, Node.js 24, GitHub access) | Ready | Observed in Assignment 002 (Node.js 24.22.3 available in the cloud) |
 | GitHub branch / commit / pull request workflow | Ready | ADR-001; exercised in 000.3 and 002 |
-| M0A offline harness, cloud results | Delivered for review | Cloud test and diagnostic evidence in [docs/reviews/M0/M0A-cloud-evidence.md](docs/reviews/M0/M0A-cloud-evidence.md) |
+| M0A offline harness, cloud results | Delivered for review | 130 of 130 tests pass in the cloud after 002.1 (baseline 93). Evidence in [docs/reviews/M0/M0A-cloud-evidence.md](docs/reviews/M0/M0A-cloud-evidence.md) |
 | Local Windows environment | **Partial** | Not yet verified. Eric runs the diagnostic utility using [the Windows guide](docs/milestones/M0A-windows-verification-guide.md) |
 | Windows process-tree control and isolation (T14, T15, T22) | **Pending** | Requires Eric's Windows run; no Windows result exists yet |
 | Installed provider CLIs (Codex, Claude Code, Grok Build) | Not verified | The diagnostic locates them without running them; real verification is M0B (not authorized) |
@@ -71,12 +78,15 @@ verification is also accepted.
    not guaranteed without an OS-level mechanism (Windows Job Object).
    The harness reports this honestly as FAIL in the diagnostic; a
    focused follow-up may be needed depending on the Windows evidence.
+   Since 002.1, the diagnostic cleans up such a process only when its
+   identity is confirmed, and any process it cannot account for stops
+   the remaining process-starting checks.
 
 ## Pending decisions
 
 | # | Decision | Owner |
 |---|---|---|
-| 1 | Accept and merge the Assignment 002 pull request | Eric |
+| 1 | Accept the 002.1 dispositions and merge PR #2 (Assignments 002 and 002.1) | Eric (with ChatGPT and Grok review of the corrections) |
 | 2 | Accept M0A after reviewing the Windows diagnostic and test reports | Eric (with ChatGPT and Grok review) |
 | 3 | Whether a Windows Job Object helper should be evaluated (depends on Windows T15 evidence) | ChatGPT / Eric |
 | 4 | Record dedicated provider home directories (approved as an integration strategy) as ADR-005 | ChatGPT / Eric |
@@ -87,6 +97,7 @@ verification is also accepted.
 
 ## Next planned assignment
 
-Not yet defined. Expected: Eric's Windows verification run of the
-Assignment 002 utility, review of the results, and any corrections.
+Not yet defined. Expected: review of the 002.1 corrections, then Eric's
+Windows verification run of the utility (diagnostics tool 0.2.0,
+report schema 2), review of the results, and any corrections.
 M0B must not start until separately authorized.

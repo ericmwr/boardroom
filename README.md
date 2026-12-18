@@ -84,7 +84,7 @@ Requires Node.js 24 LTS. No AI provider is started by any of these.
 ```
 npm run diagnostics   # offline checks, sanitized reports in diagnostics-output/
 npm ci                # install the two pinned development dependencies
-npm test              # offline tests T1 to T24 with fake providers
+npm test              # offline tests T1 to T31 with fake providers
 npm run typecheck     # strict TypeScript check
 ```
 
