@@ -5,7 +5,8 @@
 > passed with the 13 expected skips, 0 violations, 0 unresolved processes.
 > See [M0A-windows-run-4-evidence.md](../reviews/M0/M0A-windows-run-4-evidence.md).
 > Row 1 was met by the source fingerprint; the copy was a ZIP download, so
-> no Git revision was recorded.
+> no Git revision was recorded. Eric formally accepted M0A in Assignment
+> 004A.5 (pending the merge of PR #4).
 
 This run checks the corrected Windows Job Object launcher on your PC. It
 uses the same one-command tool as before

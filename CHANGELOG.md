@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004A.5 — Final review disposition and M0A acceptance (documentation only, on PR #4)
+
+#### Changed
+- `docs/reviews/M0/M0A-windows-run-4-evidence.md`: Grok Review 009A
+  recorded (no blocking findings; its F-001, the inferred W9a
+  immediate-job hierarchy, accepted as a documented limitation) and
+  Eric's formal acceptance of M0A.
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/milestones/M0-plan.md`,
+  `docs/milestones/M0A-windows-containment-verification.md`,
+  `docs/reviews/M0/README.md` and
+  `docs/reviews/M0/M0A-windows-run-3-analysis.md`: M0A technically
+  verified and formally accepted, pending the merge of PR #4; provider
+  readiness named as the next development activity. Limitations and the
+  M1 response-integrity requirement unchanged. No code, test, binary or
+  dependency change.
+
 ### Assignment 004A.4 — Windows run 4 evidence and M0A closure preparation (documentation only, on PR #4)
 
 Native Windows run 4 of the 004A.3 code (fingerprint `83525dff63162dc2`):
@@ -22,7 +38,7 @@ binary or dependency change; fingerprint and executable hashes unchanged.
   resolution of run 3 findings F-001 to F-006, Claude's independent
   assessment, provider readiness and billing findings (kept separate from
   containment), remaining limitations, review record (Architect; Grok
-  009A pending its text) and the accepted M1 response-integrity
+  009A dispositions added in 004A.5) and the accepted M1 response-integrity
   requirement.
 
 #### Changed

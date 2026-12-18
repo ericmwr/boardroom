@@ -7,7 +7,7 @@
 | Plan source | Assignment 001 proposal "M0 Technical Feasibility Proposal" (Claude, 2026-12-18), preserved below |
 | Reviews | Architectural review by ChatGPT (P1) and independent technical review by Grok (G1). Both approved M0A development. Outcomes: [docs/reviews/M0/](../reviews/M0/README.md) |
 | Authorization | Assignment 002 (Eric, 2026-12-18): **M0A implementation approved**. **M0B live provider verification is not authorized.** |
-| M0A status | **Technically verified, pending Eric's formal acceptance and the merge of PR #4.** Offline harness verified on native Windows (Assignment 002.4, [evidence](../reviews/M0/M0A-windows-verification-evidence.md)). Unobserved-breakaway containment resolved by the Job Object launcher (004A, 004A.3) and verified in Windows run 4 ([evidence](../reviews/M0/M0A-windows-run-4-evidence.md)) |
+| M0A status | **Technically verified and formally accepted by Eric (Assignment 004A.5), pending the merge of PR #4.** Offline harness verified on native Windows (Assignment 002.4, [evidence](../reviews/M0/M0A-windows-verification-evidence.md)). Unobserved-breakaway containment resolved by the Job Object launcher (004A, 004A.3) and verified in Windows run 4 ([evidence](../reviews/M0/M0A-windows-run-4-evidence.md)) |
 | Specification baseline | [Boardroom-v0.3.md](../../Boardroom-v0.3.md) (approved by merge of PR #1) |
 
 This document has two parts:

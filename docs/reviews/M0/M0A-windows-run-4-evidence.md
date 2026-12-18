@@ -6,8 +6,8 @@ Claude reviewed them independently in Assignment 004A.4. This document is
 a **sanitized summary**. The raw reports are not committed, because they
 contain machine-specific process IDs, timestamps and environment details.
 
-**Status: technically verified. M0A acceptance is Eric's formal decision,
-together with the merge of PR #4.**
+**Status: technically verified and formally accepted by Eric
+(Assignment 004A.5), pending the merge of PR #4.**
 
 ## 1. What ran
 
@@ -176,7 +176,9 @@ acceptance. They matter for M0B (not authorized).
   probe being listed in Boardroom's job and by error 5, not observed
   directly. Another breakaway-forbidding job in between would also give
   error 5. That would not weaken containment, but it would make W9a less
-  specific.
+  specific. Grok Review 009A raised this as its finding F-001 (P3, Low);
+  disposition: accepted as a documented limitation, no correction
+  (section 8).
 - **Unsigned binaries.** Not code-signed; signing is Eric's decision if
   Smart App Control blocks the launcher.
 - **Member lists capped at 64 PIDs**; incomplete lists are never full
@@ -187,10 +189,27 @@ acceptance. They matter for M0B (not authorized).
 - **Architect:** independently reviewed the run 4 reports and recommends
   technical acceptance of M0A and approval of PR #4 for merge (as stated
   in Assignment 004A.4).
-- **Grok Review 009A:** Assignment 004A.4 asks for 009A to be recorded
-  with its dispositions. Its text was not provided to Claude, so its
-  findings cannot be reproduced or dispositioned here. They need to be
-  added when the text is available.
+- **Grok Review 009A** (independent review of the implementation at
+  `ff7303b`), recorded in Assignment 004A.5 from the Architect's summary
+  of Grok's review (Claude did not see Grok's own text):
+  - C-1 to C-9 adequately implemented.
+  - The original native serialization defect (RC-1) resolved, by source
+    inspection and regression evidence.
+  - Native implementation appropriate for Windows run 4; no required
+    corrections before run 4.
+  - No material findings blocking merge following successful Windows
+    verification; no additional architectural changes required.
+  - The response-withholding requirement (section 9) is justified, with
+    implementation deferred to the coordinator milestone.
+
+  | 009A finding | Severity | Summary | Disposition |
+  |---|---|---|---|
+  | F-001: W9a immediate-job hierarchy | P3 / Low | Immediate-job status is inferred from detached-process behaviour, demonstrated membership and error 5; an intervening restrictive job remains a residual possibility | **Accept documented limitation.** No correction required. Run 4 then passed all 21 required containment checks. Recorded in section 7 |
+
+  009A's F-001 is a different item from the run 3 findings F-001 to
+  F-006 in section 4.
+- **Eric:** formally accepted M0A in Assignment 004A.5. M0A closes when
+  PR #4 is merged.
 - **Grok Review 008A** (of the 004A.2 plan): recorded in
   [M0A-windows-run-3-analysis.md](M0A-windows-run-3-analysis.md).
 

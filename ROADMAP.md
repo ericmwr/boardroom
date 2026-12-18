@@ -9,7 +9,7 @@ are kept in `docs/milestones/`.
 
 | Milestone | Current state |
 |---|---|
-| M0A | **Technically verified, pending Eric's formal acceptance and the merge of PR #4.** Offline harness verified on native Windows (002.4); Windows Job Object containment implemented (004A, 004A.3) and verified in Windows run 4: containment verdict ACCEPTED, 21 of 21 ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)) |
+| M0A | **Technically verified and formally accepted by Eric (Assignment 004A.5), pending the merge of PR #4.** Offline harness verified on native Windows (002.4); Windows Job Object containment implemented (004A, 004A.3) and verified in Windows run 4: containment verdict ACCEPTED, 21 of 21 ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)) |
 | M0B | Not authorized |
 | M1 to M5 | Not started |
 
