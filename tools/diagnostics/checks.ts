@@ -26,6 +26,7 @@ import { snapshotProcesses, terminateTree, windowsPowerShellPath, windowsTaskkil
 import { isDispatchableKind, resolveExecutable, resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import { getLaunchLog, runAttempt, type HarnessContext } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS, type AttemptResult, type LaunchSpec, type ProviderId, type TreeTerminationEvidence } from '../../src/m0/types.ts';
+import { containmentChecks } from './containment-checks.ts';
 import { DiagSession } from './session.ts';
 
 export type Status = 'PASS' | 'FAIL' | 'UNKNOWN' | 'NOT_APPLICABLE';
@@ -64,6 +65,8 @@ export interface DiagContext {
   tmpRoot: string;
   /** Session-level execution safety (F-005): unresolved processes block later process-starting checks. */
   session: DiagSession;
+  /** W17 (004A): run the opt-in WMI limitation demonstration (--include-wmi-limitation). */
+  includeWmiLimitation?: boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -438,7 +441,11 @@ const billingChecks: CheckDef[] = [
 // ---------------------------------------------------------------------------
 
 function brief(r: AttemptResult): Record<string, EvidenceValue> {
-  return { outcome: r.outcome, dispatched: r.dispatched, exitCode: r.exitCode, signal: r.signal, durationMs: Date.parse(r.endedAt) - Date.parse(r.startedAt), treeTerminated: String(r.treeTerminated) };
+  const base: Record<string, EvidenceValue> = { outcome: r.outcome, dispatched: r.dispatched, exitCode: r.exitCode, signal: r.signal, durationMs: Date.parse(r.endedAt) - Date.parse(r.startedAt), treeTerminated: String(r.treeTerminated) };
+  // 004A: on Windows every attempt runs inside a Job Object; say so in every result.
+  const c = r.diagnostics.containment;
+  if (c !== null) Object.assign(base, { containmentBasis: c.basis, containmentLauncher: c.launcherVariant, providerInJob: c.providerInJob, containmentSetupFailedStage: c.setupFailedStage });
+  return base;
 }
 
 const simulationChecks: CheckDef[] = [
@@ -650,7 +657,7 @@ const simulationChecks: CheckDef[] = [
     id: 'SIM-BREAKAWAY-UNOBSERVED',
     launches: true,
     category: 'simulation',
-    title: 'Grandchild that escapes before it can be observed (known containment gap)',
+    title: 'Grandchild that escapes before it can be observed (W3: Job Object containment on Windows)',
     testRefs: ['T15'],
     run: async (ctx) => {
       // Tracker effectively disabled after its first snapshot, middle exits at once.
@@ -666,22 +673,44 @@ const simulationChecks: CheckDef[] = [
         await p;
         return fail(String((e as Error).message), 'Report this result.');
       }
+      const claimsMs = Date.now();
       await sleep(1_500);
       const stopMs = Date.now();
       ac.abort();
       const r = await p;
       const s = await survivorsOf(w, ctx);
+      const checkedMs = Date.now();
       const claimed = r.diagnostics.termination?.targets.some((t) => s.alive.includes(t.pid)) ?? false;
-      const ev = { ...brief(r), ...independentEvidence(s), harnessClaimedSurvivor: claimed, harnessRecordedUnresolved: h.registry.hasUnresolvedWork(), ...terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()) };
+      // 004A: the success criterion is unchanged (the leaf must be gone after Stop). Two
+      // guards keep the result meaningful: the leaf must not have been observed by the
+      // tracker (else this is the observed case), and it must be gone well before its
+      // bounded lifetime (else it may have ended on its own).
+      const leafPids = w.pidsByRole().get('leaf') ?? [];
+      const leafObservedByTracker = r.diagnostics.termination?.targets.some((t) => t.role === 'descendant' && leafPids.includes(t.pid)) ?? false;
+      const leafCheckedWithinLifetime = checkedMs - claimsMs < FAKE_LIFETIME.breakaway - 2_000;
+      const ev = {
+        ...brief(r),
+        ...independentEvidence(s),
+        harnessClaimedSurvivor: claimed,
+        harnessRecordedUnresolved: h.registry.hasUnresolvedWork(),
+        leafObservedByTracker,
+        msFromClaimsToCheck: checkedMs - claimsMs,
+        leafLifetimeMs: FAKE_LIFETIME.breakaway,
+        ...terminationEvidence(r.diagnostics.termination, stopMs, w.pidsByRole()),
+      };
       if (s.alive.length > 0) {
         return fail(
-          'A grandchild that broke away before any snapshot survived Stop. The harness did not claim it as contained (coverage: observed processes only), but it was not contained. Secondary identity-checked cleanup is reported separately (sessionCleanup) and does not change this result.',
-          'Expected gap without OS-level containment. Recommend a focused follow-up evaluating a Windows Job Object (kill-on-close) helper; no native helper is introduced in this assignment.',
+          'A grandchild that broke away before any snapshot survived Stop. The harness did not claim it as contained, but it was not contained. Secondary identity-checked cleanup is reported separately (sessionCleanup) and does not change this result.',
+          ctx.platform === 'win32'
+            ? 'Containment failure: on Windows this attempt ran inside a Job Object, which should have ended the grandchild. Report this result.'
+            : 'Expected without OS-level containment (POSIX has no Job Object here). Report this result.',
           ev,
         );
       }
       if (s.uncertain.length > 0) return unknown(`${s.uncertain.length} fake process(es) could not be confirmed gone by identity.`, 'Report this result.', ev);
-      return ok('No escaped process survived in this run.', ev);
+      if (leafObservedByTracker) return unknown('The grandchild was observed by the tracker, so this run did not exercise the unobserved case.', 'Run the diagnostics again; report this result if it repeats.', ev);
+      if (!leafCheckedWithinLifetime) return unknown('The grandchild is gone, but the check ran too late to rule out that it ended on its own.', 'Run the diagnostics again; report this result if it repeats.', ev);
+      return ok(`The unobserved grandchild was gone ${checkedMs - stopMs} ms after Stop, long before its ${FAKE_LIFETIME.breakaway} ms lifetime.`, ev);
     },
   },
   {
@@ -801,7 +830,27 @@ const staticChecks: CheckDef[] = [
   },
 ];
 
-export const ALL_CHECKS: readonly CheckDef[] = [...environmentChecks, ...providerChecks(), ...billingChecks, ...simulationChecks, ...staticChecks];
+// Assignment 004A: Windows containment checks (W6 to W19; W1 to W5 and W15 are the SIM-* checks above).
+const windowsContainmentChecks = containmentChecks({
+  repoRoot: REPO_ROOT,
+  fakeScript: FAKE,
+  fakeLifetime: FAKE_LIFETIME,
+  harnessFor,
+  fakeSpec,
+  basicParentEnv,
+  watchPids,
+  survivorsOf,
+  independentEvidence,
+  terminationEvidence,
+  brief,
+  launchCount: () => getLaunchLog().length,
+  ok,
+  fail,
+  unknown,
+  na,
+});
+
+export const ALL_CHECKS: readonly CheckDef[] = [...environmentChecks, ...providerChecks(), ...billingChecks, ...simulationChecks, ...windowsContainmentChecks, ...staticChecks];
 
 export async function runChecks(ctx: DiagContext, onProgress?: (id: string) => void, checks: readonly CheckDef[] = ALL_CHECKS): Promise<CheckResult[]> {
   const results: CheckResult[] = [];

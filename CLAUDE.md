@@ -127,11 +127,18 @@ becomes the approved baseline only when Eric accepts and merges it.
 | Command | Purpose |
 |---|---|
 | `npm ci` | Install the two pinned development dependencies |
-| `npm test` | Offline test suite T1 to T32 (fake providers only) |
+| `npm test` | Offline test suite T1 to T40 (fake providers only) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Runs on any OS but is Windows evidence only on Windows |
+
+| `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
+
+On Windows, the harness starts the provider only through the pinned
+containment launcher (`native/win-job-launcher/`, ADR-006). Any change
+to `launcher.c` requires a rebuild, updated `SHA256SUMS` and
+`PINNED_LAUNCHER_SHA256`, and review; never add an uncontained fallback.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update

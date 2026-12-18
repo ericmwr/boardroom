@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-18 (Assignment 002.4)
+Last updated: 2026-12-18 (Assignment 004A)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -22,8 +22,8 @@ of every assignment.
 | Item | Value |
 |---|---|
 | Development phase | M0 technical feasibility |
-| Current milestone | **M0A — Offline feasibility and safety testing (open)**. The offline harness is verified in the cloud and on native Windows. M0A stays formally open pending resolution of the unobserved-breakaway containment requirement |
-| Current assignment | **002.4 — Native Windows verification evidence** (documentation only) on PR #2. The second native Windows run of the 002.3 code passed (supplied and reviewed by Eric and ChatGPT); all seven run-1 failures are resolved ([evidence](docs/reviews/M0/M0A-windows-verification-evidence.md)) |
+| Current milestone | **M0A — Offline feasibility and safety testing (open)**. The offline harness is verified in the cloud and on native Windows. M0A stays open pending native Windows acceptance of the 004A containment launcher (unobserved-breakaway requirement) |
+| Current assignment | **004A — Native Windows Job Object containment** (implementation, in review): per-attempt Job Object launcher (`native/win-job-launcher/`, [ADR-006](docs/decisions/ADR-006-windows-job-object-containment.md)) integrated into the harness, tests T33 to T40, Windows checks W1 to W19. Cloud evidence only; native Windows run pending ([guide](docs/milestones/M0A-windows-containment-verification.md)). Assignment 004B (provider readiness) runs in parallel on its own branch. Previous: 002.4 Windows verification evidence (PR #2, merged) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |

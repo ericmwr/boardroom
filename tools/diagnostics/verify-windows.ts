@@ -169,7 +169,9 @@ async function main(): Promise<number> {
     // 3. Diagnostics.
     process.stdout.write('\n[3/4] Offline diagnostics (about 1 minute) ...\n');
     const beforeDiag = listOut();
-    const dg = await runNode([path.join('tools', 'diagnostics', 'run.ts')], true);
+    // 004A: the opt-in W17 limitation demonstration is passed through unchanged.
+    const wmiOptIn = process.argv.includes('--include-wmi-limitation') ? ['--include-wmi-limitation'] : [];
+    const dg = await runNode([path.join('tools', 'diagnostics', 'run.ts'), ...wmiOptIn], true);
     const diagJson = [...listOut()].find((f) => !beforeDiag.has(f) && /^boardroom-diagnostics-.*\.json$/.test(f));
     const diagDetails: string[] = [];
     let unresolved = false;

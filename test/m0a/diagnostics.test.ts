@@ -162,7 +162,7 @@ test('verify:windows summary: parses individual failures and only runs the exist
   assert.match(src, /spawn\(process\.execPath, args,/, 'it only starts the Node.js runtime');
   assert.doesNotMatch(src, /shell:\s*true|(?<![.\w])exec\(|execSync\(|spawnSync\(|execFile\(/);
   const scripts = [...src.matchAll(/runNode\(\[([^\]]+)\]/g)].map((m) => m[1]!);
-  assert.deepEqual(scripts, ["tsc, '-p', 'tsconfig.json'", "path.join('tools', 'diagnostics', 'run.ts')", "path.join('tools', 'diagnostics', 'test-report.ts')"], 'only the typecheck, diagnostics and test-report scripts');
+  assert.deepEqual(scripts, ["tsc, '-p', 'tsconfig.json'", "path.join('tools', 'diagnostics', 'run.ts'), ...wmiOptIn", "path.join('tools', 'diagnostics', 'test-report.ts')"], 'only the typecheck, diagnostics and test-report scripts');
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   assert.equal(pkg.scripts['verify:windows'], 'node tools/diagnostics/verify-windows.ts');
 });

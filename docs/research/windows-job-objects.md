@@ -1,3 +1,5 @@
+> **Superseded (Assignment 004A).** The recommendation below was taken up in proposal 003A and implemented as [ADR-006](../decisions/ADR-006-windows-job-object-containment.md). This document is kept unchanged for history.
+
 # Windows Job Objects: recommendation (Assignment 002.3, item 7)
 
 Status: **recommendation only.** Nothing here is implemented; the

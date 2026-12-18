@@ -8,6 +8,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004A — Native Windows Job Object containment (in review)
+
+#### Added
+- `native/win-job-launcher/`: C launcher (kernel32 only, no C runtime)
+  creating one kill-on-close Job Object per attempt, provider created
+  suspended inside it and verified before it runs; reproducible
+  mingw-w64 build (`build.sh`, `--check`), committed production binary
+  (SHA-256 `da0743d4…40ba7e`), `PROTOCOL.md`, `BUILD-INFO.md`, `README.md`.
+- Test-only fault-injection launcher build and breakaway probe in
+  `test/fixtures/win-job-launcher/`; cloud fake launcher
+  `test/fixtures/fake-launcher.mjs`; `test/fixtures/outer-job-host.ts`.
+- `src/m0/windows-cmdline.ts` (libuv-compatible quoting) and
+  `src/m0/windows-containment.ts` (availability check, invocation,
+  strict control-channel parser, evidence types).
+- Tests T33 to T40; diagnostic checks for W6 to W19
+  (`tools/diagnostics/containment-checks.ts`).
+- ADR-006; preserved 003A proposal; Windows containment verification
+  guide.
+
+#### Changed
+- `runAttempt` on Windows starts providers only through the pinned
+  launcher; fails closed as `unsupported` with reason codes; termination
+  by job (`windows-job-object`, coverage `job-object`); journal records
+  the contained provider's identity.
+- `SIM-BREAKAWAY-UNOBSERVED` keeps its success criterion and gains two
+  guards (leaf must not have been observed; must end well before its
+  lifetime). Diagnostics tool 0.4.0, assignment id `004A`; source
+  fingerprint now covers `native/`.
+- T15b/T15c Windows assertions now expect job containment; T23 records
+  the launcher in the launch log.
+
 ### Assignment 002.4 — Native Windows verification evidence (documentation only, on PR #2)
 
 #### Added
