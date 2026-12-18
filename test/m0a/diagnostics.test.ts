@@ -28,7 +28,15 @@ test('Diagnostics utility: offline run produces sanitized Markdown and JSON repo
   const mdText = fs.readFileSync(path.join(outDir, mdFile!), 'utf8');
   const report = JSON.parse(jsonText) as DiagnosticReport;
 
-  assert.equal(report.schemaVersion, 1);
+  assert.equal(report.schemaVersion, 2);
+  // F-005: every process-starting check carries identity-checked cleanup evidence; a failed
+  // containment result is never turned into PASS by the secondary cleanup.
+  assert.equal(typeof report.executionSafety.unresolvedProcesses, 'boolean');
+  for (const c of report.checks.filter((x) => x.id.startsWith('SIM-') && x.evidence.skipped !== true)) {
+    assert.ok('sessionCleanup' in c.evidence, `${c.id} carries session cleanup evidence`);
+  }
+  const unobserved = report.checks.find((x) => x.id === 'SIM-BREAKAWAY-UNOBSERVED')!;
+  if (Number(unobserved.evidence.independentSurvivorCount) > 0) assert.equal(unobserved.status, 'FAIL', 'a survivor is FAIL even after successful secondary cleanup');
   assert.ok(report.checks.length >= 25);
   for (const c of report.checks) {
     assert.ok(STATUSES.has(c.status), `${c.id} has an explicit status`);
@@ -65,8 +73,9 @@ test('Diagnostics utility: offline run produces sanitized Markdown and JSON repo
 
 test('Diagnostics self-check withholds reports that contain sensitive content', () => {
   const draft = {
-    schemaVersion: 1, tool: 't', toolVersion: '0', assignment: '002', milestone: 'M0A', startedAt: 'x', endedAt: 'y',
+    schemaVersion: 2, tool: 't', toolVersion: '0', assignment: '002.1', milestone: 'M0A', startedAt: 'x', endedAt: 'y',
     environment: { platform: 'p', arch: 'a', release: 'r', node: 'n' }, notice: [], summary: { PASS: 0, FAIL: 0, UNKNOWN: 0, NOT_APPLICABLE: 0 },
+    executionSafety: { unresolvedProcesses: false, sessionBlocks: [], skippedChecks: [] },
     checks: [{ id: 'X', category: 'safety', title: 't', testRefs: [], status: 'PASS', reason: `path ${os.homedir()}/x key sk-ant-abcdefghijklmnopqrstu ${DIAG_SENTINELS.OPENAI_API_KEY}`, action: null, evidence: { p: `${os.tmpdir()}/boardroom-diag-1/x` }, durationMs: 1 }],
     selfCheck: { status: 'UNKNOWN', findings: [] },
   } as unknown as DiagnosticReport;

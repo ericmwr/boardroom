@@ -55,7 +55,8 @@ test('T17 late output rejection', async (t) => {
     const res = reg.reserve('r1', 'turn');
     assert.ok(res.ok);
     if (!res.ok) return;
-    reg.recordSpawn(res.attemptId, { pid: 999_999, startToken: null }, false);
+    reg.recordDispatch(res.attemptId);
+    reg.recordSpawn(res.attemptId, 999_999, false);
     assert.equal(reg.acceptResult('r2', res.attemptId), false, 'wrong run id');
     assert.equal(reg.acceptResult('r1', 'not-an-attempt'), false, 'unknown attempt id');
     reg.close(res.attemptId, 'cancelled');
@@ -67,7 +68,8 @@ test('T17 late output rejection', async (t) => {
     reg.createRun('r', 6);
     const res = reg.reserve('r', 'turn');
     if (!res.ok) throw new Error('reserve failed');
-    reg.recordSpawn(res.attemptId, { pid: 999_998, startToken: null }, false);
+    reg.recordDispatch(res.attemptId);
+    reg.recordSpawn(res.attemptId, 999_998, false);
     assert.equal(reg.acceptResult('r', res.attemptId), true);
     assert.equal(reg.acceptResult('r', res.attemptId), false);
   });

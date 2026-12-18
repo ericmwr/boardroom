@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
-import { probeStates } from '../../src/m0/process-tree.ts';
+import { PidClaimWatcher, checkSurvivors, safeCleanup, type CleanupReport, type SurvivorCheck } from '../../src/m0/owned-processes.ts';
 import { resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import type { HarnessContext } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS, type ExecutionPolicy, type LaunchSpec, type OutputFormat, type ProviderId } from '../../src/m0/types.ts';
@@ -132,44 +132,25 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-export function readPidFile(file: string): Map<string, number[]> {
-  const out = new Map<string, number[]>();
-  if (!fs.existsSync(file)) return out;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const [role, pid] = line.trim().split(' ');
-    if (role === undefined || pid === undefined) continue;
-    const list = out.get(role) ?? [];
-    list.push(Number(pid));
-    out.set(role, list);
-  }
-  return out;
+/**
+ * Fake-process bookkeeping for tests (Assignment 002.1, F-001). PIDs from the
+ * fake provider's PID file are tracked together with the identity captured
+ * when the claim was first seen; liveness checks and cleanup go by identity,
+ * never by PID alone.
+ */
+export function watchPids(file: string): PidClaimWatcher {
+  return new PidClaimWatcher({ file });
 }
 
-export async function waitForPidCount(file: string, count: number, timeoutMs = 10_000): Promise<number[]> {
-  const end = Date.now() + timeoutMs;
-  for (;;) {
-    const all = [...readPidFile(file).values()].flat();
-    if (all.length >= count) return all;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${count} pids (have ${all.length})`);
-    await sleep(25);
-  }
+/** Independent liveness check of the watched processes (not the harness's own evidence). */
+export async function survivors(w: PidClaimWatcher, roles?: readonly string[]): Promise<SurvivorCheck> {
+  const pick = <T extends { role: string }>(xs: T[]): T[] => (roles === undefined ? xs : xs.filter((x) => roles.includes(x.role)));
+  return checkSurvivors(pick(w.owned()), pick(w.unverified()));
 }
 
-/** Independent liveness check (not the harness's own evidence). */
-export async function aliveCount(pids: readonly number[]): Promise<number> {
-  const states = await probeStates(pids.map((pid) => ({ pid, startToken: null })));
-  return [...states.values()].filter((s) => s === 'alive').length;
-}
-
-/** Best-effort cleanup for processes a test deliberately left alive. */
-export function forceKill(pids: readonly number[]): void {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      /* already gone */
-    }
-  }
+/** Identity-checked cleanup for processes a test deliberately left alive. */
+export async function cleanupWatched(w: PidClaimWatcher): Promise<CleanupReport> {
+  return safeCleanup(w.owned(), w.unverified());
 }
 
 export function parseReplyJson<T>(replyText: string | undefined): T {

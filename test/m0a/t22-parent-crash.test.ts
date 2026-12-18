@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { terminateTree } from '../../src/m0/process-tree.ts';
-import { REPO_ROOT, aliveCount, forceKill, tempDir, waitForPidCount } from './helpers.ts';
+import { REPO_ROOT, cleanupWatched, survivors, tempDir, watchPids } from './helpers.ts';
 
 const HOST = path.join(REPO_ROOT, 'test', 'fixtures', 'crash-host.ts');
 
@@ -25,14 +25,16 @@ test('T22 parent crash: attempt marked interrupted on restart, surviving childre
     });
     host.stderr.on('data', (c: Buffer) => (hostOut += c.toString()));
   });
-  const pids = await waitForPidCount(pidFile, 3);
+  const w = watchPids(pidFile);
+  await w.waitFor(3);
+  assert.equal(w.owned().length, 3, 'identity captured for all three fake processes while the parent was alive');
   try {
     // Crash the parent abruptly (POSIX SIGKILL / Windows TerminateProcess).
     const hostExit = new Promise((r) => host.once('exit', r));
     host.kill('SIGKILL');
     await hostExit;
 
-    const childrenAfterCrash = await aliveCount(pids);
+    const childrenAfterCrash = (await survivors(w)).alive.length;
     t.diagnostic(`fake processes alive after parent crash: ${childrenAfterCrash}/3`);
 
     // Restart: rebuild state from the journal.
@@ -41,7 +43,8 @@ test('T22 parent crash: attempt marked interrupted on restart, surviving childre
     const a = interrupted[0]!;
     assert.equal(a.state, 'interrupted');
     assert.equal(a.outcome, 'interrupted');
-    assert.ok(a.root !== null, 'the root process was journaled before the crash');
+    assert.equal(a.interruption, 'running', 'PID and start token were journaled before the crash');
+    assert.ok(a.root !== null && a.root.startToken !== null, 'the root process identity was journaled before the crash');
     assert.ok(a.descendants.length >= 2, 'descendants were journaled while running');
     assert.equal(registry.getRun('crash-run')?.attemptsReserved, 1, 'interrupted attempt still counts against the budget');
     assert.equal(registry.hasUnresolvedWork(), true, 'possible surviving processes are unresolved work');
@@ -57,7 +60,8 @@ test('T22 parent crash: attempt marked interrupted on restart, surviving childre
     const ev = await terminateTree({ root: a.root!, known: a.descendants, posixGroup: a.posixGroup, graceMs: 300, verifyTimeoutMs: 5_000 });
     t.diagnostic(`recovery termination: status=${ev.status} actions=${ev.actions.join(' | ')}`);
     assert.equal(ev.status, 'contained');
-    assert.equal(await aliveCount(pids), 0, 'every fake process is gone (independent check)');
+    const after = await survivors(w);
+    assert.equal(after.alive.length + after.uncertain.length, 0, 'every fake process is confirmed gone (independent identity check)');
     registry.markResolved(a.attemptId);
     assert.equal(registry.hasUnresolvedWork(), false);
     const next = registry.reserve('crash-run', 'turn-2');
@@ -68,7 +72,7 @@ test('T22 parent crash: attempt marked interrupted on restart, surviving childre
     assert.equal(again.interrupted.length, 1, 'turn-2 was reserved but never dispatched, so it is interrupted too');
     assert.equal(again.registry.getAttempt(a.attemptId)?.state, 'interrupted');
   } finally {
-    forceKill(pids);
+    await cleanupWatched(w);
     try {
       host.kill('SIGKILL');
     } catch {

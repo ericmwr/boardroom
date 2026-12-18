@@ -5,7 +5,7 @@ import { descendantsOf, windowsTaskkillPath, type ProcessSnapshot } from '../../
 import { runAttempt } from '../../src/m0/spawn-attempt.ts';
 import type { TerminateDeps } from '../../src/m0/process-tree.ts';
 import { execFile } from 'node:child_process';
-import { IS_WINDOWS, aliveCount, fakeSpec, forceKill, harness, newRunId, readPidFile, sleep, tempDir, waitForPidCount } from './helpers.ts';
+import { IS_WINDOWS, cleanupWatched, fakeSpec, harness, newRunId, sleep, survivors, tempDir, watchPids } from './helpers.ts';
 
 test('T14 process-tree containment: root, child and grandchild all gone after Stop', async (t) => {
   const runId = newRunId('t14');
@@ -13,8 +13,11 @@ test('T14 process-tree containment: root, child and grandchild all gone after St
   const pidFile = path.join(tempDir('t14'), 'pids.txt');
   const ac = new AbortController();
   const p = runAttempt(fakeSpec({ scenario: 'spawn-grandchild', scenarioArgs: ['--pid-file', pidFile], runId, signal: ac.signal, deadlineMs: 60_000 }), ctx);
-  const pids = await waitForPidCount(pidFile, 3);
-  assert.equal(await aliveCount(pids), 3, 'all three fake processes running before Stop');
+  const w = watchPids(pidFile);
+  await w.waitFor(3);
+  const pids = w.owned().map((o) => o.pid);
+  assert.equal(pids.length, 3, 'identity captured for all three fake processes');
+  assert.equal((await survivors(w)).alive.length, 3, 'all three fake processes running before Stop');
   const stopMs = Date.now();
   ac.abort();
   const r = await p;
@@ -26,7 +29,9 @@ test('T14 process-tree containment: root, child and grandchild all gone after St
   for (const pid of pids) assert.ok(ev.targets.some((x) => x.pid === pid), `pid ${pid} was a recorded target`);
   for (const x of ev.targets) assert.ok(x.goneObservedAt !== null, `gone time recorded for ${x.role}`);
   // Independent check, not the harness's own evidence:
-  assert.equal(await aliveCount(pids), 0, 'no fake process survives');
+  const after = await survivors(w);
+  assert.equal(after.alive.length, 0, 'no fake process survives');
+  assert.equal(after.uncertain.length, 0, 'every fake process is confirmed gone by identity');
   assert.ok(Date.now() - stopMs < 10_000, 'within 10 s of Stop');
   assert.equal(ctx.registry.hasUnresolvedWork(), false);
 });
@@ -44,12 +49,13 @@ test('T15 orphaned / breakaway descendants', async (t) => {
       fakeSpec({ scenario: 'detached-grandchild', scenarioArgs: ['--pid-file', pidFile, '--middle-lifetime', String(MIDDLE_LIFETIME_MS)], runId, signal: ac.signal, deadlineMs: 60_000 }),
       ctx,
     );
-    await waitForPidCount(pidFile, 3);
-    const leaf = readPidFile(pidFile).get('leaf')![0]!;
+    const w = watchPids(pidFile);
+    await w.waitFor(3);
+    const leaf = w.pid('leaf')!;
     // Let the middle process exit so the grandchild is orphaned before Stop.
     await sleep(MIDDLE_LIFETIME_MS + 700);
-    const middle = readPidFile(pidFile).get('middle')![0]!;
-    assert.equal(await aliveCount([middle]), 0, 'middle exited, leaf is orphaned');
+    const mid = await survivors(w, ['middle']);
+    assert.equal(mid.alive.length + mid.uncertain.length, 0, 'middle exited, leaf is orphaned');
     ac.abort();
     const r = await p;
     try {
@@ -57,10 +63,11 @@ test('T15 orphaned / breakaway descendants', async (t) => {
       t.diagnostic(`observedDescendants=${r.diagnostics.observedDescendants} status=${ev.status} actions=${ev.actions.join(' | ')}`);
       assert.ok(ev.targets.some((x) => x.pid === leaf), 'the orphaned grandchild was observed and targeted');
       assert.equal(ev.status, 'contained');
-      assert.equal(await aliveCount([leaf]), 0, 'orphaned grandchild is gone (independent check)');
+      const l = await survivors(w, ['leaf']);
+      assert.equal(l.alive.length + l.uncertain.length, 0, 'orphaned grandchild is gone (independent check)');
       assert.equal(ctx.registry.hasUnresolvedWork(), false);
     } finally {
-      forceKill([leaf]);
+      await cleanupWatched(w);
     }
   });
 
@@ -74,14 +81,15 @@ test('T15 orphaned / breakaway descendants', async (t) => {
       fakeSpec({ scenario: 'detached-grandchild', scenarioArgs: ['--pid-file', pidFile, '--middle-lifetime', '0'], runId, signal: ac.signal, deadlineMs: 60_000 }),
       ctx,
     );
-    await waitForPidCount(pidFile, 3);
+    const w = watchPids(pidFile);
+    await w.waitFor(3);
     await sleep(800);
-    const leaf = readPidFile(pidFile).get('leaf')![0]!;
+    const leaf = w.pid('leaf')!;
     ac.abort();
     const r = await p;
     try {
       const ev = r.diagnostics.termination!;
-      const leafAlive = (await aliveCount([leaf])) === 1;
+      const leafAlive = (await survivors(w, ['leaf'])).alive.length === 1;
       t.diagnostic(`known gap: unobserved breakaway grandchild alive after Stop = ${leafAlive}; harness coverage = ${ev.coverage}`);
       assert.equal(ev.coverage, 'observed-processes-only');
       assert.ok(!ev.targets.some((x) => x.pid === leaf), 'harness does not claim a process it never observed');
@@ -89,7 +97,8 @@ test('T15 orphaned / breakaway descendants', async (t) => {
       // On POSIX the escaped grandchild runs in its own session, so group kill cannot reach it.
       assert.equal(leafAlive, true, 'documents the gap: an unobserved breakaway process survives');
     } finally {
-      forceKill([leaf]);
+      const c = await cleanupWatched(w);
+      assert.equal(c.resolved, true, 'test cleanup confirmed by identity');
     }
   });
 
@@ -118,8 +127,9 @@ test('T15 orphaned / breakaway descendants', async (t) => {
       fakeSpec({ scenario: 'detached-grandchild', scenarioArgs: ['--pid-file', pidFile, '--middle-lifetime', String(MIDDLE_LIFETIME_MS)], runId, signal: ac.signal, deadlineMs: 60_000 }),
       ctx,
     );
-    await waitForPidCount(pidFile, 3);
-    leaf = readPidFile(pidFile).get('leaf')![0]!;
+    const w = watchPids(pidFile);
+    await w.waitFor(3);
+    leaf = w.pid('leaf')!;
     await sleep(MIDDLE_LIFETIME_MS + 700);
     ac.abort();
     const r = await p;
@@ -134,11 +144,12 @@ test('T15 orphaned / breakaway descendants', async (t) => {
       assert.equal(blocked.outcome, 'blocked_unresolved_work');
       assert.equal(blocked.dispatched, false);
     } finally {
-      forceKill([leaf]);
+      await cleanupWatched(w);
     }
-    // After the survivor is verified gone, the operator can resolve it and launches resume.
-    for (let i = 0; i < 40 && (await aliveCount([leaf])) > 0; i++) await sleep(50);
-    assert.equal(await aliveCount([leaf]), 0);
+    // After the survivor is verified gone (by identity), the operator can resolve it and launches resume.
+    for (let i = 0; i < 40 && (await survivors(w, ['leaf'])).alive.length > 0; i++) await sleep(50);
+    const l = await survivors(w, ['leaf']);
+    assert.equal(l.alive.length + l.uncertain.length, 0);
     ctx.registry.markResolved(r.attemptId!);
     const after = await runAttempt(fakeSpec({ scenario: 'echo', runId, turnKey: 'after', stdinText: 'x' }), ctx);
     assert.equal(after.outcome, 'success');

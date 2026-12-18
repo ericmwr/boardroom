@@ -5,7 +5,7 @@
  * the attempt and its descendants are journaled, and then waits to be killed
  * by the test. It never launches anything except the fake provider.
  *
- * argv: <journalPath> <pidFile> <workRoot>
+ * argv: <journalPath> <pidFile> <workRoot> [faultMode]
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,27 @@ import { resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import { runAttempt } from '../../src/m0/spawn-attempt.ts';
 import { DEFAULT_LIMITS } from '../../src/m0/types.ts';
 
-const [journalPath, pidFile, workRoot] = process.argv.slice(2);
+const [journalPath, pidFile, workRoot, faultMode] = process.argv.slice(2);
+/**
+ * Optional fault injection (T27): end this process abruptly at a chosen point
+ * of the launch sequence, as a crash would.
+ *   crash-after-dispatch          dispatch journaled, process not yet created
+ *   crash-after-spawn             process created, PID not yet journaled
+ *   crash-before-identity         PID journaled, start token not yet journaled
+ */
+const crash = (): never => process.exit(71);
+const faultHooks =
+  faultMode === 'crash-after-dispatch'
+    ? { afterDispatch: crash }
+    : faultMode === 'crash-after-spawn'
+      ? { afterSpawnBeforeRecord: crash }
+      : faultMode === 'crash-before-identity'
+        ? { afterSpawnRecordedBeforeIdentity: crash }
+        : undefined;
+if (faultMode !== undefined && faultHooks === undefined) {
+  process.stderr.write('unknown fault mode\n');
+  process.exit(64);
+}
 if (journalPath === undefined || pidFile === undefined || workRoot === undefined) {
   process.stderr.write('usage: crash-host <journal> <pidFile> <workRoot>\n');
   process.exit(64);
@@ -43,11 +63,11 @@ void runAttempt(
     maxStdoutBytes: DEFAULT_LIMITS.maxStdoutBytes,
     maxStderrBytes: DEFAULT_LIMITS.maxStderrBytes,
   },
-  { registry, policy: { mode: 'fake-only', fakeProviderScript: fake, nodeExecutable: process.execPath }, workRoot },
+  { registry, policy: { mode: 'fake-only', fakeProviderScript: fake, nodeExecutable: process.execPath }, workRoot, ...(faultHooks !== undefined ? { faultHooks } : {}) },
 );
 const timer = setInterval(() => {
   const a = registry.attempts()[0];
-  if (a !== undefined && a.root !== null && a.descendants.length >= 2) {
+  if (a !== undefined && a.root !== null && a.root.startToken !== null && a.descendants.length >= 2) {
     clearInterval(timer);
     process.stdout.write('READY\n');
   }
