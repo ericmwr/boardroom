@@ -43,10 +43,31 @@ escaping, and no credential was exposed.
 
 ## Reviews recorded
 
-- **Grok Independent Review 008A** reviewed the 004A.2 investigation.
-  Eric's 004A.3 assignment states that the Architect reviewed 004A.2 and
-  008A and approved all nine corrections. The full text of 008A was not
-  provided to Claude, so it is not reproduced here.
+- **Grok Independent Review 008A** (of the 004A.2 investigation; text
+  supplied by Eric after 004A.3 was implemented). Verdicts: root causes
+  adequately established (RC-1 verified from the compiled code and the
+  host reproduction); C-1 to C-9 individually acceptable; no material
+  changes required before implementation; run 4 criteria adequate; no
+  further planning round; implementation authorized; no M0A architecture
+  change. Architect conditions A (bounds-checked C buffer handling), B
+  (membership expectations distinguish living from previously exited
+  processes), C (protocol violations fail closed) and D (full SHA-256
+  verification unchanged) all accepted. Two points to honour:
+  - *State explicitly that membership checks apply only to processes
+    expected to be alive at the snapshot.* Done: `jobEvidenceProblems`
+    (`tools/diagnostics/containment-checks.ts`) takes only the PIDs
+    confirmed alive by identity just before Stop; earlier exits are
+    reported separately (`fakeProcessesExitedBeforeStop`); stated in the
+    module header, in C-6 above and in the run 4 matrix.
+  - *W9a should record that the probe itself is a member of Boardroom's
+    job.* Done: W9a fails unless the probe's PID (and the control
+    child's) is in the member list read from Boardroom's job handle. The
+    list is taken at Stop, after the breakaway request; a process cannot
+    leave a job except by breakaway, and the request was refused (error 5),
+    so membership at Stop implies membership at the time of the request.
+  - Residual uncertainty named by Grok: the W9b outcome on the target
+    Windows build, gated by the acceptance rules (child alive after Stop
+    or missing from the member list gives no acceptance).
 - **Architect's additional conditions** as stated in the 004A.3
   assignment: bounds-checked `memcpy` serialization with explicit
   handling of empty, single, multiple, boundary, inconsistent, more-data,
