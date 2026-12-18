@@ -93,7 +93,15 @@ assignment id. Corrected: see "Report metadata" below.
 - `environment.osVersion` added. The test output header and the new
   verification summary carry the same metadata.
 
-## Remaining Windows uncertainties
+## Resolution (Assignment 002.4)
+
+The second native Windows run (supplied and reviewed by Eric and
+ChatGPT) passed with 0 failures and confirmed the predictions: T27
+`after crash: root-ended (claims seen 0/3)` in both cases and T32
+`attempted=1 forced=1 cascade=2 natural=0`. All seven failures above are
+resolved. Evidence: [M0A-windows-verification-evidence.md](M0A-windows-verification-evidence.md).
+
+## Remaining Windows uncertainties (as written for 002.3)
 
 - The libuv job explanation for T27, T31 and T32 is inferred for this
   PC from source and consistent evidence; the next run should show

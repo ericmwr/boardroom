@@ -9,7 +9,7 @@ are kept in `docs/milestones/`.
 
 | Milestone | Current state |
 |---|---|
-| M0A | **In progress, pending.** Plan approved ([docs/milestones/M0-plan.md](docs/milestones/M0-plan.md)); implementation submitted in Assignment 002; Windows verification outstanding |
+| M0A | **In progress, open.** Plan approved ([docs/milestones/M0-plan.md](docs/milestones/M0-plan.md)); implementation submitted in Assignments 002 to 002.3; offline harness verified on native Windows (Assignment 002.4). Open pending containment of unobserved breakaway processes (Windows Job Object evaluation proposed) |
 | M0B | Not authorized |
 | M1 to M5 | Not started |
 

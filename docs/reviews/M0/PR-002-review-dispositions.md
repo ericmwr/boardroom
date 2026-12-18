@@ -416,3 +416,13 @@ more (outcome accounting, POSIX kill counts, no signal on a PID alone in
 every case). The F-001 to F-005 safeguards are unchanged. The Job Object
 question is answered by a recommendation only, in
 [../../research/windows-job-objects.md](../../research/windows-job-objects.md).
+
+## Assignment 002.4: second native Windows run
+
+The second native Windows run of the 002.3 code (source fingerprint
+`712a7f121f9d9069`, matching head `67b4174`) passed: 140 tests, 135
+passed, 0 failed, 5 platform skips; diagnostics with no unresolved
+processes. All seven run-1 failures are resolved. Supplied and reviewed
+by Eric and ChatGPT; recorded in
+[M0A-windows-verification-evidence.md](M0A-windows-verification-evidence.md).
+The unobserved-breakaway containment gap remains open and keeps M0A open.

@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-18 (Assignment 002.3)
+Last updated: 2026-12-18 (Assignment 002.4)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -22,8 +22,8 @@ of every assignment.
 | Item | Value |
 |---|---|
 | Development phase | M0 technical feasibility |
-| Current milestone | **M0A — Offline feasibility and safety testing (pending)**. M0A stays pending until both the cloud results and the required Windows verification are accepted |
-| Current assignment | **002.3 — Native Windows compatibility analysis and targeted corrections** on PR #2. The first native Windows run (002.2 code) had 7 failing tests (12 counting parent groups); all 7 are root-caused and corrected ([analysis](docs/reviews/M0/M0A-windows-run-1-analysis.md)). A second Windows run with `npm run verify:windows` is the intended next activity |
+| Current milestone | **M0A — Offline feasibility and safety testing (open)**. The offline harness is verified in the cloud and on native Windows. M0A stays formally open pending resolution of the unobserved-breakaway containment requirement |
+| Current assignment | **002.4 — Native Windows verification evidence** (documentation only) on PR #2. The second native Windows run of the 002.3 code passed (supplied and reviewed by Eric and ChatGPT); all seven run-1 failures are resolved ([evidence](docs/reviews/M0/M0A-windows-verification-evidence.md)) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
@@ -67,15 +67,16 @@ plus one reporting defect; no safety defect). The record is in
 | Cloud environment (git, Node.js 24, GitHub access) | Ready | Observed in Assignment 002 (Node.js 24.22.3 available in the cloud) |
 | GitHub branch / commit / pull request workflow | Ready | ADR-001; exercised in 000.3 and 002 |
 | M0A offline harness, cloud results | Delivered for review | 140 of 140 tests pass in the cloud after 002.3 (002.2: 136; 002.1: 130; 002: 93). Evidence in [docs/reviews/M0/M0A-cloud-evidence.md](docs/reviews/M0/M0A-cloud-evidence.md) |
-| Local Windows environment | **Partial** | First native run on 2026-12-18 (Windows 11, Node.js 24.20.0, 002.2 code): 119 of 136 passed, 7 tests failed, 5 skipped; diagnostics 18 PASS, 4 FAIL (3 environment findings and the known breakaway gap), no unresolved processes. Corrections in 002.3 await a second run |
-| Windows process-tree control and isolation (T14, T15, T22) | **Passed on the first Windows run** | T14, T15 (3 cases) and T22 passed natively; the unobserved breakaway is FAIL as expected (known gap). Acceptance pending review and the second run |
+| Local Windows environment | **Verified for the offline harness** | Run 2 on 2026-12-18 (Windows 11, Node.js 24.20.0, 002.3 code, fingerprint `712a7f121f9d9069` matching `67b4174`): `npm run verify:windows` Overall PASS; 140 tests, 135 passed, 0 failed, 5 platform skips; diagnostics 18 PASS, 4 FAIL, 7 UNKNOWN, 1 N/A, no unresolved processes. Supplied and reviewed by Eric and ChatGPT ([evidence](docs/reviews/M0/M0A-windows-verification-evidence.md)). Run 1 (002.2 code) failures are all resolved |
+| Windows process-tree control and isolation (T14, T15, T22) | **Observed processes: verified. Unobserved breakaway: not contained** | T14, T15 observed cases and T22 pass natively (runs 1 and 2). A detached grandchild that is never observed escapes (`SIM-BREAKAWAY-UNOBSERVED` FAIL); in the test it ended only because of the fake's time limit. This is an unresolved **production** containment requirement, not a harness defect |
 | Installed provider CLIs (Codex, Claude Code, Grok Build) | Not verified | The diagnostic locates them without running them; real verification is M0B (not authorized) |
 | Individual subscription authentication and billing behaviour | Not verified (UNKNOWN) | Software cannot verify account-side settings; requires M0B and Eric's evidence |
 
 ## Outstanding blockers
 
-1. Windows verification of the M0A harness (Eric's run of the
-   diagnostic utility and test suite) blocks M0A acceptance.
+1. Containment of unobserved breakaway processes on Windows keeps M0A
+   open. The offline harness verification itself is complete (cloud and
+   native Windows).
 2. Provider eligibility for personal scripted use and billing
    precedence are unverified for all three providers (blocks M0B live
    tests and M2).
@@ -92,9 +93,9 @@ plus one reporting defect; no safety defect). The record is in
 
 | # | Decision | Owner |
 |---|---|---|
-| 1 | Accept the 002.3 Windows corrections and merge PR #2 (Assignments 002 to 002.3) | Eric (with ChatGPT and Grok review of the corrections) |
-| 2 | Accept M0A after reviewing the Windows diagnostic and test reports | Eric (with ChatGPT and Grok review) |
-| 3 | Whether to introduce a Windows Job Object launcher helper before M0B (recommended: yes, as its own assignment, before the M0B cancel launches; see [docs/research/windows-job-objects.md](docs/research/windows-job-objects.md)) | ChatGPT / Eric |
+| 1 | Merge PR #2 (Assignments 002 to 002.4) | Eric |
+| 2 | Close M0A once the containment requirement is resolved | Eric (with ChatGPT and Grok review) |
+| 3 | Authorize the proposed Windows Job Object evaluation assignment (recommendation in [docs/research/windows-job-objects.md](docs/research/windows-job-objects.md)) | ChatGPT / Eric |
 | 4 | Record dedicated provider home directories (approved as an integration strategy) as ADR-005 | ChatGPT / Eric |
 | 5 | Update the Project Operating Instructions (section 14 named v0.2 and M0) — the instructions now in use are version-independent; confirm whether this is resolved (proposal D12) | Eric |
 | 6 | Provider version checks (deferred until separately authorized) | Eric |
@@ -103,9 +104,9 @@ plus one reporting defect; no safety defect). The record is in
 
 ## Next planned assignment
 
-A second native Windows run is the intended next activity: `npm ci`
-then `npm run verify:windows`, following the
-[Windows guide](docs/milestones/M0A-windows-verification-guide.md)
-(diagnostics tool 0.3.0, report schema 3). It is followed by review of
-the results and any corrections. M0B must not start until separately
-authorized.
+**Proposed (not authorized):** a Windows Job Object containment
+evaluation, following the milestone lifecycle (proposal, independent
+review, approval, then implementation), starting from
+[docs/research/windows-job-objects.md](docs/research/windows-job-objects.md).
+M0A stays open until containment is resolved. M0B remains
+unauthorized and must not start until separately authorized.

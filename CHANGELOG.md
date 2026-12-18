@@ -8,6 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 002.4 — Native Windows verification evidence (documentation only, on PR #2)
+
+#### Added
+- `docs/reviews/M0/M0A-windows-verification-evidence.md`: second native
+  Windows run of the 002.3 code (supplied and reviewed by Eric and
+  ChatGPT): `npm run verify:windows` Overall PASS, 135 of 140 passed,
+  0 failed, 5 platform skips; source fingerprint matches `67b4174`;
+  all seven run-1 failures resolved; offline harness verification
+  separated from the unresolved production containment requirement.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/milestones/M0-plan.md` and
+  the M0 review documents: Windows harness verification recorded; M0A
+  stays open pending containment of unobserved breakaway processes;
+  Windows Job Object evaluation recorded as the next proposed
+  assignment; M0B stays unauthorized. No code changed.
+
 ### Assignment 002.3 — Native Windows compatibility analysis and targeted corrections (on PR #2, in review)
 
 Analysis of the first native Windows run (002.2 code):
