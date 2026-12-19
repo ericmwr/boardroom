@@ -122,7 +122,7 @@ Specifications are versioned files at the repository root
 version and explain every change to requirements. A new version
 becomes the approved baseline only when Eric accepts and merges it.
 
-## Commands (M0A)
+## Commands (M0A and provider readiness)
 
 | Command | Purpose |
 |---|---|
@@ -132,6 +132,9 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
+| `npm run test:all` | M0A suite (`npm test`) and readiness suite (`npm run test:readiness`); both always run; non-zero exit if either fails. Use before pushing any change |
+| `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2): discovery, publisher and SHA-256 identity, dedicated homes, working-directory isolation, six-stage report; sanitized reports in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
+| `npm run test:readiness` | Readiness regression suite R01 to R24 (synthetic fixtures; R15 and the R22 junction tests run only on Windows) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
 On Windows, the harness starts the provider only through the pinned
@@ -140,6 +143,21 @@ to `launcher.c` requires a rebuild, updated `SHA256SUMS` and
 `PINNED_LAUNCHER_SHA256`, and review; never add an uncontained fallback.
 Read the job's process-ID list only through the bounds-checked code in
 `launcher-msg.h`, never by indexing `ProcessIdList[` (004A.3, RC-1).
+
+Provider readiness rules (ADR-005, Proposed): no readiness result
+grants authority to run a provider (`executionAuthorized` is always
+false and `APPROVED_EXECUTABLE_IDENTITIES` stays empty without a
+separately authorized, reviewed change); only `NO_CONTAMINATION_FOUND`
+isolation satisfies the top readiness level (`UNCERTAIN` is a missing
+prerequisite, `CONTAMINATED` blocks; F-011); readiness tests build
+fixtures through `fakeOpts`, which confines the parent-folder scan to the
+fixture (004B.6, R24), and production code must never supply that hook;
+reports show SHA-256 prefixes
+only; Boardroom never writes outside its own marked homes, never follows
+links or junctions, never overwrites or deletes, and revalidates before
+every write. When an assignment changes the readiness tool, update
+`READINESS_TOOL_VERSION` / `READINESS_ASSIGNMENT_ID` in
+`tools/readiness/report.ts`.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update

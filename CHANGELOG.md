@@ -8,6 +8,131 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004B.8 — Native evidence recorded; PR #3 prepared for merge (documentation only)
+
+#### Added
+- `docs/reviews/M0B-prep/004B-windows-readiness-run-2-evidence.md`:
+  Windows readiness run 2 (004B.7) of `b222080`, fingerprint
+  `5b5c2188005a4eef`, from the Architect-checked reviewer summary.
+  W-R1 to W-R15 all pass; M0A 148/0/13; readiness 132 passed, 0 failed,
+  3 skipped. Run 1 findings are resolved. The offline diagnostic is
+  technically verified, pending Eric's acceptance and merge.
+- Grok Review 014 dispositions and tracked action TA-1 (remove the
+  `--root` suggestion from the `UNCERTAIN` next action; non-blocking;
+  deferred to 005A).
+
+#### Changed
+- ADR-005 (still Proposed): run 2 and Grok Review 014 in the review
+  record; open items listed. Run 1 evidence, readiness README section 8
+  and section 10, review index, `PROJECT_STATUS.md`, `ROADMAP.md`. No
+  code change.
+
+### Assignment 004B.6 — Readiness test corrections and Windows run 2 preparation (on PR #3)
+
+#### Fixed
+- Readiness tests no longer depend on the machine running them. Windows
+  readiness run 1 failed R01, R18 and R20 because fixtures under
+  `%TEMP%` (inside the real user profile) saw the real profile's
+  `CLAUDE.md`, `.claude`, `.codex` and `.cursor` (004B.5 root cause).
+  `fixtureOnlyLstat` moved to `test/readiness/helpers.ts` and is the
+  default of `fakeOpts`; R01 and R19 use it; host-adaptive branches in
+  R19 and R20 removed. The production scan is unchanged.
+
+#### Added
+- R24: production-default scanning finds an instruction file above a
+  fixture; confinement hides it; the readiness command and report never
+  supply the test hook; contamination inside a fixture is still found.
+- R23 subtests 6 and 7 (O-1).
+- `docs/reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md`;
+  `docs/milestones/runtime-working-directory-direction.md` (planning
+  only).
+
+#### Changed
+- O-1: a provider `BLOCKED` by `CONTAMINATED` isolation still lists the
+  other outstanding offline prerequisites; its next action calls it a
+  protective refusal, does not ask for personal files to change, does
+  not suggest `--root`, and defers `--init --apply`. Classification,
+  stage 3 and `executionAuthorized: false` unchanged. Readiness tool
+  0.2.2, assignment ID `004B.6` (report schema unchanged).
+- `docs/readiness/README.md` section 8: Windows readiness run 2 steps
+  with PowerShell 5.1 evidence capture, raw-log sanitization, required
+  versus optional evidence, preview versus initialization; acceptance
+  matrix W-R1 to W-R15 (W-R7 conditional on isolation).
+- ADR-005 (still Proposed): working-directory location provisional;
+  Option B preferred direction; Grok Review 013 record. Dispositions,
+  `PROJECT_STATUS.md`, `CLAUDE.md`, `ROADMAP.md`.
+
+### Assignment 004B.3 — Readiness classification corrections and Windows verification preparation (on PR #3)
+
+#### Changed
+- F-011: `UNCERTAIN` working-directory isolation is a missing
+  prerequisite and prevents `READY_FOR_PROVIDER_COMMAND_CHECKS`;
+  `CONTAMINATED` isolation makes the provider `BLOCKED` (consistent with
+  stage 3). Next actions describe a future, separately authorized
+  isolation diagnostic (not implemented). Readiness tool 0.2.1,
+  assignment ID `004B.3` (report schema unchanged).
+- F-012: `docs/readiness/README.md` section 8 rewritten for a fresh ZIP
+  extraction with `npm.cmd`, corrected file-system effects and an
+  updated acceptance matrix (W-R1 to W-R14).
+- ADR-005 (still Proposed): F-011 classification decision and review
+  record (Architect approval subject to Windows evidence; Grok Review
+  011 summary).
+- `docs/reviews/M0B-prep/PR-003-review-dispositions.md`: Grok Review 011
+  summary and F-011 / F-012 dispositions; `PROJECT_STATUS.md`,
+  `CLAUDE.md`.
+
+#### Added
+- Test R23 (F-011) and an `isolationLstat` test hook in the readiness
+  options.
+
+### Assignment 004B.2 — Provider readiness integration and isolation hardening (on PR #3)
+
+Main (`1f3a892`, M0A accepted) merged into the PR #3 branch without
+conflict. M0A harness, diagnostics, native launcher and binaries
+unchanged. No new dependency. No provider executed, installed or signed
+in; M0B not authorized.
+
+#### Added
+- `npm run readiness`, `npm run test:readiness`, `npm run test:all`
+  (`tools/test-all/run.ts`: runs the M0A and readiness suites, always
+  both, fails if either fails).
+- Executable content identity: full SHA-256 in memory, 16-hex prefix in
+  reports; separate from publisher verification; execution never
+  authorized; empty approved-identity list; full-hash pre-execution
+  check for future use (`src/readiness/identity.ts`).
+- Empty Boardroom working directory (`%LOCALAPPDATA%\Boardroom\work`)
+  and a presence-only parent-folder scan for instruction and
+  configuration names (`src/readiness/isolation.ts`).
+- Six-stage verification table per provider (`src/readiness/stages.ts`).
+- Tests R16 to R22 (markers, revalidation, identity, isolation, stages,
+  combined command, links and Windows junctions).
+- ADR-005 (Proposed), `docs/readiness/rollback.md`,
+  `docs/milestones/M0B-provider-directions.md` (D1 to D9),
+  `docs/reviews/M0B-prep/` (004B Windows discovery evidence; PR #3
+  review dispositions).
+
+#### Changed
+- Ownership marker schema 2 with strict validation (F-008).
+- Initialization revalidates every recorded condition before the first
+  write and before each write; the first failure stops everything
+  (F-009). A path that appears after the preview now stops the run
+  instead of being reported as "already-exists".
+- Providers root refused when any existing ancestor is a link or
+  junction.
+- Readiness report schema 2, tool 0.2.0, assignment 004B.2.
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `CLAUDE.md`, `docs/readiness/README.md`,
+  `docs/decisions/README.md`.
+
+### Assignment 004B — Offline provider readiness diagnostic (on PR #3)
+
+#### Added
+- `src/readiness/`, `tools/readiness/`, `test/readiness/` (R01 to R15),
+  `docs/readiness/README.md`: offline discovery of Codex, Claude Code
+  and Grok Build executables, Authenticode and version metadata on
+  Windows without running them, dedicated provider homes with an
+  explicit, separate initialization mode, environment-name checks,
+  sanitized reports.
+
 ### Assignment 004A.5 — Final review disposition and M0A acceptance (documentation only, on PR #4)
 
 #### Changed

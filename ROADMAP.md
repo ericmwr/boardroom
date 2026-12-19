@@ -9,8 +9,8 @@ are kept in `docs/milestones/`.
 
 | Milestone | Current state |
 |---|---|
-| M0A | **Technically verified and formally accepted by Eric (Assignment 004A.5), pending the merge of PR #4.** Offline harness verified on native Windows (002.4); Windows Job Object containment implemented (004A, 004A.3) and verified in Windows run 4: containment verdict ACCEPTED, 21 of 21 ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)) |
-| M0B | Not authorized |
+| M0A | **Accepted and closed** (Eric's acceptance in 004A.5; PR #4 merged 2026-12-18, `1f3a892`). Offline harness verified on native Windows (002.4); Windows Job Object containment implemented (004A, 004A.3) and verified in Windows run 4: containment verdict ACCEPTED, 21 of 21 ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)) |
+| M0B | **Not authorized.** Offline preparation in progress: provider readiness diagnostic (004B to 004B.8; PR #3, not merged; technically verified on native Windows in run 2, pending Eric's acceptance), ADR-005 Proposed, runtime working-directory direction ([Option B](docs/milestones/runtime-working-directory-direction.md), separate assignment), directions D1 to D9 recorded ([M0B-provider-directions.md](docs/milestones/M0B-provider-directions.md)) |
 | M1 to M5 | Not started |
 
 "Cloud" and "Windows" refer to the environments defined in
@@ -71,6 +71,13 @@ Eric's individual plan without chargeable fallback.
 **Dependencies.** M0A accepted. Per-provider evidence of plan
 coverage, permitted use, billing controls and safe isolation. Eric's
 explicit approval of the call budget.
+
+**Preparation (offline, not M0B itself).** Provider readiness
+diagnostic (`npm run readiness`, PR #3): executable discovery, publisher
+and content identity, dedicated homes (ADR-005), working-directory
+isolation, six-stage reporting. Later preparation steps (initializing
+the homes, installing Codex and Grok, non-model provider commands,
+sign-in into the dedicated homes) each need their own authorization.
 
 **Deliverables.**
 - Single-command diagnostic utility run by Eric that produces a
