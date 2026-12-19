@@ -25,6 +25,13 @@ export const NON_SECRET_VALUE_NAMES: readonly string[] = [
   'PROCESSOR_ARCHITEW6432',
   'HOME',
   'XDG_DATA_HOME',
+  // 005B.2B (ADR-007 V5): further location variables, read only to keep the work root apart from them.
+  'TEMP',
+  'TMP',
+  'PROGRAMDATA',
+  'WINDIR',
+  'PUBLIC',
+  'SYSTEMDRIVE',
 ];
 
 export interface EnvView {

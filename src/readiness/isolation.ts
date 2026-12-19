@@ -1,16 +1,17 @@
 /**
- * Working-directory isolation (Assignment 004B.2, C8).
+ * Working-directory isolation (Assignment 004B.2, C8; since 005B.2B derived
+ * from the runtime work root, ADR-007).
  *
- * Boardroom designates one empty working directory for future provider
- * launches, next to the providers root:
- *   default  %LOCALAPPDATA%\Boardroom\work
- *   general  <parent of the providers root>\work
+ * Providers will run in a fresh folder attempts\a-<id> below the runtime
+ * work root (step S5). Nothing is derived from the providers root any more:
+ * the legacy %LOCALAPPDATA%\Boardroom\work directory is gone.
  *
  * Provider CLIs look for instruction and configuration files in the working
  * directory and in its parent folders (CLAUDE.md, AGENTS.md, .claude, ...).
- * This module checks, by presence only (lstat), whether any such name exists
- * in the working directory's ancestors. It never opens, reads or lists the
- * contents of any instruction or configuration entry it finds.
+ * scanDirectory checks, by presence only (lstat), whether any such name
+ * exists in a folder. It never opens, reads or lists the contents of any
+ * instruction or configuration entry it finds. The work-root validation
+ * (work-root.ts) runs it on every existing ancestor of the work root.
  *
  * Limits, reported with every result: presence checks cannot prove that a
  * provider ignores cloud-synchronized skills, connectors, hooks, managed
@@ -19,10 +20,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { isWithin } from './homes.ts';
-import type { AncestorFinding, IsolationStatus, ProvidersRootInfo, ReadinessProvider, WorkingDirectoryReport } from './types.ts';
-
-export const WORK_DIR_NAME = 'work';
+import type { AncestorFinding, IsolationStatus, ReadinessProvider, WorkingDirectoryReport, WorkRootReport } from './types.ts';
 
 interface CheckedName {
   name: string;
@@ -60,22 +58,6 @@ export const ISOLATION_LIMITATIONS: readonly string[] = [
   'Only the names listed in this report are checked; a provider version may load other locations.',
   'Case: on Windows the file system matches names regardless of case; elsewhere only the listed spelling is checked.',
 ];
-
-export interface WorkDirOptions {
-  platform: NodeJS.Platform;
-  /** The user profile (USERPROFILE on Windows, the home directory elsewhere). */
-  profileDir: string;
-  repoRoot: string;
-  root: ProvidersRootInfo;
-  /** Test hook: replaces fs.lstatSync for the parent-folder presence checks. */
-  lstat?: (p: string) => fs.Stats;
-}
-
-/** The designated working directory for a providers root, or null when the root is not usable. */
-export function workDirFor(root: ProvidersRootInfo): string | null {
-  if (root.status !== 'OK' || root.path === null) return null;
-  return path.join(path.dirname(root.path), WORK_DIR_NAME);
-}
 
 function entryType(st: fs.Stats): AncestorFinding['entryType'] {
   if (st.isSymbolicLink()) return 'link';
@@ -123,83 +105,39 @@ export function scanDirectory(dir: string, o: { platform: NodeJS.Platform; profi
   return out;
 }
 
-/** Inspect the designated working directory and all of its existing ancestors. Read-only. */
-export function inspectWorkingDirectory(o: WorkDirOptions): WorkingDirectoryReport {
+/**
+ * The working-directory isolation report, derived from the work-root
+ * validation (005B.2B). Without a configured work root there is no working
+ * directory: isolation is UNAVAILABLE and the work root is a missing
+ * prerequisite (ADR-007 section 3.3). Above a work root outside the profile
+ * every listed name is contamination; an ancestor that cannot be inspected
+ * is UNCERTAIN, never clean.
+ */
+export function inspectWorkingDirectory(o: { workRoot: WorkRootReport; findings: readonly AncestorFinding[]; ancestorsInspected: number }): WorkingDirectoryReport {
+  const wr = o.workRoot;
   const namesChecked = ANCESTOR_NAMES.map((n) => n.name);
-  const limitations = [...ISOLATION_LIMITATIONS];
-  const base = { namesChecked, limitations, ancestorsInspected: 0, findings: [] as AncestorFinding[], entryCount: null as number | null };
-  const work = workDirFor(o.root);
-  if (work === null) {
-    return { ...base, path: null, status: 'UNAVAILABLE', reason: `Providers root: ${o.root.reason}`, isolation: 'UNAVAILABLE', isolationReason: 'The working directory cannot be determined.' };
+  const base = { source: 'work-root' as const, path: wr.path, status: wr.status, reason: wr.reason, entryCount: wr.entryCount, namesChecked, limitations: [...ISOLATION_LIMITATIONS] };
+  if (wr.status === 'NOT_CONFIGURED') {
+    return { ...base, ancestorsInspected: 0, findings: [], isolation: 'UNAVAILABLE', isolationReason: 'Runtime work root not configured (Option B); providers will not reach the top readiness level.' };
   }
-  const invalid = (reason: string): WorkingDirectoryReport => ({ ...base, path: work, status: 'INVALID', reason, isolation: 'CONTAMINATED', isolationReason: reason });
-  if (isWithin(work, o.repoRoot, o.platform) || isWithin(o.repoRoot, work, o.platform)) return invalid('The working directory must lie outside the Boardroom repository.');
-  for (const personal of ['.claude', '.codex', '.grok', '.cursor', '.agents']) {
-    if (isWithin(work, path.join(o.profileDir, personal), o.platform)) return invalid(`The working directory must not lie inside a personal provider folder (~/${personal}).`);
+  if (o.ancestorsInspected === 0 && o.findings.length === 0) {
+    return { ...base, ancestorsInspected: 0, findings: [], isolation: 'UNAVAILABLE', isolationReason: `Parent folders not inspected: the work root was refused before any file-system access (${wr.reason})` };
   }
-
-  let status: WorkingDirectoryReport['status'] = 'ABSENT';
-  let reason = 'Does not exist yet (initialization would create it, empty).';
-  let entryCount: number | null = null;
-  try {
-    const st = fs.lstatSync(work);
-    if (st.isSymbolicLink()) return invalid('The working directory is a symbolic link or junction; Boardroom does not follow links.');
-    if (!st.isDirectory()) return invalid('A file exists where the working directory should be.');
-    try {
-      entryCount = fs.readdirSync(work).length;
-    } catch (e) {
-      return { ...invalid(`The working directory could not be listed (${(e as NodeJS.ErrnoException).code ?? 'error'}).`), isolation: 'UNCERTAIN' };
-    }
-    status = entryCount === 0 ? 'EMPTY' : 'NOT_EMPTY';
-    reason = entryCount === 0 ? 'Exists and is empty.' : `Exists and holds ${entryCount} entr${entryCount === 1 ? 'y' : 'ies'} (names not read). Boardroom never empties it; move the content yourself or choose another root.`;
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT') return { ...invalid(`The working directory could not be inspected (${code ?? 'error'}).`), isolation: 'UNCERTAIN' };
-  }
-
-  // Every ancestor up to the file-system root, presence only.
-  const findings: AncestorFinding[] = [];
-  let ancestors = 0;
-  let dir = path.dirname(work);
-  for (;;) {
-    let exists = true;
-    try {
-      exists = fs.lstatSync(dir).isDirectory();
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') exists = false;
-      else {
-        findings.push({ directory: dir, name: '(directory)', entryType: 'unknown', classification: 'inaccessible', providers: ['codex', 'claude', 'grok'], note: `The parent folder could not be inspected (${code ?? 'error'}).` });
-        exists = false;
-      }
-    }
-    if (exists) {
-      ancestors += 1;
-      findings.push(...scanDirectory(dir, { platform: o.platform, profileDir: o.profileDir, ...(o.lstat !== undefined ? { lstat: o.lstat } : {}) }));
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-
+  // By construction (V5) the work root lies outside the profile; personal-home is never a classification here.
+  const findings = o.findings.map((f) => (f.classification === 'personal-home' ? { ...f, classification: 'contamination' as const } : f));
   const contamination = findings.filter((f) => f.classification === 'contamination');
-  const uncertain = findings.filter((f) => f.classification !== 'contamination');
+  const uncertain = findings.filter((f) => f.classification === 'inaccessible');
   let isolation: IsolationStatus;
   let isolationReason: string;
-  if (status === 'NOT_EMPTY' || contamination.length > 0) {
+  if (contamination.length > 0) {
     isolation = 'CONTAMINATED';
-    isolationReason = [
-      status === 'NOT_EMPTY' ? 'The working directory is not empty.' : null,
-      contamination.length > 0 ? `${contamination.length} instruction or configuration entr${contamination.length === 1 ? 'y was' : 'ies were'} found in parent folders (${[...new Set(contamination.map((c) => c.name))].join(', ')}).` : null,
-    ]
-      .filter((x) => x !== null)
-      .join(' ');
+    isolationReason = `${contamination.length} instruction or configuration entr${contamination.length === 1 ? 'y was' : 'ies were'} found in parent folders of the work root (${[...new Set(contamination.map((c) => c.name))].join(', ')}).`;
   } else if (uncertain.length > 0) {
     isolation = 'UNCERTAIN';
-    isolationReason = `No contamination found, but isolation is uncertain: ${[...new Set(uncertain.map((u) => (u.classification === 'personal-home' ? `personal ${u.name} folder in the user profile` : `${u.name} not inspectable`)))].join('; ')}.`;
+    isolationReason = `No contamination found, but isolation is uncertain: ${[...new Set(uncertain.map((u) => `${u.name} not inspectable`))].join('; ')}.`;
   } else {
     isolation = 'NO_CONTAMINATION_FOUND';
-    isolationReason = 'No listed instruction or configuration entry was found in the working directory or its parent folders. This is not proof of isolation (see limitations).';
+    isolationReason = 'No listed instruction or configuration entry was found in the parent folders of the work root. This is not proof of isolation (see limitations).';
   }
-  return { ...base, path: work, status, reason, entryCount, ancestorsInspected: ancestors, findings, isolation, isolationReason };
+  return { ...base, ancestorsInspected: o.ancestorsInspected, findings, isolation, isolationReason };
 }

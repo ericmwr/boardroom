@@ -185,12 +185,26 @@ export type TemplateFileState = 'absent' | 'matches' | 'differs' | 'not-a-regula
  */
 export type MarkerState = 'absent' | 'valid' | 'malformed' | 'conflicting' | 'unsupported-version' | 'template-set-mismatch' | 'not-inspected';
 
+/**
+ * Read-only contract D check of a dedicated home (005B.2B; ADR-007 section
+ * 5.3, Architect decision I-3). NOT_PRIVATE blocks that provider; every
+ * other result except PRIVATE and NOT_APPLICABLE is unresolved and prevents
+ * the top readiness level. Boardroom never repairs a home's permissions.
+ */
+export interface HomePrivacyReport {
+  privacy: import('./sddl.ts').HomePrivacy;
+  reason: string;
+  /** Contract D evaluation (principal classes only), or null when not evaluated. */
+  contract: import('./sddl.ts').ContractResult | null;
+}
+
 export interface HomeAssessment {
   provider: ReadinessProvider;
   homeVariable: string;
   path: string | null;
   status: HomeStatus;
   reason: string;
+  privacy: HomePrivacyReport;
   markerPresent: boolean;
   marker: { state: MarkerState; reason: string };
   templateFiles: { name: string; state: TemplateFileState }[];
@@ -211,10 +225,78 @@ export interface ProvidersRootInfo {
 }
 
 // ---------------------------------------------------------------------------
-// Working-directory isolation (C8)
+// Runtime work root (005B.2B, step S2; ADR-007)
 // ---------------------------------------------------------------------------
 
-export type WorkDirStatus = 'ABSENT' | 'EMPTY' | 'NOT_EMPTY' | 'INVALID' | 'UNAVAILABLE';
+/**
+ * ADR-007 section 3.3. Readiness mapping (Architect decision I-1):
+ * NOT_CONFIGURED, ABSENT and UNCERTAIN are missing prerequisites (stage 3
+ * INCOMPLETE); INCOMPLETE, EXISTS_NOT_OWNED, FOREIGN and INVALID block
+ * (stage 3 BLOCKED); OK satisfies the work-root prerequisite only.
+ */
+export type WorkRootStatus = 'NOT_CONFIGURED' | 'ABSENT' | 'OK' | 'INCOMPLETE' | 'EXISTS_NOT_OWNED' | 'FOREIGN' | 'INVALID' | 'UNCERTAIN';
+
+export type RuleId = 'V1' | 'V2' | 'V3' | 'V4' | 'V5' | 'V6' | 'V7' | 'V8' | 'V9' | 'V10' | 'V11' | 'V12';
+export type RuleResult = 'PASS' | 'FAIL' | 'UNCERTAIN' | 'NOT_EVALUATED' | 'NOT_APPLICABLE';
+
+export interface WorkRootRule {
+  id: RuleId;
+  result: RuleResult;
+  detail: string;
+}
+
+export interface WorkRootAncestor {
+  /** Display label relative to the work root, for example "<work-root>\\.." (never a full path). */
+  label: string;
+  /** Drive root of the chain. */
+  driveRoot: boolean;
+  /** Node lstat result: a link or junction is refused. */
+  nodeLink: boolean;
+  /** Probe attribute result: 'none', 'reparse-point', or 'unknown' when not read. */
+  reparse: 'none' | 'reparse-point' | 'unknown';
+  /** G9 verdict on this ancestor. */
+  rights: import('./sddl.ts').AncestorRightsVerdict;
+  /** Owner class (never a SID); informational (G9 does not cover implicit owner rights). */
+  owner: string | null;
+  findings: string[];
+}
+
+export interface WorkRootReport {
+  configured: boolean;
+  /** The configured path, exactly as given (reports show it as <work-root>). */
+  path: string | null;
+  status: WorkRootStatus;
+  /** The deciding reason. */
+  reason: string;
+  /** V1 to V12, in order, with their results. */
+  rules: WorkRootRule[];
+  volume: { drive: string | null; driveType: string | null; driveFormat: string | null; basis: 'probe' | 'unavailable' | 'not-evaluated' };
+  /** Existing ancestors from the parent up to the drive root. */
+  ancestors: WorkRootAncestor[];
+  exists: boolean | null;
+  /** Entries inside an existing work root (count only; names never reported). */
+  entryCount: number | null;
+  marker: { state: MarkerState; reason: string };
+  attempts: { state: 'absent' | 'directory' | 'link' | 'not-a-directory' | 'not-inspected'; contract: import('./sddl.ts').ContractResult | null };
+  /** Contract A on the work root (evaluated on an existing folder for evidence, RW-W07). */
+  contractA: import('./sddl.ts').ContractResult | null;
+  owner: import('./sddl.ts').OwnerVerdict;
+  confidentiality: import('./sddl.ts').ConfidentialityVerdict;
+  usability: import('./sddl.ts').UsabilityVerdict;
+  /** I-2: true when the token is elevated (owner and access then UNCERTAIN, never OK). */
+  elevated: boolean | null;
+  /**
+   * Evidence that Boardroom created the folder. In S2 there is no work-root
+   * journal, so production is always 'none' and an existing folder can never
+   * be OK. 'synthetic-test-only' appears only in confined test fixtures.
+   */
+  ownershipEvidence: 'none' | 'synthetic-test-only';
+  limitations: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Working-directory isolation (C8; derived from the work root since 005B.2B)
+// ---------------------------------------------------------------------------
 
 /**
  * NO_CONTAMINATION_FOUND is the best offline result. It never means that the
@@ -239,11 +321,17 @@ export interface AncestorFinding {
   note: string;
 }
 
+/**
+ * Since 005B.2B the working directory is the runtime work root (ADR-007):
+ * providers will run in attempts\\a-<id> below it (step S5). Nothing is
+ * derived from the providers root any more.
+ */
 export interface WorkingDirectoryReport {
+  source: 'work-root';
   path: string | null;
-  status: WorkDirStatus;
+  status: WorkRootStatus;
   reason: string;
-  /** Entries inside the working directory (count only; names never reported). */
+  /** Entries inside the work root (count only; names never reported). */
   entryCount: number | null;
   /** Names checked in every ancestor. */
   namesChecked: string[];
@@ -347,6 +435,7 @@ export interface EnvironmentReport {
   personalConfigurations: { label: string; path: string; present: boolean }[];
   envFindings: EnvFinding[];
   providersRoot: ProvidersRootInfo;
+  workRoot: WorkRootReport;
   workingDirectory: WorkingDirectoryReport;
   probe: { name: string; ran: boolean; error: string | null };
 }
@@ -360,7 +449,7 @@ export type InitAction = 'create-directory' | 'create-file' | 'keep' | 'skip';
 export interface InitStep {
   action: InitAction;
   path: string;
-  /** null = shared Boardroom folders (root, working directory). */
+  /** null = shared Boardroom folders (the providers root and the folders above it). */
   provider: ReadinessProvider | null;
   reason: string;
   /** For create-file: the template written (identifier only). */

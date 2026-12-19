@@ -34,13 +34,12 @@ test('R06 default location, read-only discovery and the initialization preview',
     for (const p of a.providers) assert.equal(p.home.status, 'ABSENT');
   });
 
-  await t.test('the preview lists every proposed change exactly', async () => {
+  await t.test('the preview lists every proposed change exactly (005B.2B: no working-directory step; RW-L28 count falls by one)', async () => {
     const a = await assessReadiness(baseOpts(w));
     const steps = a.initPlan.steps.map((s) => `${s.action} ${path.relative(w.localAppData, s.path)}`);
     const expected = [
       `create-directory Boardroom`,
       `create-directory ${path.join('Boardroom', 'providers')}`,
-      `create-directory ${path.join('Boardroom', 'work')}`,
     ];
     for (const p of READINESS_PROVIDERS) {
       expected.push(`create-directory ${path.join('Boardroom', 'providers', p)}`);
@@ -48,6 +47,8 @@ test('R06 default location, read-only discovery and the initialization preview',
       for (const tf of TEMPLATES[p]) expected.push(`create-file ${path.join('Boardroom', 'providers', p, tf.fileName)}`);
     }
     assert.deepEqual(steps, expected);
+    assert.equal(steps.filter((x) => x.startsWith('create-')).length, 2 + READINESS_PROVIDERS.reduce((n, p) => n + 2 + TEMPLATES[p].length, 0));
+    assert.ok(!a.initPlan.steps.some((x) => /[\\/]work$/.test(x.path)), 'the legacy Boardroom\\work directory is never planned');
     assert.equal(a.initPlan.blocked.length, 0);
     assert.equal(fs.existsSync(path.join(w.localAppData, 'Boardroom')), false, 'planning wrote nothing');
   });

@@ -8,6 +8,63 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.2B — Runtime work-root configuration and read-only validation (step S2)
+
+#### Recorded
+- PR #7 (Assignment 005B.2A, ADR-007 Proposed) merged by Eric on
+  2026-12-19 (merge commit `988f462`); Grok Review 018 approved it.
+- Eric's decisions, option (a), for S2 design only: E-10 (no default,
+  `NOT_CONFIGURED`), E-7 (extend the existing PowerShell 5.1 probe),
+  E-3 (current user, SYSTEM, Administrators), E-4 (mandatory
+  confidentiality). E-8 (a) settled by the PR #7 merge. All other
+  E-items pending. They authorize no permission change, folder creation
+  or provider execution.
+- Architect decisions I-1 (readiness mapping per work-root status), I-2
+  (elevated read-only runs: owner and access `UNCERTAIN`, never `OK`) and
+  I-3 (contract D `NOT_PRIVATE` home blocks that provider).
+
+#### Added
+- `--work-root <absolute path>` for the readiness tool: the only source
+  of the runtime work root (no default, no environment variable, no
+  configuration file). Read-only validation V1 to V12
+  (`src/readiness/work-root.ts`); strict SDDL parser, contracts A to D
+  and G9 (`src/readiness/sddl.ts`); a security section in the same
+  single PowerShell 5.1 probe process (attributes before access lists,
+  nothing read through a reparse point, strict input and output
+  validation). Existing folders are `EXISTS_NOT_OWNED` or `FOREIGN` and
+  never adopted (no work-root journal before S3).
+- Read-only contract D permission check of existing provider homes.
+- Report schema 3 (tool 0.3.0, `READINESS_ASSIGNMENT_ID` 005B.2B):
+  runtime work-root section, home permissions, `<work-root>` token, SIDs
+  reduced to principal classes, self-check refuses raw SIDs.
+- Tests R25 to R30 (RW-L01 to RW-L12, RW-L29 to RW-L34, probe parsing;
+  R30 native EC-3a fixtures RW-W08, RW-W10, RW-W29 on Windows only).
+- `docs/milestones/005B.2B-S2-implementation-record.md` and
+  `docs/milestones/005B.2B-windows-verification-guide.md` (prepared, not
+  run).
+
+#### Changed
+- The working directory is the configured work root; `workDirFor`,
+  `WORK_DIR_NAME`, the `<parent of root>\work` derivation and its
+  initialization step are removed (`--init` proposes 11 changes on a
+  fresh PC). Without `--work-root`, isolation is `UNAVAILABLE` and
+  providers are `PREREQUISITES_MISSING` (stage 3 `INCOMPLETE`), not
+  `BLOCKED`; the profile `CLAUDE.md` no longer drives the verdict.
+- Next actions name `--work-root` and keep the warning not to move
+  `--root`; R23 subtest 8 inverted for `--work-root` (RW-L26).
+- Tests R01, R06 to R09, R19 to R24 updated; fixture confinement now
+  uses a simulated drive inside each fixture (`workRootIo`).
+- Status notes in ADR-005 and ADR-007 (both stay **Proposed**), the 005A
+  proposal, the 005B.2A decision package and readiness note, the
+  readiness README and rollback guide, `PROJECT_STATUS.md`, `ROADMAP.md`,
+  `CLAUDE.md`.
+
+#### Not changed
+- `src/m0/`, `native/`, `tools/diagnostics/` (`ASSIGNMENT_ID` 004A.3),
+  `tools/test-all/`, `package.json`, dependencies. No folder is created,
+  no permission changed, no provider started. M0A remains closed; M0B
+  remains **not authorized**.
+
 ### Assignment 005B.2A — ADR-007, runtime work root and attempt isolation (documentation only)
 
 #### Recorded

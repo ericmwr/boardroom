@@ -7,10 +7,10 @@ import { collectCandidates, launcherTarget, signatureVerdict } from '../../src/r
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { NULL_PROBE } from '../../src/readiness/metadata-probe.ts';
 import { PROVIDER_SPECS } from '../../src/readiness/providers.ts';
-import { ANTHROPIC_VALID, fakeWindows, fixtureOnlyLstat, installFakeClaudeNpm, mockProbe, npmCmdShim, probeResult, REPO_ROOT, writeFakeExe, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, fakeWindows, installFakeClaudeNpm, simulatedDrive, mockProbe, npmCmdShim, probeResult, REPO_ROOT, writeFakeExe, writeFile } from './helpers.ts';
 
 function opts(w: ReturnType<typeof fakeWindows>, extra: Partial<Parameters<typeof assessReadiness>[0]> = {}): Parameters<typeof assessReadiness>[0] {
-  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, osRelease: '10.0.26100', isolationLstat: fixtureOnlyLstat(w), ...extra };
+  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, osRelease: '10.0.26100', workRootIo: simulatedDrive(w.root), ...extra };
 }
 
 test('R01 npm-installed Claude: the native executable behind the npm launcher is found and de-duplicated', async (t) => {

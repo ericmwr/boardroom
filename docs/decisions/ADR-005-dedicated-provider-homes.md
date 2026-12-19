@@ -23,6 +23,22 @@ labelled:
 
 Historical text, evidence and the review record are kept unchanged.
 
+## Revision note (005B.2B): step S2 implemented, status unchanged
+
+Assignment 005B.2B implemented step S2 (pending review). In the readiness
+tool the "**Current (implemented)**" working-directory rows of this ADR
+(section 1, "Working directory"; section 1a; the `--init` working-directory
+step) **no longer describe the code**: the working directory is no longer
+derived from the providers root, `workDirFor` is removed, and
+initialization no longer plans or creates `<parent of root>\work`. The
+runtime work root is configured only with `--work-root` and validated
+read-only (ADR-007, Proposed). The dedicated homes (section 1) are
+unchanged, and existing homes now also get a read-only permission check
+(contract D, ADR-007 section 5.3; a `NOT_PRIVATE` home blocks that
+provider, Architect decision I-3). The texts below are kept as the
+record of the 004B design. This ADR stays **Proposed**; its proposed
+title change (E-8 (a)) still waits for Eric's acceptance of ADR-007.
+
 ## Context
 
 Boardroom will run three provider CLIs (Codex, Claude Code, Grok Build)
@@ -374,3 +390,5 @@ authorized by this ADR.
 | Eric | Accepted the 005A proposal as a planning baseline and merged PR #5 (2026-12-19, `efdb120`) |
 | Grok Review 017 (as relayed by Eric in 005B.2A); Eric | 005B.1 (TA-1, step S1) approved; PR #6 merged by Eric (2026-12-19, `075abe3`) |
 | Assignment 005B.2A (documentation only) | Revisions from 005A proposal section 12 prepared and labelled; ADR-007 created (Proposed). Status of this ADR unchanged (**Proposed**) |
+| Grok Review 018; Eric | 005B.2A approved; PR #7 merged by Eric (2026-12-19, `988f462`). E-10, E-7, E-3, E-4 decided (option a) for S2 design only |
+| Assignment 005B.2B (step S2) | Working-directory derivation and its initialization step removed; read-only contract D check of existing homes. Status of this ADR unchanged (**Proposed**); awaiting review |

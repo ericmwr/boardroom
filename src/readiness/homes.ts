@@ -20,22 +20,24 @@
  * - 004B.2: no existing ancestor of the root may be a link or junction; the
  *   ownership marker is validated field by field (F-008); every condition the
  *   plan relied on is re-checked immediately before the first write and
- *   before each write (F-009); the empty working directory is part of the
- *   plan (C8). The marker is an organizational safeguard, not a security
- *   boundary.
+ *   before each write (F-009). The marker is an organizational safeguard,
+ *   not a security boundary.
+ * - 005B.2B (ADR-007): initialization never plans or creates a working
+ *   directory or a runtime work root (the legacy <parent of root>\work step
+ *   is removed); creating the work root is a separate, authorized step (S4).
+ *   Contract D of a home is read by the readiness probe and never repaired.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvView } from './env-access.ts';
 import { PROVIDER_SPECS } from './providers.ts';
-import { workDirFor } from './isolation.ts';
 import { HOME_MARKER_FILE, MARKER_KEYS, MARKER_SCHEMA, MARKER_SCHEMA_VERSION, markerContent, shortHash, templateSetHash, templateSetId, TEMPLATES } from './templates.ts';
 import {
   READINESS_PROVIDERS,
   type DirectoryPrecondition,
   type HomeAssessment,
+  type HomePrivacyReport,
   type MarkerState,
-  type WorkingDirectoryReport,
   type InitPlan,
   type InitResult,
   type InitStep,
@@ -145,9 +147,9 @@ export function linkInAncestors(dir: string): string | null {
     try {
       st = fs.lstatSync(cur);
     } catch (e) {
-      return `A parent folder of the providers root could not be verified (${(e as NodeJS.ErrnoException).code ?? 'error'}); Boardroom fails closed.`;
+      return `A parent folder could not be verified (${(e as NodeJS.ErrnoException).code ?? 'error'}); Boardroom fails closed.`;
     }
-    if (st.isSymbolicLink()) return 'A parent folder of the providers root is a symbolic link or junction; Boardroom does not follow links.';
+    if (st.isSymbolicLink()) return 'A parent folder is a symbolic link or junction; Boardroom does not follow links.';
     const parent = path.dirname(cur);
     if (parent === cur) return null;
     cur = parent;
@@ -236,11 +238,24 @@ function templateFileState(home: string, fileName: string, content: string, entr
   return text !== null && shortHash(text) === shortHash(content) ? 'matches' : 'differs';
 }
 
+export const HOME_PRIVACY_NOT_APPLICABLE: HomePrivacyReport = { privacy: 'NOT_APPLICABLE', reason: 'The dedicated home does not exist as a plain folder; contract D does not apply.', contract: null };
+export const HOME_PRIVACY_NOT_EVALUATED: HomePrivacyReport = { privacy: 'NOT_EVALUATED', reason: 'Contract D (owner and access list of the home) was not read in this run.', contract: null };
+
+/** Homes whose access list contract D applies to: existing plain folders. */
+export function homeNeedsPrivacyCheck(h: HomeAssessment): boolean {
+  return h.path !== null && (h.status === 'EMPTY' || h.status === 'INITIALIZED' || h.status === 'MODIFIED' || h.status === 'FOREIGN');
+}
+
 /** Read-only inspection of one dedicated home. */
 export function inspectHome(rootInfo: ProvidersRootInfo, provider: ReadinessProvider): HomeAssessment {
+  const h = inspectHomeOnly(rootInfo, provider);
+  return homeNeedsPrivacyCheck(h) ? { ...h, privacy: HOME_PRIVACY_NOT_EVALUATED } : h;
+}
+
+function inspectHomeOnly(rootInfo: ProvidersRootInfo, provider: ReadinessProvider): HomeAssessment {
   const spec = PROVIDER_SPECS[provider];
   const templates = TEMPLATES[provider];
-  const base = { provider, homeVariable: spec.homeVariable, markerPresent: false, marker: { state: 'not-inspected' as MarkerState, reason: 'Not inspected.' }, otherEntryCount: null as number | null };
+  const base = { provider, homeVariable: spec.homeVariable, markerPresent: false, marker: { state: 'not-inspected' as MarkerState, reason: 'Not inspected.' }, otherEntryCount: null as number | null, privacy: HOME_PRIVACY_NOT_APPLICABLE };
   const notInspected = templates.map((t) => ({ name: t.fileName, state: 'not-inspected' as TemplateFileState }));
   const absentFiles = templates.map((t) => ({ name: t.fileName, state: 'absent' as TemplateFileState }));
   if (rootInfo.status !== 'OK' || rootInfo.path === null) {
@@ -295,7 +310,7 @@ export function inspectHome(rootInfo: ProvidersRootInfo, provider: ReadinessProv
  * The exact list of proposed file-system changes, and the conditions they
  * rely on. Computing it changes nothing.
  */
-export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly HomeAssessment[], work: WorkingDirectoryReport | null = null): InitPlan {
+export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly HomeAssessment[]): InitPlan {
   const steps: InitStep[] = [];
   const blocked: InitPlan['blocked'] = [];
   const preconditions: DirectoryPrecondition[] = [];
@@ -338,23 +353,7 @@ export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly 
   for (const a of rootInfo.missingAncestors) steps.push({ action: 'create-directory', path: a, provider: null, reason: 'Boardroom folder (absent)' });
   if (!rootInfo.exists) steps.push({ action: 'create-directory', path: root, provider: null, reason: 'Providers root (absent)' });
 
-  // The empty working directory (C8).
-  const workPath = workDirFor(rootInfo);
-  if (work !== null && workPath !== null) {
-    if (work.status === 'ABSENT') {
-      const parent = path.dirname(workPath);
-      const parentPlanned = rootInfo.missingAncestors.includes(parent) || parent === root;
-      if (!parentPlanned && !preconditions.some((pc) => pc.path === parent)) existingDir(parent, false);
-      if (absent(workPath)) steps.push({ action: 'create-directory', path: workPath, provider: null, reason: 'Empty Boardroom working directory (absent)' });
-      else blocked.push({ provider: null, reason: 'Working directory: it appeared during inspection; run the diagnostic again.' });
-    } else if (work.status === 'EMPTY') {
-      if (existingDir(workPath, true) && preconditions.at(-1)?.entries?.length === 0) steps.push({ action: 'keep', path: workPath, provider: null, reason: 'Empty working directory present; unchanged.' });
-      else blocked.push({ provider: null, reason: 'Working directory: it changed during inspection; run the diagnostic again.' });
-    } else {
-      blocked.push({ provider: null, reason: `Working directory ${work.status}: ${work.reason}` });
-      steps.push({ action: 'skip', path: workPath, provider: null, reason: `Not touched (${work.status}).` });
-    }
-  }
+  // 005B.2B: no working-directory step. The runtime work root is never created by initialization.
 
   for (const provider of READINESS_PROVIDERS) {
     const h = homes.find((x) => x.provider === provider);
