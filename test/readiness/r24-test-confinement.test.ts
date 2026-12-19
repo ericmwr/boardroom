@@ -15,9 +15,21 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { assessReadiness } from '../../src/readiness/assess.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
-import { validateWorkRootOffline } from '../../src/readiness/work-root.ts';
+import { prepareWorkRoot, validateWorkRootOffline, type PreparedWorkRoot, type ProbeAnswer } from '../../src/readiness/work-root.ts';
+import { buildProbeTree } from '../../src/readiness/fs-guard.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
-import { ANTHROPIC_VALID, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, REPO_ROOT, tempDir, WORK_ROOT, writeFile, bindDrive } from './helpers.ts';
+import { ANTHROPIC_VALID, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, REPO_ROOT, securityFixture, tempDir, WORK_ROOT, writeFile, bindDrive, withFsRecorder, type HostOf } from './helpers.ts';
+
+/**
+ * Probe evidence for a prepared work-root validation (005B.2F): the emulated
+ * probe answers the request tree (physical paths from the real file system,
+ * simulated drive paths through hostOf). null when no probe applies (POSIX).
+ */
+function probeEvidence(prepared: PreparedWorkRoot, hostOf: HostOf | null = null): ProbeAnswer | null {
+  if (prepared.needs === null) return null;
+  const nodes = buildProbeTree(prepared.needs.targets);
+  return { nodes, result: securityFixture()({ nodes, volumeRoot: prepared.needs.volumeRoot }, hostOf) };
+}
 
 type W = ReturnType<typeof fakeWindows>;
 
@@ -58,7 +70,13 @@ test('R24 fixture confinement is test-only and never weakens the production scan
     const platform = process.platform === 'win32' ? 'win32' : 'linux';
     const sep = platform === 'win32' ? '\\' : '/';
     const env = createEnvView(w.env, platform);
-    const out = validateWorkRootOffline({ platform, env, profileDir: w.profile, repoRoot: REPO_ROOT, providersRoot: null, homePaths: [], configured: wr });
+    // Default file-system implementation (no io hook, no simulated drive): the real folders above the fixture are scanned.
+    const prepared = prepareWorkRoot({ platform, env, profileDir: w.profile, repoRoot: REPO_ROOT, providersRoot: null, homePaths: [], configured: wr });
+    // 005B.2F (A-020-02): on Windows nothing is inspected without probe evidence, so the positive case supplies it:
+    // the emulated probe answers the real paths from the real file system (physical fixture paths and the host
+    // folders above them; 005B.2E registry). On POSIX hosts lstat is the only detection and no probe applies.
+    const out = prepared.finish(probeEvidence(prepared));
+    assert.equal(platform === 'win32', prepared.needs !== null, 'probe evidence is needed exactly on Windows');
     assert.equal(out.report.rules.find((r) => r.id === 'V5')?.result !== 'FAIL', true, 'the fixture work root is outside every anchor');
     // The outer folder is two levels above the work root (fixture, then outer). Real folders above it may add findings.
     const outerFindings = out.findings.filter((f) => f.directory === `<work-root>${sep}..${sep}..` && f.name === 'CLAUDE.md');
@@ -66,11 +84,48 @@ test('R24 fixture confinement is test-only and never weakens the production scan
     assert.equal(outerFindings[0]!.classification, 'contamination');
     assert.equal(out.report.status, 'INVALID');
     assert.ok(out.report.rules.some((r) => r.id === 'V8' && r.result === 'FAIL'));
-    // The same through the readiness assessment when no hook is supplied.
+    // The same through the readiness assessment when no hook is supplied (fakeOpts' emulated probe supplies the
+    // evidence; workRootIo is removed, so the default file-system implementation reads the real folders).
     const a = await assessReadiness({ ...fakeOpts(w), platform, workRootIo: undefined, workRootOverride: wr });
+    assert.ok(a.environment.workingDirectory.findings.some((f) => f.directory === `<work-root>${sep}..${sep}..` && f.name === 'CLAUDE.md'), 'the assessment reaches the outer folder too');
     assert.equal(a.environment.workingDirectory.isolation, 'CONTAMINATED');
     for (const p of a.providers) assert.notEqual(p.readiness, 'READY_FOR_PROVIDER_COMMAND_CHECKS');
     for (const p of a.providers) assert.equal(p.stages[2]!.status, 'BLOCKED', p.provider);
+  });
+
+  await t.test('1b. (A-020-02) Windows rules without probe evidence: nothing is listed or entered, the result is never clean', async () => {
+    // Windows path rules on every host: the same nested layout on a simulated drive (confined; the positive
+    // counterpart below shows the same layout is detected once evidence exists).
+    const { w } = nestedFixture('r24n');
+    const drive = driveOf(w);
+    const WR = 'C:\\Outer\\fixture\\w';
+    writeFile(path.join(drive.hostOf('C:\\Outer'), 'CLAUDE.md'), 'planted\n');
+    fs.mkdirSync(drive.hostOf('C:\\Outer\\fixture'), { recursive: true });
+    const env = createEnvView(w.env, 'win32');
+    const inputs = { platform: 'win32' as const, env, profileDir: 'C:\\Users\\tester', repoRoot: REPO_ROOT, providersRoot: null, homePaths: [], configured: WR, io: drive };
+    const { result: none, ops } = await withFsRecorder(async () => prepareWorkRoot(inputs).finish(null));
+    assert.deepEqual(none.findings, [], 'no name scan without evidence');
+    assert.equal(none.ancestorsComplete, false);
+    assert.equal(none.report.status, 'UNCERTAIN');
+    assert.match(none.report.reason, /^V4: Volume not read/, 'the first unverified fact decides; nothing is inferred');
+    assert.deepEqual(ops.filter((o) => o.path.startsWith(drive.hostOf('C:\\'))), [], 'no file-system operation on the drive at all');
+    // Positive counterpart: with evidence the planted file is found.
+    const prepared = prepareWorkRoot(inputs);
+    const ok = prepared.finish(probeEvidence(prepared, drive.hostOf));
+    assert.deepEqual(ok.findings.map((f) => `${f.directory}|${f.name}`), ['<work-root>\\..\\..|CLAUDE.md']);
+    assert.equal(ok.report.status, 'INVALID');
+  });
+
+  await t.test('1c. (A-020-02) native Windows, default file system, no probe evidence: no descent into the real folders', { skip: process.platform === 'win32' ? false : 'Windows only: native paths and the default file-system implementation (1b covers the rule on every host)' }, async () => {
+    const { w } = nestedFixture('r24w');
+    const wr = hostWorkRoot(w);
+    const inputs = { platform: 'win32' as const, env: createEnvView(w.env, 'win32'), profileDir: w.profile, repoRoot: REPO_ROOT, providersRoot: null, homePaths: [], configured: wr };
+    const { result: out, ops } = await withFsRecorder(async () => validateWorkRootOffline(inputs));
+    assert.deepEqual(out.findings, [], 'the planted CLAUDE.md is not reached without evidence');
+    assert.equal(out.ancestorsComplete, false);
+    assert.equal(out.report.status, 'UNCERTAIN');
+    assert.deepEqual(ops.filter((o) => o.op !== 'lstat'), [], 'nothing is listed, resolved or opened');
+    assert.deepEqual(ops, [], 'not even metadata is taken: every component stays unverified');
   });
 
   await t.test('2. test-only confinement keeps unrelated host entries out of synthetic tests', async () => {

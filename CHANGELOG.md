@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.2F — Windows run 2 R24 correction
+
+#### Recorded
+- Native run 2 of `e9b226f` (Architect-supplied evidence): readiness
+  280/273/2 failed/5 skipped; the only failure is R24 subtest 1 (and its
+  parent). R30 RW-W08/RW-W10 and R32 passed.
+- Root cause (A-020-02): R24 subtest 1 validated the work root without
+  probe evidence; on Windows that correctly inspects nothing (005B.2C
+  contract). Test defect, not a production defect. 005B.2E's attribution
+  of this subtest to fixture routing is corrected.
+
+#### Changed (tests and documentation only)
+- R24 subtest 1 supplies verified (emulated) probe evidence on the real
+  file system where the platform requires it; assertions unchanged and
+  extended to the assessment's own finding.
+- New R24 1b (every host) and 1c (native Windows): without probe
+  evidence nothing is listed or entered and the result is `UNCERTAIN`.
+- Windows guide: readiness 282/277/0/5 expected. Fingerprint
+  `9421aed0a523fcec`. A-020-01 tracked separately, unauthorized.
+
 ### Assignment 005B.2E — Native Windows S2 run 1 failure investigation
 
 #### Recorded
