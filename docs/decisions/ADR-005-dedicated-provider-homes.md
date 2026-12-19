@@ -309,4 +309,5 @@ authorized by this ADR.
 | Grok Review 014 (Architect-supplied summary) | Fixture confinement, R24 mutation evidence, O-1 reporting and Windows discovery accepted; merge supported after satisfactory native evidence; `UNCERTAIN` `--root` wording to be removed (TA-1, non-blocking, deferred to 005A) |
 | Assignment 005A (proposal, documentation only) | Runtime work-root design and proposed revisions of this ADR (005A proposal section 12) |
 | Architect review and Grok Review 015 of 005A (Architect-supplied summary) | Option B architecture approved by both; Architect: revisions required before merge; Grok: approve with conditions. Corrections in Assignment 005A.1 (proposal section 15). This ADR's text and status unchanged |
+| Grok Review 016 and Architect review of 005A.1 (Architect-supplied summary) | Grok: approve for documentation merge; Architect: architecture accepted, two consistency corrections made in Assignment 005A.2 (proposal section 15.5). This ADR's text and status unchanged |
 | Eric | Accepted the offline readiness diagnostic and merged PR #3 (2026-12-19, `72de17b`). Formal acceptance of this ADR pending |

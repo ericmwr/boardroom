@@ -7,7 +7,7 @@
 | Authorization | Architecture proposal and documentation only. Nothing in this document is implemented, and nothing here authorizes implementation, initialization, permission changes or provider commands |
 | Starting revision | `main` at `72de17b005d2a45b0af5ceea7b04c986c4632dc4` (merge of PR #3, 2026-12-19 11:40:57 UTC; parents `1f3a892` and `fa9d9b3`) |
 | Builds on | ADR-005 section 1a (Option B), [runtime-working-directory-direction.md](runtime-working-directory-direction.md), Assignment 004B.5 investigation, Windows readiness runs 1 and 2, PR #3 dispositions (F-B5-1, TA-1), ADR-006 (containment), Boardroom-v0.3 rule 3 |
-| Status | **Proposed.** Revised in Assignment 005A.1 (consolidated Architect review and Grok Review 015, reviewed head `1d27b5d`); for Architect review. Changes: section 15 |
+| Status | **Proposed.** Revised in Assignment 005A.1 (consolidated Architect review and Grok Review 015, reviewed head `1d27b5d`); for Architect review. Changes: section 15. Final consistency corrections in Assignment 005A.2 (Grok Review 016 and the Architect's review of `3c63941`): sections 6.2 to 6.10, 8 and 15.5 |
 
 ## How to read this document
 
@@ -99,12 +99,16 @@ and Grok Review 015; changes are listed in section 15)
    permissions**, never follows a link, never removes a file that has
    other hard links or an unknown reparse point, and stops at the first
    condition it cannot prove safe. What happens next depends on a
-   **severity class** (ordinary cleanup failure, integrity failure,
-   recovery condition; section 6.10).
+   **severity class** (ordinary cleanup failure, integrity not
+   established, integrity failure, recovery condition; section 6.10).
 7. **M1 rule preserved:** a reply is eligible for shared history only if
-   containment integrity **and** working-directory integrity are
-   confirmed for its attempt. Every attempt is counted, whatever
-   happens.
+   containment integrity **and** final working-directory integrity are
+   confirmed for its attempt. Final integrity is decided only after the
+   post-attempt checks, the complete inventory **and** cleanup (or its
+   definitive classification), and the eligibility decision is journaled
+   before the reply can reach any shared history or agent context, so a
+   published reply never has to be withdrawn (005A.2). Every attempt is
+   counted, whatever happens.
 8. **Honest limits:** directory isolation controls what a provider
    finds in its working directory and the folders above it. It does
    **not** isolate provider sessions: the dedicated provider homes
@@ -662,11 +666,21 @@ implementation), because the work root outlives any run.
 | `workdir-intent` | attempt | After `reserve`, before `mkdir` | `attemptId`, `name` |
 | `workdir` | attempt | Right after a successful exclusive `mkdir` and `lstat` | `attemptId`, `dev`, `ino` (decimal strings), `rootId` |
 | `workdir-verified` | attempt | After the pre-launch validation passes | `attemptId`, `checks` (count), `sha256Prefix` of the check summary |
-| `workdir-integrity` | attempt | After the attempt closes and the post-attempt checks and inventory ran | `attemptId`, `verdict` (`verified` / `failed` / `unknown`), `class`, `reason` code |
+| `workdir-integrity` | attempt | After the attempt closes and the post-attempt checks and inventory ran: the **provisional** verdict | `attemptId`, `verdict` (`verified` / `failed` / `unknown`), `class`, `reason` code, inventory counts per classification |
 | `workdir-removed` | attempt | Cleanup finished | `attemptId`, `entriesRemoved` (count) |
 | `workdir-cleanup-deferred` | attempt | Ordinary cleanup failure (class A) | `attemptId`, `reason` code, `remaining` (count) |
 | `workdir-quarantined` | attempt | Integrity or recovery condition (class B or C) | `attemptId`, `class`, `reason` code |
-| `workdir-ack` | attempt | Operator acknowledged a class B or C condition | `attemptId`, `note` |
+| `workdir-ack` | attempt | Operator acknowledged a class B, U or C condition | `attemptId`, `note` |
+| `workdir-final` | attempt | After phase 2 cleanup finished or received its definitive classification (or was not run because the provisional verdict was not `verified`): the **final** working-directory verdict, never changed afterwards | `attemptId`, `verdict` (`verified` / `failed` / `unknown`), `class` (`none`, `A1` ... `C4`), `reason` code |
+| `eligibility` | attempt | Immediately after `workdir-final`, combining it with the containment verdict and the existing result checks; fsynced **before** the reply is made visible to anything | `attemptId`, `eligible` (true / false), `reason` code |
+
+**Durable ordering per attempt** (005A.2): `close` → `workdir-integrity`
+(provisional) → cleanup entries (`workdir-removed`,
+`workdir-cleanup-deferred` or `workdir-quarantined`) → `workdir-final`
+→ `eligibility`. Entries written later by the start-up pass or an
+operator command (`workdir-removed`, `workdir-cleanup-deferred`,
+`workdir-ack`) are **housekeeping**: they never change `workdir-final`
+or `eligibility`.
 
 No file names from inside an attempt folder, no prompt, no full path.
 The replay validator (F-004) learns these shapes; a journal without them
@@ -685,9 +699,10 @@ Steps 1 to 4b are unchanged. New or changed steps are in bold.
 | 5c | **Final full revalidation (5.10), contract C, journal `workdir-verified`**, synchronously, with no `await` before step 6 | Close `unsupported`, `workdir-isolation-failed` | Consumed |
 | 6 | `dispatch` journaled, spawn with `cwd` = attempt folder (unchanged launch path, ADR-006; order in section 5.8) | Existing | Consumed |
 | 7 | Attempt runs; containment as today | Existing | — |
-| 8 | **After close: identity and contract C re-check of the attempt folder, identity of `attempts\` and the work root, and a read-only inventory of the attempt folder (6.6, phase 1)**; journal `workdir-integrity` | Mismatch or unsafe inventory → `failed`; read error → `unknown` (section 6.10) | — |
-| 9 | **Eligibility decided** (6.5) | — | — |
-| 10 | **Cleanup (6.6, phase 2)** only when the attempt has no unresolved processes and integrity is `verified` | Class A, B or C handling (6.10) | — |
+| 8 | **After close: identity and contract C re-check of the attempt folder, identity of `attempts\` and the work root, and a complete read-only inventory of the attempt folder (6.6, phase 1)**; journal `workdir-integrity` (**provisional** verdict) | Mismatch or unsafe entry → `failed` (class B); incomplete inventory → `unknown` (class U); section 6.10 | — |
+| 9 | **Cleanup (6.6, phase 2)**, only when the attempt has no unresolved processes and the provisional verdict is `verified` and phase 1 found only removable entries. Otherwise phase 2 is not run, and the provisional verdict becomes final | Class A, B, U or C (6.10) | — |
+| 10 | **Final working-directory verdict**, journal `workdir-final`: `verified` (no residue, or class A residue of fully verified objects only), `failed` (any class B, including one found during phase 2) or `unknown` (class U, C, or any missing evidence) | — | — |
+| 11 | **Final eligibility** (6.5), journal `eligibility`; only after this entry is durable can the reply be released | Withheld unless every condition holds | — |
 
 Steps 5a to 5c run before `dispatch`, so a failure there is provably
 "never dispatched" in recovery (existing F-003 logic).
@@ -701,7 +716,11 @@ tests; the implementing assignment lists the exact changes.
 
 | Situation | What happens | Reply eligible (M1) |
 |---|---|---|
-| Success | Exit observed, containment verified, `workdir-integrity verified`; cleanup | Yes, if every other integrity condition holds |
+| Success | Exit observed, containment verified, provisional verdict `verified`, cleanup complete, `workdir-final verified`, `eligibility` journaled | Yes, if every other integrity condition holds |
+| Success, but a verified file is read-only or locked | Phase 2 skipped (read-only) or stopped (locked); class A2 or A1; `workdir-final verified` with residue | Yes (A-016-02); the residue is housekeeping |
+| Integrity failure found during phase 2 (for example a folder swapped between inventory and removal) | Phase 2 stops; class B1; `workdir-final failed` | **No** |
+| Inventory incomplete (entry or depth bound exceeded, unreadable or unclassifiable entry) | Phase 2 not run; class U; `workdir-final unknown` | **No** |
+| Crash after `close` but before `eligibility` | Section 6.5 recovery: `eligibility` recorded as false at the next start-up; folder handled by housekeeping | **No** |
 | Timeout / Stop | Existing job termination; integrity check; cleanup after containment confirms the job is empty | No (cancelled / timed out) |
 | Unexpected provider exit | As today; integrity check; cleanup | Per outcome; only if integrity `verified` |
 | Containment unresolved (survivors, unknown) | Registry blocks launches (existing). **No cleanup** while a process may still use the folder; folder stays, journal marks it pending | No |
@@ -713,9 +732,43 @@ tests; the implementing assignment lists the exact changes.
 
 A provider reply becomes eligible for shared discussion or downstream
 agent context only when **all** hold: containment integrity confirmed
-(existing accepted requirement), `workdir-integrity = verified`, the
+(existing accepted requirement), `workdir-final = verified`, the
 attempt is the live reservation, and the output passed the existing
 checks. The attempt is counted against the budget whatever happens.
+
+**Provisional versus final (A-016-01).** The verdict journaled at step 8
+is provisional only. Final working-directory integrity, and therefore
+eligibility, is decided at steps 10 and 11, after every
+integrity-relevant check of the original attempt: the post-attempt
+identity and contract checks, the complete inventory, and phase 2
+cleanup (or its definitive classification). Integrity failures always
+withhold the reply; ordinary cleanup failures of fully verified objects
+(class A) do not; missing or incomplete evidence withholds it.
+
+**Gate.** Until the `eligibility` entry with `eligible: true` is durable,
+the reply is held as *pending*: it is not part of shared discussion
+history, not given to any agent as context, not used for peer critique,
+and not used as summary input. Because nothing is released before the
+final decision, a released reply never needs to be withdrawn later. M1
+defines the storage of pending replies; the rule here is only that the
+release follows the durable `eligibility` entry.
+
+**Crash before final eligibility.** At the next start-up, an attempt
+with `close` but no `eligibility` entry gets `eligibility` with
+`eligible: false`, reason `final-evidence-missing`. The mandatory checks
+are **not** re-run to rescue eligibility: the folder's state after a
+crash no longer reliably reflects the end of that attempt. The attempt
+stays counted; nothing is retried. Its folder then goes through
+housekeeping (section 6.7).
+
+**Mandatory checks versus housekeeping.** Steps 8 to 11 belong to the
+original attempt and run once. Later cleanup passes (start-up pass,
+operator command) only remove residue; they repeat every ownership
+proof, but their results never change `workdir-final` or `eligibility`.
+If a later pass finds an integrity condition (for example a changed
+identity), it is journaled and handled by its class for **future**
+launches (blocking, operator action); the earlier decision for the
+original attempt stands, because it was made on complete evidence.
 
 ### 6.6 Cleanup: proving ownership and safety before removing anything (A-015-02)
 
@@ -766,12 +819,30 @@ each entry:
 | File with the read-only attribute | **Not removable without an attribute change** | Not removed; class A (read-only) |
 | Symbolic link (file or directory) or junction (`lstat().isSymbolicLink()` **and** reparse attribute) | Link: the name is removed, the target is never opened | `unlink` for a file link; `rmdir` for a directory link or junction **[Documented, re-verify: removes only the link; RW-W14]** |
 | Reparse attribute set but `lstat` reports a plain file or folder (cloud placeholder, deduplication, WCI or any other tag) | **Unknown reparse behaviour**: removing it can have effects outside the folder (for example a cloud placeholder deletion can propagate) | Not removed; class B |
-| `lstat` or attribute read fails, unknown type (not file, directory or link), name not representable | **Unverifiable** | Not removed; class B if the type is unknown, class A if a transient read error |
-| More than 10,000 entries or depth over 32 **[Recommendation]** | Bound exceeded | Stop; class A (bounded) |
+| `lstat` or attribute read fails (any error, transient or not), unknown type (not file, directory or link), name not representable | **Not fully inspected** | Inventory incomplete; nothing removed; class U2 |
+| More than 10,000 entries **[Recommendation]** | Entry bound exceeded: inventory incomplete | Stop the walk; nothing removed; class U1 |
+| Depth over 32 **[Recommendation]** | Depth bound exceeded: inventory incomplete | Stop the walk; nothing removed; class U1 |
 
-The inventory result (counts per class, no names) is journaled with
-`workdir-integrity`. An attempt whose inventory shows any class B entry
-has integrity `failed`, and its reply is withheld (section 6.10).
+**Complete versus incomplete inventory (A-016-02).** An inventory is
+*complete* only when every entry was reached within the bounds, read
+and classified. Only a complete inventory can support a `verified`
+verdict. The inventory result (counts per classification, no names) is
+journaled with `workdir-integrity`:
+
+| Inventory result | Provisional verdict | Class (6.10) | Reply | Launches |
+|---|---|---|---|---|
+| Complete; only removable entries | `verified` | — (phase 2 runs) | Decided after phase 2 | — |
+| Complete; fully verified read-only file(s), nothing worse | `verified` | A2 | **Eligible** (if all else holds) | Not blocked |
+| Complete; any hard link, unknown reparse point or identity change | `failed` | B1, B3, B4 | **Withheld** | **Blocked** |
+| Incomplete: entry or depth bound exceeded | `unknown` | U1 | **Withheld** | Not blocked |
+| Incomplete: unreadable or unclassifiable entry | `unknown` | U2 | **Withheld** | Not blocked |
+
+A distinction runs through the whole policy: an object that was **fully
+inspected and verified** but cannot be deleted afterwards (read-only,
+locked) is an ordinary cleanup failure (class A). An object or folder
+that **could not be fully inspected or classified** means integrity is
+not established (class U, or class B where the finding itself is an
+integrity failure).
 
 **Phase 2: removal** runs only if phase 1 found nothing that is not
 removable. It repeats proof 4 for `F`, and before each removal re-checks
@@ -780,9 +851,11 @@ recorded and that the entry's own identity and `nlink` are unchanged.
 The first difference, error or new entry stops phase 2:
 
 - **Directory replacement during cleanup** (a parent's or `F`'s identity
-  changed, an entry appeared or changed type) → stop, class B.
+  changed, an entry appeared or changed type) → stop, class B1; the final
+  verdict is `failed` and the reply is withheld (A-016-01).
 - `EBUSY` / sharing violation / `EPERM` on an entry whose identity is
-  unchanged → stop, class A (locked or transient).
+  unchanged (a fully verified object that cannot be deleted now) → stop,
+  class A1 or A3; the final verdict stays `verified`.
 
 **[Documented]** Alternate data streams of a removed file or of `F` go
 with it; they are not read.
@@ -795,8 +868,10 @@ is classified with the matrix in section 6.10:
 
 | Found | Class (6.10) |
 |---|---|
-| `a-<id>` with `workdir`, no `workdir-removed`, attempt closed or resolved, integrity `verified` | Stale; cleanup (6.6) runs once in this pass |
-| `a-<id>` with `workdir-cleanup-deferred` | A: cleanup runs once in this pass, with every proof repeated |
+| `a-<id>` with `close` but no `eligibility` (crash after inventory, or during cleanup, before the final decision) | First `eligibility` `false` (`final-evidence-missing`, section 6.5); then housekeeping: cleanup runs once in this pass with every proof, as for a stale folder. Its results do not change the attempt's eligibility |
+| `a-<id>` with `workdir`, no `workdir-removed`, attempt closed or resolved, `workdir-final` written | Stale; housekeeping cleanup (6.6) runs once in this pass |
+| `a-<id>` with `workdir-cleanup-deferred` (A1, A3) | A: housekeeping cleanup runs once in this pass, with every proof repeated |
+| `a-<id>` in class A2 or U | Not cleaned by Boardroom; stays until Eric removes it and acknowledges |
 | `a-<id>` of an unresolved attempt | C4 (unresolved processes) |
 | `a-<id>` with `workdir-intent` but no `workdir` (crash in between) | C1 (interrupted creation, identity unbound) |
 | An entry not in the journal, or not matching `a-<UUID>`, in `attempts\` or the work root | C3 (foreign entry) |
@@ -884,17 +959,20 @@ the first implementation; the `ADOPTABLE` status of 005A is withdrawn.
 
 Replaces the 005A blanket rule ("quarantined folders do not block").
 Every row keeps attempt accounting: the attempt stays counted whatever
-its class.
+its class. "Reply eligible?" refers to the **final** decision of the
+original attempt (section 6.5). Conditions found later by housekeeping
+change only the blocking and operator columns, never that decision.
 
-**Class A: ordinary cleanup failures.** Integrity was `verified`; only
-removal failed.
+**Class A: ordinary cleanup failures.** The object was fully inspected
+and verified (complete inventory, provisional verdict `verified`); only
+its removal failed or would need a forbidden attribute change. The final
+verdict is `verified`.
 
 | Condition | New launches blocked? | Reply eligible? | Cleanup again? | Operator action | Journal | Recovered when |
 |---|---|---|---|---|---|---|
-| A1 Locked file (sharing violation, for example antivirus or indexer holding a handle after the job reported empty) | No | Unaffected (decided at step 9) | Yes: once at the next start-up pass, or on operator command, with every proof repeated | None unless it persists over 3 passes; then reported for manual removal | `workdir-cleanup-deferred` `locked` | `workdir-removed` |
-| A2 Read-only file | No | Unaffected | **No** (would need an attribute change, which is forbidden) | Eric removes the folder by hand, then acknowledges | `workdir-cleanup-deferred` `read-only` | `workdir-ack` after manual removal (the next pass confirms the folder is gone) |
-| A3 Transient error (`EPERM`, `EBUSY`, I/O error) with identities unchanged | No | Unaffected | Yes, as A1 | As A1 | `workdir-cleanup-deferred` `transient` | `workdir-removed` |
-| A4 Inventory bound exceeded | No | Unaffected | No (same result) | Manual removal, acknowledge | `workdir-cleanup-deferred` `bounded` | `workdir-ack` |
+| A1 Locked file (sharing violation, for example antivirus or indexer holding a handle after the job reported empty) | No | **Yes**, if all else holds (final verdict `verified`) | Yes: once at the next start-up pass, or on operator command, with every proof repeated | None unless it persists over 3 passes; then reported for manual removal | `workdir-cleanup-deferred` `locked` | `workdir-removed` |
+| A2 Read-only file (fully verified, `nlink = 1`) | No | **Yes**, if all else holds | **No** (would need an attribute change, which is forbidden) | Eric removes the folder by hand, then acknowledges | `workdir-cleanup-deferred` `read-only` | `workdir-ack` after manual removal (the next pass confirms the folder is gone) |
+| A3 Transient deletion error (`EPERM`, `EBUSY`, I/O error) during phase 2, identities unchanged | No | **Yes**, if all else holds | Yes, as A1 | As A1 | `workdir-cleanup-deferred` `transient` | `workdir-removed` |
 
 A class A folder holds provider-written content in a private folder;
 it is a residue (confidentiality housekeeping), not an isolation risk to
@@ -902,13 +980,31 @@ later attempts, which use new sibling folders. **[Recommendation]** More
 than 20 class A folders at once block new launches until reduced, so
 residue cannot grow without notice.
 
+*(005A.1's A4, "inventory bound exceeded", is moved to class U1: an
+incomplete inventory cannot establish integrity, A-016-02.)*
+
+**Class U: integrity not established (incomplete inventory, 005A.2).**
+Nothing is known to be wrong, but the attempt folder could not be fully
+inspected, so `verified` cannot be reached. The final verdict is
+`unknown`.
+
+| Condition | New launches blocked? | Reply eligible? | Cleanup again? | Operator action | Journal | Recovered when |
+|---|---|---|---|---|---|---|
+| U1 Inventory entry bound or depth bound exceeded | No | **No** (withheld) | No (Boardroom cannot inspect it fully, so it never removes anything in it) | Eric removes the folder by hand, then acknowledges | `workdir-integrity` `unknown`, `workdir-quarantined` `U` `bounded-entries` or `bounded-depth`, `workdir-final unknown` | `workdir-ack`; the next pass finds the folder gone |
+| U2 Unreadable or unclassifiable entry (read error of any kind, unknown object type, name not representable) | No | **No** (withheld) | No | As U1 | As U1, reason `unreadable` or `unclassifiable` | As U1 |
+
+Class U folders count toward the residue threshold of class A (more than
+20 block new launches). Where an incomplete inventory also reveals an
+integrity finding (for example an unknown reparse point before the bound
+was reached), class B applies.
+
 **Class B: integrity failures.**
 
 | Condition | New launches blocked? | Reply eligible? | Cleanup again? | Operator action | Journal | Recovered when |
 |---|---|---|---|---|---|---|
-| B1 Identity change of the attempt folder, `attempts\` or the work root (before launch, after the attempt, or during cleanup) | **Yes** | **No** (withheld; for a pre-launch change the attempt never launched) | No | Inspect, remove by hand, acknowledge; if the work root itself changed, the root is unusable until re-validated | `workdir-quarantined` `B` `identity` | `workdir-ack`, and the work root passes contracts A and B again |
+| B1 Identity change of the attempt folder, `attempts\` or the work root (before launch, after the attempt, or during phase 2 cleanup of the original attempt) | **Yes** | **No** (withheld; for a pre-launch change the attempt never launched). Found only by later housekeeping: the earlier final decision stands | No | Inspect, remove by hand, acknowledge; if the work root itself changed, the root is unusable until re-validated | `workdir-quarantined` `B` `identity` | `workdir-ack`, and the work root passes contracts A and B again |
 | B2 Owner or permission change (contract A, B or C fails after it passed) | **Yes** | **No** | No | As B1 | `workdir-quarantined` `B` `permissions` | As B1 |
-| B3 Unexpected reparse behaviour: unknown reparse type, a reparse point where none may be, or a link whose removal cannot be confirmed | **Yes** | **No** | No | As B1 | `workdir-quarantined` `B` `reparse` | As B1 |
+| B3 Unexpected reparse behaviour: unknown reparse type, a reparse point where none may be, or a link whose removal cannot be confirmed | **Yes** | **No** (withheld and blocked, A-016-02) | No | As B1 | `workdir-quarantined` `B` `reparse` | As B1 |
 | B4 Hard-linked file (`nlink > 1`) inside the attempt folder | **Yes** | **No** | No | As B1 | `workdir-quarantined` `B` `hard-link` | As B1 |
 | B5 Unverifiable directory ownership (proofs 1 to 5 of 6.6 cannot be established) or unverifiable containment (existing `unknown` containment status) | **Yes** (containment: already blocks through the registry) | **No** | No | As B1; containment via the existing resolution path | `workdir-quarantined` `B` `unverifiable` | As B1, plus the existing `resolved` entry for containment |
 
@@ -926,6 +1022,7 @@ provider created) is offered in E-6.
 | C2 Interrupted work-root creation (R2 to R4 in 6.9) | **Yes** (no usable root) | Not applicable | No | R3/R4: resume with authorization; R2: manual removal | work-root journal state | `workroot-ready` or `workroot-abandoned` |
 | C3 Foreign entry in the work root or `attempts\`, or a folder with missing journal evidence | **Yes** (the root is supposed to be Boardroom-only and private) | Not applicable | No (never touched) | Inspect; remove by hand; acknowledge | `workdir-quarantined` `C` `foreign` (by entry count, no names) | `workdir-ack` and next pass finds no foreign entry |
 | C4 Unresolved processes of an attempt | **Yes** (existing registry rule) | **No** | No until resolved | Existing resolution and acknowledgement | Existing `unresolved` | Existing `resolved`; then the folder goes through normal cleanup |
+| C5 Crash after `close` and before `eligibility` (after inventory, or during cleanup) | No (the attempt's processes are accounted for by the existing registry rules) | **No**: `eligibility` `false`, `final-evidence-missing` | Housekeeping only (section 6.7) | None, unless housekeeping finds a class B, U or C condition | `eligibility` written at start-up | Immediately; housekeeping proceeds by its own class |
 
 No class ever leads to an automatic retry of a provider attempt.
 
@@ -937,7 +1034,7 @@ No class ever leads to an automatic retry of a provider attempt.
 
 | Where | What may exist | Retention [Recommendation] |
 |---|---|---|
-| Attempt folder | Whatever the provider writes into its working directory (tool output, scratch files, possibly copies of prompt material) | Removed right after the attempt closes and its integrity is decided (E-5). Quarantined folders stay until resolved |
+| Attempt folder | Whatever the provider writes into its working directory (tool output, scratch files, possibly copies of prompt material) | Removed by the attempt's own cleanup, before its final eligibility is decided (E-5). Class A, U and B folders stay until resolved (section 6.10) |
 | Journal | Ids, states, PIDs, start tokens, file IDs, counts, reason codes | Kept (audit trail), as today |
 | Work-root marker | Schema, version, random root id, fixed text | Kept |
 | Readiness and diagnostic reports | Tokenized paths, statuses, SID-free verdicts, 16-hex prefixes | Written to `diagnostics-output/`, reviewed by Eric before sharing |
@@ -1062,8 +1159,8 @@ lists preconditions.
 | RW-L20 | Leftover folders of closed, verified attempts at start-up | Removed once in the start-up pass; no reuse | S5 |
 | RW-L21 | Attempt folder holding a symbolic link to an external sentinel folder | Link removed; sentinel content, mode and timestamps unchanged | S5 |
 | RW-L22 | Identity mismatch, foreign name, missing journal entry, unresolved attempt | No deletion; classes B1, C3, C3, C4 | S5 |
-| RW-L23 | Entry or depth bound exceeded | Stop; class A4 | S5 |
-| RW-L24 | Integrity `failed` or `unknown` | Reply ineligible; attempt counted | S5 |
+| RW-L23 | Inventory **entry** bound exceeded (fixture with more than the entry limit) | Walk stops; nothing removed; class U1; provisional and final verdict `unknown`; reply withheld; launches not blocked; attempt counted | S5 |
+| RW-L24 | Final verdict `failed` or `unknown` | `eligibility` `false`; reply ineligible; attempt counted | S5 |
 | RW-L25 | Replay of a pre-005 journal; torn final `workdir*` entry | Valid; existing F-004 behaviour | S5 |
 | RW-L26 | TA-1: `UNCERTAIN` fixture | No next action recommends `--root`; text names the runtime work root; R23 item text updated | **S1** |
 | RW-L27 | `GIT_DIR`, `GIT_WORK_TREE` in the parent environment | Absent from the child environment | S5 |
@@ -1075,11 +1172,19 @@ lists preconditions.
 | **RW-L33** | Insufficient owner rights and denies: current user lacks `FA`; a deny entry for the user, for a group of the user, for another principal; an object or callback entry | Not usable → `INVALID`; any deny or unknown entry type → `UNCERTAIN` | S2 |
 | **RW-L34** | Ancestor permissions (G9): another principal with `DELETE`, `WRITE_DAC`, `WRITE_OWNER` on an ancestor, or `FILE_DELETE_CHILD` on the parent of the next folder; inherit-only entries on the ancestor | First group `INVALID`; inherit-only entries ignored for the ancestor itself | S2 |
 | **RW-L35** | Hard-linked external sentinel: a file in the attempt folder hard-linked to a sentinel outside the work root (Linux hard link) | Inventory reports `nlink > 1`; nothing removed; class B4; reply withheld; sentinel content, mode, link count and timestamps unchanged | S5 |
-| **RW-L36** | Read-only cleanup refusal: injected read-only attribute on a fixture file | File not removed; no attribute change attempted (spy on every file-system call); class A2 | S5 |
+| **RW-L36** | Read-only cleanup refusal: injected read-only attribute on a fully verified fixture file (`nlink = 1`) | File not removed; no attribute change attempted (spy on every file-system call); class A2; final verdict `verified`; reply **eligible** if all else holds | S5 |
 | **RW-L37** | Concurrent work-root creation collision: simulated helper returns `ERROR_ALREADY_EXISTS`; two creation commands racing on a fixture path | Refused, `EXISTS_NOT_OWNED`; nothing written into the folder; exactly one `workroot-created` at most | S3 |
 | **RW-L38** | Interrupted creation before marker completion: faults after C1, C2, C3, during C5 (partial marker), after C5 | R1 to R5 of 6.9 exactly; no overwrite of a partial marker; launches blocked while `INCOMPLETE` | S3 |
-| **RW-L39** | Quarantine severity and recovery: one fixture per row of 6.10 | Blocking, eligibility, retry and acknowledgement exactly as the matrix; no provider retry | S5 |
-| **RW-L40** | Directory identity replacement during cleanup: test hook swaps a subfolder or `F` between inventory and removal, and between two removals | Stop; class B1; nothing removed after the swap | S5 |
+| **RW-L39** | Quarantine severity and recovery: one fixture per row of 6.10 (classes A, U, B, C) | Blocking, final eligibility, retry and acknowledgement exactly as the matrix; no provider retry | S5 |
+| **RW-L40** | Integrity failure discovered during phase 2 cleanup: test hook swaps a subfolder or `F` between inventory and removal, and between two removals | Stop; class B1; nothing removed after the swap; provisional `verified` becomes final `failed`; reply withheld; launches blocked | S5 |
+| **RW-L41** | Crash after inventory but before final eligibility: crash host fault after `workdir-integrity`, before phase 2 | At start-up `eligibility` `false` (`final-evidence-missing`); mandatory checks not re-run; housekeeping cleanup in the same pass; reply never released; attempt counted | S5 |
+| **RW-L42** | Crash during cleanup: fault after some removals in phase 2, before `workdir-final` | As RW-L41; housekeeping repeats every proof and removes only proven entries; its result does not change eligibility | S5 |
+| **RW-L43** | Inventory **depth** bound exceeded (fixture nested deeper than the limit) | As RW-L23, reason `bounded-depth` | S5 |
+| **RW-L44** | Unreadable inventory entry (injected `lstat` or attribute-read error, transient and permanent) and unclassifiable entry (unknown type) | Class U2; final `unknown`; nothing removed; reply withheld; launches not blocked | S5 |
+| **RW-L45** | Verified object with an ordinary deletion failure: injected sharing violation on one fully verified file in phase 2 | Phase 2 stops; class A1; final verdict `verified`; reply eligible if all else holds; housekeeping removes it at the next pass; eligibility unchanged by that pass | S5 |
+| **RW-L46** | Reply withheld from downstream context until final eligibility is durable: fault injection between `workdir-final` and `eligibility`, and an append failure of `eligibility` | The reply is never visible to history assembly, agent context, peer critique or summary input before a durable `eligibility: true`; after the fault it is never released | S5 (lifecycle); the M1 consumer side is re-tested in M1 |
+| **RW-L47** | Attempt accounting in every outcome: parametrized over success, each class A, U, B and C condition, crashes (RW-L41, RW-L42), timeout and Stop | Exactly one budget unit per reserved attempt; no provider retry in any case | S5 |
+| **RW-L48** | Housekeeping after final eligibility finds an integrity condition (test hook changes identity before the start-up pass) | Class B1 journaled; launches blocked; the attempt's earlier `eligibility` entry unchanged | S5 |
 
 ### 8.4 Native Windows tests [Eric's PC]
 
@@ -1107,18 +1212,19 @@ fixtures.
 | RW-W15 | **Merged into RW-W18** (section 8.5) | — | — | — | — | — |
 | RW-W16 | Sanitization of all reports and logs | No user name, no SID of Eric, no full path, no 64-hex value | Review | — | Scan result | Every step |
 | RW-W17 | `npm.cmd run test:all`, `npm.cmd run verify:windows` | Same results as run 2 and run 4 apart from documented changes | EC-3a / EC-4 | Step authorization | Summaries | S5, S6 |
-| **RW-W18** | Grok: locked file after the job reports empty. A separate fixture process **outside** the job (standing in for antivirus or the indexer) holds a file in the attempt folder open without delete sharing; also the impossible in-job case forced through a hook (former RW-W15) | Class A1: folder kept, `workdir-cleanup-deferred`; removed at the next pass after the handle closes; no force, no attribute change | EC-3a | Step authorization | Test output | S5 |
+| **RW-W18** | Grok: locked file after the job reports empty. A separate fixture process **outside** the job (standing in for antivirus or the indexer) holds a file in the attempt folder open without delete sharing; also the impossible in-job case forced through a hook (former RW-W15) | Class A1: folder kept, `workdir-cleanup-deferred`; final verdict `verified`, reply eligible if all else holds; removed at the next housekeeping pass after the handle closes; no force, no attribute change | EC-3a | Step authorization | Test output | S5 |
 | **RW-W19** | Protected root with correctly inherited children, on a fixture created by the helper | Contract A on the fixture root; B and C on children, read through both the helper handle and the probe | EC-3b | **EC-3b authorization** | Test output | S3 |
 | **RW-W20** | Unexpected inherited access: fixture root created with an extra inheritable entry (for example Users read) | Children fail contract B/C; root fails A | EC-3b | EC-3b authorization | Test output | S3 |
 | **RW-W21** | Null DACL and empty DACL fixtures | Not private; not usable (as RW-L32), confirming the probe's SDDL on real NTFS | EC-3b | EC-3b authorization | Test output | S3 |
 | **RW-W22** | Insufficient owner rights and deny entries: fixtures with the user's entry missing, a deny entry, an `OWNER RIGHTS` entry | Not usable or `UNCERTAIN` as RW-L33 | EC-3b | EC-3b authorization | Test output | S3 |
 | **RW-W23** | Hard-linked external sentinel: a fixture file in an attempt folder hard-linked to a sentinel outside the fixture work root | Not removed; class B4; sentinel content, attributes, access list and link count unchanged | EC-3a | Step authorization | Before/after digests | S5 |
-| **RW-W24** | Read-only cleanup refusal: a fixture file with the read-only attribute (set by the test on its own fixture file); also hard-linked to an external read-only sentinel | Not removed; class A2 (and B4 for the hard link); no attribute changed on either | EC-3a | Step authorization | Before/after attributes | S5 |
+| **RW-W24** | Read-only cleanup refusal: a fixture file with the read-only attribute (set by the test on its own fixture file); also hard-linked to an external read-only sentinel | Fully verified read-only file: not removed, class A2, reply eligible; hard-linked case: class B4, reply withheld, launches blocked; no attribute changed on either | EC-3a | Step authorization | Before/after attributes | S5 |
 | **RW-W25** | Concurrent work-root creation collision: two helper calls on one fixture path; and a folder pre-created by the test | Exactly one creation succeeds; the other, and the pre-created case, `EXISTS_NOT_OWNED`; nothing written into the pre-created folder | EC-3b | EC-3b authorization | Test output | S3 |
 | **RW-W26** | Interrupted creation before marker completion (fault points C2 to C5 on a fixture) | R1 to R5 classification as RW-L38, on NTFS | EC-3b | EC-3b authorization | Test output | S3 |
-| **RW-W27** | Quarantine severity and recovery on NTFS: one fixture per class (A1, A2, B1, B3, B4, C1, C3) | As the 6.10 matrix | EC-3b (private fixture root) | EC-3b authorization | Test output | S5 |
+| **RW-W27** | Quarantine severity and recovery on NTFS: one fixture per class (A1, A2, U1, U2, B1, B3, B4, C1, C3, C5) | As the 6.10 matrix, including final eligibility | EC-3b (private fixture root) | EC-3b authorization | Test output | S5 |
 | **RW-W28** | Directory identity replacement during cleanup on NTFS (rename-swap of a subfolder between inventory and removal) | Stop; class B1; nothing removed after the swap | EC-3a | Step authorization | Test output | S5 |
 | **RW-W29** | Grok: a junction to a volume GUID path as ancestor (only if creatable without elevation; otherwise recorded as not testable and covered by RW-L29) | `INVALID` | EC-3a | Step authorization | Test output | S2 |
+| **RW-W30** | Crash during cleanup on NTFS (crash host on a private fixture root, fault in phase 2) | As RW-L42 on NTFS | EC-3b | EC-3b authorization | Test output | S5 |
 
 ### 8.5 Overlap review
 
@@ -1135,7 +1241,12 @@ fixtures.
 | Concurrent creation collision | RW-L14, RW-L15 (attempt folders) | RW-L37, RW-W25 (work root) |
 | Interrupted creation before marker | RW-L19 (attempt folders) | RW-L38, RW-W26 (work root) |
 | Quarantine severity and recovery | RW-L22 | RW-L39, RW-W27 |
-| Identity replacement during cleanup | RW-L16 (before and after launch) | RW-L40, RW-W28 |
+| Identity replacement during cleanup | RW-L16 (before and after launch) | RW-L40, RW-W28 (005A.2: RW-L40 now also asserts final `failed` and withheld reply) |
+| 005A.2: crash before final eligibility, crash during cleanup | RW-L19 (crashes up to spawn) | RW-L41, RW-L42, RW-W30 |
+| 005A.2: entry and depth bounds | RW-L23 (both bounds, former A4) | RW-L23 limited to the entry bound; RW-L43 depth bound |
+| 005A.2: unreadable inventory entry | — | RW-L44 |
+| 005A.2: verified object, ordinary deletion failure | RW-L36 (read-only), RW-W18 (locked) | RW-L45 (phase 2 sharing violation); RW-L36 and RW-W18 now assert eligibility |
+| 005A.2: release gate and accounting | RW-L24 | RW-L46 (gate), RW-L47 (accounting), RW-L48 (housekeeping never changes eligibility) |
 | Ancestor rename while in use | RW-W09 (folder itself) | RW-W09b |
 | Ancestor delete rights (G9) | — | RW-L34 |
 
@@ -1242,7 +1353,7 @@ decision).
 | `src/m0/types.ts` | `blocked_isolation` outcome; `workdirIntegrity` in `AttemptResult` |
 | New: `src/m0/attempt-workdir.ts` | Creation, identity binding, revalidation, cleanup walker |
 | `tools/diagnostics/*`, `test/fixtures/crash-host.ts`, `test/m0a/helpers.ts` | Pass a validated fixture work root; new crash points |
-| New tests | Readiness R25+ (RW-L01 to RW-L12, RW-L26, RW-L29 to RW-L34, RW-L37, RW-L38), M0A T42+ (RW-L13 to RW-L25, RW-L27, RW-L35, RW-L36, RW-L39, RW-L40), native fixture tests (section 8.4) |
+| New tests | Readiness R25+ (RW-L01 to RW-L12, RW-L26, RW-L29 to RW-L34, RW-L37, RW-L38), M0A T42+ (RW-L13 to RW-L25, RW-L27, RW-L35, RW-L36, RW-L39 to RW-L48), native fixture tests (section 8.4) |
 | `tools/diagnostics/report.ts` | `ASSIGNMENT_ID`, tool version |
 | Unchanged | `native/win-job-launcher/*` (no launcher change), billing guard, containment verdict logic |
 
@@ -1261,7 +1372,7 @@ authorization**.
 | **S2** | Work-root configuration and **read-only** validation in the readiness tool: `--work-root`, V1 to V12, contracts A to D and G1 to G9 (SDDL parser), probe extensions (attributes, SDDL, token SIDs), report section, `NOT_CONFIGURED`, `--init` stops planning the legacy work directory | No | No | EC-1: RW-W01 to RW-W03, RW-W07; EC-3a: RW-W08, RW-W10, RW-W29 | S1 (or merged with S1) |
 | **S3** | Creation helper (source, reproducible build, pin) and its **fixture** tests; creation contract C0 to C6, recovery R1 to R6 on fixtures | No | **Yes, on disposable fixtures only** (EC-3b) | EC-3b: RW-W19 to RW-W22, RW-W25, RW-W26 | S2; E-12 decided; EC-3b authorization |
 | **S4** | **Real work-root creation** on Eric's PC in the chosen location | **Yes** | **Yes** (private descriptor at creation) | EC-4: RW-W04 to RW-W06 | S2 native evidence reviewed (F-005A-1); S3 accepted; E-1, E-2 decided; explicit authorization |
-| **S5** | Harness attempt lifecycle in `src/m0` (sections 6.2 to 6.10): cloud tests RW-L13 to RW-L25, RW-L27, RW-L30, RW-L31, RW-L35, RW-L36, RW-L39, RW-L40; native fixture tests | No | Only for the EC-3b rows (RW-W13, RW-W27), which reuse S3's fixture authorization | EC-3a: RW-W09, RW-W09b, RW-W12, RW-W14, RW-W18, RW-W23, RW-W24, RW-W28; EC-3b: RW-W13, RW-W27 | Cloud part: S2 (shared validation module) only; native EC-3b part: S3 |
+| **S5** | Harness attempt lifecycle in `src/m0` (sections 6.2 to 6.10): cloud tests RW-L13 to RW-L25, RW-L27, RW-L30, RW-L31, RW-L35, RW-L36, RW-L39 to RW-L48; native fixture tests | No | Only for the EC-3b rows (RW-W13, RW-W27, RW-W30), which reuse S3's fixture authorization | EC-3a: RW-W09, RW-W09b, RW-W12, RW-W14, RW-W18, RW-W23, RW-W24, RW-W28; EC-3b: RW-W13, RW-W27, RW-W30 | Cloud part: S2 (shared validation module) only; native EC-3b part: S3 |
 | **S6** | Integration evidence with the real root; documentation; ADR-007 acceptance request | Uses S4's root | No | EC-4: RW-W11, RW-W12, RW-W17 | S4, S5 |
 
 **Which steps need no real work root and no permission change:** S1, S2
@@ -1318,7 +1429,7 @@ are recommendations, not approvals. No filesystem location is approved.
 | E-3 | Who may access the work root | (a) Eric's account, SYSTEM, Administrators; (b) Eric's account and SYSTEM only | **(a)** | (a) |
 | E-4 | Confidentiality against other local accounts | (a) mandatory (refuse non-private folders); (b) warning only | **(a)** | Mandatory |
 | E-5 | Retention of attempt folders | (a) remove after each attempt once integrity is decided; (b) keep the last N | **(a)** | Remove after completion |
-| E-6 | Quarantine policy (**revised**) | (a) severity-based matrix of section 6.10, all class B conditions block launches; (b) the same, but B3 and B4 (reparse points or hard links the provider created inside its own folder) withhold the reply without blocking; (c) the 005A blanket rule (withdrawn) | **(a)**; (b) is acceptable if blocking proves impractical | Severity-based policy |
+| E-6 | Quarantine policy (**revised**; 005A.2 adds class U and final eligibility) | (a) severity-based matrix of section 6.10: class A eligible, class U withheld without blocking, all class B conditions withheld and blocking; (b) the same, but B3 and B4 (reparse points or hard links the provider created inside its own folder) withhold the reply without blocking; (c) the 005A blanket rule (withdrawn) | **(a)**; (b) is acceptable if blocking proves impractical | Severity-based policy |
 | E-7 | How attributes, owner and permissions are **read** | (a) extend the existing read-only PowerShell probe (SDDL text, attributes, token SIDs); (b) the native helper for reads as well | **(a)** where sufficient (all read-only checks); the helper's handle-based read is used only right after creation (C4) | Existing read-only probe where sufficient |
 | E-8 | ADR form | (a) new ADR-007 for the runtime work root, ADR-005 narrowed; (b) everything in ADR-005 | **(a)** | Separate ADR-007 |
 | E-9 | Provider session data in the homes | (a) verify in M0B and rely on provider switches; (b) design a purge mechanism later | **(a)** first | Verify provider session isolation during M0B |
@@ -1356,7 +1467,7 @@ are recommendations, not approvals. No filesystem location is approved.
 
 ---
 
-## 15. Review record and correction traceability (005A.1)
+## 15. Review record and correction traceability (005A.1, 005A.2)
 
 ### 15.1 Verdicts
 
@@ -1412,7 +1523,37 @@ Assignment 005A.1; the full texts were not supplied to Claude.
   (RW-W21); Node's `ino` stability (RW-W05); whether a junction to a
   volume GUID path can be created without elevation (RW-W29).
 
+### 15.5 Final consistency review (005A.2)
+
+| Reviewer | Reviewed head | Verdict |
+|---|---|---|
+| Grok Review 016 | `3c63941` | **APPROVE FOR DOCUMENTATION MERGE** |
+| Architect (ChatGPT) | `3c63941` | Overall architecture and the 005A.1 corrections accepted; two remaining consistency issues (A-016-01, A-016-02) to correct before merge |
+
+Both summaries were relayed by Eric in Assignment 005A.2; the full texts
+were not supplied to Claude.
+
+**Note on Grok Review 016.** As relayed, the review describes the
+proposal as retaining a PowerShell `Directory.CreateDirectory` creation
+approach. That does not match the revised document: 005A.1 withdrew the
+.NET `Directory.CreateDirectory(path, DirectorySecurity)` approach
+because it is not exclusive (section 6.9, A-015-03). The proposal keeps
+the exclusive-creation requirement and recommends the separate pinned
+native helper calling `CreateDirectoryW` (E-12), subject to Eric's
+decision and a separate implementation authorization. The withdrawn
+approach is **not** restored. Grok's approval is recorded as given; this
+note records the mismatch only.
+
+| Finding | Disposition | Revised sections | Acceptance tests | Remaining evidence or owner decision |
+|---|---|---|---|---|
+| **A-016-01** Reply eligibility decided (step 9) before phase 2 cleanup (step 10), while class B failures found during cleanup withhold the reply | **Accepted.** The post-attempt checks and inventory give a **provisional** verdict (`workdir-integrity`); phase 2 then runs or receives a definitive classification; the **final** verdict (`workdir-final`) and the `eligibility` entry follow, in that durable order. The reply stays pending (no history, context, critique or summary use) until `eligibility: true` is durable, so a released reply never needs withdrawing. A crash before `eligibility` withholds the reply at start-up (`final-evidence-missing`) without re-running the checks. Later housekeeping passes never change the attempt's final decision | 1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.10, 7.1 | RW-L24, RW-L40, RW-L41, RW-L42, RW-L45, RW-L46, RW-L47, RW-L48, RW-W30 | M1 storage of pending replies (M1 plan) |
+| **A-016-02** Incomplete inventory treated as an ordinary failure (A4) | **Accepted.** An inventory is complete only if every entry was reached, read and classified within the bounds. New class U (integrity not established): entry or depth bound exceeded (U1), unreadable or unclassifiable entry (U2): reply withheld, launches not blocked, no Boardroom cleanup, manual removal and acknowledgement. Unknown reparse behaviour (B3) and identity change (B1): withheld and blocked. Fully verified read-only (A2) or locked (A1) files: final verdict `verified`, reply eligible, deferred housekeeping. A4 removed | 6.6, 6.7, 6.10 | RW-L23, RW-L36, RW-L43, RW-L44, RW-L45, RW-W18, RW-W24, RW-W27 | E-6 |
+
+**Remaining disagreements:** none. Previously accepted components are
+unchanged apart from these two sequencing and classification
+corrections; the threat model is unchanged.
+
 ---
 
-*Prepared in Assignment 005A and revised in Assignment 005A.1. Documentation only; no code, dependency,
+*Prepared in Assignment 005A and revised in Assignments 005A.1 and 005A.2. Documentation only; no code, dependency,
 permission or provider action. For Architect review.*

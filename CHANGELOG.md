@@ -8,6 +8,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005A.2 — Final architectural consistency corrections (documentation only, PR #5)
+
+#### Changed
+- `docs/milestones/005A-runtime-working-directory-proposal.md`:
+  - A-016-01: the post-attempt verdict is provisional; final
+    working-directory integrity (`workdir-final`) and reply eligibility
+    (`eligibility`) are journaled, in that order, only after phase 2
+    cleanup or its definitive classification. Replies stay pending until
+    `eligibility: true` is durable; a crash before it withholds the reply
+    without re-running checks; later housekeeping never changes the
+    decision.
+  - A-016-02: new class U (integrity not established) for an incomplete
+    inventory (entry or depth bound exceeded, unreadable or
+    unclassifiable entry): reply withheld, launches not blocked. Former
+    class A4 removed. Fully verified read-only or locked files stay
+    class A (reply eligible).
+  - Acceptance cases RW-L23, RW-L24, RW-L36, RW-L39, RW-L40, RW-W18,
+    RW-W24, RW-W27 amended; RW-L41 to RW-L48 and RW-W30 added.
+  - Section 15.5: Grok Review 016 (approve for documentation merge),
+    the Architect's disposition, and a note that the review's description
+    of a retained `Directory.CreateDirectory` approach does not match the
+    proposal (withdrawn in 005A.1; E-12 helper retained).
+- `PROJECT_STATUS.md`, ADR-005 review record (status still **Proposed**).
+- No code, test, dependency or configuration change.
+
 ### Assignment 005A.1 — Consolidated architecture review corrections (documentation only, PR #5)
 
 #### Changed
