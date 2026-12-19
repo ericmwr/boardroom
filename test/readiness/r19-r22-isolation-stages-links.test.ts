@@ -19,7 +19,7 @@ import type { AncestorFinding, ProviderReport } from '../../src/readiness/types.
 import { READINESS_ASSIGNMENT_ID } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
 import { defaultRunner, runSuites, SUITES } from '../../tools/test-all/run.ts';
-import { ANTHROPIC_VALID, fakeOpts, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, REPO_ROOT, SENTINELS, snapshotTree, tempDir, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, fakeOpts, fakeWindows, fixtureOnlyLstat, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, REPO_ROOT, SENTINELS, snapshotTree, tempDir, writeFile } from './helpers.ts';
 
 type W = ReturnType<typeof fakeWindows>;
 const rootOf = (w: W): string => path.join(w.localAppData, 'Boardroom', 'providers');
@@ -27,7 +27,7 @@ const workOf = (w: W): string => path.join(w.localAppData, 'Boardroom', 'work');
 const resolveRoot = (w: W, override?: string) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT, ...(override !== undefined ? { override } : {}) });
 /** Findings inside the fixture only: the real machine's folders above the fixture are not under test. */
 const inFixture = (w: W, f: readonly AncestorFinding[]): AncestorFinding[] => f.filter((x) => x.directory === w.root || x.directory.startsWith(w.root + path.sep));
-const inspectWork = (w: W, extra: Partial<Parameters<typeof inspectWorkingDirectory>[0]> = {}) => inspectWorkingDirectory({ platform: 'win32', profileDir: w.profile, repoRoot: REPO_ROOT, root: resolveRoot(w), ...extra });
+const inspectWork = (w: W, extra: Partial<Parameters<typeof inspectWorkingDirectory>[0]> = {}) => inspectWorkingDirectory({ platform: 'win32', profileDir: w.profile, repoRoot: REPO_ROOT, root: resolveRoot(w), lstat: fixtureOnlyLstat(w), ...extra });
 
 test('R19 working-directory isolation: empty Boardroom directory, presence-only parent scan (C8)', async (t) => {
   await t.test('the working directory is designated next to the providers root and created empty by initialization', async () => {
@@ -89,7 +89,7 @@ test('R19 working-directory isolation: empty Boardroom directory, presence-only 
     const wd = inspectWork(w);
     const f = inFixture(w, wd.findings);
     assert.deepEqual(f.map((x) => `${x.name}:${x.classification}`).sort(), ['.claude:personal-home', '.codex:personal-home']);
-    if (wd.findings.every((x) => x.classification !== 'contamination')) assert.equal(wd.isolation, 'UNCERTAIN');
+    assert.equal(wd.isolation, 'UNCERTAIN');
   });
 
   await t.test('a non-empty working directory is contamination; its content is never named, changed or removed', async () => {
@@ -110,7 +110,7 @@ test('R19 working-directory isolation: empty Boardroom directory, presence-only 
     const w = fakeWindows('r19-eacces');
     const lstat = (p: string): fs.Stats => {
       if (p === path.join(w.localAppData, 'AGENTS.md')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
-      return fs.lstatSync(p);
+      return fixtureOnlyLstat(w)(p);
     };
     const wd = inspectWork(w, { lstat });
     const f = inFixture(w, wd.findings).find((x) => x.name === 'AGENTS.md')!;
@@ -123,7 +123,8 @@ test('R19 working-directory isolation: empty Boardroom directory, presence-only 
     const wd = inspectWork(w);
     assert.deepEqual(wd.limitations, [...ISOLATION_LIMITATIONS]);
     assert.ok(wd.limitations.some((l) => /cannot prove/.test(l) && /cloud-synchronized skills/.test(l) && /hooks/.test(l)));
-    assert.match(wd.isolationReason, wd.isolation === 'NO_CONTAMINATION_FOUND' ? /not proof/ : /./);
+    assert.equal(wd.isolation, 'NO_CONTAMINATION_FOUND');
+    assert.match(wd.isolationReason, /not proof/);
   });
 
   await t.test('a working directory inside the repository or a personal provider folder is invalid', () => {
@@ -185,14 +186,10 @@ test('R20 six-stage reporting never implies authentication, billing, subscriptio
     const a = await assessReadiness(fakeOpts(w, { probe, approvedIdentities }));
     const c = a.providers.find((p) => p.provider === 'claude')!;
     checkFixed(c);
-    const fixtureContamination = inFixture(w, a.environment.workingDirectory.findings).length;
-    if (a.environment.workingDirectory.isolation === 'NO_CONTAMINATION_FOUND') {
-      assert.equal(c.readiness, 'READY_FOR_PROVIDER_COMMAND_CHECKS');
-      assert.deepEqual(stageStatuses(c).slice(0, 3), ['COMPLETE_OFFLINE', 'COMPLETE_OFFLINE', 'COMPLETE_OFFLINE']);
-    } else {
-      assert.equal(fixtureContamination, 0, 'only folders outside the fixture affect isolation on this machine');
-    }
-    assert.match(c.readinessReason, c.readiness === 'READY_FOR_PROVIDER_COMMAND_CHECKS' ? /grants no authority/ : /Missing/);
+    assert.equal(a.environment.workingDirectory.isolation, 'NO_CONTAMINATION_FOUND');
+    assert.equal(c.readiness, 'READY_FOR_PROVIDER_COMMAND_CHECKS');
+    assert.deepEqual(stageStatuses(c).slice(0, 3), ['COMPLETE_OFFLINE', 'COMPLETE_OFFLINE', 'COMPLETE_OFFLINE']);
+    assert.match(c.readinessReason, /grants no authority/);
   });
 
   await t.test('the reports carry the stage table and the M0B status', async () => {

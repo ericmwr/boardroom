@@ -8,6 +8,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004B.6 — Readiness test corrections and Windows run 2 preparation (on PR #3)
+
+#### Fixed
+- Readiness tests no longer depend on the machine running them. Windows
+  readiness run 1 failed R01, R18 and R20 because fixtures under
+  `%TEMP%` (inside the real user profile) saw the real profile's
+  `CLAUDE.md`, `.claude`, `.codex` and `.cursor` (004B.5 root cause).
+  `fixtureOnlyLstat` moved to `test/readiness/helpers.ts` and is the
+  default of `fakeOpts`; R01 and R19 use it; host-adaptive branches in
+  R19 and R20 removed. The production scan is unchanged.
+
+#### Added
+- R24: production-default scanning finds an instruction file above a
+  fixture; confinement hides it; the readiness command and report never
+  supply the test hook; contamination inside a fixture is still found.
+- R23 subtests 6 and 7 (O-1).
+- `docs/reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md`;
+  `docs/milestones/runtime-working-directory-direction.md` (planning
+  only).
+
+#### Changed
+- O-1: a provider `BLOCKED` by `CONTAMINATED` isolation still lists the
+  other outstanding offline prerequisites; its next action calls it a
+  protective refusal, does not ask for personal files to change, does
+  not suggest `--root`, and defers `--init --apply`. Classification,
+  stage 3 and `executionAuthorized: false` unchanged. Readiness tool
+  0.2.2, assignment ID `004B.6` (report schema unchanged).
+- `docs/readiness/README.md` section 8: Windows readiness run 2 steps
+  with PowerShell 5.1 evidence capture, raw-log sanitization, required
+  versus optional evidence, preview versus initialization; acceptance
+  matrix W-R1 to W-R15 (W-R7 conditional on isolation).
+- ADR-005 (still Proposed): working-directory location provisional;
+  Option B preferred direction; Grok Review 013 record. Dispositions,
+  `PROJECT_STATUS.md`, `CLAUDE.md`, `ROADMAP.md`.
+
 ### Assignment 004B.3 — Readiness classification corrections and Windows verification preparation (on PR #3)
 
 #### Changed

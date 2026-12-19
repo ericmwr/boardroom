@@ -16,18 +16,10 @@ import { assessReadiness, classifyProvider, type ReadinessOptions } from '../../
 import { applyInitialization } from '../../src/readiness/homes.ts';
 import { stageTable } from '../../src/readiness/stages.ts';
 import type { ProviderReport, ReadinessAssessment, WorkingDirectoryReport } from '../../src/readiness/types.ts';
-import { ANTHROPIC_VALID, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, withProcessRecorder, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, fakeOpts, fakeWindows, fixtureOnlyLstat, installFakeClaudeNpm, mockProbe, withProcessRecorder, writeFile } from './helpers.ts';
 import { sha256Of } from './sha.ts';
 
 type W = ReturnType<typeof fakeWindows>;
-
-/** lstat that sees only the fixture; anything outside it is reported as absent. */
-function fixtureOnlyLstat(w: W): (p: string) => fs.Stats {
-  return (p: string) => {
-    if (p !== w.root && !p.startsWith(w.root + path.sep)) throw Object.assign(new Error('outside fixture'), { code: 'ENOENT' });
-    return fs.lstatSync(p);
-  };
-}
 
 /**
  * Every offline prerequisite met except, possibly, isolation: verified
@@ -132,6 +124,54 @@ test('R23 uncertain isolation prevents the highest readiness level (F-011)', asy
       assert.equal(stages[2]!.status, stage3, isolation);
       assertConsistent({ ...claude, readiness: cls.readiness, stages });
     }
+  });
+
+  await t.test('6. (O-1, 004B.6) CONTAMINATED stays BLOCKED but still lists every other outstanding offline prerequisite', async () => {
+    // Windows readiness run 1 shape: verified executable, no dedicated home, no approved
+    // identity, and an instruction file in the user profile above the working directory.
+    const w = fakeWindows('r23-o1');
+    const exe = installFakeClaudeNpm(w);
+    writeFile(path.join(w.profile, 'CLAUDE.md'), 'personal instructions\n');
+    fs.mkdirSync(path.join(w.profile, '.claude'));
+    const a = await assessReadiness(fakeOpts(w, { probe: mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null)), isolationLstat: fixtureOnlyLstat(w) }));
+    const claude = a.providers.find((p) => p.provider === 'claude')!;
+    assert.equal(a.environment.workingDirectory.isolation, 'CONTAMINATED');
+    assert.equal(claude.executable.status, 'NATIVE_VERIFIED');
+    assert.equal(claude.readiness, 'BLOCKED');
+    assert.equal(claude.stages[2]!.status, 'BLOCKED');
+    assert.match(claude.readinessReason, /CONTAMINATED/);
+    assert.deepEqual(claude.missingPrerequisites, [
+      'A working directory whose parent folders hold no instruction or configuration entries (now CONTAMINATED)',
+      'Initialized dedicated home (CLAUDE_CONFIG_DIR)',
+      'Empty Boardroom working directory',
+      'Approved execution identity (a separate, reviewed authorization; F-010)',
+    ]);
+    // Next actions: protective refusal; never advise changing personal files or applying initialization now.
+    const isolationAction = claude.nextActions.find((n) => /CONTAMINATED/.test(n))!;
+    assert.match(isolationAction, /protective refusal/);
+    assert.match(isolationAction, /do not need to change your own instruction or configuration files/);
+    assert.match(isolationAction, /never reads, changes, moves or deletes/);
+    for (const n of claude.nextActions) {
+      assert.doesNotMatch(n, /(remove|delete|move|rename|edit) (or move )?(the|these|your) (entries|files)/i, n);
+      assert.doesNotMatch(n, /--root/, 'choosing another root would also move the credential homes');
+    }
+    assert.ok(claude.nextActions.some((n) => /Do not apply initialization \(--init --apply\) until the working-directory location is resolved/.test(n)));
+    assertFixedRestrictions(claude);
+    assertConsistent(claude);
+  });
+
+  await t.test('7. (O-1) the classifier lists the same prerequisites with and without contamination, apart from isolation', async () => {
+    const { a, claude } = await fullyPrepared('r23-o1-matrix');
+    const base = a.environment.workingDirectory;
+    // Remove the approval and the home so that other prerequisites are outstanding.
+    const exec = { ...claude.executable, authorization: { ...claude.executable.authorization, approval: 'NO_APPROVED_IDENTITY' as const } };
+    const home = { ...claude.home, status: 'ABSENT' as const };
+    const clean = classifyProvider(exec, home, claude.billing, base);
+    const contaminated = classifyProvider(exec, home, claude.billing, { ...base, isolation: 'CONTAMINATED', isolationReason: 'test' });
+    assert.equal(clean.readiness, 'PREREQUISITES_MISSING');
+    assert.equal(contaminated.readiness, 'BLOCKED');
+    assert.deepEqual(contaminated.missing.slice(1), clean.missing);
+    assert.match(contaminated.missing[0]!, /now CONTAMINATED/);
   });
 
   await t.test('5. no genuine provider command (or any process) is started', async () => {

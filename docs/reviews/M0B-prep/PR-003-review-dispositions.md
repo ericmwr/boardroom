@@ -1,4 +1,4 @@
-# PR #3 review dispositions (Assignments 004B.1 to 004B.3)
+# PR #3 review dispositions (Assignments 004B.1 to 004B.6)
 
 | Item | Value |
 |---|---|
@@ -135,3 +135,32 @@ step, `--init --apply` explicitly excluded, and corrected file-system
 effects (development dependencies, temporary fixtures and sanitized
 reports are created; real homes, personal configuration, sign-in state
 and installed provider software stay unchanged).
+
+## Assignment 004B.5 investigation and Grok Review 013 (004B.6)
+
+Windows readiness run 1 (004B.3 code) and its investigation are recorded
+in [004B-windows-readiness-run-1-evidence.md](004B-windows-readiness-run-1-evidence.md).
+The Architect and Grok Independent Review 013 approved the 004B.5
+investigation and corrective approach. Grok Review 013's full text was
+not supplied to Claude; the table records the Architect-supplied summary.
+
+| # | Grok Review 013 point (summary) | Disposition (004B.6) |
+|---|---|---|
+| 1 | Root cause established | Accepted; recorded in the run 1 evidence |
+| 2 | Default fixture confinement approved | Implemented: `fixtureOnlyLstat` in `test/readiness/helpers.ts`, default in `fakeOpts`; R01, R19, R20 and R23 use it; host-adaptive branches removed so the positive assertions always run |
+| 3 | R24 regression approach approved | Implemented: R24 (production scan finds an instruction file above a fixture; confinement hides it; readiness command and report never supply the hook; contamination inside the fixture still detected) |
+| 4 | O-1 recommended and accepted | Implemented in `classifyProvider` / `nextActionsFor`: `BLOCKED` and stage 3 `BLOCKED` unchanged; other outstanding prerequisites listed after the isolation item; next action calls it a protective refusal, does not ask for personal files to change, does not suggest `--root`, and defers `--init --apply`. R23 subtests 6 and 7 |
+| 5 | Revised Windows acceptance matrix approved | Implemented: W-R1 to W-R15 in `docs/readiness/README.md` section 8; W-R7 conditional on isolation |
+| 6 | Option B preferred | Recorded in ADR-005 section 1a and `docs/milestones/runtime-working-directory-direction.md`; not implemented |
+| 7 | Future per-attempt working directories approved | Recorded as a requirement of the runtime-directory assignment |
+| 8 | Separate runtime-directory assignment approved | Recorded; no runtime-directory code in PR #3 |
+| 9 | No material findings blocking correction | Noted |
+| 10 | PR #3 merge appropriate after successful corrected Windows verification | Noted; Windows readiness run 2 is the remaining evidence. Merge is Eric's |
+
+### F-B5-1 — User-profile `CLAUDE.md` causes legitimate isolation contamination
+
+**Disposition: accepted as correct, protective behaviour.** The readiness
+tool keeps reporting `CONTAMINATED` and `BLOCKED`; nothing in Eric's
+profile is read, moved, edited or deleted, and the next action says no
+personal file needs to change. The runtime location is resolved in a
+separate assignment **before** any initialization or provider execution.

@@ -190,6 +190,19 @@ export function makeDirLink(target: string, link: string): void {
 }
 
 /** Standard assessment options for a fake Windows layout. */
+/**
+ * lstat that sees only the fixture: folders above the temporary directory
+ * belong to the machine running the tests (on Windows, %TEMP% lies inside the
+ * real user profile) and are reported as absent. Test-only; production code
+ * always uses fs.lstatSync (R24).
+ */
+export function fixtureOnlyLstat(w: Pick<FakeWindows, 'root'>): (p: string) => fs.Stats {
+  return (p: string) => {
+    if (p !== w.root && !p.startsWith(w.root + path.sep)) throw Object.assign(new Error('outside fixture'), { code: 'ENOENT' });
+    return fs.lstatSync(p);
+  };
+}
+
 export function fakeOpts(w: FakeWindows, extra: Partial<ReadinessOptions> = {}): ReadinessOptions {
-  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, ...extra };
+  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, isolationLstat: fixtureOnlyLstat(w), ...extra };
 }

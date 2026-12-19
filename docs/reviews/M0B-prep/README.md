@@ -1,13 +1,14 @@
 # M0B preparation: provider readiness reviews and evidence
 
 M0B (live provider verification) is **NOT AUTHORIZED**. These documents
-cover the offline preparation work only (Assignments 004B to 004B.2,
+cover the offline preparation work only (Assignments 004B to 004B.6,
 pull request #3).
 
 | Document | Content |
 |---|---|
 | [004B-windows-discovery-evidence.md](004B-windows-discovery-evidence.md) | Eric's native Windows discovery run of the 004B code (fingerprint `8a6e66d006f32dd9`), reconciled against the expected classifications, and what 004B.2 changes in the expected results |
-| [PR-003-review-dispositions.md](PR-003-review-dispositions.md) | Assignment 004B.1 findings F-1 to F-9, the Architect and Grok Review 010 conditions C1 to C9 and F-008 to F-010, and their dispositions in Assignment 004B.2 |
+| [004B-windows-readiness-run-1-evidence.md](004B-windows-readiness-run-1-evidence.md) | Windows readiness run 1 of the 004B.3 code (fingerprint `f332db8adfb755d0`): test results, the fixture root cause (004B.5) and the real `CONTAMINATED` finding |
+| [PR-003-review-dispositions.md](PR-003-review-dispositions.md) | Assignment 004B.1 findings F-1 to F-9, the Architect and Grok Review 010 conditions C1 to C9 and F-008 to F-010, and their dispositions in Assignment 004B.2; Grok Reviews 011 and 013 and F-011, F-012, F-B5-1 |
 
 Reports are added only after Eric has reviewed them; they must never
 contain credentials, e-mail addresses, user names or full home paths.

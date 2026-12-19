@@ -131,7 +131,12 @@ function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment,
   if (home.status === 'MODIFIED') out.push('Configuration drift: compare the isolation files with docs/readiness/README.md by hand; Boardroom never overwrites them.');
   if (exec.authorization.approval === 'DIFFERS_FROM_APPROVED_IDENTITY') out.push('The executable no longer matches its approved identity (for example after an update). Do not run it; a new identity needs review and approval.');
   else if (exec.identity !== null && exec.identity.status !== 'COMPUTED') out.push(`The executable's content identity could not be established (${exec.identity.status}); run the diagnostic again once it is stable and readable.`);
-  if (work.isolation === 'CONTAMINATED') out.push(`Working directory isolation: ${work.isolationReason} Boardroom changes nothing there; remove or move the entries yourself, or choose another root with --root.`);
+  if (work.isolation === 'CONTAMINATED') {
+    out.push(
+      `Working directory isolation is CONTAMINATED: ${work.isolationReason} This is a protective refusal. Boardroom never reads, changes, moves or deletes these entries, and you do not need to change your own instruction or configuration files. A working-directory location outside unrelated folders will be set up by a separate, authorized assignment (004B.5, Option B); until then, readiness stays BLOCKED.`,
+    );
+    if (home.status === 'ABSENT' || home.status === 'EMPTY') out.push('Do not apply initialization (--init --apply) until the working-directory location is resolved; the read-only preview (--init) remains available.');
+  }
   if (work.isolation === 'UNCERTAIN') {
     out.push(
       `Working directory isolation is UNCERTAIN: ${work.isolationReason} This blocks the highest readiness level (F-011). It can be resolved by a future, separately authorized, narrowly scoped isolation diagnostic (not part of this tool), or by choosing a root whose parent folders hold no personal provider folders (--root). Boardroom never moves or changes personal provider folders.`,
@@ -148,19 +153,25 @@ export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessmen
   if (exec.authorization.approval === 'DIFFERS_FROM_APPROVED_IDENTITY') return { readiness: 'BLOCKED', reason: 'Executable content differs from the approved identity.', missing: ['An executable matching an approved identity'] };
   if (home.status === 'FOREIGN' || home.status === 'INVALID' || home.status === 'UNAVAILABLE') return { readiness: 'BLOCKED', reason: `Dedicated home: ${home.status}.`, missing: ['A usable dedicated home location'] };
   if (work.status === 'INVALID' || work.status === 'UNAVAILABLE') return { readiness: 'BLOCKED', reason: `Working directory: ${work.status}.`, missing: ['A usable empty working directory'] };
-  // Consistent with stage 3 (BLOCKED): contamination needs owner action before anything else (004B.3, F-011).
-  if (work.isolation === 'CONTAMINATED') return { readiness: 'BLOCKED', reason: `Working-directory isolation: CONTAMINATED. ${work.isolationReason}`, missing: ['No instruction or configuration entries in the working directory or its parent folders'] };
   const missing: string[] = [];
   if (exec.status === 'NATIVE_UNVERIFIED') missing.push('Verified signature and publisher');
   if (exec.identity === null || exec.identity.status !== 'COMPUTED') missing.push('Readable, stable executable content identity');
   if (home.status !== 'INITIALIZED') missing.push(`Initialized dedicated home (${home.homeVariable})`);
   if (work.status !== 'EMPTY') missing.push('Empty Boardroom working directory');
-  // F-011: uncertain isolation is not resolved isolation. It stays distinct from CONTAMINATED
-  // (a prerequisite, not a block), so a future authorized isolation diagnostic is not itself blocked.
-  if (work.isolation === 'UNCERTAIN') missing.push('Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or another root)');
-  else if (work.isolation !== 'NO_CONTAMINATION_FOUND') missing.push(`Resolved working-directory isolation (now ${work.isolation})`);
+  const isolationItem = work.isolation === 'NO_CONTAMINATION_FOUND' ? null
+    // F-011: uncertain isolation is not resolved isolation. It stays distinct from CONTAMINATED
+    // (a prerequisite, not a block), so a future authorized isolation diagnostic is not itself blocked.
+    : work.isolation === 'UNCERTAIN' ? 'Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or another root)'
+    : work.isolation === 'CONTAMINATED' ? null
+    : `Resolved working-directory isolation (now ${work.isolation})`;
+  if (isolationItem !== null) missing.push(isolationItem);
   if (billing.status === 'CONFLICT') missing.push(`Billing environment without blocking variable names (${listNames(billing.blockingNames)})`);
   if (exec.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') missing.push('Approved execution identity (a separate, reviewed authorization; F-010)');
+  // Consistent with stage 3 (BLOCKED): contamination blocks (004B.3, F-011). The other
+  // outstanding offline prerequisites are still listed after it (004B.6, O-1).
+  if (work.isolation === 'CONTAMINATED') {
+    return { readiness: 'BLOCKED', reason: `Working-directory isolation: CONTAMINATED. ${work.isolationReason}`, missing: ['A working directory whose parent folders hold no instruction or configuration entries (now CONTAMINATED)', ...missing] };
+  }
   if (missing.length > 0) return { readiness: 'PREREQUISITES_MISSING', reason: `Missing: ${missing.join('; ')}.`, missing };
   return {
     readiness: 'READY_FOR_PROVIDER_COMMAND_CHECKS',

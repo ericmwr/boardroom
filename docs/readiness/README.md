@@ -30,7 +30,7 @@ and M0B as **NOT AUTHORIZED**.
 | `npm run readiness` | Read-only discovery. Sanitized Markdown and JSON reports | `diagnostics-output/boardroom-readiness-<time>.md/.json` (git-ignored) |
 | `npm run readiness -- --init` | **Preview** of every proposed file-system change | Nothing |
 | `npm run readiness -- --init --apply` | Creates absent Boardroom-owned provider homes, isolation files and the empty working directory, after revalidation. **Do not run until separately authorized** | Only the items listed by `--init` |
-| `npm run test:readiness` | Readiness regression suite R01 to R23 (synthetic fixtures only) | Temporary folders only |
+| `npm run test:readiness` | Readiness regression suite R01 to R24 (synthetic fixtures only; parent-folder checks confined to each fixture, 004B.6) | Temporary folders only |
 | `npm run test:all` | M0A suite (`npm test`) **and** readiness suite; both always run; fails if either fails | Temporary folders only |
 
 `node tools/readiness/run.ts` still works directly. Options:
@@ -151,7 +151,7 @@ file version resource (confirmed), the install path (inferred).
 | Working directory | `ABSENT`, `EMPTY`, `NOT_EMPTY`, `INVALID`, `UNAVAILABLE` |
 | Isolation (parent folders) | `NO_CONTAMINATION_FOUND` (never "isolated"), `UNCERTAIN`, `CONTAMINATED`, `UNAVAILABLE` |
 | Billing environment (variable **names**) | `CLEAR`, `CONFLICT` — a local name check, not account-side billing verification |
-| **Provider** | `UNAVAILABLE` (no executable) · `BLOCKED` (launcher only, ambiguous, rejected, invalid explicit path, content differs from an approved identity, foreign or invalid home, invalid working directory, `CONTAMINATED` isolation) · `PREREQUISITES_MISSING` (any offline prerequisite open, including an approved execution identity, which no assignment has granted, and resolved isolation when it is `UNCERTAIN`) · `READY_FOR_PROVIDER_COMMAND_CHECKS` (offline prerequisites met, isolation `NO_CONTAMINATION_FOUND`, stages 1 to 3 `COMPLETE_OFFLINE`; **grants no authority** to run anything) |
+| **Provider** | `UNAVAILABLE` (no executable) · `BLOCKED` (launcher only, ambiguous, rejected, invalid explicit path, content differs from an approved identity, foreign or invalid home, invalid working directory, `CONTAMINATED` isolation; a contamination block still lists every other outstanding offline prerequisite, 004B.6 O-1) · `PREREQUISITES_MISSING` (any offline prerequisite open, including an approved execution identity, which no assignment has granted, and resolved isolation when it is `UNCERTAIN`) · `READY_FOR_PROVIDER_COMMAND_CHECKS` (offline prerequisites met, isolation `NO_CONTAMINATION_FOUND`, stages 1 to 3 `COMPLETE_OFFLINE`; **grants no authority** to run anything) |
 
 Every fact carries a basis: `confirmed`, `inferred` or `unavailable`.
 
@@ -412,13 +412,14 @@ it is present. 003B D4 describes the per-window removal for M0B.
 
 ## 8. Native Windows verification (Eric): discovery only
 
-Corrected in Assignment 004B.3 (F-012) for a fresh ZIP extraction.
-The commands work in the built-in Windows PowerShell 5.1 and in
-PowerShell 7. Type one command per line (PowerShell 5.1 does not
-support `&&`). Use `npm.cmd` rather than `npm`: on many PCs the
-PowerShell execution policy blocks the `npm.ps1` wrapper that plain
-`npm` would start, and `npm.cmd` avoids that without changing any
-security setting.
+Corrected in 004B.3 (F-012) for a fresh ZIP extraction and extended in
+004B.6 for Windows readiness run 2: every command below also saves its
+console output as evidence. The commands are written for the built-in
+**Windows PowerShell 5.1** (they also work in PowerShell 7). Type one
+command per line (PowerShell 5.1 does not support `&&`). Use `npm.cmd`
+rather than `npm`: on many PCs the PowerShell execution policy blocks the
+`npm.ps1` wrapper that plain `npm` would start, and `npm.cmd` avoids that
+without changing any security setting.
 
 ### What discovery-only verification changes on your PC
 
@@ -427,87 +428,133 @@ security setting.
 | Development dependencies (TypeScript and Node.js type definitions, pinned) | `node_modules\` inside the extracted folder | Created by `npm.cmd ci`; downloaded from the npm registry |
 | Temporary test fixtures | Your temporary folder (`%TEMP%`), folders named `br-ready-*` and `boardroom-*` | Synthetic files only (fake executables, fake homes). Some are left behind; they are safe to delete |
 | Sanitized report files | `diagnostics-output\` inside the extracted folder | Written by the M0A diagnostics test and by `npm.cmd run readiness`; contain no user name, credential value or user-specific path |
+| Evidence text files | `diagnostics-output\run2\` inside the extracted folder | Console output saved by the commands below. **Raw test output is not sanitized**: see "Handling the raw test log" |
 
 **Unchanged:** the real Boardroom provider homes (`%LOCALAPPDATA%\Boardroom`
-is not created), your personal provider configuration (`~\.claude`,
-`~\.claude.json`, `~\.codex`, `~\.grok`, `%APPDATA%\Anthropic`), every
-sign-in and authentication state, installed provider software
-(including your `claude` installation), environment variables
-(including `OPENAI_API_KEY`) and Windows security settings. No provider
-is started.
+is not created), your personal provider configuration and instruction
+files (`~\.claude`, `~\.claude.json`, `~\.codex`, `~\.grok`, `~\CLAUDE.md`,
+`%APPDATA%\Anthropic`), every sign-in and authentication state, installed
+provider software (including your `claude` installation), environment
+variables (including `OPENAI_API_KEY`) and Windows security settings and
+permissions. No provider is started.
 
-### Steps
+### Preview versus initialization
+
+| Command | Status | Effect |
+|---|---|---|
+| `npm.cmd run readiness` | Required (step 9) | Read-only discovery; writes the two sanitized reports |
+| `npm.cmd run readiness -- --init` | Optional (step 10) | **Preview only**: prints the proposed changes; creates nothing |
+| `npm.cmd run readiness -- --init --apply` | **Not authorized** | Would create the real provider homes and the working directory. Do not run it: the working-directory location is still to be decided (004B.5, Option B) |
+
+### Steps (Windows readiness run 2)
 
 1. **Get the code.** On GitHub open PR #3's branch
    `claude/project-thread-uxz3ij`, choose **Code → Download ZIP**, and
    extract it to a new, empty folder that is not inside another
-   repository (for example `Documents\boardroom-004B3`).
+   repository (for example `Documents\boardroom-004B6`).
 2. **Open PowerShell normally.** Start menu → "Windows PowerShell".
    Do **not** choose "Run as administrator".
-3. **Go to the right folder.** Change to the folder that contains
-   `package.json` (the ZIP usually creates one extra folder level):
+3. **Go to the right folder** (the one that contains `package.json`; the
+   ZIP usually creates one extra folder level):
    ```
-   cd "$env:USERPROFILE\Documents\boardroom-004B3\boardroom-claude-project-thread-uxz3ij"
+   cd "$env:USERPROFILE\Documents\boardroom-004B6\boardroom-claude-project-thread-uxz3ij"
    Test-Path .\package.json
    ```
    The second line must print `True`. Adjust the path if you extracted
    elsewhere.
-4. **Check Node.js.**
+4. **Create the evidence folder.**
    ```
-   node --version
+   New-Item -ItemType Directory -Force .\diagnostics-output\run2 | Out-Null
    ```
-   It must print `v24.` followed by numbers.
-5. **Install the pinned development dependencies.**
+5. **Check Node.js** (must print `v24.` followed by numbers).
+   ```
+   node --version | Out-File -Encoding utf8 .\diagnostics-output\run2\00-node.txt
+   Get-Content .\diagnostics-output\run2\00-node.txt
+   ```
+6. **Install the pinned development dependencies.**
    ```
    npm.cmd ci
    ```
-6. **Typecheck.**
+7. **Typecheck** (expect no error lines and `exit code: 0`).
    ```
-   npm.cmd run typecheck
+   npm.cmd run typecheck *>&1 | Out-File -Encoding utf8 .\diagnostics-output\run2\01-typecheck.txt
+   "exit code: $LASTEXITCODE" | Out-File -Append -Encoding utf8 .\diagnostics-output\run2\01-typecheck.txt
+   Get-Content .\diagnostics-output\run2\01-typecheck.txt
    ```
-   Expect no error output.
-7. **Run both regression suites.**
+8. **Run both regression suites** (a few minutes; expect
+   `Overall: PASS (both suites passed)` and `exit code: 0`).
    ```
-   npm.cmd run test:all
+   npm.cmd run test:all *>&1 | Out-File -Encoding utf8 .\diagnostics-output\run2\02-test-all.txt
+   "exit code: $LASTEXITCODE" | Out-File -Append -Encoding utf8 .\diagnostics-output\run2\02-test-all.txt
+   Get-Content .\diagnostics-output\run2\02-test-all.txt -Tail 25
    ```
-   Expect `Overall: PASS (both suites passed)` at the end (a few
-   minutes).
-8. **Run the readiness diagnostic.**
+9. **Run the readiness diagnostic** (read-only).
    ```
-   npm.cmd run readiness
+   npm.cmd run readiness *>&1 | Out-File -Encoding utf8 .\diagnostics-output\run2\03-readiness.txt
+   Get-Content .\diagnostics-output\run2\03-readiness.txt
    ```
-   It prints a summary and the paths of two report files.
-9. **Optional, separate step: initialization preview.**
-   ```
-   npm.cmd run readiness -- --init
-   ```
-   This only **prints** the proposed changes and writes nothing.
-10. Open the `.md` report in `diagnostics-output\`, check it, and share
-    it together with the `.json` report and the end of the `test:all`
-    output.
+   It prints a summary and the paths of two report files in
+   `diagnostics-output\`.
+10. **Optional: initialization preview** (prints only; creates nothing).
+    ```
+    npm.cmd run readiness -- --init *>&1 | Out-File -Encoding utf8 .\diagnostics-output\run2\04-init-preview.txt
+    Get-Content .\diagnostics-output\run2\04-init-preview.txt
+    ```
+11. **Confirm nothing was created** (must print `False`).
+    ```
+    Test-Path "$env:LOCALAPPDATA\Boardroom" | Out-File -Encoding utf8 .\diagnostics-output\run2\05-no-homes.txt
+    Get-Content .\diagnostics-output\run2\05-no-homes.txt
+    ```
+12. **Sanitize the raw test log** and check it (see below), then share
+    the files.
 
-**Not part of this verification and not authorized:**
-`npm.cmd run readiness -- --init --apply` (it would create the real
-provider homes). Do not run it.
+### Handling the raw test log
 
-### Expected Windows acceptance matrix (004B.3)
+`test:all` output is **not sanitized**. Node.js stack traces of a failing
+test show the real folder path, which contains your Windows user name
+(observed in run 1). It never contains credential values. Before sharing,
+replace your profile path and user name in the saved text files, then
+check that neither remains (the last command must print nothing):
+```
+Get-ChildItem .\diagnostics-output\run2\*.txt | ForEach-Object { $t = Get-Content -Raw $_.FullName; $t = $t.Replace($env:USERPROFILE, '%USERPROFILE%').Replace($env:USERNAME, '<user>'); Set-Content -Encoding utf8 -Path $_.FullName -Value $t }
+Select-String -Path .\diagnostics-output\run2\*.txt -SimpleMatch $env:USERNAME
+```
+The readiness reports (`boardroom-readiness-*.md` / `.json`) are already
+sanitized and pass their own self-check; do not edit them.
+
+### Evidence to share
+
+| Evidence | Required or optional | Matrix rows |
+|---|---|---|
+| `boardroom-readiness-<time>.json` and `.md` from `diagnostics-output\` | **Required** | W-R1, W-R7 to W-R11, W-R13 |
+| `run2\02-test-all.txt` (sanitized) | **Required** | W-R3 to W-R6 |
+| `run2\01-typecheck.txt` | **Required** | W-R2 |
+| `run2\05-no-homes.txt` | **Required** | W-R14 |
+| `run2\00-node.txt`, `run2\03-readiness.txt` | Optional | Context |
+| `run2\04-init-preview.txt` | Optional (only if step 10 was run) | W-R12 |
+
+### Expected Windows acceptance matrix (004B.6, run 2)
+
+Run 1 results (004B.3 code) are recorded in
+[docs/reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md](../reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md).
 
 | # | Check | Expected | Notes |
 |---|---|---|---|
-| W-R1 | Source fingerprint in the readiness report | `f332db8adfb755d0` (code commit `918fa31`; later documentation-only commits keep it) | A ZIP download shows Git revision "unavailable"; the fingerprint identifies the code |
-| W-R2 | `npm.cmd run typecheck` | No errors | |
-| W-R3 | `test:all`, M0A suite | 0 failures. Expected 161 tests, 148 passed, 13 skipped, as in M0A run 4 | M0A code unchanged since run 4 [assumption: same counts on the same PC] |
-| W-R4 | `test:all`, readiness suite | 0 failures. 128 tests: 125 passed, 3 skipped (R11 POSIX stand-ins, R18 unreadable file, R22 file link) | R15 and the R22 junction tests **run** on Windows (cloud skips them) |
-| W-R5 | `test:all` summary | `Overall: PASS (both suites passed)` | |
-| W-R6 | R22 native junction tests | Pass: junctions are reported as links and refused for root, home, ancestors and after planning | First native evidence for C6 |
-| W-R7 | Claude Code | Executable `NATIVE_VERIFIED` ("Anthropic, PBC", 2.1.322 or newer); identity `sha256 <16 hex>`; stages 1 and 2 `COMPLETE_OFFLINE`; stage 3 `INCOMPLETE`; readiness `PREREQUISITES_MISSING` | Missing includes the initialized home, the empty working directory, an approved execution identity and, if isolation is `UNCERTAIN`, resolved isolation (F-011) |
+| W-R1 | Source fingerprint in the readiness report | `5b5c2188005a4eef` (004B.6 code; later documentation-only commits keep it) | A ZIP download shows Git revision "unavailable"; the fingerprint identifies the code |
+| W-R2 | `01-typecheck.txt` | No error lines; `exit code: 0` | Not evidenced in run 1 |
+| W-R3 | `test:all`, M0A suite | 161 tests, 148 passed, 0 failed, 13 skipped | Confirmed in run 1; M0A unchanged |
+| W-R4 | `test:all`, readiness suite | 135 tests, 132 passed, **0 failed**, 3 skipped (R11 POSIX stand-ins, R18 unreadable file, R22 file link) | R15, the R22 junction tests and R24 run on Windows; fixtures are confined, so personal files above `%TEMP%` no longer matter |
+| W-R5 | `test:all` summary | `Overall: PASS (both suites passed)`; `exit code: 0` | |
+| W-R6 | R22 native junction tests | Pass (junctions reported as links and refused for root, home, ancestors, working directory and after planning) | First native evidence in run 1 |
+| W-R7 | Claude Code | Executable `NATIVE_VERIFIED` ("Anthropic, PBC", 2.1.322 or newer); identity `sha256 <16 hex>`; stages 1 and 2 `COMPLETE_OFFLINE`; readiness and stage 3 **follow W-R11**: `BLOCKED` / `BLOCKED` if isolation is `CONTAMINATED` (expected on Eric's PC because of `%USERPROFILE%\CLAUDE.md`), otherwise `PREREQUISITES_MISSING` / `INCOMPLETE` | `NATIVE_VERIFIED` and overall `BLOCKED` are compatible: one is the executable check, the other the provider readiness. Missing prerequisites list the isolation item first, then the initialized home, the empty working directory and an approved execution identity (O-1) |
 | W-R8 | Codex | `NOT_FOUND`, `UNAVAILABLE`; stage 5 shows `CONFLICT (OPENAI_API_KEY)` and stays `NOT_VERIFIED` | Variable left untouched |
 | W-R9 | Grok Build | `NOT_FOUND`, `UNAVAILABLE` | |
-| W-R10 | Every provider | Stages 4 and 5 `NOT_VERIFIED`, stage 6 `NOT_AUTHORIZED`; execution authorized "no"; no provider reaches `READY_FOR_PROVIDER_COMMAND_CHECKS` | No identity is approved |
-| W-R11 | Working directory and isolation | `ABSENT`; isolation `UNCERTAIN` if `%USERPROFILE%\.claude` (or another personal provider folder) exists; `CONTAMINATED` (provider readiness `BLOCKED`, stage 3 `BLOCKED`) if an instruction file or `.git` exists in a parent folder | Either result is valid evidence to record |
-| W-R12 | `--init` preview (optional step 9) | 12 proposed changes when nothing exists yet (section 5); nothing created | |
-| W-R13 | Report self-check | `PASS`; no full 64-character hash in either report | |
-| W-R14 | After the run | `%LOCALAPPDATA%\Boardroom` does not exist; personal provider folders unchanged | Discovery-only |
+| W-R10 | Every provider | Stages 4 and 5 `NOT_VERIFIED`, stage 6 `NOT_AUTHORIZED`; execution authorized "no"; no provider reaches `READY_FOR_PROVIDER_COMMAND_CHECKS` | Authentication, subscription, billing and M0B remain unverified and unauthorized |
+| W-R11 | Working directory and isolation | `ABSENT`; `CONTAMINATED` if an instruction file or `.git` exists in a parent folder (run 1: `%USERPROFILE%\CLAUDE.md`), else `UNCERTAIN` if a personal provider folder is in the profile | A protective refusal, recorded as evidence; no personal file needs to change |
+| W-R12 | `--init` preview (optional) | 12 proposed changes when nothing exists yet; "Nothing has been created or changed" | Preview only |
+| W-R13 | Report self-check | `PASS`; no full 64-character hash and no user name in either report | |
+| W-R14 | `05-no-homes.txt` | `False` | Discovery only |
+| W-R15 | Raw test log | Sanitized before sharing; the `Select-String` check prints nothing | Run 1 log showed the user name in stack traces |
 
 ## 9. Rollback
 
@@ -517,8 +564,10 @@ for Boardroom, and personal installations that must stay untouched).
 
 ## 10. Remaining unknowns
 
-- Native Windows results of 004B.3 (W-R1 to W-R14), including the
-  junction tests.
+- Native Windows results of 004B.6 (W-R1 to W-R15). Run 1 (004B.3)
+  confirmed the junction protection (R22) and the probe (R15).
+- The runtime working-directory location (004B.5 Option B preferred;
+  location undecided; separate assignment).
 - Codex official-installer location and Grok/Codex publishers.
 - Whether Constrained Language Mode or AppLocker policies block the
   probe (it then reports signature "unavailable" and nothing fails).
@@ -591,11 +640,17 @@ should keep the window minimal and re-check after the process exits.
   in the user profile itself, expected but unproven), `inaccessible`.
 - Result: `CONTAMINATED`, `UNCERTAIN`, `NO_CONTAMINATION_FOUND`.
   Because `%LOCALAPPDATA%` lies inside the user profile, a PC where Eric
-  uses any provider CLI will normally show `UNCERTAIN`. A root outside
-  the profile (`--root`) avoids that, at the cost of a folder outside
-  the profile (open question in ADR-005).
-- Readiness effect (004B.3, F-011): `CONTAMINATED` makes the provider
-  `BLOCKED` (as stage 3); `UNCERTAIN` is a missing prerequisite
+  uses any provider CLI will normally show `UNCERTAIN`, and an
+  instruction file in the profile shows `CONTAMINATED` (Windows
+  readiness run 1: `%USERPROFILE%\CLAUDE.md`). `--root` moves the
+  credential-bearing homes too and is **not** the remedy: the preferred
+  direction (004B.5 Option B, ADR-005) keeps the homes under
+  `%LOCALAPPDATA%` and gives the working directory its own location
+  outside unrelated profiles and repositories, in a separate assignment.
+- Readiness effect (004B.3, F-011; 004B.6, O-1): `CONTAMINATED` makes the provider
+  `BLOCKED` (as stage 3) and still lists the other outstanding offline
+  prerequisites; its next action calls it a protective refusal and never
+  asks for personal files to be changed; `UNCERTAIN` is a missing prerequisite
   ("resolved working-directory isolation"), so it prevents
   `READY_FOR_PROVIDER_COMMAND_CHECKS` while staying distinct from
   contamination. Personal provider folders in the profile are still
@@ -613,6 +668,15 @@ should keep the window minimal and re-check after the process exits.
 - Offline inspection does **not** prove that cloud-synchronized skills,
   connectors, hooks, managed settings or provider-specific loaders are
   disabled; every report says so.
+- **Test isolation is not runtime isolation (004B.6).** The regression
+  tests confine the parent-folder scan to each synthetic fixture
+  (`fixtureOnlyLstat` in `test/readiness/helpers.ts`, the default of
+  `fakeOpts`), because on Windows `%TEMP%` lies inside the real user
+  profile. The production scan and the readiness command always inspect
+  every real parent folder; R24 proves both and checks that no production
+  path supplies the test hook. A `.git` folder or a junction above
+  `%TEMP%` would still affect the providers-root checks in tests (known,
+  not present on Eric's PC).
 
 ## 14. Discovery precedence over the M0A diagnostic (C9)
 

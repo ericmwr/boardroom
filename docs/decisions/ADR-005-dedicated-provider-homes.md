@@ -1,7 +1,7 @@
 # ADR-005 — Dedicated provider homes and working-directory isolation
 
-- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification. **Formal acceptance is Eric's.**
-- **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3)
+- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification; Grok Review 013 approved the 004B.5 investigation and the preferred runtime-directory direction (section 1a). **Formal acceptance is Eric's.**
+- **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3 and 004B.6)
 - **Source:** Proposal 003B (section 6, option 6.4 A; decision D5), Assignment 004B (readiness diagnostic), Assignment 004B.1 assessment (findings F-1 to F-9), Assignment 004B.2 with Architect and Grok Review 010 conditions (C1 to C9, F-008 to F-010)
 - **Related:** ADR-003 (project independence), ADR-006 (Windows containment)
 
@@ -45,6 +45,45 @@ ancestor up to the drive root** is a symbolic link or junction.
 `%LOCALAPPDATA%` is per-user, not roamed, and protected by the user's
 own ACL; Boardroom does not change any ACL or Windows security setting.
 
+### 1a. Working-directory location: provisional (004B.5, 004B.6)
+
+Windows readiness run 1 (004B.3 code) found the default working
+directory `%LOCALAPPDATA%\Boardroom\work` **CONTAMINATED** on the target
+PC: an instruction file `%USERPROFILE%\CLAUDE.md` is a parent-folder
+entry, and personal provider folders (`.claude`, `.codex`, `.cursor`)
+in the profile are ancestors too. The refusal is correct (F-B5-1):
+Claude Code documents that it loads `CLAUDE.md` from the working
+directory and the folders above it. The Claude template already sets
+`CLAUDE_CODE_DISABLE_CLAUDE_MDS`, but whether the installed version
+honours it is unverified offline, so the scan stays conservative.
+Moving or editing Eric's own files is not the remedy.
+
+Therefore:
+
+- The rule "working directory = `<parent of root>\work`" is
+  **provisional**. It stays the readiness tool's default until a
+  separate, authorized assignment implements the runtime directory.
+- **Preferred direction (Option B, approved by the Architect and Grok
+  Review 013):** runtime working directories are configured
+  **separately** from the providers root, in a location outside
+  unrelated user profiles and repositories. The dedicated provider
+  homes **remain under `%LOCALAPPDATA%`**, subject to appropriate
+  access verification, because they will hold sign-in material and
+  `%LOCALAPPDATA%` is private to the user by default.
+- **The actual runtime location is undecided.** `C:\BoardroomRuntime\work`
+  is an example only; it must not be assumed writable or private (a
+  folder a standard user creates under `C:\` inherits broad access by
+  default).
+- The future implementation must address: an independent work-root
+  setting; directory ownership and permissions; non-administrator
+  operation; junction and ancestor verification; per-attempt empty
+  working directories; confidentiality and cleanup; recovery after
+  interrupted execution. Any change of permissions on a Boardroom folder
+  needs Eric's explicit authorization (see "ACL-protected homes" below).
+  Planning notes: [docs/milestones/runtime-working-directory-direction.md](../milestones/runtime-working-directory-direction.md).
+- Until then, initialization (`--init --apply`) and any provider
+  execution stay unauthorized.
+
 ### 2. Separation from personal provider homes
 
 Boardroom only ever points a provider at its own dedicated home. It
@@ -74,7 +113,9 @@ personal homes.
   personal provider folders in the user profile, or a location that
   could not be inspected), `NO_CONTAMINATION_FOUND`.
 - Readiness classification (004B.3, F-011): `CONTAMINATED` blocks the
-  provider (readiness `BLOCKED`, stage 3 `BLOCKED`). `UNCERTAIN` stays a
+  provider (readiness `BLOCKED`, stage 3 `BLOCKED`); the block still
+  lists every other outstanding offline prerequisite, and its next
+  action never asks for personal files to be changed (004B.6, O-1). `UNCERTAIN` stays a
   distinct state but is **not** resolved isolation: it is a missing
   prerequisite, so it prevents `READY_FOR_PROVIDER_COMMAND_CHECKS` (stage
   3 `INCOMPLETE`). Only `NO_CONTAMINATION_FOUND` satisfies the isolation
@@ -220,12 +261,23 @@ authorized by this ADR.
   configuration risk).
 - **Environment variables only** (003B option 6.4 B): rejected for now;
   it would require relaxing the M0A billing guard.
-- **ACL-protected homes**: rejected; changes Windows security settings.
+- **ACL-protected homes**: rejected for 004B; changes Windows security
+  settings. The runtime-directory assignment must revisit permissions for
+  Boardroom's own new folders (verification at least; any change only
+  with Eric's explicit authorization).
 - **Working directory outside the user profile** (for example
   `C:\BoardroomWork`): would avoid `UNCERTAIN` caused by personal
   provider folders in the profile, but creates a folder at the drive
-  root. Available through `--root`; not the default. Keeping the default
-  inside the profile was accepted as judgement call 1 in Grok Review 011.
+  root. Keeping the default inside the profile was accepted as judgement
+  call 1 in Grok Review 011; Windows readiness run 1 then showed the
+  default `CONTAMINATED` on the target PC, and this is now the
+  **preferred future direction** (Option B, section 1a), separately
+  configured and verified, not via `--root`.
+- **Homes and working directory both outside the profile** (004B.5
+  Option C, which `--root` produces today): not preferred; the
+  credential-bearing homes would leave the private `%LOCALAPPDATA%`.
+- **Changing Eric's personal instruction files** to clear the finding:
+  rejected as a default remedy (004B.5, Section 2).
 - **Treating `UNCERTAIN` as satisfied** (004B.2 behaviour): rejected in
   004B.3 (F-011), because it allowed the top readiness level while
   stage 3 was incomplete.
@@ -236,4 +288,6 @@ authorized by this ADR.
 |---|---|
 | Architect, 004B.2 implementation review | Design approved, subject to F-011 and successful Windows evidence |
 | Grok Review 011 (Architect-supplied summary) | Directory protections appropriate for a single-user local application; executable identity design acceptable (full SHA-256 verification remains mandatory); suitable for acceptance after the F-011 clarification |
+| Assignment 004B.5 (investigation) | Windows run 1 failures were test-fixture defects; real `CONTAMINATED` finding legitimate (F-B5-1); Option B recommended |
+| Architect and Grok Review 013 (Architect-supplied summary) | 004B.5 approved; default fixture confinement, R24 and O-1 approved; revised acceptance matrix approved; Option B preferred; per-attempt working directories and a separate runtime-directory assignment approved; no blocking findings; merge of PR #3 appropriate after successful corrected Windows verification |
 | Eric | Formal acceptance pending |
