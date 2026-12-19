@@ -8,6 +8,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005A — Runtime working-directory isolation proposal (documentation only)
+
+#### Added
+- `docs/milestones/005A-runtime-working-directory-proposal.md`:
+  implementation-ready proposal for Option B (a runtime work root
+  configured separately from the providers root). Configuration contract
+  (`--work-root`, no default, precedence, validation rules V1 to V12,
+  backward compatibility), Windows location decision matrix (L1 to L11)
+  and recommended strategy (an Eric-chosen folder outside the profile,
+  created with a private security descriptor), isolation and validation
+  (canonical paths, ancestors, reparse points, Git, owner and access
+  checks, replacement between validation and launch), per-attempt
+  lifecycle with journal entries and proven-ownership cleanup,
+  confidentiality analysis (including persistent provider homes),
+  acceptance matrix RW-L01 to RW-L28 (Linux) and RW-W01 to RW-W17
+  (native Windows), read-only PowerShell 5.1 steps (not run), affected
+  files, implementation sequence, proposed ADR-005 revisions and
+  decisions E-1 to E-11. Tracked action TA-1 wording and regression
+  proposed, not implemented.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`: PR #3 accepted and merged by Eric
+  on 2026-12-19 (merge commit `72de17b`); the offline provider-readiness
+  diagnostic is accepted; current assignment 005A; pending decisions.
+- ADR-005 (still **Proposed**) and
+  `docs/milestones/runtime-working-directory-direction.md`: pointer to
+  the 005A proposal. No requirement text changed.
+- No code, test, dependency or configuration change.
+
 ### Assignment 004B.8 — Native evidence recorded; PR #3 prepared for merge (documentation only)
 
 #### Added

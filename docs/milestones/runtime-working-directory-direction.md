@@ -4,6 +4,10 @@
   (Assignment 004B.6). **Not implemented.** The actual location is
   **undecided**. Implementation needs a separate, authorized assignment
   and a proposed ADR (expected ADR-007), reviewed before any code.
+- **Proposal:** Assignment 005A turned this direction into an
+  implementation-ready proposal:
+  [005A-runtime-working-directory-proposal.md](005A-runtime-working-directory-proposal.md)
+  (under review; nothing implemented; location still undecided).
 - **Sources:** Assignment 004B.5 investigation (runtime-directory
   decision matrix, Options A to D); Windows readiness run 1 evidence
   ([docs/reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md](../reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md));

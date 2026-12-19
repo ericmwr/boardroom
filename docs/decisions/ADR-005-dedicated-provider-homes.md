@@ -91,6 +91,13 @@ Therefore:
   and subscription verification, and provider execution. Tracked action
   TA-1 (drop the `--root` suggestion from the `UNCERTAIN` next action)
   is deferred to Assignment 005A.
+- **Proposed revisions (005A, not applied):** Assignment 005A proposes
+  how the working directory leaves this ADR (a separately configured
+  runtime work root, likely in a new ADR-007) and the matching changes
+  to sections 1, 1a, 3, 5, 10, 11 and 12. See
+  [005A proposal, section 12](../milestones/005A-runtime-working-directory-proposal.md#12-proposed-adr-005-revisions-status-stays-proposed).
+  The status of this ADR stays **Proposed**; nothing above changes until
+  the proposal is reviewed and Eric decides.
 
 ### 2. Separation from personal provider homes
 
@@ -300,4 +307,5 @@ authorized by this ADR.
 | Architect and Grok Review 013 (Architect-supplied summary) | 004B.5 approved; default fixture confinement, R24 and O-1 approved; revised acceptance matrix approved; Option B preferred; per-attempt working directories and a separate runtime-directory assignment approved; no blocking findings; merge of PR #3 appropriate after successful corrected Windows verification |
 | Windows readiness run 2, Assignment 004B.7 (Architect-checked reviewer summary) | W-R1 to W-R15 pass at `b222080` (fingerprint `5b5c2188005a4eef`); offline diagnostic technically verified; `CONTAMINATED` working directory confirmed as protective behaviour |
 | Grok Review 014 (Architect-supplied summary) | Fixture confinement, R24 mutation evidence, O-1 reporting and Windows discovery accepted; merge supported after satisfactory native evidence; `UNCERTAIN` `--root` wording to be removed (TA-1, non-blocking, deferred to 005A) |
-| Eric | Formal acceptance pending |
+| Assignment 005A (proposal, documentation only) | Runtime work-root design and proposed revisions of this ADR (005A proposal section 12); under independent review |
+| Eric | Accepted the offline readiness diagnostic and merged PR #3 (2026-12-19, `72de17b`). Formal acceptance of this ADR pending |
