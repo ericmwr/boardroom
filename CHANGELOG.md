@@ -8,6 +8,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004B.3 — Readiness classification corrections and Windows verification preparation (on PR #3)
+
+#### Changed
+- F-011: `UNCERTAIN` working-directory isolation is a missing
+  prerequisite and prevents `READY_FOR_PROVIDER_COMMAND_CHECKS`;
+  `CONTAMINATED` isolation makes the provider `BLOCKED` (consistent with
+  stage 3). Next actions describe a future, separately authorized
+  isolation diagnostic (not implemented). Readiness tool 0.2.1,
+  assignment ID `004B.3` (report schema unchanged).
+- F-012: `docs/readiness/README.md` section 8 rewritten for a fresh ZIP
+  extraction with `npm.cmd`, corrected file-system effects and an
+  updated acceptance matrix (W-R1 to W-R14).
+- ADR-005 (still Proposed): F-011 classification decision and review
+  record (Architect approval subject to Windows evidence; Grok Review
+  011 summary).
+- `docs/reviews/M0B-prep/PR-003-review-dispositions.md`: Grok Review 011
+  summary and F-011 / F-012 dispositions; `PROJECT_STATUS.md`,
+  `CLAUDE.md`.
+
+#### Added
+- Test R23 (F-011) and an `isolationLstat` test hook in the readiness
+  options.
+
 ### Assignment 004B.2 — Provider readiness integration and isolation hardening (on PR #3)
 
 Main (`1f3a892`, M0A accepted) merged into the PR #3 branch without

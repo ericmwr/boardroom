@@ -1,4 +1,4 @@
-# PR #3 review dispositions (Assignments 004B.1 and 004B.2)
+# PR #3 review dispositions (Assignments 004B.1 to 004B.3)
 
 | Item | Value |
 |---|---|
@@ -73,3 +73,65 @@ until the text is supplied.
 5. **Working directory name.** `%LOCALAPPDATA%\Boardroom\work` rather
    than the `work\empty` suggested in 004B.1, because an empty folder
    one level deeper adds nothing.
+
+## Grok Review 011 and the Architect's implementation review (004B.3)
+
+Recorded as the **Architect-supplied summary** of independent Grok
+Review 011 (the review text itself was not given to Claude):
+
+| # | Summary point | Disposition |
+|---|---|---|
+| 1 | C1 to C9 adequately implemented, except the F-011 classification omission | F-011 corrected in 004B.3 |
+| 2 | F-008 to F-010 adequately addressed | No change |
+| 3 | Directory protections appropriate for the single-user local application | No change |
+| 4 | Executable identity design acceptable | No change |
+| 5 | Full SHA-256 verification remains mandatory | Unchanged: `verifyIdentityBeforeExecution` accepts only a full 64-character hash |
+| 6 | Six-stage reporting acceptable after F-011 | F-011 makes the overall classification consistent with stage 3 |
+| 7 | Combined regression command and R01–R22 coverage acceptable | R23 added for F-011 |
+| 8 | All five implementation judgement calls accepted | Recorded; judgement call 1 (personal folders = `UNCERTAIN`) kept, now with F-011's consequence |
+| 9 | ADR-005 suitable for acceptance after F-011 clarification | ADR-005 updated (classification decision, review record); still Proposed, Eric accepts |
+| 10 | F-011 required before merge | Done (below) |
+| 11 | F-012 documentation correction accepted | Done (below) |
+| 12 | No other material findings | Noted |
+| 13 | Offline discovery appropriate | Noted |
+| 14 | Actual provider initialization unauthorized | Respected: `--init --apply` not part of the verification steps |
+| 15 | Provider installation unauthorized | Respected |
+| 16 | M0B unauthorized | Respected |
+
+The Architect's implementation review accepted the overall
+implementation and approved the ADR-005 design subject to F-011 and
+successful Windows evidence.
+
+### F-011 — Uncertain isolation readiness classification (Medium, required before merge)
+
+**Disposition: corrected in 004B.3.**
+
+- `classifyProvider` (`src/readiness/assess.ts`): `UNCERTAIN` isolation
+  adds the missing prerequisite "Resolved working-directory isolation",
+  so it can no longer reach `READY_FOR_PROVIDER_COMMAND_CHECKS`; any
+  state other than `NO_CONTAMINATION_FOUND` is treated the same way
+  (defensive).
+- `CONTAMINATED` isolation now makes the provider `BLOCKED` (it was
+  `PREREQUISITES_MISSING`), matching stage 3 `BLOCKED`.
+- Next actions explain `UNCERTAIN`, the future separately authorized,
+  narrowly scoped isolation diagnostic (not implemented), and `--root`.
+- Unchanged: `UNCERTAIN` vs `CONTAMINATED` distinction, `personal-home`
+  classification, `executionAuthorized: false`, stages 4 to 6.
+- No circular prerequisite: the future diagnostic is documented as
+  needing its own authorization, not the top readiness level (ADR-005,
+  README section 13).
+- Tests: R23 (five required demonstrations plus a distinctness check
+  and a state matrix); the scan is confined to the fixture with a test
+  hook, so the result does not depend on the machine running the tests.
+
+### F-012 — Windows verification documentation (Low, correct now)
+
+**Disposition: corrected in 004B.3.** `docs/readiness/README.md`
+section 8 now covers a fresh ZIP extraction, normal (non-administrator)
+PowerShell, the folder containing `package.json`, `node --version`,
+`npm.cmd ci`, `npm.cmd run typecheck`, `npm.cmd run test:all`,
+`npm.cmd run readiness`, the optional `--init` preview as a separate
+step, `--init --apply` explicitly excluded, and corrected file-system
+effects (development dependencies, temporary fixtures and sanitized
+reports are created; real homes, personal configuration, sign-in state
+and installed provider software stay unchanged).

@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-19 (Assignment 004B.2)
+Last updated: 2026-12-19 (Assignment 004B.3)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,7 +23,7 @@ of every assignment.
 |---|---|
 | Development phase | M0 technical feasibility |
 | Current milestone | **M0A — accepted and closed.** Eric formally accepted M0A (Assignment 004A.5) and merged PR #4 on 2026-12-18 (merge commit `1f3a892`). Current activity: **M0B preparation** (offline provider readiness, PR #3). M0B itself is not authorized |
-| Current assignment | **004B.2 — Provider Readiness Integration and Isolation Hardening** (implementation approved; on PR #3, branch `claude/project-thread-uxz3ij`, not merged): `main` merged into the branch; npm commands `readiness`, `test:readiness`, `test:all`; strengthened ownership marker and revalidation before writes; executable SHA-256 identity kept separate from publisher verification and from execution authorization; empty working directory with a presence-only parent-folder scan; six-stage reporting; Windows junction tests; ADR-005 (Proposed); provider directions D1 to D9; rollback. Previous: 004B (diagnostic), 004B.1 (assessment, no repository change) |
+| Current assignment | **004B.3 — Readiness Classification Corrections and Windows Verification Preparation** (on PR #3, not merged): F-011 (uncertain working-directory isolation now prevents the highest readiness level; contamination makes a provider BLOCKED) and F-012 (fresh-ZIP Windows discovery instructions with `npm.cmd`). Previous, **004B.2** (Architect review and Grok Review 011 accepted the implementation apart from F-011): `main` merged into the branch; npm commands `readiness`, `test:readiness`, `test:all`; strengthened ownership marker and revalidation before writes; executable SHA-256 identity kept separate from publisher verification and from execution authorization; empty working directory with a presence-only parent-folder scan; six-stage reporting; Windows junction tests; ADR-005 (Proposed); provider directions D1 to D9; rollback. Previous: 004B (diagnostic), 004B.1 (assessment, no repository change) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
@@ -49,7 +49,8 @@ on purpose (decision D10), and this file records the approval.
 | 004A to 004A.5 | Windows Job Object containment launcher (ADR-006), runs 3 and 4, M0A acceptance | Merged by Eric with PR #4 on 2026-12-18 (`1f3a892`). **M0A accepted and closed** |
 | 004B | Offline provider readiness diagnostic | Delivered on PR #3 (`7c7b14d`); Eric ran discovery on Windows (fingerprint `8a6e66d006f32dd9`, results as expected: [evidence](docs/reviews/M0B-prep/004B-windows-discovery-evidence.md)) |
 | 004B.1 | Provider readiness resumption and integration assessment | Assessment delivered (no repository change); approved by the Architect and Grok Review 010 with conditions |
-| 004B.2 | Provider readiness integration and isolation hardening | Implemented on PR #3; awaiting Architect and independent review, a native Windows discovery run of the new code, and Eric's merge ([dispositions](docs/reviews/M0B-prep/PR-003-review-dispositions.md)) |
+| 004B.2 | Provider readiness integration and isolation hardening | Implemented on PR #3 (`76b3d48`); Architect review and Grok Review 011 accepted it except F-011 (required) and F-012 (documentation) ([dispositions](docs/reviews/M0B-prep/PR-003-review-dispositions.md)) |
+| 004B.3 | Readiness classification corrections and Windows verification preparation | F-011 and F-012 corrected on PR #3; awaiting Architect and independent review, a native Windows discovery run, and Eric's merge |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
 formally accepted by Eric in Assignment 004A.5, and merged with PR #4.
@@ -107,7 +108,7 @@ plus one reporting defect; no safety defect). The record is in
 |---|---|---|
 | 1 | Review and merge PR #3 (004B to 004B.2) | Architect, Grok, Eric |
 | 2 | Code signing for the launcher (Azure Artifact Signing or an OV/EV certificate) if Smart App Control is ever enabled | Eric |
-| 3 | Accept ADR-005 (dedicated provider homes and working-directory isolation), drafted as Proposed in 004B.2; including whether the default working directory may stay inside the user profile | ChatGPT / Eric |
+| 3 | Accept ADR-005 (dedicated provider homes and working-directory isolation), Proposed; the Architect approved the design subject to F-011 and Windows evidence; Grok Review 011 found it suitable after F-011. Formal acceptance is Eric's | Eric |
 | 3a | D8 terms and permitted-use decision (D1 to D7 and D9 recorded as directions in [M0B-provider-directions.md](docs/milestones/M0B-provider-directions.md); none authorizes action) | Eric |
 | 4 | Update the Project Operating Instructions (section 14 named v0.2 and M0) — the instructions now in use are version-independent; confirm whether this is resolved (proposal D12) | Eric |
 | 5 | Provider version checks (deferred until separately authorized) | Eric |
@@ -123,7 +124,7 @@ containment integrity conditions; attempt accounting is preserved
 ## Next planned assignment
 
 **Next activity (not an assignment):** Architect and independent review
-of PR #3 at the 004B.2 head; Eric runs the discovery-only Windows check
+of PR #3 at the 004B.3 head; Eric runs the discovery-only Windows check
 ([docs/readiness/README.md](docs/readiness/README.md) section 8) on the
 new code and decides on the merge. Initializing the dedicated homes,
 installing providers, provider commands and sign-in each need their own

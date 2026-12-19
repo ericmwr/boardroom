@@ -134,7 +134,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
 | `npm run test:all` | M0A suite (`npm test`) and readiness suite (`npm run test:readiness`); both always run; non-zero exit if either fails. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2): discovery, publisher and SHA-256 identity, dedicated homes, working-directory isolation, six-stage report; sanitized reports in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
-| `npm run test:readiness` | Readiness regression suite R01 to R22 (synthetic fixtures; R15 and the R22 junction tests run only on Windows) |
+| `npm run test:readiness` | Readiness regression suite R01 to R23 (synthetic fixtures; R15 and the R22 junction tests run only on Windows) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
 On Windows, the harness starts the provider only through the pinned
@@ -147,7 +147,9 @@ Read the job's process-ID list only through the bounds-checked code in
 Provider readiness rules (ADR-005, Proposed): no readiness result
 grants authority to run a provider (`executionAuthorized` is always
 false and `APPROVED_EXECUTABLE_IDENTITIES` stays empty without a
-separately authorized, reviewed change); reports show SHA-256 prefixes
+separately authorized, reviewed change); only `NO_CONTAMINATION_FOUND`
+isolation satisfies the top readiness level (`UNCERTAIN` is a missing
+prerequisite, `CONTAMINATED` blocks; F-011); reports show SHA-256 prefixes
 only; Boardroom never writes outside its own marked homes, never follows
 links or junctions, never overwrites or deletes, and revalidates before
 every write. When an assignment changes the readiness tool, update

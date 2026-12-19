@@ -16,6 +16,7 @@ import { sha256Of } from './sha.ts';
 import { ANCESTOR_NAMES, inspectWorkingDirectory, ISOLATION_LIMITATIONS, scanDirectory } from '../../src/readiness/isolation.ts';
 import { HOME_MARKER_FILE } from '../../src/readiness/templates.ts';
 import type { AncestorFinding, ProviderReport } from '../../src/readiness/types.ts';
+import { READINESS_ASSIGNMENT_ID } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
 import { defaultRunner, runSuites, SUITES } from '../../tools/test-all/run.ts';
 import { ANTHROPIC_VALID, fakeOpts, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, REPO_ROOT, SENTINELS, snapshotTree, tempDir, writeFile } from './helpers.ts';
@@ -210,7 +211,7 @@ test('R20 six-stage reporting never implies authentication, billing, subscriptio
     assert.doesNotMatch(json, /"preconditions"/, 'internal plan conditions are not reported');
     const report = JSON.parse(json) as { schemaVersion: number; assignment: string; summary: { executionAuthorized: boolean; identity: string }[] };
     assert.equal(report.schemaVersion, 2);
-    assert.equal(report.assignment, '004B.2');
+    assert.equal(report.assignment, READINESS_ASSIGNMENT_ID);
     assert.ok(report.summary.every((s) => s.executionAuthorized === false));
     assert.ok(report.summary.some((s) => /^sha256 [0-9a-f]{16}$/.test(s.identity)));
   });

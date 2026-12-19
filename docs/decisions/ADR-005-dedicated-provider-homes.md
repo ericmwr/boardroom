@@ -1,7 +1,7 @@
 # ADR-005 — Dedicated provider homes and working-directory isolation
 
-- **Status:** Proposed (drafted in Assignment 004B.2; acceptance by Eric and the Architect pending)
-- **Date:** 2026-12-19
+- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification. **Formal acceptance is Eric's.**
+- **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3)
 - **Source:** Proposal 003B (section 6, option 6.4 A; decision D5), Assignment 004B (readiness diagnostic), Assignment 004B.1 assessment (findings F-1 to F-9), Assignment 004B.2 with Architect and Grok Review 010 conditions (C1 to C9, F-008 to F-010)
 - **Related:** ADR-003 (project independence), ADR-006 (Windows containment)
 
@@ -73,6 +73,22 @@ personal homes.
   may load, or a non-empty working directory), `UNCERTAIN` (only
   personal provider folders in the user profile, or a location that
   could not be inspected), `NO_CONTAMINATION_FOUND`.
+- Readiness classification (004B.3, F-011): `CONTAMINATED` blocks the
+  provider (readiness `BLOCKED`, stage 3 `BLOCKED`). `UNCERTAIN` stays a
+  distinct state but is **not** resolved isolation: it is a missing
+  prerequisite, so it prevents `READY_FOR_PROVIDER_COMMAND_CHECKS` (stage
+  3 `INCOMPLETE`). Only `NO_CONTAMINATION_FOUND` satisfies the isolation
+  prerequisite. Personal provider folders in the user profile keep their
+  `personal-home` classification (they cause `UNCERTAIN`, not
+  `CONTAMINATED`). There is no automatic exception.
+- Resolving `UNCERTAIN` is left to a future, **separately authorized,
+  narrowly scoped** empirical isolation diagnostic (not implemented).
+  Its authorization must not depend on the top readiness level (that
+  would be circular); it would require its own authorization, verified
+  publisher, an approved execution identity and an initialized home,
+  and may run with isolation `UNCERTAIN` but never `CONTAMINATED`.
+  Alternatively a root outside the user profile (`--root`) can avoid
+  `UNCERTAIN`.
 - Offline inspection **cannot prove** that cloud-synchronized skills,
   claude.ai connectors, hooks, managed settings or unknown loaders are
   disabled. That needs empirical verification in a later, separately
@@ -208,5 +224,16 @@ authorized by this ADR.
 - **Working directory outside the user profile** (for example
   `C:\BoardroomWork`): would avoid `UNCERTAIN` caused by personal
   provider folders in the profile, but creates a folder at the drive
-  root. Available through `--root`; not the default. Open for the
-  Architect.
+  root. Available through `--root`; not the default. Keeping the default
+  inside the profile was accepted as judgement call 1 in Grok Review 011.
+- **Treating `UNCERTAIN` as satisfied** (004B.2 behaviour): rejected in
+  004B.3 (F-011), because it allowed the top readiness level while
+  stage 3 was incomplete.
+
+## Review record
+
+| Review | Outcome |
+|---|---|
+| Architect, 004B.2 implementation review | Design approved, subject to F-011 and successful Windows evidence |
+| Grok Review 011 (Architect-supplied summary) | Directory protections appropriate for a single-user local application; executable identity design acceptable (full SHA-256 verification remains mandatory); suitable for acceptance after the F-011 clarification |
+| Eric | Formal acceptance pending |
