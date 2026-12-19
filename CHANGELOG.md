@@ -8,6 +8,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.2H — S2 Windows verification closeout (documentation only)
+
+#### Recorded
+- Native Windows run 3 of PR #8 at `eed153f` (fingerprint
+  `9421aed0a523fcec`, 114 files; Node 24.20.0; Windows PowerShell
+  5.1.26100.10248; Windows 10.0.26300; readiness tool 0.3.1, schema 3),
+  **accepted by the Architect** from the logs and both reports
+  (Architect-supplied evidence; Claude ran nothing natively). Typecheck
+  exit 0; readiness 282/277/0/5, exit 0; M0A 161/148/0/13 retained from
+  run 2 (only R24 and documentation changed since). R24 1, 1b, 1c, R30
+  RW-W08/RW-W10 and R32 pass; RW-W01, RW-W02, RW-W03 and RW-W16 pass;
+  RW-W07 skipped (optional). Evidence ids
+  `boardroom-readiness-2026-12-19T20-32-26-266Z` and
+  `boardroom-readiness-2026-12-19T20-32-28-882Z`. Record:
+  `docs/reviews/M0B-prep/005B.2-windows-s2-verification-evidence.md`.
+- A-020-02 resolved. Step S2 is technically verified, pending Eric's
+  final merge of PR #8.
+- Unchanged: ADR-005 and ADR-007 Proposed; M0A closed; M0B not
+  authorized; A-020-01 open before any `--init --apply` authorization;
+  RW-W29 withdrawn (simulated coverage only); no work-root location
+  approved; S3 not authorized. No code, test or dependency change;
+  source fingerprint unchanged.
+
 ### Assignment 005B.2F — Windows run 2 R24 correction
 
 #### Recorded

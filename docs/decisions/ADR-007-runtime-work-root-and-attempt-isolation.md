@@ -1,6 +1,6 @@
 # ADR-007 — Runtime work root and per-attempt working-directory isolation
 
-- **Status:** **Proposed** (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, with the 005B.2C inspection-ordering corrections, pending review; see the notes below). This record authorizes no folder creation, permission change, initialization or provider command.
+- **Status:** **Proposed** (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, with the 005B.2C inspection-ordering corrections; technically verified on native Windows in run 3, pending Eric's merge of PR #8; see the notes below). This record authorizes no folder creation, permission change, initialization or provider command.
 - **Date:** 2026-12-19
 - **Source:** Accepted planning baseline [005A proposal](../milestones/005A-runtime-working-directory-proposal.md) (Assignments 005A, 005A.1, 005A.2; PR #5, merge `efdb120`), its reviews (Architect; Grok Reviews 015 and 016), [runtime-working-directory-direction.md](../milestones/runtime-working-directory-direction.md) (Option B, Grok Review 013), Windows readiness runs 1 and 2
 - **Related:** [ADR-005](ADR-005-dedicated-provider-homes.md) (dedicated provider homes, Proposed), [ADR-006](ADR-006-windows-job-object-containment.md) (containment launcher, Accepted), ADR-003 (project independence), [Boardroom-v0.3.md](../../Boardroom-v0.3.md) rule 3
@@ -42,6 +42,13 @@ component passed); the work-root marker's content is read only with
 trusted ownership evidence (presence only before S3). The ADR stays
 **Proposed**. Record:
 [005B.2C-inspection-ordering-corrections.md](../milestones/005B.2C-inspection-ordering-corrections.md).
+
+**005B.2H note (S2 native verification, added without rewriting the text
+below).** After test-only corrections (005B.2E, 005B.2F), native Windows
+run 3 of S2 was accepted by the Architect (Architect-supplied evidence:
+[005B.2-windows-s2-verification-evidence.md](../reviews/M0B-prep/005B.2-windows-s2-verification-evidence.md)).
+S2 is technically verified, pending Eric's merge of PR #8. This ADR stays
+**Proposed**; no work-root location is approved and S3 is not authorized.
 
 The detailed acceptance matrices (RW-L01 to RW-L48, RW-W01 to RW-W30),
 the creation-primitive evaluation, the location matrix and the read-only
