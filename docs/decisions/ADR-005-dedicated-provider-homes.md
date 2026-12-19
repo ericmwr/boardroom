@@ -90,7 +90,9 @@ Therefore:
   loading untested), provider installation, authentication, billing
   and subscription verification, and provider execution. Tracked action
   TA-1 (drop the `--root` suggestion from the `UNCERTAIN` next action)
-  is deferred to Assignment 005A.
+  is deferred to Assignment 005A. *Update (005B.1):* TA-1 is implemented
+  (005A step S1; wording from the 005A proposal, section 3.6), pending
+  independent review. This ADR's status is unchanged (**Proposed**).
 - **Proposed revisions (005A, not applied):** Assignment 005A proposes
   how the working directory leaves this ADR (a separately configured
   runtime work root, likely in a new ADR-007) and the matching changes

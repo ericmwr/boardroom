@@ -8,6 +8,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.1 — TA-1 diagnostic wording correction (step S1)
+
+#### Recorded
+- PR #5 (Assignments 005A to 005A.2) accepted and merged by Eric on
+  2026-12-19 (merge commit `efdb120`). The runtime working-directory
+  proposal is the accepted planning baseline; decisions E-1 to E-12
+  remain Eric's. ADR-005 remains **Proposed**; M0A remains closed; M0B
+  live verification remains **not authorized**.
+
+#### Changed
+- `src/readiness/assess.ts` (wording only, from the 005A proposal,
+  section 3.6):
+  - `nextActionsFor`, `UNCERTAIN` branch: the suggestion "or by choosing
+    a root whose parent folders hold no personal provider folders
+    (--root)" is replaced by "or by a separately configured runtime work
+    root outside the user profile (Option B, ADR-005 section 1a), which a
+    separate, authorized assignment provides. Do not move the providers
+    root (--root) for this: it holds the dedicated provider homes, which
+    stay under %LOCALAPPDATA%."
+  - `classifyProvider`, `UNCERTAIN` isolation item: "or another root"
+    becomes "or a separate runtime work root, Option B".
+  - No change to classifications, isolation detection, blocking,
+    provider-home behaviour, prerequisite order, report schema or
+    `--root` semantics. `--work-root` is not implemented (step S2).
+- `tools/readiness/report.ts`: `READINESS_TOOL_VERSION` 0.2.3,
+  `READINESS_ASSIGNMENT_ID` 005B.1 (report schema unchanged, 2).
+- `test/readiness/r23-isolation-readiness.test.ts`: subtest 1 item text
+  updated; new subtest 8 (RW-L26): an `UNCERTAIN` fixture stays
+  `PREREQUISITES_MISSING` with unchanged prerequisite order, no next
+  action recommends `--root` (only the explicit warning may name it), no
+  next action mentions `--work-root`, and the text names the separate
+  runtime work root. Fails against the previous wording.
+- Documentation: `PROJECT_STATUS.md`, `ROADMAP.md`,
+  `docs/readiness/README.md`, the 005A proposal status, ADR-005 and the
+  PR #3 dispositions (TA-1 status notes).
+- No dependency, launcher, harness or configuration change.
+
 ### Assignment 005A.2 — Final architectural consistency corrections (documentation only, PR #5)
 
 #### Changed

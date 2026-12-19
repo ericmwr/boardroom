@@ -670,6 +670,13 @@ should keep the window minimal and re-check after the process exits.
   it would need its own authorization, stages 1 and 2 complete, an
   approved execution identity and an initialized home, with isolation
   allowed to be `UNCERTAIN` (never `CONTAMINATED`).
+- The other route out of `UNCERTAIN` is a separately configured runtime
+  work root outside the user profile (Option B, ADR-005 section 1a),
+  which a separate, authorized assignment provides; it is **not
+  implemented** (005A step S2). Moving the providers root (`--root`) is
+  not a remedy: it holds the dedicated provider homes, which stay under
+  `%LOCALAPPDATA%`. The next action says so (005B.1, TA-1; regression
+  R23 subtest 8, RW-L26).
 - Offline inspection does **not** prove that cloud-synchronized skills,
   connectors, hooks, managed settings or provider-specific loaders are
   disabled; every report says so.

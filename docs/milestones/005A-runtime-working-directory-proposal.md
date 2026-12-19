@@ -7,7 +7,7 @@
 | Authorization | Architecture proposal and documentation only. Nothing in this document is implemented, and nothing here authorizes implementation, initialization, permission changes or provider commands |
 | Starting revision | `main` at `72de17b005d2a45b0af5ceea7b04c986c4632dc4` (merge of PR #3, 2026-12-19 11:40:57 UTC; parents `1f3a892` and `fa9d9b3`) |
 | Builds on | ADR-005 section 1a (Option B), [runtime-working-directory-direction.md](runtime-working-directory-direction.md), Assignment 004B.5 investigation, Windows readiness runs 1 and 2, PR #3 dispositions (F-B5-1, TA-1), ADR-006 (containment), Boardroom-v0.3 rule 3 |
-| Status | **Proposed.** Revised in Assignment 005A.1 (consolidated Architect review and Grok Review 015, reviewed head `1d27b5d`); for Architect review. Changes: section 15. Final consistency corrections in Assignment 005A.2 (Grok Review 016 and the Architect's review of `3c63941`): sections 6.2 to 6.10, 8 and 15.5 |
+| Status | **Proposed.** Revised in Assignment 005A.1 (consolidated Architect review and Grok Review 015, reviewed head `1d27b5d`); for Architect review. Changes: section 15. Final consistency corrections in Assignment 005A.2 (Grok Review 016 and the Architect's review of `3c63941`): sections 6.2 to 6.10, 8 and 15.5. **Accepted as a planning baseline; PR #5 merged by Eric on 2026-12-19 (merge commit `efdb120`).** Decisions E-1 to E-12 remain Eric's. Step S1 (TA-1, section 3.6) implemented in Assignment 005B.1, pending independent review; steps S2 to S6 not implemented |
 
 ## How to read this document
 
@@ -221,6 +221,10 @@ The work root `W` is refused (`INVALID`) when any rule fails, and is
 | W-R7, W-R11 expectations | Change from `CONTAMINATED` to `NOT_CONFIGURED` when `--work-root` is absent. Documented in the new acceptance matrix; the old rows stay as history |
 
 ### 3.6 TA-1 wording correction (proposed, not implemented)
+
+> *Update (005B.1):* implemented as proposed below (step S1), with the
+> regression as R23 subtest 8. The text of this section is kept as
+> proposed; line numbers refer to `72de17b`.
 
 **Where:** `src/readiness/assess.ts`, `nextActionsFor`, `UNCERTAIN`
 branch (line 142) and `classifyProvider`, isolation item (line 164).
