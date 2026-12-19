@@ -1,9 +1,27 @@
 # ADR-005 — Dedicated provider homes and working-directory isolation
 
-- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification; Grok Review 013 approved the 004B.5 investigation and the preferred runtime-directory direction (section 1a). Windows readiness run 2 (004B.6 code, `b222080`) passed W-R1 to W-R15, and Grok Review 014 supports the merge after that native evidence. **Formal acceptance is Eric's.**
-- **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3, 004B.6 and 004B.8)
+- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification; Grok Review 013 approved the 004B.5 investigation and the preferred runtime-directory direction (section 1a). Windows readiness run 2 (004B.6 code, `b222080`) passed W-R1 to W-R15, and Grok Review 014 supports the merge after that native evidence. **Formal acceptance is Eric's** (E-11). Assignment 005B.2A added the alignment with proposed ADR-007 (revision notes below); the status is unchanged.
+- **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3, 004B.6, 004B.8 and 005B.2A)
+- **Proposed title (E-8 (a), with ADR-007):** "Dedicated provider homes". The current title is kept until Eric accepts ADR-007, because the readiness tool still derives the working directory as described here.
 - **Source:** Proposal 003B (section 6, option 6.4 A; decision D5), Assignment 004B (readiness diagnostic), Assignment 004B.1 assessment (findings F-1 to F-9), Assignment 004B.2 with Architect and Grok Review 010 conditions (C1 to C9, F-008 to F-010)
 - **Related:** ADR-003 (project independence), ADR-006 (Windows containment)
+
+## Revision notes (005B.2A): alignment with proposed ADR-007
+
+Assignment 005B.2A prepared the ADR-005 revisions listed in section 12
+of the accepted [005A proposal](../milestones/005A-runtime-working-directory-proposal.md#12-proposed-adr-005-revisions-status-stays-proposed)
+and created [ADR-007](ADR-007-runtime-work-root-and-attempt-isolation.md)
+(Proposed) for the runtime work root. Each affected passage below is
+labelled:
+
+- **Current (implemented):** what the readiness tool does today
+  (`main` at `075abe3`, readiness tool 0.2.3). It stays true until step S2
+  is implemented.
+- **Proposed (ADR-007):** the revision that applies once Eric accepts
+  ADR-007 and the matching step is implemented. Nothing labelled this way
+  is implemented, and S2 and later steps are not described as done.
+
+Historical text, evidence and the review record are kept unchanged.
 
 ## Context
 
@@ -34,7 +52,7 @@ dedicated homes, so the M0A billing guard stays unchanged (it blocks
 | Codex home (`CODEX_HOME`) | `<root>\codex` | same pattern |
 | Claude home (`CLAUDE_CONFIG_DIR`) | `<root>\claude` | same pattern |
 | Grok home (`GROK_HOME`) | `<root>\grok` | same pattern |
-| Working directory | `%LOCALAPPDATA%\Boardroom\work` (always `<parent of root>\work`) | same pattern |
+| Working directory | **Current (implemented):** `%LOCALAPPDATA%\Boardroom\work` (always `<parent of root>\work`), provisional (section 1a). **Proposed (ADR-007, S2):** not derived from the providers root; configured separately as the runtime work root; no default | same pattern |
 
 A reviewed alternative root can be given with `--root <absolute path>`.
 The root is refused (INVALID) when it is relative, inside the Boardroom
@@ -45,7 +63,22 @@ ancestor up to the drive root** is a symbolic link or junction.
 `%LOCALAPPDATA%` is per-user, not roamed, and protected by the user's
 own ACL; Boardroom does not change any ACL or Windows security setting.
 
+**Proposed (ADR-007):** `--root` moves only the providers root. It is
+**not recommended** outside the user profile, because the homes hold
+sign-in material (004B.5 Option C). It no longer decides where providers
+run. The homes receive a read-only access check (ADR-007 contract D:
+owner = user; access limited to the user, SYSTEM and Administrators;
+inheritance from the profile allowed); Boardroom never changes their
+permissions.
+
 ### 1a. Working-directory location: provisional (004B.5, 004B.6)
+
+> **Proposed (ADR-007):** this section is superseded by
+> [ADR-007](ADR-007-runtime-work-root-and-attempt-isolation.md) for the
+> working directory once Eric accepts ADR-007. The homes stay under
+> `%LOCALAPPDATA%\Boardroom\providers`, subject to the read-only access
+> check (contract D). **Current (implemented):** the text below still
+> describes the readiness tool until S2 is implemented.
 
 Windows readiness run 1 (004B.3 code) found the default working
 directory `%LOCALAPPDATA%\Boardroom\work` **CONTAMINATED** on the target
@@ -93,13 +126,17 @@ Therefore:
   is deferred to Assignment 005A. *Update (005B.1):* TA-1 is implemented
   (005A step S1; wording from the 005A proposal, section 3.6), pending
   independent review. This ADR's status is unchanged (**Proposed**).
+  *Update (005B.2A):* Grok Review 017 approved TA-1, and Eric merged PR #6
+  on 2026-12-19 (merge commit `075abe3`).
 - **Proposed revisions (005A, not applied):** Assignment 005A proposes
   how the working directory leaves this ADR (a separately configured
   runtime work root, likely in a new ADR-007) and the matching changes
   to sections 1, 1a, 3, 5, 10, 11 and 12. See
   [005A proposal, section 12](../milestones/005A-runtime-working-directory-proposal.md#12-proposed-adr-005-revisions-status-stays-proposed).
   The status of this ADR stays **Proposed**; nothing above changes until
-  the proposal is reviewed and Eric decides.
+  the proposal is reviewed and Eric decides. *Update (005B.2A):* the
+  revisions are now prepared in this file, each labelled "Proposed
+  (ADR-007)", and ADR-007 exists as a Proposed record.
 
 ### 2. Separation from personal provider homes
 
@@ -145,8 +182,17 @@ personal homes.
   would be circular); it would require its own authorization, verified
   publisher, an approved execution identity and an initialized home,
   and may run with isolation `UNCERTAIN` but never `CONTAMINATED`.
-  Alternatively a root outside the user profile (`--root`) can avoid
-  `UNCERTAIN`.
+  *Historical (004B.2 text, withdrawn by TA-1):* "Alternatively a root
+  outside the user profile (`--root`) can avoid `UNCERTAIN`." **Current
+  (implemented, 005B.1):** the tool names a separately configured runtime
+  work root outside the user profile (Option B) and warns against moving
+  `--root`. **Proposed (ADR-007):** a runtime work root outside the user
+  profile avoids `UNCERTAIN` caused by personal provider folders; moving
+  the providers root is not a remedy.
+- **Proposed (ADR-007):** the scan rules above are unchanged, but are
+  applied to each attempt folder under the runtime work root and to every
+  folder above it; outside the user profile every listed name is
+  `CONTAMINATED` (no `personal-home` classification).
 - Offline inspection **cannot prove** that cloud-synchronized skills,
   claude.ai connectors, hooks, managed settings or unknown loaders are
   disabled. That needs empirical verification in a later, separately
@@ -183,7 +229,10 @@ writes into that home.
   never replaced.
 - An **unmarked, non-empty** directory (`FOREIGN`) is never adopted.
   An empty one may be adopted (the marker is written first).
-- Nothing is ever deleted, including after a failure.
+- Nothing is ever deleted, including after a failure. **Proposed
+  (ADR-007):** this applies to the providers root and the homes. Per-attempt
+  working directories under the runtime work root follow ADR-007's
+  proven-ownership cleanup (not implemented).
 - Template files are written only beside a valid marker.
 
 ### 6. Revalidation before writes
@@ -236,14 +285,18 @@ or ancestor that is a symbolic link or NTFS junction is INVALID or
 `not-a-regular-file`. Junctions can be created without administrator
 rights, so they are tested natively on Windows (R22). Node.js reports
 junctions as symbolic links through `lstat`; R22 checks that assumption
-on Windows.
+on Windows. **Proposed (ADR-007, S2):** any reparse point is refused,
+detected through the `ReparsePoint` file attribute as well as `lstat`
+(two independent detections; a disagreement fails closed).
 
 ### 11. Recovery and rollback
 
 See `docs/readiness/rollback.md`. In short: the dedicated homes and the
 working directory are self-contained; removing `%LOCALAPPDATA%\Boardroom`
 by hand removes everything Boardroom created, after signing out of each
-provider with its home set. No automated cleanup exists.
+provider with its home set. No automated cleanup exists. **Proposed
+(ADR-007):** removing `%LOCALAPPDATA%\Boardroom` removes the homes; the
+runtime work root is removed separately, by hand (ADR-007 section 12).
 
 ### 12. Remaining empirical verification
 
@@ -257,6 +310,11 @@ provider with its home set. No automated cleanup exists.
   skills, U10).
 - Whether templates' version-dependent settings are honoured by the
   installed versions.
+
+- **Proposed (ADR-007 section 13):** per-provider session persistence,
+  history and memory behaviour in the dedicated homes (no automatic
+  resume, no injected history, switches for non-persistent scripted
+  sessions honoured by the installed versions; E-9).
 
 All of these need separately authorized provider commands; none is
 authorized by this ADR.
@@ -313,3 +371,6 @@ authorized by this ADR.
 | Architect review and Grok Review 015 of 005A (Architect-supplied summary) | Option B architecture approved by both; Architect: revisions required before merge; Grok: approve with conditions. Corrections in Assignment 005A.1 (proposal section 15). This ADR's text and status unchanged |
 | Grok Review 016 and Architect review of 005A.1 (Architect-supplied summary) | Grok: approve for documentation merge; Architect: architecture accepted, two consistency corrections made in Assignment 005A.2 (proposal section 15.5). This ADR's text and status unchanged |
 | Eric | Accepted the offline readiness diagnostic and merged PR #3 (2026-12-19, `72de17b`). Formal acceptance of this ADR pending |
+| Eric | Accepted the 005A proposal as a planning baseline and merged PR #5 (2026-12-19, `efdb120`) |
+| Grok Review 017 (as relayed by Eric in 005B.2A); Eric | 005B.1 (TA-1, step S1) approved; PR #6 merged by Eric (2026-12-19, `075abe3`) |
+| Assignment 005B.2A (documentation only) | Revisions from 005A proposal section 12 prepared and labelled; ADR-007 created (Proposed). Status of this ADR unchanged (**Proposed**) |
