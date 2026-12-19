@@ -8,6 +8,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3A — S3 secure work-root creation: architecture and implementation plan (documentation only)
+
+#### Added
+- `docs/milestones/005B.3A-S3-architecture-proposal.md`: S3 design for
+  review. Native creation helper (E-12 option (a) refined: one
+  `CreateDirectoryW` with a protected private descriptor built without
+  SDDL parsing, token checks, ancestor chain pinned with handles that
+  exclude delete sharing, verification through the new handle,
+  structured ASCII output, separate reproducible build with the
+  launcher's toolchain, launcher untouched); ownership journal (I-4:
+  `%LOCALAPPDATA%\Boardroom\state\work-root.jsonl`, trust through the
+  verified privacy of the profile chain, contract J, record schema with
+  path digests and per-record digests, no lock file, no keyed MAC);
+  creation C0 to C6 refined; recovery R1 to R6 plus proposed R7
+  (journaled root missing) and R8 (corrupt or contradictory journal);
+  permission model with the RW-W01 capability principal; EC-3b fixture
+  safety applying the W29 lessons; S2 integration (journal evidence
+  kind, schema 4, read-only boundary kept); sub-steps S3.1 to S3.5;
+  findings A-3A-1 to A-3A-5.
+- `docs/milestones/005B.3A-S3-implementation-and-acceptance-matrix.md`:
+  S3-L01 to S3-L41 (cloud) and S3-W01 to S3-W21 (native), with evidence
+  classes and traceability to RW-L37, RW-L38, RW-W19 to RW-W22, RW-W25,
+  RW-W26.
+- `docs/milestones/005B.3A-S3-owner-decision-package.md`: copy-ready
+  E-12 and E-2 (ii), with what each does not authorize; Architect items
+  I-4 and A-3A-1 to A-3A-5.
+
+#### Recorded
+- PR #8 merged by Eric on 2026-12-19 (`5bf58d0`): step S2 complete and
+  accepted.
+- RW-W29 fixture recovery completed by the Architect on 2026-12-19 with
+  Eric's authorization (junction target verified against the system
+  volume, junction removed non-recursively, empty parent removed,
+  system volume unchanged); no further action. Recovery document,
+  verification guide and S2 evidence record updated.
+- Unchanged: S3 not authorized; ADR-005 and ADR-007 Proposed (ADR-007
+  gains a 005B.3A note only); A-020-01 open; no location approved; M0B
+  not authorized. No source, test, dependency, binary or build change.
+
 ### Assignment 005B.2H — S2 Windows verification closeout (documentation only)
 
 #### Recorded
