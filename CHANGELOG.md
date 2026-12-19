@@ -8,6 +8,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3B.1 — S3.1 corrections after Review 022 (cloud only, PR #10)
+
+#### Recorded
+- Grok Review 022 (as summarized by the Architect; full text not given
+  to Claude): approved the S3.1 implementation, no material safety
+  findings; it did not independently run the aggregate tests or show
+  complete inspection of every source and test file. The Architect
+  retained A-022-03 to A-022-05 and decided F-3B-1 to F-3B-5.
+  `docs/reviews/M0B-prep/005B.3B-S3.1-review-record.md`.
+
+#### Fixed
+- A-022-03: `evaluateSession` (known, non-elevated token of the
+  configured user) runs under the lock before any journal bootstrap
+  mutation; `evaluateMutationCommon` (token, user, chain, ancestor
+  owners, parent replacement rights, separation, volume, ancestors) is
+  shared by `evaluateC0` and the new `evaluateResume`; both resumes
+  re-check the target, ancestor chain, user binding and a fresh
+  classification before the marker write or mkdir. New ports
+  `observeSession`, `observeResume`.
+- A-022-04: `reservationBytes` / `withinCapacity`; refusal
+  `journal-capacity` before the first mutation; defensive check before
+  every append; `record-unencodable` stop instead of a throw.
+- A-022-05: `crossRecordViolation` (X1 to X5); a violation makes the
+  journal `CORRUPT` (`cross-record-inconsistent`).
+
+#### Changed
+- S3-L02 "token elevation unknown" now expects the more specific
+  `c0-token-unknown` (still refused before C1).
+- Implementation record: section 5 and the `readiness-view.ts` header no
+  longer overstate the readiness argument (F-3B-1); section 4 no longer
+  reads a later observation as durability (F-3B-3); new section 13.
+
+#### Added
+- `test/s3/s08-authorization.test.ts` (48), `s09-capacity.test.ts` (17),
+  `s10-cross-record.test.ts` (22), `s11-failed-flush.test.ts` (11):
+  S3 suite 311 tests, all passing.
+
+#### Unchanged
+- Native code, launcher, provider execution, readiness CLI and schema,
+  permissions, real journal or work root, recovery; E-12 and E-2 (ii)
+  not approved; ADR-005 and ADR-007 Proposed; A-020-01 open; M0B not
+  authorized.
+
 ### Assignment 005B.3B — S3.1 ownership journal and simulated runtime creation (cloud only)
 
 #### Recorded

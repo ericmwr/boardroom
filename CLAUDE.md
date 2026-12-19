@@ -135,7 +135,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 3) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R32 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 and A-022-02; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures) |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-05 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
 On Windows, the harness starts the provider only through the pinned
@@ -198,7 +198,14 @@ durability; `go` is sent only after a flushed `workroot-helper`; helper
 termination is established only by an observed exit or the process
 oracle, never by elapsed time; only three continuations exist (new
 creation, resume C5, resume C6) and every recovery operation is
-deferred; readiness never takes the writer lock. The Linux
+deferred; readiness never takes the writer lock. Every writer
+transaction checks the current session (known, non-elevated token of the
+configured user) before any bootstrap mutation, and every new creation
+or resume re-establishes the full mutation preflight immediately before
+it mutates (A-022-03); an operation starts only if the journal has room
+for every record it may append (A-022-04); records of one rootId that
+identify different objects make the journal `CORRUPT` (A-022-05);
+reading a record never proves it durable (F-3B-3). The Linux
 abstract-socket lock is for cloud tests only; the Windows named-pipe
 lock, the native helper (E-12) and the readiness integration are later,
 separately authorized steps.
