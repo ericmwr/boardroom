@@ -1,12 +1,13 @@
 /**
  * Combined regression command (Assignment 004B.2, C2): npm run test:all.
  *
- * Runs the M0A regression suite (the same command as `npm test`) and then
- * the provider-readiness regression suite (the same command as
- * `npm run test:readiness`). Both suites always run, even when the first one
- * fails, and the command exits non-zero when either suite fails or cannot
- * be started. Only Node.js's own test runner is started; no provider and no
- * shell.
+ * Runs the M0A regression suite (the same command as `npm test`), the
+ * provider-readiness regression suite (the same command as
+ * `npm run test:readiness`) and, since Assignment 005B.3B, the S3 work-root
+ * suite (the same command as `npm run test:s3`). Every suite always runs,
+ * even when an earlier one fails, and the command exits non-zero when any
+ * suite fails or cannot be started. Only Node.js's own test runner is
+ * started; no provider and no shell.
  */
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -21,6 +22,7 @@ export interface Suite {
 export const SUITES: readonly Suite[] = [
   { name: 'M0A regression suite (npm test)', args: ['--test', '--test-concurrency=1', 'test/m0a/*.test.ts'] },
   { name: 'Provider-readiness regression suite (npm run test:readiness)', args: ['--test', '--test-concurrency=1', 'test/readiness/*.test.ts'] },
+  { name: 'S3 work-root journal and creation suite (npm run test:s3)', args: ['--test', '--test-concurrency=1', 'test/s3/*.test.ts'] },
 ];
 
 /** Runs a suite and returns its exit status (null when it could not be started or was killed). */
@@ -43,7 +45,7 @@ export function runSuites(suites: readonly Suite[], run: SuiteRunner, log: (s: s
   log('\n=== test:all summary ===\n');
   for (const r of results) log(`${r.status === 0 ? 'PASS' : 'FAIL'}  ${r.name}${r.status === 0 ? '' : r.status === null ? ' (could not be started or was terminated)' : ` (exit ${r.status})`}\n`);
   const failed = results.filter((r) => r.status !== 0).length;
-  log(failed === 0 ? 'Overall: PASS (both suites passed)\n' : `Overall: FAIL (${failed} of ${results.length} suites failed)\n`);
+  log(failed === 0 ? `Overall: PASS (all ${results.length} suites passed)\n` : `Overall: FAIL (${failed} of ${results.length} suites failed)\n`);
   return failed === 0 ? 0 : 1;
 }
 

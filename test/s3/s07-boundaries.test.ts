@@ -1,0 +1,43 @@
+/**
+ * S3.1 implementation boundaries (Assignment 005B.3B, sections 4, 5 and 10
+ * of the assignment; S3-L41 aggregate participation). Static checks of the
+ * new production sources: no file-system access, no process start, no
+ * real journal location, no new dependency, readiness tool unchanged.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { SUITES } from '../../tools/test-all/run.ts';
+import { READINESS_ASSIGNMENT_ID, READINESS_TOOL_VERSION } from '../../tools/readiness/report.ts';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SRC = path.join(REPO, 'src', 'workroot');
+const sources = fs.readdirSync(SRC).filter((f) => f.endsWith('.ts')).map((f) => ({ f, text: fs.readFileSync(path.join(SRC, f), 'utf8') }));
+
+test('S3.1 boundaries: the journal, replay and creation logic never touches the file system or starts a process', () => {
+  assert.deepEqual(sources.map((s) => s.f).sort(), ['creation.ts', 'helper-protocol.ts', 'journal-schema.ts', 'journal.ts', 'readiness-view.ts', 'replay.ts', 'writer-lock.ts']);
+  for (const { f, text } of sources) {
+    const imports = [...text.matchAll(/from '([^']+)'/g)].map((m) => m[1]!);
+    for (const i of imports) assert.ok(i.startsWith('./') || ['node:crypto', 'node:net'].includes(i), `${f} imports only pure modules (got ${i})`);
+    assert.doesNotMatch(text, /node:fs|child_process|LOCALAPPDATA|process\.env|execPath/, `${f}: no file system, process start or environment`);
+  }
+  // node:net only in the Linux test lock (abstract namespace: no file is created).
+  assert.deepEqual(sources.filter((s) => s.text.includes("'node:net'")).map((s) => s.f), ['writer-lock.ts']);
+});
+
+test('S3.1 boundaries: no new dependency; readiness tool, report schema and CLI unchanged', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
+  assert.equal(pkg.dependencies, undefined);
+  assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
+  assert.equal(READINESS_TOOL_VERSION, '0.3.1');
+  assert.equal(READINESS_ASSIGNMENT_ID, '005B.2C');
+  for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {
+    for (const f of fs.readdirSync(path.join(REPO, dir))) assert.doesNotMatch(fs.readFileSync(path.join(REPO, dir, f), 'utf8'), /workroot\//, `${dir}/${f} does not use the S3 modules (integration is 005B.3D)`);
+  }
+});
+
+test('S3-L41 the S3 suite participates in npm run test:all', () => {
+  assert.ok(SUITES.some((s) => s.args.includes('test/s3/*.test.ts')));
+});

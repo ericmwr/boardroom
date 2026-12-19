@@ -8,6 +8,104 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3B.2 — Final writer/read consistency (cloud only, PR #10)
+
+#### Recorded
+- Architect accepted A-022-03 to A-022-05, including whole-journal
+  `CORRUPT` for contradictory cross-record histories; raised A-022-06.
+  Grok Review 022 remains recorded as Architect-supplied summary only.
+
+#### Fixed
+- A-022-06 (confirmed by test at `1d7c868`): `appendRecord` checks each
+  candidate record against the replayed history plus the transaction's
+  own records with the reader's `parseLine`, `sequenceViolation` and
+  `crossRecordViolation` before appending; a contradiction stops with
+  `record-inconsistent`, appends nothing and never reports `OK`.
+- `docs/reviews/M0B-prep/005B.3B-S3.1-review-record.md` was committed
+  empty at `1d7c868` (editing error); restored with its 005B.3B.1
+  content and a 005B.3B.2 section.
+
+#### Added
+- `test/s3/s12-writer-consistency.test.ts` (22 tests); S3 suite 333.
+
+### Assignment 005B.3B.1 — S3.1 corrections after Review 022 (cloud only, PR #10)
+
+#### Recorded
+- Grok Review 022 (as summarized by the Architect; full text not given
+  to Claude): approved the S3.1 implementation, no material safety
+  findings; it did not independently run the aggregate tests or show
+  complete inspection of every source and test file. The Architect
+  retained A-022-03 to A-022-05 and decided F-3B-1 to F-3B-5.
+  `docs/reviews/M0B-prep/005B.3B-S3.1-review-record.md`.
+
+#### Fixed
+- A-022-03: `evaluateSession` (known, non-elevated token of the
+  configured user) runs under the lock before any journal bootstrap
+  mutation; `evaluateMutationCommon` (token, user, chain, ancestor
+  owners, parent replacement rights, separation, volume, ancestors) is
+  shared by `evaluateC0` and the new `evaluateResume`; both resumes
+  re-check the target, ancestor chain, user binding and a fresh
+  classification before the marker write or mkdir. New ports
+  `observeSession`, `observeResume`.
+- A-022-04: `reservationBytes` / `withinCapacity`; refusal
+  `journal-capacity` before the first mutation; defensive check before
+  every append; `record-unencodable` stop instead of a throw.
+- A-022-05: `crossRecordViolation` (X1 to X5); a violation makes the
+  journal `CORRUPT` (`cross-record-inconsistent`).
+
+#### Changed
+- S3-L02 "token elevation unknown" now expects the more specific
+  `c0-token-unknown` (still refused before C1).
+- Implementation record: section 5 and the `readiness-view.ts` header no
+  longer overstate the readiness argument (F-3B-1); section 4 no longer
+  reads a later observation as durability (F-3B-3); new section 13.
+
+#### Added
+- `test/s3/s08-authorization.test.ts` (48), `s09-capacity.test.ts` (17),
+  `s10-cross-record.test.ts` (22), `s11-failed-flush.test.ts` (11):
+  S3 suite 311 tests, all passing.
+
+#### Unchanged
+- Native code, launcher, provider execution, readiness CLI and schema,
+  permissions, real journal or work root, recovery; E-12 and E-2 (ii)
+  not approved; ADR-005 and ADR-007 Proposed; A-020-01 open; M0B not
+  authorized.
+
+### Assignment 005B.3B — S3.1 ownership journal and simulated runtime creation (cloud only)
+
+#### Recorded
+- PR #9 (005B.3A to 005B.3A.2) merged by Eric on 2026-12-19
+  (`cae5fc0`): S3 planning accepted. E-12 and E-2 (ii) remain unapproved.
+
+#### Added
+- `src/workroot/`: journal record schema (section 21.3 kinds), canonical
+  serialization, per-record SHA-256 digests, strict validation and bounds;
+  journal analysis (TC0 to TC3, `CORRUPT`, trust states, sequence
+  validation, clock check); path-level replay P1 to P7 with R1 to R8 and
+  D1 to D17 classification and the three permitted continuations; helper
+  termination from an injected process oracle; writer-lock interface with
+  bounded acquisition, an in-process fake and a Linux abstract-socket lock;
+  transaction T1 to T8 and C0 to C6 with the H1 to H7 go-handshake against
+  injected ports; G1 to G6 readiness consistency as a pure function.
+- `test/s3/` and `npm run test:s3` (213 tests): the 47 active S3.1 matrix
+  rows, S3-L41, the pure part of S3-L45, A-022-01 and A-022-02; simulated
+  helper and journal store with injected faults; Linux multi-process writer
+  tests in disposable `br-s3-*` fixtures removed with `removeFixtureSafely`.
+- `docs/milestones/005B.3B-S3.1-implementation-record.md`: architecture,
+  interpretations, A-022-01 and A-022-02 dispositions, traceability,
+  results, native evidence still required, findings F-3B-1 to F-3B-5.
+
+#### Changed
+- `npm run test:all` runs a third suite (S3); summary wording "all N
+  suites". R21 extended for the third suite (no assertion removed).
+
+#### Unchanged
+- Native launcher and pin, provider execution, readiness classifications,
+  readiness CLI and report schema (tool 0.3.1), homes, authentication,
+  billing, permissions; no dependency added; no real journal or work root;
+  A-020-01 open; ADR-005 and ADR-007 Proposed; M0A and S2 accepted; M0B
+  not authorized; `Boardroom-v0.2.md` unchanged.
+
 ### Assignment 005B.3A.2 — Final S3 architecture simplification (documentation only)
 
 #### Recorded
