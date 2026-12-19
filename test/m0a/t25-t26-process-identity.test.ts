@@ -144,7 +144,7 @@ test('T25 PID reuse during diagnostic cleanup', async (t) => {
   });
 
   await t.test('diagnostic and test cleanup code no longer builds null-token identities or kills by PID alone', () => {
-    for (const rel of ['tools/diagnostics/checks.ts', 'tools/diagnostics/session.ts', 'test/m0a/helpers.ts']) {
+    for (const rel of ['tools/diagnostics/checks.ts', 'tools/diagnostics/containment-checks.ts', 'tools/diagnostics/session.ts', 'test/m0a/helpers.ts']) {
       const src = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
       assert.doesNotMatch(src, /startToken:\s*null/, `${rel}: no identity without a start token`);
       assert.doesNotMatch(src, /process\.kill\(/, `${rel}: no direct PID kill`);

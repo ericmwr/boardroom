@@ -55,6 +55,9 @@ test('T23 zero real launches', async (t) => {
     for (const l of log) {
       assert.match(l.executableBaseName, /^node(\.exe)?$/i);
       assert.doesNotMatch(l.executableBaseName, /codex|claude|grok/i);
+      // 004A: on Windows every target is started by the pinned containment launcher, never directly.
+      if (IS_WINDOWS) assert.match(l.launcher ?? '', /^boardroom-job-launcher(-faults)?\.exe$/);
+      else if (l.launcher !== null) assert.equal(l.launcher, 'fake-launcher.mjs', 'cloud protocol tests use the fake launcher');
     }
   });
 

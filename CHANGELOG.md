@@ -8,6 +8,121 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004A.5 — Final review disposition and M0A acceptance (documentation only, on PR #4)
+
+#### Changed
+- `docs/reviews/M0/M0A-windows-run-4-evidence.md`: Grok Review 009A
+  recorded (no blocking findings; its F-001, the inferred W9a
+  immediate-job hierarchy, accepted as a documented limitation) and
+  Eric's formal acceptance of M0A.
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/milestones/M0-plan.md`,
+  `docs/milestones/M0A-windows-containment-verification.md`,
+  `docs/reviews/M0/README.md` and
+  `docs/reviews/M0/M0A-windows-run-3-analysis.md`: M0A technically
+  verified and formally accepted, pending the merge of PR #4; provider
+  readiness named as the next development activity. Limitations and the
+  M1 response-integrity requirement unchanged. No code, test, binary or
+  dependency change.
+
+### Assignment 004A.4 — Windows run 4 evidence and M0A closure preparation (documentation only, on PR #4)
+
+Native Windows run 4 of the 004A.3 code (fingerprint `83525dff63162dc2`):
+Overall PASS, Containment verdict ACCEPTED (21 of 21), 148 of 161 tests
+passed, 0 failed, 13 documented skips. M0A is technically verified,
+pending Eric's formal acceptance and the merge of PR #4. No code, test,
+binary or dependency change; fingerprint and executable hashes unchanged.
+
+#### Added
+- `docs/reviews/M0/M0A-windows-run-4-evidence.md`: sanitized run 4
+  evidence, every containment check, the 13 skips and their reasons, the
+  resolution of run 3 findings F-001 to F-006, Claude's independent
+  assessment, provider readiness and billing findings (kept separate from
+  containment), remaining limitations, review record (Architect; Grok
+  009A dispositions added in 004A.5) and the accepted M1 response-integrity
+  requirement.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/milestones/M0-plan.md`,
+  `docs/milestones/M0A-windows-containment-verification.md`,
+  `docs/reviews/M0/README.md` and
+  `docs/reviews/M0/M0A-windows-run-3-analysis.md`: M0A marked technically
+  verified, pending formal acceptance and merge; run 4 results linked;
+  response-integrity requirement recorded for M1 (not implemented).
+
+### Assignment 004A.3 — Windows containment corrections and verification hardening (on PR #4)
+
+Corrections C-1 to C-9 from the approved 004A.2 investigation of Windows
+run 3 ([analysis](docs/reviews/M0/M0A-windows-run-3-analysis.md)). Cloud
+evidence only; Windows run 4 pending.
+
+#### Added
+- `native/win-job-launcher/launcher-msg.h`: control-message formatting
+  with a bounds-checked, `memcpy`-based job PID list (fixes RC-1, the
+  undefined `ProcessIdList[1]` indexing) and `pidsComplete`.
+- T41 (`test/m0a/t41-launcher-messages.test.ts`,
+  `test/native/launcher-msg-driver.c`): the real message code compiled for
+  the host at -O0, -O2 and with sanitizers, 0 to 65 members and invalid
+  cases, checked against Boardroom's parser.
+- `tools/diagnostics/containment-verdict.ts`: containment acceptance
+  verdict (21 enumerated required checks; W17 optional).
+- W9a `SIM-CONTAIN-BREAKAWAY-DIRECT` and W9b
+  `SIM-CONTAIN-BREAKAWAY-NESTED` (replace `SIM-CONTAIN-BREAKAWAY-EXPLICIT`).
+- `docs/reviews/M0/M0A-windows-run-3-analysis.md`.
+
+#### Changed
+- Launcher 1.1.0: `terminating` and `job-not-empty` carry
+  `pids`/`pidsTotal`/`pidsComplete`. All three executables rebuilt
+  (production `85abf9ff…e30c09`); byte-identical rebuild confirmed.
+- Protocol violations give basis `protocol-violation`, status `unknown`
+  and unresolved work `containment-evidence-invalid` (C-3);
+  `job-not-empty` members are reported as survivors (C-2).
+- Results record `launcherHashVerified` and `launcherSha256Prefix`
+  instead of the full hash (C-5); scanner unchanged.
+- Windows checks W3, W4, W10, W11, W12, W14 and W15 require the
+  job-empty evidence path, a complete member list and membership of every
+  process alive before Stop; W10 and W12 capture identities before the
+  attempt ends (C-6).
+- `verify:windows`: overall PASS requires containment verdict ACCEPTED;
+  obsolete "known breakaway containment gap" wording removed (C-7).
+- Breakaway probe rewritten (`--direct`, `--nested`, bounded child hold);
+  fake provider `probe` scenario extended; outer-job host waits for the
+  diagnostic before Stop.
+- Diagnostics tool 0.5.0, assignment id `004A.3`. T15, T34, T36, T37 and
+  T40 extended. Documentation: `PROTOCOL.md`, `BUILD-INFO.md`,
+  `README.md`, Windows run 4 guide and acceptance matrix,
+  `PROJECT_STATUS.md`, `CLAUDE.md`.
+
+### Assignment 004A — Native Windows Job Object containment (in review)
+
+#### Added
+- `native/win-job-launcher/`: C launcher (kernel32 only, no C runtime)
+  creating one kill-on-close Job Object per attempt, provider created
+  suspended inside it and verified before it runs; reproducible
+  mingw-w64 build (`build.sh`, `--check`), committed production binary
+  (SHA-256 `da0743d4…40ba7e`), `PROTOCOL.md`, `BUILD-INFO.md`, `README.md`.
+- Test-only fault-injection launcher build and breakaway probe in
+  `test/fixtures/win-job-launcher/`; cloud fake launcher
+  `test/fixtures/fake-launcher.mjs`; `test/fixtures/outer-job-host.ts`.
+- `src/m0/windows-cmdline.ts` (libuv-compatible quoting) and
+  `src/m0/windows-containment.ts` (availability check, invocation,
+  strict control-channel parser, evidence types).
+- Tests T33 to T40; diagnostic checks for W6 to W19
+  (`tools/diagnostics/containment-checks.ts`).
+- ADR-006; preserved 003A proposal; Windows containment verification
+  guide.
+
+#### Changed
+- `runAttempt` on Windows starts providers only through the pinned
+  launcher; fails closed as `unsupported` with reason codes; termination
+  by job (`windows-job-object`, coverage `job-object`); journal records
+  the contained provider's identity.
+- `SIM-BREAKAWAY-UNOBSERVED` keeps its success criterion and gains two
+  guards (leaf must not have been observed; must end well before its
+  lifetime). Diagnostics tool 0.4.0, assignment id `004A`; source
+  fingerprint now covers `native/`.
+- T15b/T15c Windows assertions now expect job containment; T23 records
+  the launcher in the launch log.
+
 ### Assignment 002.4 — Native Windows verification evidence (documentation only, on PR #2)
 
 #### Added

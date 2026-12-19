@@ -76,7 +76,7 @@ function spawnSelf(role, extraArgs, options) {
 
 function passThrough() {
   const out = [];
-  for (const k of ['pid-file', 'middle-lifetime', 'format', 'lifetime']) {
+  for (const k of ['pid-file', 'middle-lifetime', 'format', 'lifetime', 'probe']) {
     const v = opt(k);
     if (v !== undefined) out.push(`--${k}`, v);
   }
@@ -192,6 +192,128 @@ async function main() {
       leaf.unref();
       const lifetime = Number(opt('middle-lifetime', '1500'));
       setTimeout(() => process.exit(0), lifetime);
+      return;
+    }
+    // ---- Assignment 004A (Windows containment evidence; fixtures only) ----
+    case 'exit-leave-detached': {
+      // The root replies and exits normally, leaving a detached leaf behind (W10).
+      recordPid('root');
+      const leaf = spawnSelf('__tree-leaf', passThrough(), { stdio: 'ignore', detached: true });
+      leaf.unref();
+      setTimeout(() => reply('left a detached leaf'), 1500);
+      return;
+    }
+    case 'probe': {
+      // Runs the test-only breakaway-probe.exe inside the attempt (W9a, W9b, W13).
+      //   --probe-mode --job-handles  replies with the probe's JSON line when it exits (W13).
+      //   --probe-mode --direct       W9a: the probe is started DETACHED, so Node does not put
+      //                               it in its own job and Boardroom's job is its immediate job.
+      //   --probe-mode --nested       W9b: the probe is started normally, inside Node's own job
+      //                               (which permits breakaway), nested in Boardroom's job.
+      // For --direct and --nested (004A.3, C-4) the probe's line is written to --probe-out, the
+      // PIDs it reports are claimed in --pid-file (roles probe, breakaway-child, control-child),
+      // and this root stays alive until Stop (bounded by --lifetime).
+      recordPid('root');
+      const probe = opt('probe');
+      const mode = opt('probe-mode', '--job-handles');
+      if (!probe || !['--job-handles', '--direct', '--nested'].includes(mode)) {
+        process.stderr.write('fake-provider: probe path or mode missing\n');
+        process.exitCode = 64;
+        return;
+      }
+      // fd 3 must not be usable here: the launcher passes only stdin, stdout and stderr.
+      let fd3 = 'closed';
+      try {
+        fs.fstatSync(3);
+        fd3 = 'open';
+      } catch (e) {
+        fd3 = e && e.code === 'EBADF' ? 'closed' : `error:${e && e.code}`;
+      }
+      if (mode === '--job-handles') {
+        const child = spawn(probe, [mode], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+        const chunks = [];
+        child.stdout.on('data', (c) => chunks.push(c));
+        child.on('exit', () => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(Buffer.concat(chunks).toString('utf8').trim());
+          } catch {
+            parsed = null;
+          }
+          reply(JSON.stringify({ probe: parsed, fd3 }));
+        });
+        child.on('error', (e) => reply(JSON.stringify({ probe: null, error: e.code ?? 'spawn-failed', fd3 })));
+        return;
+      }
+      const outFile = opt('probe-out');
+      const hold = String(Math.min(20_000, Math.max(0, Number(opt('probe-hold-ms', '20000')) || 0)));
+      if (!outFile || !opt('pid-file')) {
+        process.stderr.write('fake-provider: --probe-out and --pid-file are required\n');
+        process.exitCode = 64;
+        return;
+      }
+      const child = spawn(probe, [mode, '--hold-ms', hold], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, detached: mode === '--direct' });
+      let buf = '';
+      let done = false;
+      const finish = (obj) => {
+        if (done) return;
+        done = true;
+        const file = opt('pid-file');
+        const lines = [];
+        if (obj && Number.isInteger(obj.probePid) && obj.probePid > 0) lines.push(`probe ${obj.probePid}`);
+        for (const [key, role] of [['breakaway', 'breakaway-child'], ['control', 'control-child']]) {
+          const pid = obj && obj[key] && obj[key].childPid;
+          if (Number.isInteger(pid) && pid > 0) lines.push(`${role} ${pid}`);
+        }
+        if (lines.length > 0) fs.appendFileSync(file, lines.join('\n') + '\n');
+        fs.writeFileSync(outFile, JSON.stringify({ probe: obj, fd3, claims: lines.length }));
+        idleForever();
+      };
+      child.stdout.on('data', (c) => {
+        buf += c.toString('utf8');
+        const nl = buf.indexOf('\n');
+        if (nl < 0) return;
+        let parsed = null;
+        try {
+          parsed = JSON.parse(buf.slice(0, nl));
+        } catch {
+          parsed = null;
+        }
+        finish(parsed);
+      });
+      child.on('exit', () => finish(null));
+      child.on('error', () => finish(null));
+      return;
+    }
+    case 'wmi-escape': {
+      // DOCUMENTED LIMITATION demonstration (W17, opt-in): starts a leaf through
+      // WMI Win32_Process.Create, which does not make it a descendant, so it is
+      // outside the attempt's job. The leaf has the bounded lifetime like every fake.
+      recordPid('root');
+      const pidFile = opt('pid-file');
+      const lifetime = String(SAFETY_LIFETIME_MS);
+      const q = (v) => `"${v}"`;
+      const cmd = [q(process.execPath), q(SELF), '__wmi-leaf', '--pid-file', q(pidFile ?? ''), '--lifetime', lifetime].join(' ');
+      const ps = [
+        `$s = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ShowWindow=[uint16]0} -ClientOnly`,
+        `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${cmd.replace(/'/g, "''")}'; ProcessStartupInformation=$s}`,
+        `[Console]::Out.Write([string]$r.ReturnValue)`,
+      ].join('; ');
+      const root = process.env.SystemRoot ?? 'C:\\Windows';
+      const psExe = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const child = spawn(psExe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      const out = [];
+      child.stdout.on('data', (c) => out.push(c));
+      child.on('exit', () => {
+        process.stdout.write(`wmi-create-return ${Buffer.concat(out).toString('utf8').trim()}\n`);
+        idleForever();
+      });
+      child.on('error', () => idleForever());
+      return;
+    }
+    case '__wmi-leaf': {
+      recordPid('wmi-leaf');
+      idleForever();
       return;
     }
     case 'late-output': {

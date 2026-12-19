@@ -28,7 +28,7 @@ export interface SourceInfo {
 }
 
 /** Folders and files covered by the fingerprint, relative to the repository root. */
-export const FINGERPRINT_DIRS: readonly string[] = ['src', 'tools', 'test'];
+export const FINGERPRINT_DIRS: readonly string[] = ['src', 'tools', 'test', 'native'];
 export const FINGERPRINT_FILES: readonly string[] = ['package.json', 'package-lock.json', 'tsconfig.json'];
 
 const HEX40 = /^[0-9a-f]{40}$/;
