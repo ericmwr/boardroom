@@ -11,9 +11,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Assignment 005B.3A.2 — Final S3 architecture simplification (documentation only)
 
 #### Recorded
-- Grok Review 021 (as relayed; full text not supplied): approval;
-  recommends deferring journal sealing (F-3A.1-1); its matrix and
-  decision-package review rested on references and summaries. Architect:
+- Grok Review 021 (full text later supplied by Eric and recorded):
+  approves documentation merge, cloud simulation, native helper (subject
+  to E-12) and native fixtures (subject to E-2 (ii)); F-3A.1-1 (Low):
+  defer journal sealing; its matrix and decision-package review rested on
+  the commit summary and cross-references. The Architect disagreed with
+  Grok on the settle window and on the line feed as a durability marker;
+  both disagreements are recorded. Architect:
   S3 direction accepted subject to A-021-01 to A-021-04.
 
 #### Changed (S3 proposal sections 21 to 27, matrix, decision package, review record)
