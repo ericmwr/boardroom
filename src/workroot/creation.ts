@@ -22,7 +22,7 @@
  * classification.
  */
 import { type ContractJEvidence, analyzeJournal } from './journal.ts';
-import { type AncestorIdentity, ancestorsEqual, common, type FileIdentity, identityEquals, type RecordBody, type RecordKind, serializeRecord, type VerifyFailedCheck } from './journal-schema.ts';
+import { type AncestorIdentity, ancestorsEqual, common, type FileIdentity, identityEquals, type IntentRecord, MAX_JOURNAL_BYTES, MAX_RECORD_BYTES, type RecordBody, type RecordKind, serializeRecord, type VerifyFailedCheck } from './journal-schema.ts';
 import { awaitExit, type HelperLauncher, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS } from './helper-protocol.ts';
 import { type Classification, classifyPath, type DiskObservation, type ProcessOracle, type RootHistory, selectPath, type WorkRootStatus } from './replay.ts';
 import { acquireBounded, type LockProvider } from './writer-lock.ts';
@@ -45,44 +45,148 @@ export interface JournalStore {
   flush(): Promise<void>;
 }
 
-/** C0 observations (proposal section 5; A-3A-1; S3-L02, S3-L31). */
-export interface C0Observation {
-  target: 'absent' | 'exists' | 'uncertain';
+/**
+ * Current-session evidence (A-022-03), observed once under the lock and
+ * before any journal bootstrap mutation: the token's elevation and the
+ * digest of the token's user SID. Both must be known; the user must be the
+ * one this writer was configured for.
+ */
+export interface SessionObservation {
   tokenElevated: boolean | 'unknown';
-  helper: 'pinned' | 'missing' | 'hash-mismatch';
+  userSidDigest: string | 'unknown';
+}
+export type SessionRefusal = 'session-token-elevated' | 'session-token-unknown' | 'session-user-unknown' | 'session-user-mismatch';
+
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** Pure: the current session may write the journal only with a known, non-elevated token of the configured user. */
+export function evaluateSession(s: SessionObservation, configuredUserSidDigest: string): { ok: true } | { ok: false; reason: SessionRefusal } {
+  if (s.tokenElevated === true) return { ok: false, reason: 'session-token-elevated' };
+  if (s.tokenElevated !== false) return { ok: false, reason: 'session-token-unknown' };
+  if (typeof s.userSidDigest !== 'string' || !HEX64.test(s.userSidDigest) || !HEX64.test(configuredUserSidDigest)) return { ok: false, reason: 'session-user-unknown' };
+  if (s.userSidDigest !== configuredUserSidDigest) return { ok: false, reason: 'session-user-mismatch' };
+  return { ok: true };
+}
+
+/**
+ * Observations every mutation needs, re-taken immediately before a new
+ * creation (C0) and before a resumed C5 or C6 (A-022-03): the token and
+ * user again, V1 to V9 and G9 on the parent chain, ancestor owners
+ * (A-3A-1), replacement rights on the parent (no principal other than the
+ * allowed set can delete, rename or replace the work root or an ancestor),
+ * the target and separation rules (not inside a profile, provider home or
+ * repository; section 5), the volume and the existing ancestor identities.
+ */
+export interface MutationPreflight {
+  tokenElevated: boolean | 'unknown';
+  userSidDigest: string | 'unknown';
   /** V1 to V9 and G9 on the parent chain. */
   chain: 'pass' | { failed: 'V1' | 'V2' | 'V3' | 'V4' | 'V5' | 'V6' | 'V7' | 'V8' | 'V9' | 'G9' };
   /** Owner of every ancestor in the allowed set (A-3A-1; the set itself is decided with S3-W21). */
   ancestorOwners: 'allowed' | 'outside-allowed-set' | 'unknown';
+  /** Rights of other principals to delete, rename or replace the work root or an ancestor. */
+  parentRights: 'safe' | 'unsafe' | 'unknown';
+  /** Target validity and separation rules (section 5). */
+  separation: 'pass' | 'fail' | 'unknown';
   volume: 'ntfs-fixed' | 'fat' | 'exfat' | 'refs' | 'removable' | 'network' | 'ram-disk' | 'unknown';
   /** Existing ancestors from the drive root to the parent (the parent last). */
   ancestorIdentities: AncestorIdentity[];
+}
+
+/** C0 observations (proposal section 5; A-3A-1; S3-L02, S3-L31): the common preflight plus creation-only requirements. */
+export interface C0Observation extends MutationPreflight {
+  target: 'absent' | 'exists' | 'uncertain';
+  helper: 'pinned' | 'missing' | 'hash-mismatch';
   helperSha256Prefix: string;
 }
 
-export type C0Refusal =
-  | 'c0-target-exists'
-  | 'c0-target-uncertain'
-  | 'c0-token-elevated'
-  | 'c0-helper-missing'
-  | 'c0-helper-hash-mismatch'
-  | 'c0-chain-failed'
-  | 'c0-ancestor-owner'
-  | 'c0-unsupported-volume'
-  | 'c0-no-ancestors';
+/**
+ * Resume preflight (A-022-03): the common preflight plus the target's
+ * presence. A resume needs the target to exist (the opposite of C0) and
+ * never needs the helper, which it does not run.
+ */
+export interface ResumePreflight extends MutationPreflight {
+  target: 'absent' | 'exists' | 'uncertain';
+}
 
-/** Pure C0 evaluation: refuse on anything but a fully established, supported, absent target. */
-export function evaluateC0(o: C0Observation): { ok: true } | { ok: false; reason: C0Refusal; detail?: string } {
+type CommonFailure = 'token-elevated' | 'token-unknown' | 'user-unknown' | 'user-mismatch' | 'chain-failed' | 'ancestor-owner' | 'parent-rights' | 'separation' | 'unsupported-volume' | 'no-ancestors';
+
+/** Pure: the checks shared by every mutation (new creation and both resumes). */
+export function evaluateMutationCommon(o: MutationPreflight, configuredUserSidDigest: string): { ok: true } | { ok: false; failure: CommonFailure; detail?: string } {
+  if (o.tokenElevated === true) return { ok: false, failure: 'token-elevated' };
+  if (o.tokenElevated !== false) return { ok: false, failure: 'token-unknown' };
+  if (typeof o.userSidDigest !== 'string' || !HEX64.test(o.userSidDigest)) return { ok: false, failure: 'user-unknown' };
+  if (o.userSidDigest !== configuredUserSidDigest) return { ok: false, failure: 'user-mismatch' };
+  if (o.chain !== 'pass') return { ok: false, failure: 'chain-failed', detail: o.chain.failed };
+  if (o.ancestorOwners !== 'allowed') return { ok: false, failure: 'ancestor-owner', detail: o.ancestorOwners };
+  if (o.parentRights !== 'safe') return { ok: false, failure: 'parent-rights', detail: o.parentRights };
+  if (o.separation !== 'pass') return { ok: false, failure: 'separation', detail: o.separation };
+  if (o.volume !== 'ntfs-fixed') return { ok: false, failure: 'unsupported-volume', detail: o.volume };
+  if (o.ancestorIdentities.length === 0) return { ok: false, failure: 'no-ancestors' };
+  return { ok: true };
+}
+
+export type C0Refusal = `c0-${CommonFailure}` | 'c0-target-exists' | 'c0-target-uncertain' | 'c0-helper-missing' | 'c0-helper-hash-mismatch';
+
+/**
+ * Pure C0 evaluation: refuse on anything but a fully established,
+ * supported, absent target. `configuredUserSidDigest` defaults to the
+ * observation's own user for callers that test the creation-only part.
+ */
+export function evaluateC0(o: C0Observation, configuredUserSidDigest: string = typeof o.userSidDigest === 'string' ? o.userSidDigest : ''): { ok: true } | { ok: false; reason: C0Refusal; detail?: string } {
   if (o.target === 'exists') return { ok: false, reason: 'c0-target-exists' };
   if (o.target !== 'absent') return { ok: false, reason: 'c0-target-uncertain' };
-  if (o.tokenElevated !== false) return { ok: false, reason: 'c0-token-elevated' };
+  const c = evaluateMutationCommon(o, configuredUserSidDigest);
+  if (!c.ok) return c.detail === undefined ? { ok: false, reason: `c0-${c.failure}` } : { ok: false, reason: `c0-${c.failure}`, detail: c.detail };
   if (o.helper === 'missing') return { ok: false, reason: 'c0-helper-missing' };
   if (o.helper !== 'pinned') return { ok: false, reason: 'c0-helper-hash-mismatch' };
-  if (o.chain !== 'pass') return { ok: false, reason: 'c0-chain-failed', detail: o.chain.failed };
-  if (o.ancestorOwners !== 'allowed') return { ok: false, reason: 'c0-ancestor-owner' };
-  if (o.volume !== 'ntfs-fixed') return { ok: false, reason: 'c0-unsupported-volume', detail: o.volume };
-  if (o.ancestorIdentities.length === 0) return { ok: false, reason: 'c0-no-ancestors' };
   return { ok: true };
+}
+
+export type ResumeRefusal = `resume-${CommonFailure}` | 'resume-target-absent' | 'resume-target-uncertain' | 'resume-ancestor-differs' | 'resume-user-mismatch' | 'resume-state-changed';
+
+/**
+ * Pure resume evaluation (A-022-03): the common checks, the target present,
+ * the current ancestor chain identical to the intent's, and the root's
+ * intent bound to the configured user. The work root's identity, contract
+ * A, marker and attempts state are re-checked by a fresh classification
+ * after this preflight (runWorkRootTransaction).
+ */
+export function evaluateResume(o: ResumePreflight, root: { intent: IntentRecord }, configuredUserSidDigest: string): { ok: true } | { ok: false; reason: ResumeRefusal; detail?: string } {
+  const c = evaluateMutationCommon(o, configuredUserSidDigest);
+  if (!c.ok) return c.detail === undefined ? { ok: false, reason: `resume-${c.failure}` } : { ok: false, reason: `resume-${c.failure}`, detail: c.detail };
+  if (o.target === 'absent') return { ok: false, reason: 'resume-target-absent' };
+  if (o.target !== 'exists') return { ok: false, reason: 'resume-target-uncertain' };
+  if (!ancestorsEqual(o.ancestorIdentities, root.intent.ancestorIdentities)) return { ok: false, reason: 'resume-ancestor-differs' };
+  if (root.intent.userSidDigest !== configuredUserSidDigest) return { ok: false, reason: 'resume-user-mismatch' };
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- journal capacity (A-022-04)
+
+/** Bytes reserved for a record whose content is not known yet: the line bound plus its line feed. */
+export const RESERVED_RECORD_BYTES = MAX_RECORD_BYTES + 1;
+
+/**
+ * Conservative reservation for the records an operation may still append,
+ * over every branch (A-022-04). Records are ASCII only (canonicalJson
+ * refuses anything else), so encoded UTF-8 length equals character count;
+ * every line is at most MAX_RECORD_BYTES plus its line feed.
+ *   new creation: the exact intent line, then at most five more records
+ *     (helper, created or refused, verified, marker, ready; the refusal,
+ *     failed-creation and failed-verification branches append fewer);
+ *   resume C5: marker and ready;
+ *   resume C6: ready.
+ */
+export function reservationBytes(op: 'new-creation' | 'resume-c5' | 'resume-c6', intentLineBytes = 0): number {
+  if (op === 'new-creation') return intentLineBytes + 5 * RESERVED_RECORD_BYTES;
+  if (op === 'resume-c5') return 2 * RESERVED_RECORD_BYTES;
+  return RESERVED_RECORD_BYTES;
+}
+
+/** True when the journal stays within the reader's bound after `additional` bytes (equality allowed: the reader rejects only larger files). */
+export function withinCapacity(existingBytes: number, additional: number): boolean {
+  return existingBytes + additional <= MAX_JOURNAL_BYTES;
 }
 
 /** C4 observations: Node lstat identity, ancestor identities now, contract A from the helper's handle read and from the probe, entry count. */
@@ -123,7 +227,11 @@ export interface WorkRootPorts {
   now(): Date;
   newRootId(): string;
   currentUserSidDigest: string;
+  /** Current-session evidence, taken before any journal bootstrap mutation (A-022-03). */
+  observeSession(): Promise<SessionObservation>;
   observeC0(): Promise<C0Observation>;
+  /** Resume preflight, taken immediately before a resumed C5 or C6 (A-022-03). */
+  observeResume(): Promise<ResumePreflight>;
   observeDisk(): Promise<DiskObservation>;
   oracle: ProcessOracle;
   helper: HelperLauncher;
@@ -146,6 +254,10 @@ export type RefusalCode =
   | 'journal-contradictory'
   | 'clock-inconsistent'
   | 'not-continuable'
+  | 'journal-capacity'
+  | 'record-unencodable'
+  | SessionRefusal
+  | ResumeRefusal
   | C0Refusal;
 
 export type StopCause =
@@ -159,7 +271,9 @@ export type StopCause =
   | 'verification-unknown'
   | 'marker-failed'
   | 'attempts-failed'
-  | 'contract-b-failed';
+  | 'contract-b-failed'
+  | 'journal-capacity'
+  | 'record-unencodable';
 
 /**
  * What the writer itself observed for each record it tried to write
@@ -186,6 +300,8 @@ export interface TransactionResult {
   rootIdPrefix: string | null;
   appended: AppendObservation[];
   lock: { attempts: number; released: boolean | null };
+  /** Journal size at T3 and the bytes reserved for the operation (A-022-04); null before T3 or when no operation started. */
+  capacity: { existingBytes: number; reservedBytes: number } | null;
 }
 
 // ---------------------------------------------------------------- transaction
@@ -198,7 +314,7 @@ const prefix = (rootId: string): string => rootId.replace(/-/g, '').slice(0, 8);
  * (including injected crashes) propagate after the lock is released (T8).
  */
 export async function runWorkRootTransaction(ports: WorkRootPorts, request: { pathDigest: string }): Promise<TransactionResult> {
-  const result: TransactionResult = { outcome: 'refused', operation: 'none', refusal: null, refusalDetail: null, stop: null, classification: null, reportedStatus: null, rootIdPrefix: null, appended: [], lock: { attempts: 0, released: null } };
+  const result: TransactionResult = { outcome: 'refused', operation: 'none', refusal: null, refusalDetail: null, stop: null, classification: null, reportedStatus: null, rootIdPrefix: null, appended: [], lock: { attempts: 0, released: null }, capacity: null };
   const cp = async (name: Checkpoint): Promise<void> => {
     if (ports.checkpoint !== undefined) await ports.checkpoint(name);
   };
@@ -241,6 +357,16 @@ async function underLock(
 ): Promise<TransactionResult> {
   const { store } = ports;
   await cp('after-lock');
+
+  // A-022-03: current-session authorization before any bootstrap mutation (folders or journal file).
+  let session: SessionObservation;
+  try {
+    session = await ports.observeSession();
+  } catch {
+    return refuse('session-token-unknown', 'session observation failed');
+  }
+  const sv = evaluateSession(session, ports.currentUserSidDigest);
+  if (!sv.ok) return refuse(sv.reason);
 
   // T2: bootstrap under the lock (contract J, folders, exclusive creation of the file).
   let j = await store.contractJ();
@@ -293,24 +419,67 @@ async function underLock(
   }
   if (classification.continuation === 'none') return refuse('not-continuable', `${classification.r}${classification.d === null ? '' : `/${classification.d}`}:${classification.finding}`);
 
-  // T7: the operation.
+  // T7: the operation. Each branch first re-establishes the current safety
+  // conditions (A-022-03) and the journal capacity (A-022-04), then mutates.
+  const size = { bytes: bytes === null ? 0 : bytes.length };
   if (classification.continuation === 'new-creation') {
     const c0 = await ports.observeC0();
-    const e = evaluateC0(c0);
+    const e = evaluateC0(c0, ports.currentUserSidDigest);
     if (!e.ok) return refuse(e.reason, e.detail ?? null);
+    const rootId = ports.newRootId();
+    const intent: IntentRecord = { ...common(rootId, ports.now()), kind: 'workroot-intent', pathDigest: request.pathDigest, parentIdentity: c0.ancestorIdentities[c0.ancestorIdentities.length - 1]!, ancestorIdentities: c0.ancestorIdentities, helperSha256Prefix: c0.helperSha256Prefix, userSidDigest: ports.currentUserSidDigest };
+    let intentLine: number;
+    try {
+      intentLine = serializeRecord(intent).length;
+    } catch {
+      return refuse('record-unencodable', 'workroot-intent');
+    }
+    const reserved = reservationBytes('new-creation', intentLine);
+    result.capacity = { existingBytes: size.bytes, reservedBytes: reserved };
+    if (!withinCapacity(size.bytes, reserved)) return refuse('journal-capacity', `${size.bytes}+${reserved}>${MAX_JOURNAL_BYTES}`);
     await cp('after-preflight');
     result.operation = 'new-creation';
-    return create(ports, request, c0, result, cp);
+    return create(ports, intent, c0, result, cp, size);
   }
   const root = (selection as { root: RootHistory }).root;
-  result.operation = classification.continuation;
-  if (classification.continuation === 'resume-c5') return c5c6(ports, root.rootId, result, cp, true);
-  return c5c6(ports, root.rootId, result, cp, false);
+  const op = classification.continuation;
+  let rp: ResumePreflight;
+  try {
+    rp = await ports.observeResume();
+  } catch {
+    return refuse('resume-token-unknown', 'resume preflight failed');
+  }
+  const rv = evaluateResume(rp, root, ports.currentUserSidDigest);
+  if (!rv.ok) return refuse(rv.reason, rv.detail ?? null);
+  // The work root's identity, contract A, marker and attempts state, re-checked after the preflight.
+  const again = await classifyPath(selection, await ports.observeDisk(), ports.oracle);
+  if (again.continuation !== op || again.r !== classification.r || again.d !== classification.d) return refuse('resume-state-changed', `${again.r}${again.d === null ? '' : `/${again.d}`}:${again.finding}`);
+  const reserved = reservationBytes(op);
+  result.capacity = { existingBytes: size.bytes, reservedBytes: reserved };
+  if (!withinCapacity(size.bytes, reserved)) return refuse('journal-capacity', `${size.bytes}+${reserved}>${MAX_JOURNAL_BYTES}`);
+  await cp('after-preflight');
+  result.operation = op;
+  return c5c6(ports, root.rootId, result, cp, op === 'resume-c5', size);
 }
 
-/** Appends one record and flushes it; returns what the writer observed. */
-async function appendRecord(ports: WorkRootPorts, result: TransactionResult, body: RecordBody): Promise<'ok' | 'append-failed' | 'flush-failed'> {
-  const bytes = serializeRecord(body);
+/**
+ * Appends one record and flushes it; returns what the writer observed.
+ * Before the append, the record must be encodable and the journal must
+ * stay within MAX_JOURNAL_BYTES (A-022-04 defensive check; the reservation
+ * made before the operation means this never triggers in a correct run).
+ */
+async function appendRecord(ports: WorkRootPorts, result: TransactionResult, body: RecordBody, size: { bytes: number }): Promise<'ok' | 'append-failed' | 'flush-failed' | 'journal-capacity' | 'record-unencodable'> {
+  let bytes: Uint8Array;
+  try {
+    bytes = serializeRecord(body);
+  } catch {
+    result.appended.push({ kind: body.kind, written: false, flushed: false });
+    return 'record-unencodable';
+  }
+  if (!withinCapacity(size.bytes, bytes.length)) {
+    result.appended.push({ kind: body.kind, written: false, flushed: false });
+    return 'journal-capacity';
+  }
   try {
     await ports.store.append(bytes);
   } catch (e) {
@@ -318,6 +487,7 @@ async function appendRecord(ports: WorkRootPorts, result: TransactionResult, bod
     result.appended.push({ kind: body.kind, written: 'unknown', flushed: false });
     return 'append-failed';
   }
+  size.bytes += bytes.length;
   try {
     await ports.store.flush();
   } catch (e) {
@@ -345,13 +515,13 @@ function stop(result: TransactionResult, cause: StopCause, afterRecord: RecordKi
   return result;
 }
 
-async function create(ports: WorkRootPorts, request: { pathDigest: string }, c0: C0Observation, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>): Promise<TransactionResult> {
-  const rootId = ports.newRootId();
+async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observation, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>, size: { bytes: number }): Promise<TransactionResult> {
+  const rootId = intent.rootId;
   result.rootIdPrefix = prefix(rootId);
   const base = () => common(rootId, ports.now());
 
-  // C1: intent, durable before C2.
-  const a1 = await appendRecord(ports, result, { ...base(), kind: 'workroot-intent', pathDigest: request.pathDigest, parentIdentity: c0.ancestorIdentities[c0.ancestorIdentities.length - 1]!, ancestorIdentities: c0.ancestorIdentities, helperSha256Prefix: c0.helperSha256Prefix, userSidDigest: ports.currentUserSidDigest });
+  // C1: intent (built and sized before the capacity check), durable before C2.
+  const a1 = await appendRecord(ports, result, intent, size);
   if (a1 !== 'ok') return stop(result, a1, 'workroot-intent');
   await cp('after-intent');
 
@@ -366,7 +536,7 @@ async function create(ports: WorkRootPorts, request: { pathDigest: string }, c0:
     return stop(result, code === null ? 'helper-exit-unobserved' : 'helper-protocol', 'workroot-intent', 'ready line');
   }
   await cp('after-ready-line');
-  const a2 = await appendRecord(ports, result, { ...base(), kind: 'workroot-helper', pid: ready.pid, creationTime: ready.creationTime }); // H3
+  const a2 = await appendRecord(ports, result, { ...base(), kind: 'workroot-helper', pid: ready.pid, creationTime: ready.creationTime }, size); // H3
   if (a2 !== 'ok') {
     await session.closeInput(); // go is never sent without a flushed helper record
     await awaitExit(session);
@@ -383,13 +553,13 @@ async function create(ports: WorkRootPorts, request: { pathDigest: string }, c0:
   if (outcome === null || exitCode !== 0) return stop(result, 'helper-protocol', 'workroot-helper', outcome === null ? 'result line' : `exit ${exitCode}`);
 
   if (outcome.outcome === 'refused') {
-    const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-refused', reason: outcome.reason });
+    const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-refused', reason: outcome.reason }, size);
     if (a !== 'ok') return stop(result, a, 'workroot-refused');
     return stop(result, 'helper-refused', 'workroot-refused', outcome.reason, outcome.reason === 'exists' ? 'EXISTS_NOT_OWNED' : 'ABSENT');
   }
 
   // C3: created, truthful (the helper reported creation), durable before C4.
-  const a3 = await appendRecord(ports, result, { ...base(), kind: 'workroot-created', identity: outcome.identity, sddlDigest: outcome.sddlDigest, ancestorIdentities: outcome.ancestorIdentities, verify: outcome.verify });
+  const a3 = await appendRecord(ports, result, { ...base(), kind: 'workroot-created', identity: outcome.identity, sddlDigest: outcome.sddlDigest, ancestorIdentities: outcome.ancestorIdentities, verify: outcome.verify }, size);
   if (a3 !== 'ok') return stop(result, a3, 'workroot-created');
   await cp('after-created');
   if (outcome.verify !== 'ok') return stop(result, 'created-verify-failed', 'workroot-created', outcome.verify, 'INVALID');
@@ -406,17 +576,17 @@ async function create(ports: WorkRootPorts, request: { pathDigest: string }, c0:
   else if (obs.entries !== 0) failed = 'not-empty';
   if (failed === null && obs.contractAProbe !== 'pass') return stop(result, 'verification-unknown', 'workroot-created', 'probe did not answer', 'INCOMPLETE');
   if (failed !== null) {
-    const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-verified', result: 'failed', check: failed });
+    const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-verified', result: 'failed', check: failed }, size);
     if (a !== 'ok') return stop(result, a, 'workroot-verified');
     return stop(result, 'verification-failed', 'workroot-verified', failed, 'INVALID');
   }
-  const a4 = await appendRecord(ports, result, { ...base(), kind: 'workroot-verified', result: 'passed', identity: outcome.identity, contractA: { helper: 'PASS', probe: 'PASS' }, entries: 0 });
+  const a4 = await appendRecord(ports, result, { ...base(), kind: 'workroot-verified', result: 'passed', identity: outcome.identity, contractA: { helper: 'PASS', probe: 'PASS' }, entries: 0 }, size);
   if (a4 !== 'ok') return stop(result, a4, 'workroot-verified', null, 'INCOMPLETE');
   await cp('after-verified');
-  return c5c6(ports, rootId, result, cp, true);
+  return c5c6(ports, rootId, result, cp, true, size);
 }
 
-async function c5c6(ports: WorkRootPorts, rootId: string, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>, withC5: boolean): Promise<TransactionResult> {
+async function c5c6(ports: WorkRootPorts, rootId: string, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>, withC5: boolean, size: { bytes: number }): Promise<TransactionResult> {
   result.rootIdPrefix = prefix(rootId);
   const base = () => common(rootId, ports.now());
   if (withC5) {
@@ -424,7 +594,7 @@ async function c5c6(ports: WorkRootPorts, rootId: string, result: TransactionRes
     const m = await ports.writeMarker(rootId);
     await cp('after-marker-write');
     if (!m.ok) return stop(result, 'marker-failed', 'workroot-verified', m.reason, 'INCOMPLETE');
-    const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-marker', markerIdentity: m.identity, markerDigest: m.digest, markerSize: m.size });
+    const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-marker', markerIdentity: m.identity, markerDigest: m.digest, markerSize: m.size }, size);
     if (a !== 'ok') return stop(result, a, 'workroot-marker', null, 'INCOMPLETE');
     await cp('after-marker');
   }
@@ -432,7 +602,7 @@ async function c5c6(ports: WorkRootPorts, rootId: string, result: TransactionRes
   const at = await ports.createAttempts();
   await cp('after-attempts');
   if (!at.ok) return stop(result, at.reason === 'contract-b-failed' ? 'contract-b-failed' : 'attempts-failed', 'workroot-marker', at.reason, at.reason === 'contract-b-failed' ? 'INVALID' : 'INCOMPLETE');
-  const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-ready', attemptsIdentity: at.identity, contractB: 'PASS' });
+  const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-ready', attemptsIdentity: at.identity, contractB: 'PASS' }, size);
   if (a !== 'ok') return stop(result, a, 'workroot-ready', null, 'INCOMPLETE');
   await cp('after-ready');
   result.outcome = 'ready';

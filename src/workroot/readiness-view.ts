@@ -21,15 +21,17 @@
  * changes to the journal. A disk change that is not followed by an append
  * (a resumed C5 marker write or C6 mkdir that crashes before its record,
  * or anything not done by Boardroom) leaves the generation unchanged.
- * Such a view is still never OK, for a structural reason rather than
- * because of the generation: OK needs the journal read at G3 to end in
- * workroot-ready, every Boardroom disk change for a root happens before
- * its ready record, and no Boardroom operation changes a root after its
- * ready record. So a G3 journal that ends in ready is matched against a
- * disk that G4 inspects later, when that root's disk is already final; a
- * G3 journal that does not end in ready can never give OK, whatever G4
- * sees. Inconsistent views therefore give UNCERTAIN, INCOMPLETE or
- * INVALID, never OK.
+ * For interleavings with Boardroom's own writer, such a view is still
+ * never OK, for a structural reason rather than because of the
+ * generation: OK needs the journal read at G3 to end in workroot-ready,
+ * every Boardroom disk change for a root happens before its ready record,
+ * and no Boardroom operation changes a root after its ready record. So a
+ * G3 journal that ends in ready is matched against a disk that Boardroom
+ * no longer changes, and a G3 journal that does not end in ready cannot
+ * give OK, whatever G4 sees. This is not a claim about changes made by
+ * other processes: they are seen only to the extent G4 inspects them, and
+ * a change after G4 is not seen at all (limitation accepted by the
+ * Architect, F-3B-1; 005B.3B.1).
  */
 import { analyzeJournal, type ContractJEvidence } from './journal.ts';
 import { type Classification, classifyPath, type DiskObservation, type ProcessOracle, selectPath, type WorkRootStatus, type ReadinessEffect } from './replay.ts';

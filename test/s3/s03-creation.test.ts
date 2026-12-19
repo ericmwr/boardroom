@@ -56,7 +56,7 @@ test('S3-L02 C0 refusals: refused before C1, no record, no helper call, nothing 
     ['target exists', { target: 'exists' }, 'c0-target-exists'],
     ['target uncertain', { target: 'uncertain' }, 'c0-target-uncertain'],
     ['token elevated', { tokenElevated: true }, 'c0-token-elevated'],
-    ['token elevation unknown', { tokenElevated: 'unknown' }, 'c0-token-elevated'],
+    ['token elevation unknown', { tokenElevated: 'unknown' }, 'c0-token-unknown'],
     ['helper missing', { helper: 'missing' }, 'c0-helper-missing'],
     ['helper hash mismatch', { helper: 'hash-mismatch' }, 'c0-helper-hash-mismatch'],
     ...(['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8', 'V9', 'G9'] as const).map((v): [string, Partial<C0Observation>, string] => [`chain ${v}`, { chain: { failed: v } }, 'c0-chain-failed']),
@@ -86,7 +86,7 @@ test('S3-L02 C0 refusals: refused before C1, no record, no helper call, nothing 
     assert.equal(sim.helper.sessions.length, 0);
   });
   await t.test('evaluateC0 accepts only an absent target with every check established', () => {
-    const ok: C0Observation = { target: 'absent', tokenElevated: false, helper: 'pinned', chain: 'pass', ancestorOwners: 'allowed', volume: 'ntfs-fixed', ancestorIdentities: [{ volumeSerial: '1', fileId: '2' }], helperSha256Prefix: HELPER_PREFIX };
+    const ok: C0Observation = { target: 'absent', tokenElevated: false, userSidDigest: USER, helper: 'pinned', chain: 'pass', ancestorOwners: 'allowed', parentRights: 'safe', separation: 'pass', volume: 'ntfs-fixed', ancestorIdentities: [{ volumeSerial: '1', fileId: '2' }], helperSha256Prefix: HELPER_PREFIX };
     assert.deepEqual(evaluateC0(ok), { ok: true });
     assert.equal((evaluateC0({ ...ok, ancestorIdentities: [] }) as { reason: string }).reason, 'c0-no-ancestors');
   });

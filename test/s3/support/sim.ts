@@ -8,7 +8,7 @@
  * file system, starts a process or reads a real clock. Nothing here
  * proves Windows or NTFS behaviour (ADR-002).
  */
-import { type C0Observation, type C4Observation, type Checkpoint, type JournalStore, type WorkRootPorts, SimulatedCrash, type MarkerWrite, type AttemptsCreate } from '../../../src/workroot/creation.ts';
+import { type C0Observation, type C4Observation, type Checkpoint, type JournalStore, type ResumePreflight, type SessionObservation, type WorkRootPorts, SimulatedCrash, type MarkerWrite, type AttemptsCreate } from '../../../src/workroot/creation.ts';
 import { type ContractJEvidence } from '../../../src/workroot/journal.ts';
 import { type AncestorIdentity, type CreatedVerify, type FileIdentity, type JournalRecord, type RecordBody, type RecordKind, pathDigestOf, serializeRecord, sha256Hex, common } from '../../../src/workroot/journal-schema.ts';
 import type { HelperLauncher, HelperSession, ReadLine, WaitExit } from '../../../src/workroot/helper-protocol.ts';
@@ -52,6 +52,8 @@ export class SimWorld {
   readonly oracleQueries: number[] = [];
   /** Disk observation override (for uncertain inspection). */
   diskOverride: DiskObservation | null = null;
+  /** Order of session and resume preflight observations (A-022-03 tests). */
+  readonly preflightLog: string[] = [];
 
   newIdentity(): FileIdentity {
     this.ticks += 10n;
@@ -323,6 +325,10 @@ export interface SimOptions {
   registry?: FakeLockRegistry;
   helper?: HelperScript;
   c0?: Partial<C0Observation>;
+  /** Current-session evidence at bootstrap (A-022-03); defaults to a non-elevated token of the configured user. */
+  session?: Partial<SessionObservation>;
+  /** Resume preflight overrides (A-022-03); defaults derive from the world. */
+  resume?: Partial<ResumePreflight>;
   c4?: Partial<C4Observation>;
   marker?: 'ok' | 'partial-crash' | 'write-failed';
   attempts?: 'ok' | 'contract-b-failed' | 'mkdir-failed';
@@ -356,12 +362,34 @@ export function simPorts(world: SimWorld, store: SimStore, o: SimOptions = {}): 
     now: () => new Date(clock.now),
     newRootId: () => uuid(ids.next++),
     currentUserSidDigest: o.user ?? USER,
+    observeSession: async () => {
+      world.preflightLog.push('session');
+      return { tokenElevated: false, userSidDigest: o.user ?? USER, ...o.session };
+    },
+    observeResume: async () => {
+      world.preflightLog.push('resume');
+      return {
+        target: world.folders.has(pathDigest) ? 'exists' : 'absent',
+        tokenElevated: false,
+        userSidDigest: o.user ?? USER,
+        chain: 'pass',
+        ancestorOwners: 'allowed',
+        parentRights: 'safe',
+        separation: 'pass',
+        volume: 'ntfs-fixed',
+        ancestorIdentities: world.ancestors.map((a) => ({ ...a })),
+        ...o.resume,
+      };
+    },
     observeC0: async () => ({
       target: world.folders.has(pathDigest) ? 'exists' : 'absent',
       tokenElevated: false,
+      userSidDigest: o.user ?? USER,
       helper: 'pinned',
       chain: 'pass',
       ancestorOwners: 'allowed',
+      parentRights: 'safe',
+      separation: 'pass',
       volume: 'ntfs-fixed',
       ancestorIdentities: world.ancestors.map((a) => ({ ...a })),
       helperSha256Prefix: HELPER_PREFIX,

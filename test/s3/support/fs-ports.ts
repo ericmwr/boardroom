@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { C0Observation, C4Observation, JournalStore, MarkerWrite, AttemptsCreate, WorkRootPorts } from '../../../src/workroot/creation.ts';
+import type { C0Observation, C4Observation, JournalStore, MarkerWrite, AttemptsCreate, ResumePreflight, WorkRootPorts } from '../../../src/workroot/creation.ts';
 import type { ContractJEvidence } from '../../../src/workroot/journal.ts';
 import { type AncestorIdentity, type FileIdentity, pathDigestOf, sha256Hex } from '../../../src/workroot/journal-schema.ts';
 import type { HelperLauncher, HelperSession, ReadLine, WaitExit } from '../../../src/workroot/helper-protocol.ts';
@@ -168,11 +168,14 @@ export function fixturePorts(fixture: string, name: string, lock: LockProvider, 
       return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
     },
     currentUserSidDigest: sha256Hex('fixture-user'),
+    // Synthetic session and permission evidence (EC-2): no token is read on this host.
+    observeSession: async () => ({ tokenElevated: false, userSidDigest: sha256Hex('fixture-user') }),
     observeC0: async (): Promise<C0Observation> => {
       // Read-only: the test creates <fixture>/roots before any writer starts.
-      if (!exists(rootsDir)) return { target: 'uncertain', tokenElevated: false, helper: 'pinned', chain: { failed: 'V1' }, ancestorOwners: 'unknown', volume: 'unknown', ancestorIdentities: [], helperSha256Prefix: '0123456789abcdef' };
-      return { target: exists(target) ? 'exists' : 'absent', tokenElevated: false, helper: 'pinned', chain: 'pass', ancestorOwners: 'allowed', volume: 'ntfs-fixed', ancestorIdentities: ancestors(), helperSha256Prefix: '0123456789abcdef' };
+      if (!exists(rootsDir)) return { target: 'uncertain', tokenElevated: false, userSidDigest: sha256Hex('fixture-user'), helper: 'pinned', chain: { failed: 'V1' }, ancestorOwners: 'unknown', parentRights: 'unknown', separation: 'unknown', volume: 'unknown', ancestorIdentities: [], helperSha256Prefix: '0123456789abcdef' };
+      return { target: exists(target) ? 'exists' : 'absent', tokenElevated: false, userSidDigest: sha256Hex('fixture-user'), helper: 'pinned', chain: 'pass', ancestorOwners: 'allowed', parentRights: 'safe', separation: 'pass', volume: 'ntfs-fixed', ancestorIdentities: ancestors(), helperSha256Prefix: '0123456789abcdef' };
     },
+    observeResume: async (): Promise<ResumePreflight> => ({ target: exists(target) ? 'exists' : 'absent', tokenElevated: false, userSidDigest: sha256Hex('fixture-user'), chain: 'pass', ancestorOwners: 'allowed', parentRights: 'safe', separation: 'pass', volume: 'ntfs-fixed', ancestorIdentities: ancestors() }),
     observeDisk: async (): Promise<DiskObservation> => {
       if (!exists(target)) return { path: 'absent' };
       const names = fs.readdirSync(target);
