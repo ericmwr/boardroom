@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3B.2 — Final writer/read consistency (cloud only, PR #10)
+
+#### Recorded
+- Architect accepted A-022-03 to A-022-05, including whole-journal
+  `CORRUPT` for contradictory cross-record histories; raised A-022-06.
+  Grok Review 022 remains recorded as Architect-supplied summary only.
+
+#### Fixed
+- A-022-06 (confirmed by test at `1d7c868`): `appendRecord` checks each
+  candidate record against the replayed history plus the transaction's
+  own records with the reader's `parseLine`, `sequenceViolation` and
+  `crossRecordViolation` before appending; a contradiction stops with
+  `record-inconsistent`, appends nothing and never reports `OK`.
+- `docs/reviews/M0B-prep/005B.3B-S3.1-review-record.md` was committed
+  empty at `1d7c868` (editing error); restored with its 005B.3B.1
+  content and a 005B.3B.2 section.
+
+#### Added
+- `test/s3/s12-writer-consistency.test.ts` (22 tests); S3 suite 333.
+
 ### Assignment 005B.3B.1 — S3.1 corrections after Review 022 (cloud only, PR #10)
 
 #### Recorded
