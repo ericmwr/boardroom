@@ -72,7 +72,7 @@ test('R23 uncertain isolation prevents the highest readiness level (F-011)', asy
     assert.equal(wd.isolation, 'UNCERTAIN');
     assert.deepEqual(wd.findings.map((f) => `${f.name}:${f.classification}`), ['.claude:personal-home'], 'personal folder still classified as personal-home, not contamination');
     assert.equal(claude.readiness, 'PREREQUISITES_MISSING');
-    assert.deepEqual(claude.missingPrerequisites, ['Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or another root)']);
+    assert.deepEqual(claude.missingPrerequisites, ['Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or a separate runtime work root, Option B)']);
     assert.ok(claude.nextActions.some((n) => /UNCERTAIN/.test(n) && /separately authorized, narrowly scoped isolation diagnostic/.test(n)));
     assert.equal(claude.stages[2]!.status, 'INCOMPLETE');
     assertFixedRestrictions(claude);
@@ -172,6 +172,47 @@ test('R23 uncertain isolation prevents the highest readiness level (F-011)', asy
     assert.equal(contaminated.readiness, 'BLOCKED');
     assert.deepEqual(contaminated.missing.slice(1), clean.missing);
     assert.match(contaminated.missing[0]!, /now CONTAMINATED/);
+  });
+
+  await t.test('8. (RW-L26, 005B.1 TA-1) UNCERTAIN next actions never recommend --root as an isolation remedy; they name the separate runtime work root', async () => {
+    // Fixture in the style of subtest 6: verified executable, no dedicated home, no approved
+    // identity, and only a personal provider folder (no instruction file) in the user profile.
+    const w = fakeWindows('r23-ta1');
+    const exe = installFakeClaudeNpm(w);
+    fs.mkdirSync(path.join(w.profile, '.claude'));
+    const a = await assessReadiness(fakeOpts(w, { probe: mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null)), isolationLstat: fixtureOnlyLstat(w) }));
+    const claude = a.providers.find((p) => p.provider === 'claude')!;
+    assert.equal(a.environment.workingDirectory.isolation, 'UNCERTAIN');
+    assert.equal(claude.executable.status, 'NATIVE_VERIFIED');
+    // UNCERTAIN still prevents the highest level; classification and prerequisite order unchanged.
+    assert.equal(claude.readiness, 'PREREQUISITES_MISSING');
+    assert.notEqual(claude.readiness, 'READY_FOR_PROVIDER_COMMAND_CHECKS');
+    assert.equal(claude.stages[2]!.status, 'INCOMPLETE');
+    assert.deepEqual(claude.missingPrerequisites, [
+      'Initialized dedicated home (CLAUDE_CONFIG_DIR)',
+      'Empty Boardroom working directory',
+      'Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or a separate runtime work root, Option B)',
+      'Approved execution identity (a separate, reviewed authorization; F-010)',
+    ]);
+    for (const m of claude.missingPrerequisites) assert.doesNotMatch(m, /another root|--root/, m);
+    const isolationActions = claude.nextActions.filter((n) => /UNCERTAIN/.test(n));
+    assert.equal(isolationActions.length, 1);
+    const isolationAction = isolationActions[0]!;
+    assert.match(isolationAction, /separately authorized, narrowly scoped isolation diagnostic/);
+    assert.match(isolationAction, /separately configured runtime work root outside the user profile/);
+    assert.match(isolationAction, /Option B/);
+    assert.match(isolationAction, /Do not move the providers root \(--root\) for this/);
+    // The only permitted occurrence of --root in any next action is that explicit warning.
+    const warning = 'Do not move the providers root (--root)';
+    for (const n of claude.nextActions) {
+      assert.doesNotMatch(n.split(warning).join(''), /--root/, n);
+      assert.doesNotMatch(n, /choos(e|ing) (a|another) root/i, n);
+      // --work-root is not implemented yet (step S2); nothing may present it as available.
+      assert.doesNotMatch(n, /--work-root/, n);
+    }
+    assert.match(isolationAction, /never moves or changes personal provider folders/);
+    assertFixedRestrictions(claude);
+    assertConsistent(claude);
   });
 
   await t.test('5. no genuine provider command (or any process) is started', async () => {

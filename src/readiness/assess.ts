@@ -139,7 +139,7 @@ function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment,
   }
   if (work.isolation === 'UNCERTAIN') {
     out.push(
-      `Working directory isolation is UNCERTAIN: ${work.isolationReason} This blocks the highest readiness level (F-011). It can be resolved by a future, separately authorized, narrowly scoped isolation diagnostic (not part of this tool), or by choosing a root whose parent folders hold no personal provider folders (--root). Boardroom never moves or changes personal provider folders.`,
+      `Working directory isolation is UNCERTAIN: ${work.isolationReason} This blocks the highest readiness level (F-011). It can be resolved by a future, separately authorized, narrowly scoped isolation diagnostic (not part of this tool), or by a separately configured runtime work root outside the user profile (Option B, ADR-005 section 1a), which a separate, authorized assignment provides. Do not move the providers root (--root) for this: it holds the dedicated provider homes, which stay under %LOCALAPPDATA%. Boardroom never moves or changes personal provider folders.`,
     );
   }
   if (billing.status === 'CONFLICT') out.push(provider === 'codex' && billing.blockingNames.includes('OPENAI_API_KEY') ? 'Keep OPENAI_API_KEY as it is; for M0B use the per-window removal in 003B D4.' : `Review the blocking variable names (${listNames(billing.blockingNames)}); they are left unchanged.`);
@@ -161,7 +161,7 @@ export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessmen
   const isolationItem = work.isolation === 'NO_CONTAMINATION_FOUND' ? null
     // F-011: uncertain isolation is not resolved isolation. It stays distinct from CONTAMINATED
     // (a prerequisite, not a block), so a future authorized isolation diagnostic is not itself blocked.
-    : work.isolation === 'UNCERTAIN' ? 'Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or another root)'
+    : work.isolation === 'UNCERTAIN' ? 'Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or a separate runtime work root, Option B)'
     : work.isolation === 'CONTAMINATED' ? null
     : `Resolved working-directory isolation (now ${work.isolation})`;
   if (isolationItem !== null) missing.push(isolationItem);

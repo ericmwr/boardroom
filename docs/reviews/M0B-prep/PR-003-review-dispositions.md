@@ -194,3 +194,6 @@ evidence is in [004B-windows-readiness-run-2-evidence.md](004B-windows-readiness
   the style of R23 subtest 6.
 - **Status:** open, non-blocking for the PR #3 merge (Grok Review 014),
   scheduled for **Assignment 005A**. The code is unchanged at `b222080`.
+- **Update (005B.1, 2026-12-19):** implemented in Assignment 005B.1 with
+  the wording approved in the 005A proposal, section 3.6 (step S1), and
+  regression R23 subtest 8 (RW-L26). **Pending independent review.**
