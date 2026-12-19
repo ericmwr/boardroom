@@ -8,6 +8,118 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3A.2 — Final S3 architecture simplification (documentation only)
+
+#### Recorded
+- Grok Review 021 (full text later supplied by Eric and recorded):
+  approves documentation merge, cloud simulation, native helper (subject
+  to E-12) and native fixtures (subject to E-2 (ii)); F-3A.1-1 (Low):
+  defer journal sealing; its matrix and decision-package review rested on
+  the commit summary and cross-references. The Architect disagreed with
+  Grok on the settle window and on the line feed as a durability marker;
+  both disagreements are recorded. Architect:
+  S3 direction accepted subject to A-021-01 to A-021-04.
+
+#### Changed (S3 proposal sections 21 to 27, matrix, decision package, review record)
+- A-021-01: journal sealing withdrawn; damaged tails preserved byte for
+  byte, `TAIL_UNRESOLVED`, all writes and creation refused, operator
+  review; line feed is framing only; failed-flush records read as
+  truthful with regression as the only effect; durability limits stated.
+- A-021-02: settle window withdrawn as proof; go-handshake with a
+  flushed `workroot-helper` record before `go`; termination established
+  by the writer's exit event or the probe's process query; otherwise
+  `creation-unresolved`, path blocked.
+- A-021-03: verification states passed, recorded failure, unknown;
+  re-verify, marker attestation, attempts recovery and abandonment
+  deferred; disagreement table kept as a diagnostic reference.
+- A-021-04: readiness journal generation check (G1 to G6), never `OK`
+  on errors or inconsistent views; pure function only in 005B.3B.
+- S3 scope reduced to S-1 to S-11 with three continuations; deferred
+  capabilities to reconsider before S4 listed; 005B.3B scope drafted.
+- Matrix: S3-L71, S3-L72, S3-W30 added; 20 rows updated; 1 withdrawn,
+  4 deferred; active 67 cloud, 30 native (27 required).
+- Unchanged: E-12 and E-2 (ii) not approved; S3 not authorized;
+  ADR-005 and ADR-007 Proposed; A-020-01 open; M0A accepted; S2
+  complete; M0B not authorized. No source, test, dependency, binary or
+  build change.
+
+### Assignment 005B.3A.1 — Consolidated architecture corrections after Grok Review 020 (documentation only)
+
+#### Recorded
+- Grok Review 020 (as summarized by the Architect; full text not
+  supplied): approves the S3 proposal as documentation; F-3A-1
+  (exclusive journal writer), F-3A-2 (torn-record continuation);
+  inspection limitations noted.
+- Architect decisions: I-4 accepted (subject to contract J and safe
+  recovery); A-3A-1 accepted (TrustedInstaller verified, not assumed;
+  readiness equivalent to be scheduled); A-3A-2 accepted; A-3A-3
+  accepted subject to recovery clarifications; A-3A-4 and A-3A-5
+  accepted subject to native evidence; keyed journal signature not
+  required. Record: `docs/reviews/M0B-prep/005B.3A-S3-review-record.md`.
+
+#### Changed (S3 proposal, matrix, decision package)
+- A-020-03: one exclusive writer transaction (T1 to T8) with a
+  named-pipe lock (Node built-in, released by the OS at process end, no
+  stale lock, no dependency, E-12 unchanged); bounded acquisition;
+  helper kill-on-close, 5-second helper self-deadline and 60-second
+  settle window; readiness reports `UNCERTAIN` while a writer is active.
+  The original "no lock" design is withdrawn.
+- A-020-04: tail classes TC0 to TC3; no write onto an unresolved tail;
+  evidence-preserving, separately authorized seal; no truncation.
+- A-020-05: C5 only after a durable `workroot-verified`; R3a and R3b;
+  re-verify recovery operation.
+- A-020-06: file-system versus journal table D1 to D17 (attest marker,
+  verify attempts).
+- A-020-07: path-level replay, precedence P1 to P7; R2 no longer
+  suggests removing a folder of unknown provenance.
+- Matrix: S3-L42 to S3-L70 and S3-W22 to S3-W29 added; ten outcomes
+  updated; traceability table. Decision package: Architect answers
+  recorded; E-12 text gains the helper self-deadline; E-2 (ii) names the
+  transient writer-lock pipe; recovery operations on a real work root
+  identified for authorization before S4.
+- Unchanged: E-12 and E-2 (ii) not approved; S3 not authorized;
+  ADR-005 and ADR-007 Proposed; A-020-01 open; M0A accepted; M0B not
+  authorized. No source, test, dependency, binary or build change.
+
+### Assignment 005B.3A — S3 secure work-root creation: architecture and implementation plan (documentation only)
+
+#### Added
+- `docs/milestones/005B.3A-S3-architecture-proposal.md`: S3 design for
+  review. Native creation helper (E-12 option (a) refined: one
+  `CreateDirectoryW` with a protected private descriptor built without
+  SDDL parsing, token checks, ancestor chain pinned with handles that
+  exclude delete sharing, verification through the new handle,
+  structured ASCII output, separate reproducible build with the
+  launcher's toolchain, launcher untouched); ownership journal (I-4:
+  `%LOCALAPPDATA%\Boardroom\state\work-root.jsonl`, trust through the
+  verified privacy of the profile chain, contract J, record schema with
+  path digests and per-record digests, no lock file, no keyed MAC);
+  creation C0 to C6 refined; recovery R1 to R6 plus proposed R7
+  (journaled root missing) and R8 (corrupt or contradictory journal);
+  permission model with the RW-W01 capability principal; EC-3b fixture
+  safety applying the W29 lessons; S2 integration (journal evidence
+  kind, schema 4, read-only boundary kept); sub-steps S3.1 to S3.5;
+  findings A-3A-1 to A-3A-5.
+- `docs/milestones/005B.3A-S3-implementation-and-acceptance-matrix.md`:
+  S3-L01 to S3-L41 (cloud) and S3-W01 to S3-W21 (native), with evidence
+  classes and traceability to RW-L37, RW-L38, RW-W19 to RW-W22, RW-W25,
+  RW-W26.
+- `docs/milestones/005B.3A-S3-owner-decision-package.md`: copy-ready
+  E-12 and E-2 (ii), with what each does not authorize; Architect items
+  I-4 and A-3A-1 to A-3A-5.
+
+#### Recorded
+- PR #8 merged by Eric on 2026-12-19 (`5bf58d0`): step S2 complete and
+  accepted.
+- RW-W29 fixture recovery completed by the Architect on 2026-12-19 with
+  Eric's authorization (junction target verified against the system
+  volume, junction removed non-recursively, empty parent removed,
+  system volume unchanged); no further action. Recovery document,
+  verification guide and S2 evidence record updated.
+- Unchanged: S3 not authorized; ADR-005 and ADR-007 Proposed (ADR-007
+  gains a 005B.3A note only); A-020-01 open; no location approved; M0B
+  not authorized. No source, test, dependency, binary or build change.
+
 ### Assignment 005B.2H — S2 Windows verification closeout (documentation only)
 
 #### Recorded

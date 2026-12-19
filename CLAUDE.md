@@ -181,6 +181,10 @@ existing folder, never repairs permissions, and never changes attributes
 or permissions to make a removal succeed. Read-only validation (S2), the
 creation helper on fixtures (S3), the harness lifecycle (S5) and real
 work-root creation (S4) are separate authorizations, never combined.
+S3 is planned (not authorized) in
+`docs/milestones/005B.3A-S3-architecture-proposal.md`; its native
+fixtures never link outside their own `%TEMP%\br-s3-*` base and are
+removed only non-recursively (W29 lesson).
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update

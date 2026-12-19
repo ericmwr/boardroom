@@ -1,6 +1,6 @@
 # ADR-007 — Runtime work root and per-attempt working-directory isolation
 
-- **Status:** **Proposed** (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, with the 005B.2C inspection-ordering corrections; technically verified on native Windows in run 3, pending Eric's merge of PR #8; see the notes below). This record authorizes no folder creation, permission change, initialization or provider command.
+- **Status:** **Proposed** (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, with the 005B.2C inspection-ordering corrections; technically verified on native Windows in run 3; PR #8 merged by Eric 2026-12-19, `5bf58d0`; see the notes below). This record authorizes no folder creation, permission change, initialization or provider command.
 - **Date:** 2026-12-19
 - **Source:** Accepted planning baseline [005A proposal](../milestones/005A-runtime-working-directory-proposal.md) (Assignments 005A, 005A.1, 005A.2; PR #5, merge `efdb120`), its reviews (Architect; Grok Reviews 015 and 016), [runtime-working-directory-direction.md](../milestones/runtime-working-directory-direction.md) (Option B, Grok Review 013), Windows readiness runs 1 and 2
 - **Related:** [ADR-005](ADR-005-dedicated-provider-homes.md) (dedicated provider homes, Proposed), [ADR-006](ADR-006-windows-job-object-containment.md) (containment launcher, Accepted), ADR-003 (project independence), [Boardroom-v0.3.md](../../Boardroom-v0.3.md) rule 3
@@ -49,6 +49,24 @@ run 3 of S2 was accepted by the Architect (Architect-supplied evidence:
 [005B.2-windows-s2-verification-evidence.md](../reviews/M0B-prep/005B.2-windows-s2-verification-evidence.md)).
 S2 is technically verified, pending Eric's merge of PR #8. This ADR stays
 **Proposed**; no work-root location is approved and S3 is not authorized.
+
+**005B.3A note (S3 plan, added without rewriting the text below).**
+PR #8 was merged by Eric on 2026-12-19 (`5bf58d0`); S2 is complete. The
+S3 architecture and implementation plan is proposed in
+[005B.3A-S3-architecture-proposal.md](../milestones/005B.3A-S3-architecture-proposal.md):
+helper design for E-12, journal location and trust model for I-4
+(contract J), refinements proposed for review (journal kinds
+`workroot-refused` and `workroot-verified`, recovery states R7 and R8,
+an ancestor-owner rule in the creation preflight, ancestor pinning,
+creation time in the identity; items A-3A-1 to A-3A-5). None is
+binding until reviewed and accepted. This ADR stays **Proposed**; S3 is
+not authorized. **005B.3A.1:** the Architect accepted the S3
+architecture in principle and decided I-4 and A-3A-1 to A-3A-5; the
+proposal adds an exclusive writer transaction, torn-tail rules, durable
+verification before the marker, a disagreement table and path-level
+replay (A-020-03 to A-020-07). **005B.3A.2:** S3 reduced to the
+smallest safe scope (no journal sealing, positive helper termination,
+recovery operations deferred; A-021-01 to A-021-04). Still Proposed.
 
 The detailed acceptance matrices (RW-L01 to RW-L48, RW-W01 to RW-W30),
 the creation-primitive evaluation, the location matrix and the read-only
@@ -614,7 +632,7 @@ the containment verdict logic. M0B stays unauthorized throughout.
 | I-1 | Readiness mapping of each work-root status (section 3.3) is not fixed by the baseline beyond `NOT_CONFIGURED` | Architect confirms the proposed table before S2. **Resolved (Architect, 2026-12-19):** confirmed as proposed: `NOT_CONFIGURED`, `ABSENT`, `UNCERTAIN` → `PREREQUISITES_MISSING` / stage 3 `INCOMPLETE`; `INCOMPLETE`, `EXISTS_NOT_OWNED`, `FOREIGN`, `INVALID` → `BLOCKED` / stage 3 `BLOCKED`; `OK` satisfies the work-root prerequisite only; independent blocker precedence preserved. Implemented in 005B.2B |
 | I-2 | G8 ("refused before any check") versus the read-only readiness tool, which runs and reports when elevated | Architect confirms section 5.2's clarification before S2. **Resolved (Architect, 2026-12-19):** the read-only tool may run and report elevated; owner and access are `UNCERTAIN`, identified as not evaluated; an elevated run never produces `OK`; future creation refuses elevation (S3/S4, not implemented). Implemented in 005B.2B |
 | I-3 | Readiness effect of a contract D `NOT_PRIVATE` home finding (block or missing prerequisite) | Recommended: `BLOCKED` for that provider (a home holding sign-in material readable by others); Architect confirms before S2. **Resolved (Architect, 2026-12-19):** `NOT_PRIVATE` blocks that provider; unverifiable permissions stay an unresolved prerequisite; providers are evaluated independently. Implemented in 005B.2B (contract D `NOT_USABLE` is treated as unresolved, finding F-S2-3, for review) |
-| I-4 | Work-root journal location (`%LOCALAPPDATA%\Boardroom\state\`) | Fixed in S3 |
+| I-4 | Work-root journal location (`%LOCALAPPDATA%\Boardroom\state\`) | Fixed in S3. **Proposed in 005B.3A** (section 6 of the S3 proposal): `%LOCALAPPDATA%\Boardroom\state\work-root.jsonl`, trusted through the verified privacy of the profile chain (contract J). **Accepted by the Architect (2026-12-19), subject to contract J and safe recovery** (005B.3A.1) |
 
 ## 18. Review record
 
@@ -629,3 +647,5 @@ the containment verdict logic. M0B stays unauthorized throughout.
 | Eric, 2026-12-19 | E-10, E-7, E-3, E-4: option (a), for S2 design only; E-8 (a) settled by the merge. 005B.2B (S2) authorized |
 | Architect, 2026-12-19 | I-1, I-2, I-3 resolved (section 17) |
 | 005B.2B (S2) | Read-only validation implemented; awaiting Architect and Grok review |
+| 005B.2C to 005B.2H (S2) | Corrections and native run 3 accepted by the Architect; PR #8 merged by Eric 2026-12-19 (`5bf58d0`) |
+| 005B.3A (S3 plan) | Proposal, matrix and decision package drafted; Grok Review 020 approved as documentation; Architect accepted in principle with corrections A-020-03 to A-020-07 (005B.3A.1); Grok Review 021 approved; Architect accepted the direction with A-021-01 to A-021-04 (005B.3A.2); status stays Proposed |

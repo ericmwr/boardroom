@@ -78,8 +78,8 @@ publisher and content identity, dedicated homes (ADR-005),
 working-directory isolation, six-stage reporting. Runtime working
 directories (Option B): proposal 005A, revised in 005A.1 and 005A.2,
 accepted as a planning baseline (PR #5 merged), with implementation
-steps S1 to S6 (TA-1, implemented in 005B.1 and merged; read-only work-root validation, implemented in 005B.2B and technically verified on native Windows, pending merge of PR #8; creation helper tested on
-disposable fixtures; per-attempt working directories in the harness;
+steps S1 to S6 (TA-1, implemented in 005B.1 and merged; read-only work-root validation, implemented in 005B.2B, verified on native Windows and merged (PR #8, `5bf58d0`); creation helper tested on
+disposable fixtures, planned in 005B.3A as sub-steps S3.1 to S3.5 ([proposal](docs/milestones/005B.3A-S3-architecture-proposal.md), not authorized); per-attempt working directories in the harness;
 real work-root creation; integration evidence), each separately
 authorized, and recorded as proposed ADR-007 (005B.2A, PR #7 merged, `988f462`). Later preparation steps (the steps above,
 initializing the homes, installing Codex and Grok, non-model provider
