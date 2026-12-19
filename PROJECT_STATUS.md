@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-19 (Assignment 005A)
+Last updated: 2026-12-19 (Assignment 005A.1)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,7 +23,7 @@ of every assignment.
 |---|---|
 | Development phase | M0 technical feasibility |
 | Current milestone | **M0A — accepted and closed.** Eric formally accepted M0A (Assignment 004A.5) and merged PR #4 on 2026-12-18 (merge commit `1f3a892`). Current activity: **M0B preparation**. M0B itself is not authorized |
-| Current assignment | **005A — Runtime working-directory isolation** (architecture proposal and documentation only; pull request open, not merged). Implementation-ready proposal for Option B: [docs/milestones/005A-runtime-working-directory-proposal.md](docs/milestones/005A-runtime-working-directory-proposal.md) (configuration contract, location decision matrix, isolation and validation, attempt lifecycle, confidentiality, acceptance matrix RW-L01 to RW-L28 and RW-W01 to RW-W17, implementation sequence, proposed ADR-005 revisions, decisions E-1 to E-11). Nothing implemented; no location approved. Previous: **PR #3 (004B to 004B.8) accepted and merged by Eric** on 2026-12-19 (merge commit `72de17b`): the offline provider-readiness diagnostic is accepted, technically verified by Windows readiness run 2 (W-R1 to W-R15, [evidence](docs/reviews/M0B-prep/004B-windows-readiness-run-2-evidence.md)). Its history: 004B.8 (evidence record), 004B.7 (Windows run 2), 004B.6 (fixture confinement, R24, O-1), 004B.5 (investigation), 004B.3 (F-011, F-012), 004B.2 (integration and isolation hardening), 004B.1 (assessment), 004B (diagnostic) |
+| Current assignment | **005A.1 — Consolidated architecture review corrections** (documentation only, on PR #5, not merged). The Architect (revisions required before merge) and Grok Review 015 (approve with conditions) approved the Option B architecture; 005A.1 answers A-015-01 to A-015-06 and F-005A-1 to F-005A-3: permission contracts for the work root, `attempts\`, attempt folders and homes; cleanup that never changes attributes or removes hard-linked files; exclusive creation with a private descriptor (the .NET call proposed in 005A is not exclusive; `CreateDirectoryW` in a small separate helper is recommended, E-12); complete access-list rules with separate confidentiality and usability verdicts; a severity-based quarantine policy (revised E-6); evidence classes EC-1 to EC-5; acceptance matrix extended to RW-L40 and RW-W29; implementation steps S1 to S6; traceability in section 15. Previous: **005A — Runtime working-directory isolation** (architecture proposal and documentation only; PR #5). Implementation-ready proposal for Option B: [docs/milestones/005A-runtime-working-directory-proposal.md](docs/milestones/005A-runtime-working-directory-proposal.md) (configuration contract, location decision matrix, isolation and validation, attempt lifecycle, confidentiality, acceptance matrix RW-L01 to RW-L28 and RW-W01 to RW-W17, implementation sequence, proposed ADR-005 revisions, decisions E-1 to E-11). Nothing implemented; no location approved. Previous: **PR #3 (004B to 004B.8) accepted and merged by Eric** on 2026-12-19 (merge commit `72de17b`): the offline provider-readiness diagnostic is accepted, technically verified by Windows readiness run 2 (W-R1 to W-R15, [evidence](docs/reviews/M0B-prep/004B-windows-readiness-run-2-evidence.md)). Its history: 004B.8 (evidence record), 004B.7 (Windows run 2), 004B.6 (fixture confinement, R24, O-1), 004B.5 (investigation), 004B.3 (F-011, F-012), 004B.2 (integration and isolation hardening), 004B.1 (assessment), 004B (diagnostic) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
@@ -55,7 +55,8 @@ on purpose (decision D10), and this file records the approval.
 | 004B.6 | Readiness test corrections and Windows run 2 preparation | Implemented on PR #3 (`b222080`); accepted in Grok Review 014 |
 | 004B.7 | Windows readiness run 2 | Run by Eric: M0A 148/0/13; readiness 132 passed, 0 failed, 3 skipped; W-R1 to W-R15 all pass (Architect-checked summary) |
 | 004B.8 | Record native evidence and prepare PR #3 for merge | Documentation only on PR #3. **Eric accepted the offline readiness diagnostic and merged PR #3 on 2026-12-19 (merge commit `72de17b`)** |
-| 005A | Runtime working-directory isolation (proposal) | Documentation-only pull request; awaiting independent architectural review. Tracked action TA-1 proposed (wording and regression), not implemented |
+| 005A | Runtime working-directory isolation (proposal) | PR #5 (`1d27b5d`). Architect: revisions required; Grok Review 015: approve with conditions; Option B approved by both |
+| 005A.1 | Consolidated architecture review corrections | Documentation only on PR #5; awaiting Architect review. TA-1 still proposed, not implemented |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
 formally accepted by Eric in Assignment 004A.5, and merged with PR #4.
@@ -87,8 +88,8 @@ plus one reporting defect; no safety defect). The record is in
 
 ## Outstanding blockers
 
-1. The runtime working-directory location is undecided (005A proposal
-   under review; decisions E-1 to E-11). Until it is decided and
+1. The runtime working-directory location is undecided (005A proposal,
+   revised in 005A.1, under review; decisions E-1 to E-12). Until it is decided and
    implemented, every provider stays below the top readiness level, and
    initialization and provider execution stay unauthorized.
 2. Provider eligibility for personal scripted use and billing
@@ -115,7 +116,7 @@ plus one reporting defect; no safety defect). The record is in
 | 1 | ~~Accept the offline readiness diagnostic and merge PR #3~~ **Done**: accepted and merged by Eric on 2026-12-19 (`72de17b`) | Eric |
 | 2 | Code signing for the launcher (Azure Artifact Signing or an OV/EV certificate) if Smart App Control is ever enabled | Eric |
 | 3 | Accept ADR-005 (dedicated provider homes and working-directory isolation), Proposed; the Architect approved the design subject to F-011 and Windows evidence; Grok Review 011 found it suitable after F-011; Grok Review 013 approved the preferred runtime-directory direction (Option B). Formal acceptance is Eric's | Eric |
-| 3b | Runtime working-directory location and its implementation assignments (Option B preferred; location undecided). Decisions E-1 to E-11 in the [005A proposal](docs/milestones/005A-runtime-working-directory-proposal.md#13-decisions-required-from-eric) (location, permission setting at creation, allowed principals, confidentiality, retention, quarantine, probe mechanism, ADR form, provider session data, behaviour without a work root) | Eric / Architect |
+| 3b | Runtime working-directory location and its implementation assignments (Option B preferred; location undecided). Decisions E-1 to E-12 in the [005A proposal](docs/milestones/005A-runtime-working-directory-proposal.md#13-decisions-required-from-eric) (location, permission setting at creation, allowed principals, confidentiality, retention, quarantine, probe mechanism, ADR form, provider session data, behaviour without a work root, creation primitive E-12). Architect currently favours the recommended options; no location approved | Eric / Architect |
 | 3a | D8 terms and permitted-use decision (D1 to D7 and D9 recorded as directions in [M0B-provider-directions.md](docs/milestones/M0B-provider-directions.md); none authorizes action) | Eric |
 | 4 | Update the Project Operating Instructions (section 14 named v0.2 and M0) — the instructions now in use are version-independent; confirm whether this is resolved (proposal D12) | Eric |
 | 5 | Provider version checks (deferred until separately authorized) | Eric |
@@ -131,11 +132,12 @@ containment integrity conditions; attempt accounting is preserved
 ## Next planned assignment
 
 **Next activity (not an assignment):** independent architectural review
-of the 005A proposal, then Eric's decisions E-1 to E-11. The proposal
-suggests this implementation sequence, each step needing its own
-authorization: (1) TA-1 wording and regression; (2) work-root
-configuration and read-only validation in the readiness tool; (3)
-authorized creation of the work root with a private security descriptor;
-(4) per-attempt working directories in the harness. Initializing the
+of the 005A.1 corrections, then Eric's decisions E-1 to E-12. The
+proposal suggests this sequence, each step needing its own
+authorization: S1 TA-1; S2 work-root configuration and read-only
+validation; S3 creation helper tested on disposable fixtures (permission
+setting on fixtures only); S5 per-attempt working directories in the
+harness; S4 real work-root creation (after Eric's read-only permission
+evidence is reviewed); S6 integration evidence. Initializing the
 dedicated homes, installing providers, provider commands and sign-in
 each need their own authorization. M0B remains **NOT AUTHORIZED**.

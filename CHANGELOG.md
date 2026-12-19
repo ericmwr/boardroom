@@ -8,6 +8,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005A.1 — Consolidated architecture review corrections (documentation only, PR #5)
+
+#### Changed
+- `docs/milestones/005A-runtime-working-directory-proposal.md`, answering
+  the Architect's review (A-015-01 to A-015-06) and Grok Review 015
+  (F-005A-1 to F-005A-3, RW-L29, RW-W18):
+  - Permission contracts A (work root), B (`attempts\`), C (attempt
+    folders), D (provider homes) and rules G1 to G9: null, empty and
+    missing DACLs, unexpected principals and entry types, deny entries,
+    owner rights, ancestor delete and rename rights; separate
+    confidentiality and usability verdicts; stated limits of an
+    access-list check.
+  - Cleanup never changes attributes or permissions; hard-linked files,
+    read-only files and unknown reparse points are never removed; links
+    are removed as names only; replacement during cleanup stops it.
+  - Work-root creation contract: exclusive creation with a private
+    descriptor; the .NET `Directory.CreateDirectory` overload proposed in
+    005A is withdrawn (not exclusive); `CreateDirectoryW` in a small
+    separate pinned helper recommended (new decision E-12); recovery
+    states R1 to R6; `ADOPTABLE` withdrawn.
+  - Severity-based quarantine policy (classes A, B, C); revised E-6.
+  - Evidence classes EC-1 to EC-5; actual launch ordering and residual
+    windows; acceptance matrix extended (RW-L29 to RW-L40, RW-W09b,
+    RW-W18 to RW-W29; RW-W15 merged into RW-W18), each row with
+    preconditions, class, authorization, evidence and step.
+  - Implementation steps S1 to S6; review record and correction
+    traceability (section 15).
+- `PROJECT_STATUS.md`, ADR-005 review record (status still **Proposed**),
+  `docs/reviews/M0B-prep/README.md`.
+- No code, test, dependency or configuration change.
+
 ### Assignment 005A — Runtime working-directory isolation proposal (documentation only)
 
 #### Added

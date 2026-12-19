@@ -76,10 +76,12 @@ explicit approval of the call budget.
 diagnostic (`npm run readiness`, PR #3, merged): executable discovery,
 publisher and content identity, dedicated homes (ADR-005),
 working-directory isolation, six-stage reporting. Runtime working
-directories (Option B): proposal 005A, with a four-step implementation
-sequence (TA-1; work-root configuration and read-only validation;
-authorized creation of a private work root; per-attempt working
-directories in the harness). Later preparation steps (the steps above,
+directories (Option B): proposal 005A, revised in 005A.1 after the
+Architect's review and Grok Review 015, with implementation steps S1 to
+S6 (TA-1; read-only work-root validation; creation helper tested on
+disposable fixtures; per-attempt working directories in the harness;
+real work-root creation; integration evidence), each separately
+authorized. Later preparation steps (the steps above,
 initializing the homes, installing Codex and Grok, non-model provider
 commands, sign-in into the dedicated homes) each need their own
 authorization.

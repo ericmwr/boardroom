@@ -7,7 +7,7 @@
 | Authorization | Architecture proposal and documentation only. Nothing in this document is implemented, and nothing here authorizes implementation, initialization, permission changes or provider commands |
 | Starting revision | `main` at `72de17b005d2a45b0af5ceea7b04c986c4632dc4` (merge of PR #3, 2026-12-19 11:40:57 UTC; parents `1f3a892` and `fa9d9b3`) |
 | Builds on | ADR-005 section 1a (Option B), [runtime-working-directory-direction.md](runtime-working-directory-direction.md), Assignment 004B.5 investigation, Windows readiness runs 1 and 2, PR #3 dispositions (F-B5-1, TA-1), ADR-006 (containment), Boardroom-v0.3 rule 3 |
-| Status | **Proposed**, for independent architectural review |
+| Status | **Proposed.** Revised in Assignment 005A.1 (consolidated Architect review and Grok Review 015, reviewed head `1d27b5d`); for Architect review. Changes: section 15 |
 
 ## How to read this document
 
@@ -38,12 +38,14 @@ Eric's machine. No provider command was run.
 12. Proposed ADR-005 revisions (status stays Proposed)
 13. Decisions required from Eric
 14. Risks, assumptions and outstanding evidence
+15. Review record and correction traceability (005A.1)
 
 ---
 
 ## 1. Executive summary
 
-**[Recommendation]**
+**[Recommendation]** (revised in 005A.1 after the Architect's review
+and Grok Review 015; changes are listed in section 15)
 
 1. **One new setting, the work root**, independent of the providers
    root. Command-line `--work-root <absolute path>`; later the same
@@ -55,46 +57,64 @@ Eric's machine. No provider command was run.
 2. **Location strategy:** a folder that Eric names, on a local fixed
    NTFS volume, outside `C:\Users` and outside every repository. The
    expected choice is a top-level folder on the system drive (for
-   example `C:\BoardroomRuntime`, an example only). A folder created
-   there with default permissions is **not private** (documented
-   defaults: other users can read and modify it), so it is accepted
-   only if it is **private**: owned by Eric's account, inheritance
-   removed, and access limited to Eric's account, SYSTEM and
-   Administrators. The recommended way to get there is for Boardroom to
-   create the folder **with that private security descriptor in the
-   same operation** (no window with default permissions), once Eric
-   authorizes that permission setting. A folder Eric hardens by hand is
-   also accepted if it passes the same checks.
+   example `C:\BoardroomRuntime`, an example only), **conditional on
+   Eric's read-only permission evidence** (section 9) being reviewed
+   first. A folder created there with default permissions is **not
+   private** (documented defaults: other users can read and modify it).
+   The design therefore creates the folder **with a private, protected
+   security descriptor in the same operation that creates it**, and
+   only if the folder did not exist before (exclusive creation, section
+   6.9). It never creates a default-permission folder and then replaces
+   its permissions. An existing folder never silently becomes
+   Boardroom's; adopting one would be a separate, explicitly authorized
+   operation, and is not proposed for the first implementation.
 3. **Layout:** `<work root>\boardroom-work-root.json` (ownership marker)
    and `<work root>\attempts\a-<attemptId>\` (one fresh, empty folder per
    attempt, named after the attempt's server-assigned UUID, created
    exclusively, never reused).
-4. **Validation is read-only and fails closed:** canonical path, local
+4. **Separate permission contracts** (section 5.5) for the work root
+   (protected, exactly three explicit entries), `attempts\` and each
+   attempt folder (no explicit entries; exactly the root's entries,
+   inherited), and the provider homes (inherited from the profile).
+   **Confidentiality** (nobody else is granted access) and
+   **operational usability** (Eric's account can do what Boardroom
+   needs, nothing denies it) are checked separately, and both must
+   pass. Unknown conditions fail closed. The check reads access lists;
+   it is not a complete effective-access test, and the document says
+   what it cannot see.
+5. **Validation is read-only and fails closed:** canonical path, local
    fixed NTFS volume, every ancestor up to the drive root free of links,
-   junctions and any other reparse point, free of the 14 instruction and
-   configuration names, and outside any Git work tree; owner and access
-   list checked; file identity (volume serial and 64-bit file ID)
-   recorded and re-checked. The checks run when the work root is
-   configured, again for every attempt immediately before launch, and
-   the attempt folder's identity is checked again after the attempt.
-5. **Lifecycle in the existing journal:** new append-only entries record
+   junctions and any other reparse point (two independent detections),
+   free of the 14 instruction and configuration names, outside any Git
+   work tree, and no other principal able to rename or delete an
+   ancestor; file identity (volume serial and 64-bit file ID) recorded
+   and re-checked. The checks run when the work root is configured,
+   again for every attempt immediately before the launch call, and the
+   attempt folder's identity is checked again after the attempt.
+6. **Lifecycle in the existing journal:** append-only entries record
    the attempt folder's intent, creation and identity, verification,
-   cleanup and quarantine. Cleanup removes only a folder whose name,
-   location, journal entry and file identity all prove it belongs to
-   that attempt, walks it without following any link, and stops at the
-   first anomaly (the folder is then quarantined and reported, never
-   forced).
-6. **M1 rule preserved:** a reply is eligible for shared history only if
+   inventory, cleanup and quarantine. Cleanup removes only a folder
+   whose name, location, journal entry and file identity all prove it
+   belongs to that attempt. It **never changes attributes or
+   permissions**, never follows a link, never removes a file that has
+   other hard links or an unknown reparse point, and stops at the first
+   condition it cannot prove safe. What happens next depends on a
+   **severity class** (ordinary cleanup failure, integrity failure,
+   recovery condition; section 6.10).
+7. **M1 rule preserved:** a reply is eligible for shared history only if
    containment integrity **and** working-directory integrity are
-   confirmed for its attempt.
-7. **Honest limits:** directory isolation controls what a provider
+   confirmed for its attempt. Every attempt is counted, whatever
+   happens.
+8. **Honest limits:** directory isolation controls what a provider
    finds in its working directory and the folders above it. It does
    **not** isolate provider sessions: the dedicated provider homes
    persist transcripts, settings and possibly memory across attempts
    and channels. That needs provider-side settings verified in M0B, not
    directory design.
-8. **TA-1** is a wording change plus one regression assertion (section
-   3.6), proposed for the first implementation step.
+9. **TA-1** is a wording change plus one regression assertion (section
+   3.6), proposed as the first implementation step. Read-only
+   validation, real work-root creation and the harness lifecycle are
+   proposed as separate authorizations (section 11).
 
 ---
 
@@ -161,17 +181,17 @@ The work root `W` is refused (`INVALID`) when any rule fails, and is
 | V7 | Every existing ancestor up to the drive root, and `W` itself if it exists: directory, not a link, junction or any other reparse point (section 5.3) | Redirection |
 | V8 | No ancestor contains a listed instruction or configuration name (the existing 14), including `.git`, and `W` is not inside a Git work tree | Contamination and repository rules (ADR-005 section 3) |
 | V9 | At most one level is missing: `W` may be absent, but its parent must exist | A missing parent would be created with inherited permissions |
-| V10 | If `W` exists: owner is the current user's SID; the access list is **private** (section 5.5); it contains only Boardroom's marker and `attempts\`; the marker is valid | Squatting, confidentiality, ownership |
-| V11 | If `W` exists and is empty and unmarked: reported as `ADOPTABLE` only when V10's owner and access checks pass; adoption writes the marker and needs the same authorization as creation | Never adopt a folder Boardroom cannot prove is private |
-| V12 | An unmarked, non-empty `W` is `FOREIGN` and never adopted; nothing inside is named or read | Existing ADR-005 rule 5, carried over |
+| V10 | If `W` exists: the work-root journal proves Boardroom created it (section 6.9, state R6), its identity matches, contract A holds (section 5.5), `attempts\` meets contract B, it contains only Boardroom's marker and `attempts\`, and the marker is valid | Squatting, confidentiality, ownership |
+| V11 | If `W` exists but the journal does not prove Boardroom created it (empty or not, marked or not, whatever its permissions): `EXISTS_NOT_OWNED`. It never silently becomes Boardroom's. *(005A's `ADOPTABLE` status is withdrawn, A-015-03; adoption would be a separate, explicitly authorized operation, not proposed now)* | An existing folder cannot be proven private or Boardroom-created |
+| V12 | An unmarked, non-empty `W` is also reported `FOREIGN`; nothing inside is named or read | Existing ADR-005 rule 5, carried over |
 
 ### 3.4 Readiness tool reporting
 
 **[Recommendation]**
 
 - The report gains a **work root** section (path tokenized, status
-  `NOT_CONFIGURED | ABSENT | ADOPTABLE | OK | INVALID | FOREIGN |
-  UNCERTAIN`, owner verdict, access verdict, volume type, ancestor
+  `NOT_CONFIGURED | ABSENT | OK | INCOMPLETE | EXISTS_NOT_OWNED |
+  FOREIGN | INVALID | UNCERTAIN`, owner verdict, access verdict, volume type, ancestor
   findings). Isolation is computed from the work root, not from the
   providers root.
 - Without `--work-root`, the isolation item reads "Runtime work root
@@ -180,7 +200,7 @@ The work root `W` is refused (`INVALID`) when any rule fails, and is
   prerequisite listed. This replaces the current legacy derivation.
 - The `--init` preview stops planning `<parent of root>\work`. Creating
   the work root becomes its own, separately authorized action (section
-  11, step 3), never a side effect of initializing the homes. The
+  11, steps S3 and S4), never a side effect of initializing the homes. The
   preview count on Eric's PC is expected to fall from 12 to 11 changes
   **[Assumption: the work directory is exactly one of the 12 steps;
   confirm from the plan output in the implementing assignment]**.
@@ -218,7 +238,7 @@ add an R23 subtest in the style of subtest 6 that builds an `UNCERTAIN`
 fixture and asserts that no next action **recommends** `--root` as a
 remedy (the only allowed occurrence is the explicit "Do not move the
 providers root (--root)" warning), and that the text names the runtime
-work root. Once `--work-root` exists (section 11, step 2) the text
+work root. Once `--work-root` exists (section 11, step S2) the text
 changes again to "configure --work-root"; the regression assertion
 stays.
 
@@ -246,12 +266,15 @@ private without administrator rights. **[Evidence needed]** on Eric's
 PC: that this holds there (no `OWNER RIGHTS` entry, no policy that
 removes "create folders" on `C:\`).
 
-**[Documented]** .NET Framework 4.x (which Windows PowerShell 5.1 uses)
-provides `[System.IO.Directory]::CreateDirectory(path, DirectorySecurity)`,
-which creates the folder with the given security descriptor in one call
-(`CreateDirectoryW` with security attributes). There is then no moment
-when the folder exists with inherited permissions. Node.js `fs.mkdir`
-cannot set a security descriptor.
+**[Documented]** Win32 `CreateDirectoryW` with security attributes
+creates a folder with the given security descriptor in one call, and
+fails if the folder already exists. There is then no moment when the
+folder exists with inherited permissions. Node.js `fs.mkdir` cannot set
+a security descriptor. *(005A proposed .NET
+`[System.IO.Directory]::CreateDirectory(path, DirectorySecurity)`; that
+call is **not exclusive**: it returns an existing folder successfully
+without applying the descriptor, and creates missing parents with
+inherited permissions. Withdrawn in 005A.1; see section 6.9.)*
 
 ### 4.2 Candidate matrix
 
@@ -262,7 +285,7 @@ Legend: ✔ meets, ✖ fails, ◐ only with conditions, ? unknown until observed
 | L1 | `%LOCALAPPDATA%\Boardroom\work` (today's default) | ✖ inside profile | ✔ | User | Private | ✖ / ✖ / ✖ (none) | **Observed `CONTAMINATED`** on Eric's PC (S11) | **Rejected** (Option A) |
 | L2 | `C:\<Name>` with default inherited permissions | ✔ | ✔ [Documented] | User | Users RX, Authenticated Users M | ✔ / ✔ / ✔ (all allowed) [Inference from documented defaults] | Only `C:\` itself | **Refused by validation** (not private) |
 | L3 | `C:\<Name>` **created by Boardroom with a private security descriptor at creation** | ✔ | ✔ [Documented; evidence needed] | User | None (protected) | ✖ / ✖ / ✖ for non-administrators | Only `C:\` itself | **Recommended** |
-| L4 | `C:\<Name>` created by Eric, made private by Eric by hand (`icacls`) | ✔ | ✔ | User | None after hardening | ✖ for non-administrators **after** hardening; exposed between creation and hardening | Only `C:\` itself | **Acceptable fallback**; manual and error-prone |
+| L4 | `C:\<Name>` created by Eric, made private by Eric by hand (`icacls`) | ✔ | ✔ | User | None after hardening | ✖ for non-administrators **after** hardening; exposed between creation and hardening | Only `C:\` itself | **Not proposed now** (005A.1): cannot be proven Boardroom-created; would need explicit adoption |
 | L5 | `%ProgramData%\Boardroom\work` | ✔ (but shared system folder) | ✔ | User | Users RX; Users can create in subfolders | ✔ / ◐ / ◐ | `C:\ProgramData`, `C:\` | **Rejected**: shared by design; needs the same hardening as L3 with no benefit (004B.5 D4) |
 | L6 | `C:\Users\Public\...` | ✖ inside `C:\Users`; shared | ✔ | User | Broad | ✔ / ✔ / ✔ | `C:\Users\Public`, `C:\Users` | **Rejected** |
 | L7 | `D:\<Name>` (second fixed NTFS volume, if present) | ✔ | ? | User | ? | ? | `D:\` only | **Alternative** if it exists and Eric prefers it; same rules as L3 |
@@ -279,23 +302,30 @@ Legend: ✔ meets, ✖ fails, ◐ only with conditions, ? unknown until observed
    the profile by itself. The expected choice is L3: a new top-level
    folder on the system drive. Its name is Eric's decision (E-1).
 2. Boardroom creates it **only when Eric runs an explicitly authorized
-   creation command**, in one operation with a **protected security
-   descriptor**: owner = Eric's account; inheritance disabled; Full
+   creation command**, only if it does **not** already exist (exclusive
+   creation, section 6.9), and in one operation with a **protected
+   security descriptor**, never as a public folder whose permissions are
+   replaced afterwards: owner = Eric's account; inheritance disabled; Full
    control for Eric's account, SYSTEM and Administrators; no other
    entries. Its children (`attempts\` and every attempt folder) inherit
    exactly that. Setting this descriptor is a Windows permission
    setting on Boardroom's own new folder and **needs Eric's explicit
    authorization** (E-2). No existing folder's permissions are ever
    changed.
-3. If Eric prefers to create and harden the folder himself (L4),
-   Boardroom treats it the same: it must pass every validation rule
-   before use. Boardroom never repairs permissions.
+3. A folder Eric creates and hardens himself (L4) cannot be proven to
+   be Boardroom-created, so it is `EXISTS_NOT_OWNED`. Using it would need
+   a separate, explicitly authorized adoption operation, which is not
+   proposed for the first implementation (A-015-03). Boardroom never
+   repairs permissions.
 4. A second fixed NTFS volume (L7) is equally acceptable if Eric has one
    and prefers it.
-5. Justification: L3 is the only candidate that is outside the profile
+5. **Before** E-1 and E-2 are decided, Eric's read-only permission
+   evidence (section 9, RW-W01) is reviewed (F-005A-1).
+6. Justification: L3 is the only candidate that is outside the profile
    **and** private **and** needs no elevation **and** has no window of
    exposure. L1 and L11 are inside the profile; L2, L5 and L6 are shared;
-   L4 has an exposure window and relies on manual steps; L9 and L10 need
+   L4 has an exposure window, relies on manual steps and cannot be
+   proven Boardroom-created; L9 and L10 need
    administrator rights.
 
 **Why include Administrators:** on a standard Windows install, an
@@ -356,7 +386,9 @@ can. That is the same boundary as `%LOCALAPPDATA%` today.
   ancestor and of the work root to the read-only PowerShell probe
   (`(Get-Item -LiteralPath $p -Force).Attributes`), and refuse any
   folder with that attribute, whatever its tag. Node's link check stays
-  as a second, independent check. Inside an attempt folder, reparse
+  as a second, independent check. Both detections are kept (Grok Review
+  015, F-005A-2); a disagreement between them, or any reparse type
+  Boardroom does not know, fails closed. Inside an attempt folder, reparse
   points created by a provider are handled by cleanup (section 6.6),
   never followed.
 
@@ -372,40 +404,128 @@ can. That is the same boundary as `%LOCALAPPDATA%` today.
   a provider. The implementing assignment adds a test that confirms both
   names are excluded.
 
-### 5.5 Owner and access checks ("private")
+### 5.5 Owner and access validation contracts (A-015-01, A-015-04)
 
-**[Recommendation]** Read with the existing PowerShell probe pattern
-(S10), one process per check batch:
-`Get-Acl -LiteralPath`, owner as a SID
-(`GetOwner([System.Security.Principal.SecurityIdentifier])`), access
-rules as SIDs (`GetAccessRules($true, $true, [SecurityIdentifier])`),
-`AreAccessRulesProtected`, and the current user's SID
-(`[System.Security.Principal.WindowsIdentity]::GetCurrent().User`).
-Only SIDs and numeric rights cross back to Node; no account names, so
-reports need no further sanitizing of names (SIDs are still tokenized
-in reports).
+**What is read, and how.** **[Recommendation]** The existing read-only
+PowerShell probe pattern (S10) is extended, one process per batch of
+paths. For each path, in this order:
 
-A folder is **private** when all of these hold:
+1. `(Get-Item -LiteralPath $p -Force).Attributes`: if `ReparsePoint` is
+   set, stop for that path (`INVALID`) and do **not** read its access
+   list, because `Get-Acl` opens the path normally and would follow a
+   link to its target. **[Documented, re-verify]**
+2. `(Get-Acl -LiteralPath $p).Sddl`: the full security descriptor as
+   text (owner, DACL flags and every entry, with SIDs, not names). The
+   TypeScript side parses this text strictly. Structured
+   `GetAccessRules` output is **not** used for the verdict, because it
+   cannot show a null DACL distinctly. **[Documented, re-verify: .NET
+   reports a null DACL as an "Everyone: Full control" rule]**
+3. Once per batch: the current user's SID and the SIDs of the current
+   token's groups, with their attributes
+   (`[System.Security.Principal.WindowsIdentity]::GetCurrent()`), and
+   whether the token is elevated (already read by the probe today).
 
-| # | Condition |
+Only SIDs, flags and numeric rights cross back to Node. Reports reduce
+SIDs to "current user", "SYSTEM", "Administrators" or "other (n)".
+
+**Common rules for every path below** (any failure → the stated result):
+
+| # | Rule | Result if it fails |
+|---|---|---|
+| G1 | The security descriptor can be read and parsed completely | `UNCERTAIN` (unreadable, access denied, malformed, truncated) |
+| G2 | A DACL is present (`D:` part exists) | `UNCERTAIN` (missing security descriptor or DACL) |
+| G3 | The DACL is not null (`D:NO_ACCESS_CONTROL`): a null DACL grants everyone full access | `INVALID`, not private |
+| G4 | The DACL is not empty: an empty DACL grants nobody access (the owner keeps only the implicit right to read and change permissions) | `INVALID`, not usable |
+| G5 | Every entry is a plain allow entry (`A`). Deny (`D`), object (`OA`, `OD`), callback (`XA`, `XD`, `ZA`), conditional, resource-attribute or any other type | `UNCERTAIN`; Boardroom never evaluates or works around unexpected entries |
+| G6 | Every entry's SID is the current user, `S-1-5-18` (SYSTEM) or `S-1-5-32-544` (Administrators) | `INVALID`, not private (for example Users, Authenticated Users, Everyone, INTERACTIVE, CREATOR OWNER, OWNER RIGHTS, another account, an unresolvable SID) |
+| G7 | Owner SID is the current user. An owner of Administrators (what an **elevated** administrator token sets by default) or anything else fails | `INVALID`; Boardroom's work-root commands also refuse to run elevated |
+| G8 | Token not elevated | Refused before any check |
+
+**Contract A: work root** (the folder Boardroom created):
+
+| Item | Required |
 |---|---|
-| P1 | Owner SID equals the current user's SID |
-| P2 | Inheritance is disabled (`AreAccessRulesProtected = true`) |
-| P3 | Every *Allow* entry names the current user, `S-1-5-18` (SYSTEM) or `S-1-5-32-544` (Administrators), and nothing else |
-| P4 | `CREATOR OWNER`, `OWNER RIGHTS`, `Everyone`, `Users`, `Authenticated Users`, `INTERACTIVE` and any SID that cannot be classified fail P3 |
-| P5 | *Deny* entries are ignored for the verdict (they can only reduce access) |
+| Owner | Current user (G7) |
+| DACL control flags | Protected (`D:P`), so nothing is inherited from the parent; auto-inherited flags (`AI`, `AR`) tolerated |
+| Entries | Exactly three explicit (not inherited) entries: current user, SYSTEM, Administrators; each `A`, rights Full control (`FA`), inheritance flags container-inherit and object-inherit (`OICI`), no inherit-only (`IO`), no no-propagate (`NP`) |
+| Inherited entries | None (`ID` on any entry fails) |
+| Failure | Any deviation in principals → `INVALID` not private; current user lacks `FA` or flags differ → `INVALID` not usable; anything unparseable → `UNCERTAIN` |
 
-This is deliberately conservative: it judges the access list, not the
-computed effective access of each account, and fails if **any** other
-principal is granted **any** right. It needs no Windows authorization
-API and no new native binary. **[Assumption]** Ignoring group
-membership is safe because no group except Administrators and SYSTEM is
-allowed at all.
+**Contract B: `attempts\`** (created by Boardroom inside the work root
+with Node's exclusive `mkdir`, no explicit security):
 
-The same check is applied, read-only, to `%LOCALAPPDATA%\Boardroom\providers`
-and each home ("subject to access verification"); those inherit the
-profile and are expected to show the user, SYSTEM and Administrators
-with inheritance **enabled**, so for homes P2 is not required **[Recommendation]**.
+| Item | Required |
+|---|---|
+| Owner | Current user |
+| DACL control flags | **Not** protected (inheritance enabled) |
+| Entries | No explicit entries. Exactly three inherited entries (`ID`), the same principals, `FA`, `OICI`, as the work root's. The resulting set equals contract A's set |
+| Failure | An explicit entry, a missing or extra inherited entry, or protection enabled → `INVALID` (unexpected inherited access or tampering) |
+
+**Contract C: each attempt folder `a-<id>`**: as contract B (inherits
+from `attempts\`), plus the identity checks of section 5.8. Files a
+provider creates inside inherit `A;ID;FA` for the same three
+principals **[Documented]**; they are not validated one by one before
+the launch (the folder is empty then). Cleanup does not rely on their
+permissions (section 6.6).
+
+**Contract D: dedicated provider homes** (read-only check only; no
+change, ever):
+
+| Item | Required |
+|---|---|
+| Owner | Current user |
+| DACL control flags | Inheritance **enabled** (inherited from the profile through `%LOCALAPPDATA%`); protection tolerated |
+| Entries | Allow entries for the current user, SYSTEM and Administrators only, explicit or inherited; current user Full control |
+| Failure | Any other principal → reported `NOT_PRIVATE` (a readiness finding; Boardroom never repairs it); unreadable → `UNCERTAIN` |
+
+**Ancestor permissions affecting replacement or deletion.** A folder can
+be renamed or deleted by anyone who has *Delete* on it **or** *Delete
+subfolders and files* (`FILE_DELETE_CHILD`) on its parent, regardless of
+the folder's own access list **[Documented]**. Rule G9, applied to the
+work root's parent and every ancestor above it up to the drive root:
+no principal other than the current user, SYSTEM and Administrators may
+hold `DELETE`, `WRITE_DAC`, `WRITE_OWNER` or Full control on an
+ancestor, nor `FILE_DELETE_CHILD` on the parent of the next folder down.
+Failure → `INVALID` (the chain could be replaced). For a top-level
+folder the only ancestor is `C:\`; its documented default gives
+Authenticated Users only "create folders / append data" on `C:\` itself,
+which passes **[Documented; evidence needed, section 9 step 3]**.
+Inherit-only entries on an ancestor (for example `C:\`'s
+Authenticated Users Modify) are ignored for that ancestor itself,
+because they apply only to children, and the protected work root
+blocks them.
+
+**Confidentiality versus operational usability.** Both must pass before
+the work root, `attempts\` or an attempt folder is classified usable.
+
+| | Confidentiality | Operational usability |
+|---|---|---|
+| Question | Could anyone except Eric's account, SYSTEM or Administrators read, plant, change, rename or delete anything? | Can Eric's (non-elevated) account create, write, list and delete what Boardroom needs, with nothing in the way? |
+| Checks | G3, G6, G7, contract principals, G9 on ancestors | G4, G5 (no deny entries at all), current user `FA` with `OICI`, owner = current user, token not elevated |
+| Behavioural proof | — | The controlled operations themselves: exclusive marker creation and `attempts\` creation at work-root creation; exclusive `mkdir` per attempt. A failure of any of them fails closed; it is never retried with other permissions |
+
+**What this check is not.** It is a strict reading of access lists. It
+is **not** a complete effective-access test, and the document does not
+claim one. It does not evaluate: privileges such as backup, restore
+and take-ownership (held by Administrators and Backup Operators by
+default); who is a member of Administrators (every member has access
+by design); mandatory integrity labels and central access policies
+(stored in the SACL, which is not read); share permissions (network
+paths are refused anyway); or Windows features that grant access
+outside the DACL. A complete effective-access computation would need
+the Windows authorization API (`AuthzAccessCheck`) through a native
+helper; it is not proposed, because the strict entry-list rule already
+refuses every grant to another principal. **[Assumption]** Refusing all
+deny entries costs nothing in practice: Boardroom's own descriptors
+contain none.
+
+**Inheritance and propagation.** Contract A's `OICI` without `NP`
+propagates to every level below; `IO` and `NP` are refused at the work
+root so that `attempts\` and attempt folders always receive exactly the
+same three entries. A provider (running as Eric) could change
+permissions on files it creates, or on the attempt folder; that is
+caught by the post-attempt identity and contract check (section 6.4)
+and handled as an integrity failure (section 6.10).
 
 ### 5.6 Provider instruction and configuration files
 
@@ -431,35 +551,53 @@ with inheritance **enabled**, so for homes P2 is not required **[Recommendation]
 
 `UNCERTAIN` never becomes clean, and never permits a launch.
 
-### 5.8 Directory replacement between validation and execution
+### 5.8 Directory replacement between validation and execution (F-005A-3)
 
-- **[Observed]** Node has no way to keep a folder open so that it cannot
-  be renamed while Boardroom checks it and then starts the launcher.
-- **[Recommendation]** Three layers, in order of strength:
-  1. **Prevention by permissions.** With a private work root, no other
-     standard account can rename, delete or create anything in the
-     chain below the drive root, so the only actors who could swap a
-     folder are Eric's own processes and administrators, which are
-     outside the threat model (section 4.3).
-  2. **Identity binding.** Record the attempt folder's volume serial and
-     64-bit file ID (`fs.lstatSync(p, { bigint: true })`, `dev` and
-     `ino`) at creation, re-check them in the pre-launch check, and
-     again after the attempt ends, together with the work root's and
-     `attempts\`'s identities. Any change makes working-directory
-     integrity `failed`.
-  3. **Minimal gap.** The final revalidation runs synchronously
-     immediately before the `dispatch` journal entry and the spawn call,
-     with no `await` between them.
-- **[Documented, re-verify]** Windows keeps a handle to each process's
-  current directory, and that handle does not allow the folder to be
-  deleted or renamed while the process lives. So once the launcher has
-  started, the attempt folder itself cannot be swapped. **[Evidence
-  needed]** native test RW-W09.
-- **Not proposed now:** a launcher protocol step "verify, then resume"
-  (S8) would let Boardroom check the folder while the provider is
-  suspended. That changes ADR-006's launcher, its pinned hash and its
-  evidence; the permission layer makes it unnecessary. Listed as a
-  future hardening option.
+**Actual ordering in this proposal** (Grok Review 015 read the final
+revalidation as happening after the launcher reports `ready`; it does
+not). Steps refer to section 6.3:
+
+| Order | Step | Who | Unchanged? |
+|---|---|---|---|
+| 1 | 5c: final full revalidation of the attempt folder, `attempts\`, work root and ancestors (synchronous) | Node | New |
+| 2 | 6: `dispatch` journal entry (fsync) | Node | Existing |
+| 3 | 6: `spawn` of the launcher with `cwd` = attempt folder (Windows `CreateProcessW` for the launcher; the launcher's current directory is opened at this point) | Node / Windows | Existing |
+| 4 | Launcher creates the job and the provider **suspended**, with a null current directory, so the provider inherits the launcher's current directory | Launcher | Existing (ADR-006) |
+| 5 | Launcher verifies job membership, writes `ready`, **resumes the provider immediately** | Launcher | Existing (ADR-006) |
+| 6 | Attempt runs; containment as today | — | Existing |
+| 7 | 8: post-attempt identity and contract check of the attempt folder, `attempts\` and the work root | Node | New |
+
+There is **no** Boardroom check between step 5's `ready` and the
+provider's resumption, and this proposal adds none: the accepted
+launcher protocol and containment implementation stay unchanged.
+
+**Residual windows and how each is handled:**
+
+| Window | Length (expected) | Risk | Handling |
+|---|---|---|---|
+| W1: end of step 1 to step 3 | Short: one fsync and the spawn call, no `await` in between **[Assumption; measured in RW-W12]** | Folder or an ancestor swapped after its check | Prevention by permissions (only Eric's processes and administrators can rename anything in the chain, G9 and contracts A to C); detection by the post-attempt identity check (step 7) |
+| W2: step 3 to step 4 | Launcher start-up **[Assumption: tens of milliseconds; measured in RW-W12]** | Same | From step 3 the launcher holds its current directory open. **[Documented, re-verify]** Windows does not allow a directory to be deleted or renamed while it is a process's current directory. Native evidence: RW-W09 |
+| W3: step 4 to end | Attempt duration | Same, plus renaming an **ancestor** while the attempt folder is in use | **[Evidence needed]** Whether NTFS refuses renaming an ancestor of an open directory is not established; RW-W09b tests it. Permissions remain the primary control |
+| W4: step 7 to cleanup | Short | Swap before cleanup | Cleanup repeats every ownership proof immediately before each removal (section 6.6) |
+
+**Identity binding.** The attempt folder's volume serial and 64-bit file
+ID (`fs.lstatSync(p, { bigint: true })`, `dev` and `ino`) are recorded at
+creation and compared at step 1 and step 7, together with the work
+root's and `attempts\`'s. Any change makes working-directory integrity
+`failed` (section 6.10, class B). **[Assumption]** Node's `ino` on
+Windows is the NTFS file ID (64-bit on NTFS; ReFS is refused, V4);
+native evidence RW-W05.
+
+**Timing evidence retained (RW-W12):** duration of step 1; time from the
+end of step 1 to the spawn call returning; time from spawn to `ready`
+(already measured by the containment evidence). These show the size of
+W1 and W2 on Eric's PC; no acceptance threshold is proposed for W2,
+because the launcher is unchanged.
+
+**Not proposed:** a "verify, then resume" step in the launcher protocol
+would close W2 and part of W3, but changes ADR-006's launcher, its
+pinned hash and its accepted evidence. Listed as a future hardening
+option only.
 
 ### 5.9 Separation between work roots and providers root
 
@@ -473,8 +611,9 @@ canonical providers root with the canonical work root on every launch.
 
 Every attempt runs the **full** check list, not a cached result:
 lexical and canonical path, volume, ancestors (names, links, reparse
-attribute), owner and access of the work root, `attempts\` and the
-attempt folder, marker, identities, emptiness. **[Assumption]** The
+attribute, G9 ancestor rights), contract A for the work root, contract B
+for `attempts\`, contract C for the attempt folder (section 5.5),
+work-root journal state R6, marker, identities, emptiness. **[Assumption]** The
 PowerShell probe adds roughly 0.5 to 2 seconds per launch; acceptable at
 six attempts per Council run. **[Evidence needed]** timing on Eric's PC
 (RW-W12).
@@ -505,20 +644,33 @@ six attempts per Council run. **[Evidence needed]** timing on Eric's PC
 The marker sits two levels above every attempt folder. It is not an
 instruction name and holds no prompt or path.
 
-### 6.2 Journal additions (append-only, existing file)
+### 6.2 Journal additions (append-only)
 
-| Entry | Written when | Fields |
-|---|---|---|
-| `workdir-intent` | After `reserve`, before `mkdir` | `attemptId`, `name` |
-| `workdir` | Right after a successful exclusive `mkdir` and `lstat` | `attemptId`, `dev`, `ino` (decimal strings), `rootDev`, `rootIno` |
-| `workdir-verified` | After the pre-launch validation passes | `attemptId`, `checks` (count), `sha256Prefix` of the check summary |
-| `workdir-integrity` | After the attempt closes | `attemptId`, `verdict` (`verified` / `failed` / `unknown`), `reason` code |
-| `workdir-removed` | After cleanup finished | `attemptId`, `entriesRemoved` (count) |
-| `workdir-quarantined` | Cleanup stopped on an anomaly | `attemptId`, `reason` code |
+Attempt entries go into the existing attempt journal. Work-root
+creation entries go into a separate append-only file,
+`%LOCALAPPDATA%\Boardroom\state\work-root.jsonl` (same format and
+integrity rules as the attempt journal; location decided with the
+implementation), because the work root outlives any run.
 
-No file names from inside an attempt folder, no prompt, no path beyond
-the attempt's own name. The replay validator (F-004) learns these
-shapes; a journal without them (older journals) is still valid.
+| Entry | Journal | Written when | Fields |
+|---|---|---|---|
+| `workroot-intent` | work-root | Before the exclusive creation (6.9) | `rootId` (new UUID), `pathHash` (16 hex of the canonical path) |
+| `workroot-created` | work-root | Right after the creation primitive reports that **it** created the folder | `rootId`, `dev`, `ino` |
+| `workroot-marker` | work-root | After the marker file was created exclusively and verified | `rootId`, `sha256Prefix` of the marker |
+| `workroot-ready` | work-root | After `attempts\` was created and contracts A and B verified | `rootId`, `attemptsDev`, `attemptsIno` |
+| `workroot-abandoned` | work-root | Operator command, after Eric removed an unusable root by hand | `rootId`, `note` |
+| `workdir-intent` | attempt | After `reserve`, before `mkdir` | `attemptId`, `name` |
+| `workdir` | attempt | Right after a successful exclusive `mkdir` and `lstat` | `attemptId`, `dev`, `ino` (decimal strings), `rootId` |
+| `workdir-verified` | attempt | After the pre-launch validation passes | `attemptId`, `checks` (count), `sha256Prefix` of the check summary |
+| `workdir-integrity` | attempt | After the attempt closes and the post-attempt checks and inventory ran | `attemptId`, `verdict` (`verified` / `failed` / `unknown`), `class`, `reason` code |
+| `workdir-removed` | attempt | Cleanup finished | `attemptId`, `entriesRemoved` (count) |
+| `workdir-cleanup-deferred` | attempt | Ordinary cleanup failure (class A) | `attemptId`, `reason` code, `remaining` (count) |
+| `workdir-quarantined` | attempt | Integrity or recovery condition (class B or C) | `attemptId`, `class`, `reason` code |
+| `workdir-ack` | attempt | Operator acknowledged a class B or C condition | `attemptId`, `note` |
+
+No file names from inside an attempt folder, no prompt, no full path.
+The replay validator (F-004) learns these shapes; a journal without them
+(older journals) is still valid.
 
 ### 6.3 Sequence (inside `runAttempt`)
 
@@ -526,15 +678,16 @@ Steps 1 to 4b are unchanged. New or changed steps are in bold.
 
 | # | Step | Failure → result | Budget |
 |---|---|---|---|
-| 4c | **Validate the work root** (configuration, V1 to V12, private) | `blocked_isolation` (new outcome), nothing reserved | Not consumed (nothing reserved; same as other pre-reservation refusals) |
+| 4c | **Validate the work root** (configuration, V1 to V12, contracts A and B, G9, no blocking condition from section 6.10) | `blocked_isolation` (new outcome), nothing reserved | Not consumed (nothing reserved; same as other pre-reservation refusals) |
 | 5 | Reserve (journaled) | Existing outcomes | Consumed from here on |
 | 5a | **Journal `workdir-intent`; `mkdir attempts\a-<id>` non-recursive (fails if it exists)** | `EEXIST` or any error → close as `unsupported`, reason `workdir-create-failed`; never retried | Consumed |
 | 5b | **`lstat` (bigint), journal `workdir`; verify parent identity equals `attempts\`; verify 0 entries** | Close `unsupported`, `workdir-not-empty` / `workdir-identity` | Consumed |
-| 5c | **Full revalidation (5.10)**, journal `workdir-verified` | Close `unsupported`, `workdir-isolation-failed` | Consumed |
-| 6 | `dispatch` journaled, spawn with `cwd` = attempt folder (unchanged launch path, ADR-006) | Existing | Consumed |
+| 5c | **Final full revalidation (5.10), contract C, journal `workdir-verified`**, synchronously, with no `await` before step 6 | Close `unsupported`, `workdir-isolation-failed` | Consumed |
+| 6 | `dispatch` journaled, spawn with `cwd` = attempt folder (unchanged launch path, ADR-006; order in section 5.8) | Existing | Consumed |
 | 7 | Attempt runs; containment as today | Existing | — |
-| 8 | **After close: identity re-check of the attempt folder, `attempts\` and the work root**; journal `workdir-integrity` | Mismatch → `failed`; read error → `unknown` | — |
-| 9 | **Cleanup (6.6)** only when the attempt has no unresolved processes | Quarantine on anomaly | — |
+| 8 | **After close: identity and contract C re-check of the attempt folder, identity of `attempts\` and the work root, and a read-only inventory of the attempt folder (6.6, phase 1)**; journal `workdir-integrity` | Mismatch or unsafe inventory → `failed`; read error → `unknown` (section 6.10) | — |
+| 9 | **Eligibility decided** (6.5) | — | — |
+| 10 | **Cleanup (6.6, phase 2)** only when the attempt has no unresolved processes and integrity is `verified` | Class A, B or C handling (6.10) | — |
 
 Steps 5a to 5c run before `dispatch`, so a failure there is provably
 "never dispatched" in recovery (existing F-003 logic).
@@ -552,7 +705,7 @@ tests; the implementing assignment lists the exact changes.
 | Timeout / Stop | Existing job termination; integrity check; cleanup after containment confirms the job is empty | No (cancelled / timed out) |
 | Unexpected provider exit | As today; integrity check; cleanup | Per outcome; only if integrity `verified` |
 | Containment unresolved (survivors, unknown) | Registry blocks launches (existing). **No cleanup** while a process may still use the folder; folder stays, journal marks it pending | No |
-| Integrity `failed` or `unknown` | Reply withheld from shared history and downstream context; attempt counted; nothing retried | **No** |
+| Integrity `failed` or `unknown` | Reply withheld from shared history and downstream context; attempt counted; nothing retried; handled by severity class (6.10) | **No** |
 | Boardroom crash before `workdir` | Recovery: `never-dispatched`; folder may or may not exist. If it exists **and** its identity cannot be bound to the journal, it is not deleted automatically (6.7) | — |
 | Boardroom crash after spawn | Existing interruption handling (`launch-unaccounted`, `identity-unrecorded`, `running`) blocks launches; folder kept until the operator resolves the attempt; then cleanup | No |
 
@@ -564,64 +717,217 @@ agent context only when **all** hold: containment integrity confirmed
 attempt is the live reservation, and the output passed the existing
 checks. The attempt is counted against the budget whatever happens.
 
-### 6.6 Cleanup: proving ownership before removing anything
+### 6.6 Cleanup: proving ownership and safety before removing anything (A-015-02)
 
-A folder `F` is removed only if **every** proof holds, checked in this
-order, read-only, immediately before removal:
+**Absolute rules.** Cleanup **never** changes a file attribute (including
+read-only), a permission, an owner or a timestamp to make a removal
+succeed. It never follows a link. It never removes something it cannot
+classify. When safe removal cannot be established, it stops, records
+the condition and leaves everything in place (section 6.10). `fs.rm`
+with `recursive` is not used.
 
-1. `F` is a **direct child** of the validated `attempts\` folder of the
-   validated, marked work root (canonical comparison).
+**Why attributes are never touched.** **[Documented]** On NTFS, hard
+links are several names for one file record; attributes, permissions
+and content belong to the record, not the name. A provider (running as
+Eric) can create, inside its attempt folder, a hard link to a file
+elsewhere that Eric can access. Clearing "read-only" through that name
+would clear it on the outside file. The 005A text proposed clearing the
+read-only attribute; that is withdrawn. **[Documented]** Removing one
+name of a hard-linked file does not change the content, but it does
+change the shared record (its link count and change time), so files
+with more than one link are not removed either (below).
+
+**Ownership proofs** (all must hold, checked read-only, immediately
+before phase 2 and again before each removal):
+
+1. The folder `F` is a **direct child** of the validated `attempts\`
+   folder of the validated, marked work root (canonical comparison).
 2. Its name matches `a-<UUID>` exactly.
 3. The journal has a `workdir` entry for that UUID and no
    `workdir-removed` entry.
 4. `F`'s current `dev`/`ino` equal the journaled values, and `attempts\`
-   and the work root still have their recorded identities.
-5. `F` is not a link or reparse point.
+   and the work root still have their recorded identities and pass
+   contracts A and B.
+5. `F` is not a link or reparse point (both detections, section 5.3).
 6. The attempt is closed or resolved in the registry, with no
-   unresolved process.
+   unresolved process. On Windows the containment evidence shows the
+   job empty.
 
-Then the walk:
+**Phase 1: inventory (read-only; part of step 8).** Walk `F`
+depth-first with `lstat` (bigint), never descending into a link. Read
+the attributes of every entry through the probe (one batch). Classify
+each entry:
 
-- Depth-first, `lstat` every entry before acting on it.
-- A link, junction or any reparse point inside `F` is **removed as an
-  entry** (the link itself), never followed. On Windows a directory
-  junction is removed with `rmdir`, a file link with `unlink`.
-  **[Evidence needed]** RW-W14 shows neither touches the target.
-- Before each removal, re-check that the entry's parent identity is the
-  one the walk descended into.
-- Bounds: at most 10,000 entries and depth 32 **[Recommendation]**;
-  beyond that, stop and quarantine.
-- A read-only file attribute is cleared only on an entry inside `F`
-  (Boardroom's own folder) before deleting it.
-- First anomaly (identity change, access denied, file in use, bound
-  exceeded) **stops the walk**; journal `workdir-quarantined` with a
-  reason code; nothing is forced. `fs.rm` with `recursive` is not used.
+| Entry found | Classification | Phase 2 action |
+|---|---|---|
+| Regular file, one link (`nlink = 1`), not read-only, no reparse attribute | Removable | `unlink` |
+| Regular directory, no reparse attribute | Removable once empty | `rmdir` (non-recursive) after its contents |
+| File with `nlink > 1` (hard link) | **Unsafe**: shares a record with a name Boardroom cannot see | Not removed; class B |
+| File with the read-only attribute | **Not removable without an attribute change** | Not removed; class A (read-only) |
+| Symbolic link (file or directory) or junction (`lstat().isSymbolicLink()` **and** reparse attribute) | Link: the name is removed, the target is never opened | `unlink` for a file link; `rmdir` for a directory link or junction **[Documented, re-verify: removes only the link; RW-W14]** |
+| Reparse attribute set but `lstat` reports a plain file or folder (cloud placeholder, deduplication, WCI or any other tag) | **Unknown reparse behaviour**: removing it can have effects outside the folder (for example a cloud placeholder deletion can propagate) | Not removed; class B |
+| `lstat` or attribute read fails, unknown type (not file, directory or link), name not representable | **Unverifiable** | Not removed; class B if the type is unknown, class A if a transient read error |
+| More than 10,000 entries or depth over 32 **[Recommendation]** | Bound exceeded | Stop; class A (bounded) |
+
+The inventory result (counts per class, no names) is journaled with
+`workdir-integrity`. An attempt whose inventory shows any class B entry
+has integrity `failed`, and its reply is withheld (section 6.10).
+
+**Phase 2: removal** runs only if phase 1 found nothing that is not
+removable. It repeats proof 4 for `F`, and before each removal re-checks
+that the entry's parent directory still has the identity the walk
+recorded and that the entry's own identity and `nlink` are unchanged.
+The first difference, error or new entry stops phase 2:
+
+- **Directory replacement during cleanup** (a parent's or `F`'s identity
+  changed, an entry appeared or changed type) → stop, class B.
+- `EBUSY` / sharing violation / `EPERM` on an entry whose identity is
+  unchanged → stop, class A (locked or transient).
+
+**[Documented]** Alternate data streams of a removed file or of `F` go
+with it; they are not read.
 
 ### 6.7 Stale directories, crash and restart
 
-At start-up, after journal replay (one foreground pass, no background
-activity):
+At start-up, after journal replay (one foreground pass, no timer, no
+background activity), every entry under `attempts\` and the work root
+is classified with the matrix in section 6.10:
 
-| Found under `attempts\` | Action |
+| Found | Class (6.10) |
 |---|---|
-| `a-<id>` with `workdir`, no `workdir-removed`, attempt closed or resolved | Stale: run cleanup (6.6) once |
-| `a-<id>` with an unresolved attempt | Keep; already blocks launches through the registry |
-| `a-<id>` with `workdir-intent` but no `workdir` (crash between) | Identity not bound: **quarantine**, report, do not delete; operator decides |
-| Any entry not in the journal, or not matching `a-<UUID>` | `FOREIGN` entry: never touched, reported; **blocks new launches** until the operator acknowledges it, because the work root is supposed to be private and Boardroom-only |
-| Quarantined folders | Reported with count and reasons; do not block launches by themselves (E-6) |
+| `a-<id>` with `workdir`, no `workdir-removed`, attempt closed or resolved, integrity `verified` | Stale; cleanup (6.6) runs once in this pass |
+| `a-<id>` with `workdir-cleanup-deferred` | A: cleanup runs once in this pass, with every proof repeated |
+| `a-<id>` of an unresolved attempt | C4 (unresolved processes) |
+| `a-<id>` with `workdir-intent` but no `workdir` (crash in between) | C1 (interrupted creation, identity unbound) |
+| An entry not in the journal, or not matching `a-<UUID>`, in `attempts\` or the work root | C3 (foreign entry) |
+| `a-<id>` with `workdir-quarantined` and no `workdir-ack` | Stays in its class until acknowledged |
 
-Cleanup is retried only when the operator asks (explicit command) or at
-the next start-up pass. There is no timer and no retry loop. A folder
-name is never reused: names come from fresh UUIDs and `mkdir` is
-exclusive.
+A folder name is never reused: names come from fresh UUIDs and `mkdir`
+is exclusive. Cleanup is attempted again only in this start-up pass or
+by an explicit operator command, never by a timer or loop.
 
 ### 6.8 Rollback
 
+- Boardroom never deletes the work root itself, `attempts\` or the
+  marker.
 - Removing the whole work root is a manual step for Eric, after
-  Boardroom is closed and no attempt is unresolved; documented in
-  `docs/readiness/rollback.md` by the implementing assignment.
-- Boardroom never deletes the work root itself or the marker.
+  Boardroom is closed and no attempt is unresolved. Then Eric records it
+  with an operator command (`workroot-abandoned`). Steps go into
+  `docs/readiness/rollback.md` with the implementing assignment.
 - Abandoning Option B later needs no change in the homes.
+
+### 6.9 Work-root creation contract (A-015-03)
+
+**Requirement.** Boardroom treats a work root as its own only if it can
+prove that **its own creation call** created the folder, with the
+private descriptor already in place. An existing folder never silently
+becomes Boardroom's.
+
+**Evaluation of creation primitives:**
+
+| Primitive | Exclusive (fails if the folder exists) | Private descriptor at creation | Creates missing parents | Verdict |
+|---|---|---|---|---|
+| `[System.IO.Directory]::CreateDirectory(path, DirectorySecurity)` (.NET Framework 4.x, the 005A proposal) | **No.** **[Documented]** If the folder exists it returns it successfully, and the descriptor is not applied to it | Only when it creates the folder | Yes, each with inherited (public) permissions | **Rejected.** Its success cannot prove Boardroom created the folder (A-015-03 confirmed) |
+| `DirectoryInfo.Create(DirectorySecurity)` | No (same behaviour) | As above | Yes | Rejected |
+| PowerShell `New-Item -ItemType Directory` (without `-Force`) | Yes (error if it exists) | **No**: default inherited permissions, to be replaced afterwards | No | Rejected: public-then-replace window (F-005A-1) |
+| Node.js `fs.mkdirSync` (non-recursive) | Yes (`EEXIST`) | **No** | No | Rejected for the work root; **used** for `attempts\` and attempt folders, which inherit the protected root's entries |
+| Win32 `CreateDirectoryW(path, &securityAttributes)` | **Yes.** **[Documented]** Fails with `ERROR_ALREADY_EXISTS` if the path exists; success means this call created it | **Yes**, in the same call | No (fails with `ERROR_PATH_NOT_FOUND`) | **Meets the requirement** |
+| `CreateDirectoryW` called from PowerShell through `Add-Type` (P/Invoke) | Yes | Yes | No | Possible, but compiles C# at run time (writes temporary files, needs the compiler, fails under Constrained Language Mode or application control). Not recommended |
+
+**[Recommendation]** A small, separate, read-mostly native helper
+(`boardroom-workroot.exe`), built and pinned like the launcher
+(reproducible mingw-w64 build in the cloud, SHA-256 pin, independent
+rebuild check), but **not** part of the launcher and with no effect on
+ADR-006. Its only write is one `CreateDirectoryW` call with a protected
+descriptor built from a fixed SDDL template plus the current user's
+SID: `O:<user>D:PAI(A;OICI;FA;;;<user>)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`.
+It then opens the new folder with `FILE_FLAG_BACKUP_SEMANTICS |
+FILE_FLAG_OPEN_REPARSE_POINT`, reads its file ID, attributes and
+security descriptor **through that handle**, and returns them as JSON.
+It refuses to run elevated. The decision between this helper and the
+`Add-Type` route is E-12.
+
+**Creation sequence** (only by an explicitly authorized command, E-2):
+
+| # | Step | On failure |
+|---|---|---|
+| C0 | Read-only validation: V1 to V9, G9 on the parent chain, target absent (`lstat` → `ENOENT`), token not elevated | Stop; nothing created |
+| C1 | Journal `workroot-intent` (new `rootId`) | Stop; nothing created |
+| C2 | Helper: exclusive `CreateDirectoryW` with the private descriptor | `ERROR_ALREADY_EXISTS` (a folder appeared between C0 and C2, or a concurrent creation won) → **refuse**; the folder is not Boardroom's, nothing is written into it, report `EXISTS_NOT_OWNED`. Any other error → stop |
+| C3 | Journal `workroot-created` with the helper's `dev`/`ino` | If this write fails the folder exists unbound → recovery R2 |
+| C4 | Verify: Node `lstat` identity equals the helper's; contract A from the helper's handle-based read **and** from the probe | Mismatch → class B; stop |
+| C5 | Create the marker with `wx` (exclusive), fsync, read back, verify; journal `workroot-marker` | Stop; recovery R3 |
+| C6 | `mkdir attempts` (non-recursive, exclusive); verify contract B; journal `workroot-ready` | Stop; recovery R4 |
+
+**Partial and interrupted creation** (classified at every start-up and
+by the readiness tool):
+
+| # | Journal state | Disk state | Result |
+|---|---|---|---|
+| R1 | `workroot-intent` only | Path absent | Nothing happened. A new authorized creation may start with a new `rootId` |
+| R2 | `workroot-intent` only | Folder exists | Identity cannot be bound (crash between C2 and C3, or someone else's folder): `EXISTS_NOT_OWNED`. Never adopted, never deleted. Operator removes it by hand and records `workroot-abandoned`, or decides on explicit adoption (below) |
+| R3 | `workroot-created` | Folder with the journaled identity, contract A passes, empty or holding only a partial marker | `INCOMPLETE`. Resuming C5 is allowed (only with the same authorization), because creation is proven by the journal and the file ID; a partial marker is **not** overwritten: the root stays `INCOMPLETE` and needs the operator |
+| R4 | `workroot-marker` | Marker valid, `attempts\` absent | `INCOMPLETE`; resume C6 with the same authorization |
+| R5 | Any state | Identity differs from the journal, or contract A fails | Class B; operator |
+| R6 | `workroot-ready` | All checks pass | `OK` |
+
+`INCOMPLETE` and `EXISTS_NOT_OWNED` block every launch. Rollback is
+manual (6.8); Boardroom never deletes the folder it created.
+
+**Adoption.** Taking over a folder that Boardroom did not provably
+create (L4, or R2) would be a separate operation with its own explicit
+authorization, its own checks (contract A, empty, owner = Eric) and a
+journal entry naming it as adopted. **[Recommendation]** Not offered in
+the first implementation; the `ADOPTABLE` status of 005A is withdrawn.
+
+### 6.10 Severity-based quarantine policy (A-015-05, revised E-6)
+
+Replaces the 005A blanket rule ("quarantined folders do not block").
+Every row keeps attempt accounting: the attempt stays counted whatever
+its class.
+
+**Class A: ordinary cleanup failures.** Integrity was `verified`; only
+removal failed.
+
+| Condition | New launches blocked? | Reply eligible? | Cleanup again? | Operator action | Journal | Recovered when |
+|---|---|---|---|---|---|---|
+| A1 Locked file (sharing violation, for example antivirus or indexer holding a handle after the job reported empty) | No | Unaffected (decided at step 9) | Yes: once at the next start-up pass, or on operator command, with every proof repeated | None unless it persists over 3 passes; then reported for manual removal | `workdir-cleanup-deferred` `locked` | `workdir-removed` |
+| A2 Read-only file | No | Unaffected | **No** (would need an attribute change, which is forbidden) | Eric removes the folder by hand, then acknowledges | `workdir-cleanup-deferred` `read-only` | `workdir-ack` after manual removal (the next pass confirms the folder is gone) |
+| A3 Transient error (`EPERM`, `EBUSY`, I/O error) with identities unchanged | No | Unaffected | Yes, as A1 | As A1 | `workdir-cleanup-deferred` `transient` | `workdir-removed` |
+| A4 Inventory bound exceeded | No | Unaffected | No (same result) | Manual removal, acknowledge | `workdir-cleanup-deferred` `bounded` | `workdir-ack` |
+
+A class A folder holds provider-written content in a private folder;
+it is a residue (confidentiality housekeeping), not an isolation risk to
+later attempts, which use new sibling folders. **[Recommendation]** More
+than 20 class A folders at once block new launches until reduced, so
+residue cannot grow without notice.
+
+**Class B: integrity failures.**
+
+| Condition | New launches blocked? | Reply eligible? | Cleanup again? | Operator action | Journal | Recovered when |
+|---|---|---|---|---|---|---|
+| B1 Identity change of the attempt folder, `attempts\` or the work root (before launch, after the attempt, or during cleanup) | **Yes** | **No** (withheld; for a pre-launch change the attempt never launched) | No | Inspect, remove by hand, acknowledge; if the work root itself changed, the root is unusable until re-validated | `workdir-quarantined` `B` `identity` | `workdir-ack`, and the work root passes contracts A and B again |
+| B2 Owner or permission change (contract A, B or C fails after it passed) | **Yes** | **No** | No | As B1 | `workdir-quarantined` `B` `permissions` | As B1 |
+| B3 Unexpected reparse behaviour: unknown reparse type, a reparse point where none may be, or a link whose removal cannot be confirmed | **Yes** | **No** | No | As B1 | `workdir-quarantined` `B` `reparse` | As B1 |
+| B4 Hard-linked file (`nlink > 1`) inside the attempt folder | **Yes** | **No** | No | As B1 | `workdir-quarantined` `B` `hard-link` | As B1 |
+| B5 Unverifiable directory ownership (proofs 1 to 5 of 6.6 cannot be established) or unverifiable containment (existing `unknown` containment status) | **Yes** (containment: already blocks through the registry) | **No** | No | As B1; containment via the existing resolution path | `workdir-quarantined` `B` `unverifiable` | As B1, plus the existing `resolved` entry for containment |
+
+**[Recommendation]** All class B conditions block, because each means
+the private structure or the provider's behaviour no longer matches
+what was proven. An alternative (block only for B1, B2 and B5; withhold
+the reply but do not block for B3 and B4, which concern content the
+provider created) is offered in E-6.
+
+**Class C: recovery conditions.**
+
+| Condition | New launches blocked? | Reply eligible? | Cleanup again? | Operator action | Journal | Recovered when |
+|---|---|---|---|---|---|---|
+| C1 Interrupted attempt-folder creation (`workdir-intent`, no `workdir`) | No (never dispatched; F-003) | Not applicable (no launch) | No (identity unbound) | Inspect, remove by hand, acknowledge | `workdir-quarantined` `C` `unbound` | `workdir-ack`; next pass finds it gone |
+| C2 Interrupted work-root creation (R2 to R4 in 6.9) | **Yes** (no usable root) | Not applicable | No | R3/R4: resume with authorization; R2: manual removal | work-root journal state | `workroot-ready` or `workroot-abandoned` |
+| C3 Foreign entry in the work root or `attempts\`, or a folder with missing journal evidence | **Yes** (the root is supposed to be Boardroom-only and private) | Not applicable | No (never touched) | Inspect; remove by hand; acknowledge | `workdir-quarantined` `C` `foreign` (by entry count, no names) | `workdir-ack` and next pass finds no foreign entry |
+| C4 Unresolved processes of an attempt | **Yes** (existing registry rule) | **No** | No until resolved | Existing resolution and acknowledgement | Existing `unresolved` | Existing `resolved`; then the folder goes through normal cleanup |
+
+No class ever leads to an automatic retry of a provider attempt.
 
 ---
 
@@ -649,9 +955,11 @@ base64 characters).
 
 A cleanup failure leaves provider-written content on disk. Mitigations:
 the folder is private (only Eric, SYSTEM, Administrators can read it);
-the failure is journaled and shown; the operator can retry or remove it
-by hand. It is a residue risk, not an isolation risk to later attempts,
-which use new sibling folders.
+the failure is journaled and shown, with the handling of its severity
+class (section 6.10); the operator can remove it by hand. Boardroom never
+changes attributes or permissions to force a removal. A class A residue
+is not an isolation risk to later attempts, which use new sibling
+folders.
 
 ### 7.4 Residual copies outside Boardroom's control
 
@@ -692,71 +1000,150 @@ settings; they are listed so Eric can decide.
 
 ## 8. Acceptance matrix (F)
 
-"Linux" rows run in the cloud with synthetic fixtures and injected
-probe results. "Windows" rows need **Eric's native Windows PC** and are
-marked **[Eric]**. "Read-only" rows can run before any authorization to
-create anything; "Authorized" rows need the creation authorization (E-2).
+Revised in 005A.1 (A-015-06 and the matrix additions). Identifiers from
+005A are kept; RW-W15 is merged into RW-W18 (section 8.5).
 
-### 8.1 Offline simulated tests (Linux)
+### 8.1 Evidence classes
 
-| # | Area | Check | Pass condition |
+| Class | What it is | Where | Can establish | Cannot establish | Authorization |
+|---|---|---|---|---|---|
+| **EC-1** Read-only environmental inspection | Section 9 commands: read permissions, attributes, drive types, settings | Eric's PC, PowerShell 5.1 | Documented defaults hold or differ on Eric's PC; inputs for the location decision (E-1) | Any **behaviour**: whether creation is exclusive, whether a folder can be renamed while in use, how a junction is removed, how anything interacts with containment | A reviewed assignment asking Eric to run them |
+| **EC-2** Offline simulated tests | Synthetic fixtures; injected probe output (SDDL strings, attributes); Linux file system | Cloud (Linux) | Parsing, classification, journal logic, state machines, decision rules, Linux-equivalent file operations | Anything specific to Windows or NTFS | The implementing assignment |
+| **EC-3a** Native controlled mutation tests, **no permission change** | Boardroom test suite creates disposable synthetic fixtures (folders, files, junctions, file links where allowed, hard links, read-only attribute on fixture files, handles held open) under its own temporary fixture folder, and removes only them | Eric's PC (`npm.cmd run test:readiness` / `test:all`) | NTFS and Windows behaviour of the operations Boardroom performs | Behaviour of a real work root in Eric's chosen location | The implementing assignment's Windows run |
+| **EC-3b** Native fixture tests **that set permissions** | As EC-3a, but some fixtures get explicit security descriptors (protected private DACL, extra entries, null or empty DACL, deny entries) through the creation helper | Eric's PC | Contract A to C behaviour, exclusive creation, collision and interruption handling on NTFS | The real location's inherited parent permissions | **Separate explicit authorization** (a permission setting, even on disposable fixtures) |
+| **EC-4** Native integration with the real work root | Creation of the work root in Eric's chosen location; fake-provider attempts through the containment launcher | Eric's PC | End-to-end behaviour in the real location, containment interaction, timing | Provider behaviour | E-1 decided, E-2 authorized, and EC-1 evidence reviewed first (F-005A-1) |
+| **EC-5** Provider behaviour verification | Real provider commands | Eric's PC, M0B | Session persistence, memory, loaders (section 7.5) | — | **Not authorized** (M0B) |
+
+**Claims and the test that establishes each** (A-015-06):
+
+| Claim | Not established by | Established by |
+|---|---|---|
+| `C:\` and `%ProgramData%` default permissions on Eric's PC | — | EC-1 (RW-W01) |
+| A standard user may create a top-level folder | EC-1 shows the permission entry only | EC-4 (RW-W04) |
+| Exclusive creation refuses an existing folder | EC-1 | EC-3b (RW-W25) |
+| The private descriptor is in place at creation, children inherit it | EC-1 | EC-3b (RW-W19), then EC-4 (RW-W04, RW-W05) |
+| A folder in use as a current directory cannot be renamed or deleted | EC-1 | EC-3a (RW-W09, RW-W09b) |
+| Junction and link removal does not touch the target | EC-1 | EC-3a (RW-W14) |
+| Hard links and read-only files are left untouched | EC-1 | EC-3a (RW-W23, RW-W24) |
+| Working-directory changes do not weaken containment | EC-1, EC-3a | EC-4 (RW-W11, RW-W17) |
+| Provider sessions are isolated | Any directory test | EC-5 (M0B) |
+
+### 8.2 Steps referred to
+
+S1 to S6 are the implementation steps of section 11.
+
+### 8.3 Offline simulated tests (EC-2, cloud, Linux)
+
+All rows: environment cloud (Linux); authorization = the step's
+assignment; evidence = test output in the step's review packet. "Pre"
+lists preconditions.
+
+| # | Check (pre) | Expected result | Step |
 |---|---|---|---|
-| RW-L01 | Configuration | `--work-root` absent | Work root `NOT_CONFIGURED`; isolation `UNAVAILABLE`; missing prerequisite listed; no provider reaches the top level |
-| RW-L02 | Configuration | `--work-root` relative, UNC, `\\?\`, ADS, reserved name, `..`, trailing dot or space, too long | `INVALID`, specific reason each |
-| RW-L03 | Configuration | `--root` and `--work-root` together; `--root` alone | `--root` sets only the providers root; the work root comes only from `--work-root`; existing `--root` tests unchanged |
-| RW-L04 | Configuration | Work root inside or containing profile, `C:\Users`, `%LOCALAPPDATA%`, repository, providers root, home, personal provider folder (Windows paths simulated) | `INVALID` each |
-| RW-L05 | Canonical path | Real path differs from lexical path (simulated short name, link) | `INVALID` |
-| RW-L06 | Ancestor contamination | Each of the 14 names placed in an ancestor of the fixture work root (confined fixture, R24 pattern) | `CONTAMINATED`; outside-profile names never classified `personal-home` |
-| RW-L07 | Git | `.git` folder and `.git` file in an ancestor | `CONTAMINATED` |
-| RW-L08 | Links | Symbolic link as work root, as `attempts\`, as an ancestor | `INVALID` |
-| RW-L09 | Reparse points | Injected probe result with `ReparsePoint` on an ancestor that `lstat` reports as a plain folder | `INVALID` |
-| RW-L10 | Ownership and access | Injected probe results: owner other; inheritance on; extra Allow for Users, Authenticated Users, Everyone, CREATOR OWNER, unknown SID; only Deny extras; exact private list | Only the exact private list (and the Deny-only variant) is private; every other case not private; malformed output `UNCERTAIN` |
-| RW-L11 | Missing / inaccessible | Parent missing; `lstat` error; probe timeout | `INVALID`, `UNCERTAIN`, `UNCERTAIN` |
-| RW-L12 | Marker | Missing, malformed, other schema, unknown field; `FOREIGN` non-empty unmarked root | Strict, as homes marker; `FOREIGN` never adopted |
-| RW-L13 | Lifecycle | Successful fake attempt | Journal has `workdir-intent`, `workdir`, `workdir-verified`, `workdir-integrity verified`, `workdir-removed`, in order before/after `dispatch` as specified; folder gone |
-| RW-L14 | Uniqueness | Pre-created `a-<id>` (forced id collision through a test hook) | `EEXIST` → `unsupported`, budget consumed, no retry, existing folder untouched |
-| RW-L15 | Concurrency | Two attempts started concurrently in the same run and in two runs | Distinct folders; exclusive creation; no shared folder |
-| RW-L16 | Replacement | Test hook swaps the attempt folder between creation and pre-launch check; and after launch | Launch refused (`workdir-identity`); post-attempt swap gives integrity `failed`, reply withheld |
-| RW-L17 | Empty check | File placed in the attempt folder before pre-launch check | `workdir-not-empty`, no launch |
-| RW-L18 | Timeout / Stop / unexpected exit | Fake provider scenarios | Integrity checked, cleanup after containment, correct outcomes |
-| RW-L19 | Crash points | Crash host faults before `workdir-intent`, between intent and `workdir`, after `workdir`, after `dispatch`, after spawn | Recovery classifies each per 6.7; no automatic deletion when identity is unbound |
-| RW-L20 | Stale directories | Leftover `a-<id>` folders of closed attempts at start-up | Removed once; journal entries; no reuse |
-| RW-L21 | Cleanup safety | Attempt folder containing a symbolic link to a sentinel folder outside the work root | Link removed; sentinel and its content intact |
-| RW-L22 | Cleanup safety | Identity mismatch, foreign name, missing journal entry, unresolved attempt | No deletion; quarantine or `FOREIGN` as specified |
-| RW-L23 | Cleanup bounds | More than the entry or depth bound | Stops, quarantined |
-| RW-L24 | M1 rule | Integrity `failed` or `unknown` | Result marked ineligible; attempt counted |
-| RW-L25 | Journal compatibility | Replay of a pre-005 journal; journal with torn final `workdir*` entry | Valid; existing F-004 behaviour |
-| RW-L26 | TA-1 | `UNCERTAIN` fixture | Next action does not recommend `--root`; names the runtime work root; R23 item text updated |
-| RW-L27 | Environment | `GIT_DIR`, `GIT_WORK_TREE` in parent environment | Absent from the child environment |
-| RW-L28 | Regression | `npm run test:all`, `npm run typecheck` | Existing M0A and readiness suites pass unchanged except the documented expectation changes |
+| RW-L01 | `--work-root` absent | `NOT_CONFIGURED`; isolation `UNAVAILABLE`; missing prerequisite listed; no provider at the top level | S2 |
+| RW-L02 | `--work-root` relative, UNC, `\\?\`, ADS, reserved name, `..`, trailing dot or space, too long | `INVALID`, specific reason each | S2 |
+| RW-L03 | `--root` with and without `--work-root` | `--root` sets only the providers root; existing `--root` tests unchanged | S2 |
+| RW-L04 | Work root inside or containing profile, `C:\Users`, `%LOCALAPPDATA%`, repository, providers root, home, personal provider folder (Windows paths simulated) | `INVALID` each | S2 |
+| RW-L05 | Real path differs from lexical path (simulated short name, link) | `INVALID` | S2 |
+| RW-L06 | Each of the 14 names in an ancestor (confined fixture, R24 pattern) | `CONTAMINATED`; never `personal-home` outside the profile | S2 |
+| RW-L07 | `.git` folder and `.git` file in an ancestor | `CONTAMINATED` | S2 |
+| RW-L08 | Symbolic link as work root, as `attempts\`, as an ancestor | `INVALID` | S2 |
+| RW-L09 | Injected `ReparsePoint` attribute on an ancestor that `lstat` reports as a plain folder | `INVALID`; access list not read for that path | S2 |
+| RW-L10 | Injected SDDL for contract A: exact private set; extra Users / Authenticated Users / Everyone / INTERACTIVE / CREATOR OWNER / OWNER RIGHTS / unknown SID; inheritance not protected; inherited entry on the root; `IO` or `NP` flags; owner Administrators or other | Only the exact set passes; each other case `INVALID` (not private or not usable, as specified in 5.5) | S2 |
+| RW-L11 | Parent missing; `lstat` error; probe timeout; probe unavailable | `INVALID`, `UNCERTAIN`, `UNCERTAIN`, `UNCERTAIN` | S2 |
+| RW-L12 | Marker missing, malformed, other schema, unknown field; non-empty unmarked root; empty unmarked root | Strict, as the homes marker; non-empty → `FOREIGN`; empty unmarked → `EXISTS_NOT_OWNED` (no `ADOPTABLE`) | S2 |
+| RW-L13 | Successful fake attempt with a fixture work root | Journal entries in the order of 6.2 and 6.3; folder removed | S5 |
+| RW-L14 | Pre-created `a-<id>` (forced id collision via test hook) | `EEXIST` → `unsupported`, budget consumed, no retry, existing folder untouched | S5 |
+| RW-L15 | Two attempts concurrently, same run and two runs | Distinct folders; exclusive creation | S5 |
+| RW-L16 | Test hook swaps the attempt folder between 5b and 5c; and after launch | Launch refused (`workdir-identity`); post-attempt swap → integrity `failed`, class B1, reply withheld | S5 |
+| RW-L17 | File placed in the attempt folder before 5c | `workdir-not-empty`, no launch | S5 |
+| RW-L18 | Timeout, Stop, unexpected exit scenarios | Integrity checked; cleanup only after containment; correct outcomes | S5 |
+| RW-L19 | Crash host faults before `workdir-intent`, between intent and `workdir`, after `workdir`, after `dispatch`, after spawn | Classified per 6.7; no automatic deletion when identity is unbound (C1) | S5 |
+| RW-L20 | Leftover folders of closed, verified attempts at start-up | Removed once in the start-up pass; no reuse | S5 |
+| RW-L21 | Attempt folder holding a symbolic link to an external sentinel folder | Link removed; sentinel content, mode and timestamps unchanged | S5 |
+| RW-L22 | Identity mismatch, foreign name, missing journal entry, unresolved attempt | No deletion; classes B1, C3, C3, C4 | S5 |
+| RW-L23 | Entry or depth bound exceeded | Stop; class A4 | S5 |
+| RW-L24 | Integrity `failed` or `unknown` | Reply ineligible; attempt counted | S5 |
+| RW-L25 | Replay of a pre-005 journal; torn final `workdir*` entry | Valid; existing F-004 behaviour | S5 |
+| RW-L26 | TA-1: `UNCERTAIN` fixture | No next action recommends `--root`; text names the runtime work root; R23 item text updated | **S1** |
+| RW-L27 | `GIT_DIR`, `GIT_WORK_TREE` in the parent environment | Absent from the child environment | S5 |
+| RW-L28 | `npm run test:all`, `npm run typecheck` | Pass, apart from documented expectation changes | Every step |
+| **RW-L29** | Grok: mount points and volume GUID paths. Work root given as `\\?\Volume{GUID}\...`; a junction (mount point) to a volume as work root or ancestor (lstat simulated); `DriveInfo` simulated for a folder-mounted volume | Volume GUID path `INVALID` (V1); mount point `INVALID` (V7, both detections); no access list read through it | S2 |
+| **RW-L30** | Protected root with correctly inherited children: injected SDDL for contract A on the root and contract B/C on `attempts\` and `a-<id>` | All pass; usable | S2 (parser), S5 (lifecycle) |
+| **RW-L31** | Unexpected inherited access: an extra inherited entry on `attempts\` or `a-<id>`; protection enabled on a child; an explicit entry on a child | `INVALID` (contract B or C); in the lifecycle, class B2 | S2, S5 |
+| **RW-L32** | Null DACL (`D:NO_ACCESS_CONTROL`); empty DACL (`D:P` with no entries); DACL absent; truncated SDDL | `INVALID` not private; `INVALID` not usable; `UNCERTAIN`; `UNCERTAIN` | S2 |
+| **RW-L33** | Insufficient owner rights and denies: current user lacks `FA`; a deny entry for the user, for a group of the user, for another principal; an object or callback entry | Not usable → `INVALID`; any deny or unknown entry type → `UNCERTAIN` | S2 |
+| **RW-L34** | Ancestor permissions (G9): another principal with `DELETE`, `WRITE_DAC`, `WRITE_OWNER` on an ancestor, or `FILE_DELETE_CHILD` on the parent of the next folder; inherit-only entries on the ancestor | First group `INVALID`; inherit-only entries ignored for the ancestor itself | S2 |
+| **RW-L35** | Hard-linked external sentinel: a file in the attempt folder hard-linked to a sentinel outside the work root (Linux hard link) | Inventory reports `nlink > 1`; nothing removed; class B4; reply withheld; sentinel content, mode, link count and timestamps unchanged | S5 |
+| **RW-L36** | Read-only cleanup refusal: injected read-only attribute on a fixture file | File not removed; no attribute change attempted (spy on every file-system call); class A2 | S5 |
+| **RW-L37** | Concurrent work-root creation collision: simulated helper returns `ERROR_ALREADY_EXISTS`; two creation commands racing on a fixture path | Refused, `EXISTS_NOT_OWNED`; nothing written into the folder; exactly one `workroot-created` at most | S3 |
+| **RW-L38** | Interrupted creation before marker completion: faults after C1, C2, C3, during C5 (partial marker), after C5 | R1 to R5 of 6.9 exactly; no overwrite of a partial marker; launches blocked while `INCOMPLETE` | S3 |
+| **RW-L39** | Quarantine severity and recovery: one fixture per row of 6.10 | Blocking, eligibility, retry and acknowledgement exactly as the matrix; no provider retry | S5 |
+| **RW-L40** | Directory identity replacement during cleanup: test hook swaps a subfolder or `F` between inventory and removal, and between two removals | Stop; class B1; nothing removed after the swap | S5 |
 
-### 8.2 Native Windows verification [Eric]
+### 8.4 Native Windows tests [Eric's PC]
 
-| # | Area | Check | Mode | Pass condition |
-|---|---|---|---|---|
-| RW-W01 | Baseline | Section 9 read-only steps | Read-only | Output supplied; documented defaults confirmed or differences recorded |
-| RW-W02 | Configuration | Readiness with no `--work-root` | Read-only | `NOT_CONFIGURED`; profile `CLAUDE.md` no longer drives the verdict |
-| RW-W03 | Configuration | Readiness with `--work-root` set to an absent folder under `C:\` | Read-only | `ABSENT`; ancestors scanned; `C:\` access shown as evidence |
-| RW-W04 | Ownership / access | Creation of the work root with the private descriptor | **Authorized** | Created; owner = Eric's SID; protected; exactly user, SYSTEM, Administrators; verified by the tool and by `Get-Acl` |
-| RW-W05 | Inheritance | `attempts\` and a test attempt folder | Authorized | Inherit the private list exactly |
-| RW-W06 | Other users | Effective access for another local standard account (only if one exists; otherwise recorded as not testable) | Read-only (`Get-Acl` review) | No entry grants that account anything |
-| RW-W07 | Not private | Readiness against a folder with default inherited permissions (one Eric already has, or skipped) | Read-only | Refused as not private |
-| RW-W08 | Junction refusal | Junction as work root and as ancestor (native, R22 pattern) | Test suite | `INVALID` |
-| RW-W09 | Replacement | Rename or delete of the attempt folder while a fake provider runs in it | Test suite | Refused by Windows (sharing violation); integrity unaffected |
-| RW-W10 | Reparse attribute | Probe reports `ReparsePoint` for a junction and is clean for a plain folder | Test suite | As stated |
-| RW-W11 | Fake attempts | Fake-provider attempts through the containment launcher with the new working directory | Test suite | Containment verdict still ACCEPTED 21/21; attempt folders created, verified, removed |
-| RW-W12 | Timing | Pre-launch revalidation duration | Test suite | Recorded; under 3 seconds **[Recommendation]** |
-| RW-W13 | Stale / interrupted | Crash host on Windows: stale folders after a crash; recovery pass | Test suite | As RW-L19, RW-L20 |
-| RW-W14 | Cleanup safety | Junction and file symbolic link (where permitted) inside an attempt folder pointing to a sentinel | Test suite | Link removed; sentinel intact |
-| RW-W15 | Locked file | File held open by a still-running fake process at cleanup time | Test suite | Not possible after containment confirms an empty job; if forced through a hook: quarantined, no force |
-| RW-W16 | Sanitization | Reports and logs | Review | No user name, no SID of Eric, no full path, no 64-hex value |
-| RW-W17 | Compatibility | `npm run test:all`, `npm run verify:windows` | Test suite | Same results as run 2 and run 4 apart from documented changes |
+"Evidence" means what Eric keeps and supplies, after the sanitization
+check (RW-W16). The Boardroom test runs remove only their own
+fixtures.
 
-### 8.3 Existing evidence that is **not** repeated, and why some is
+| # | Check (pre) | Expected result | Class | Authorization | Evidence | Step |
+|---|---|---|---|---|---|---|
+| RW-W01 | Section 9 commands (none) | Output supplied; documented defaults confirmed or differences recorded | EC-1 | Read-only run requested by an assignment | Sanitized console output | S2 (before S4; F-005A-1) |
+| RW-W02 | Readiness without `--work-root` (S2 code) | `NOT_CONFIGURED`; the profile `CLAUDE.md` no longer drives the verdict | EC-1 | As above | Sanitized readiness report | S2 |
+| RW-W03 | Readiness with `--work-root` set to an absent folder under `C:\` | `ABSENT`; ancestors and `C:\` checked (G9) | EC-1 | As above | Report | S2 |
+| RW-W04 | Real work-root creation in Eric's chosen location (EC-1 reviewed; E-1, E-2 decided) | Created by the exclusive helper call; owner Eric; contract A; marker; `attempts\` contract B; journal R6 | EC-4 | **E-2 authorization** | Report, journal excerpt (ids only) | S4 |
+| RW-W05 | `attempts\` and a test attempt folder in the real root | Contract B and C: no explicit entries, exactly the three inherited; file IDs stable across two reads | EC-4 | As RW-W04 | Report | S4 |
+| RW-W06 | Other local accounts (only if one exists; else recorded as not testable) | No entry grants that account anything (read-only review of the real root) | EC-1 after S4 | Read-only | Report | S4 |
+| RW-W07 | Readiness against a folder with default inherited permissions that already exists (skipped if none) | Refused as not private | EC-1 | Read-only | Report | S2 |
+| RW-W08 | Junction as work root and as ancestor (fixture) | `INVALID` | EC-3a | Step authorization | Test output | S2 |
+| RW-W09 | Rename and delete of an attempt folder while a fake process uses it as current directory (fixture) | Refused by Windows | EC-3a | Step authorization | Test output | S5 |
+| RW-W09b | Rename of the **parent** of a folder in use as a current directory (fixture) | Result recorded (refused or allowed); the design relies on permissions either way | EC-3a | Step authorization | Test output | S5 |
+| RW-W10 | Probe reports `ReparsePoint` for a junction and is clean for a plain folder; access list not read for the junction | As stated | EC-3a | Step authorization | Test output | S2 |
+| RW-W11 | Fake attempts through the launcher with attempt folders in the real root | Containment verdict ACCEPTED 21/21; folders created, verified, removed | EC-4 | Step authorization (after S4) | `verify:windows` summary | S6 |
+| RW-W12 | Timing: revalidation duration; revalidation end to spawn return; spawn to `ready` | Recorded and reviewed (section 5.8); revalidation under 3 seconds **[Recommendation]** | EC-3a, repeated in EC-4 | Step authorization | Timing table | S5, S6 |
+| RW-W13 | Crash host on Windows: stale folders after a crash; start-up pass | As RW-L19, RW-L20 | EC-3b (needs a private fixture root) | EC-3b authorization | Test output | S5 |
+| RW-W14 | Junction and file symbolic link (where creatable without elevation) inside an attempt folder, pointing to a sentinel | Link removed; sentinel content, attributes and access list unchanged (compared before and after) | EC-3a | Step authorization | Test output with before/after digests | S5 |
+| RW-W15 | **Merged into RW-W18** (section 8.5) | — | — | — | — | — |
+| RW-W16 | Sanitization of all reports and logs | No user name, no SID of Eric, no full path, no 64-hex value | Review | — | Scan result | Every step |
+| RW-W17 | `npm.cmd run test:all`, `npm.cmd run verify:windows` | Same results as run 2 and run 4 apart from documented changes | EC-3a / EC-4 | Step authorization | Summaries | S5, S6 |
+| **RW-W18** | Grok: locked file after the job reports empty. A separate fixture process **outside** the job (standing in for antivirus or the indexer) holds a file in the attempt folder open without delete sharing; also the impossible in-job case forced through a hook (former RW-W15) | Class A1: folder kept, `workdir-cleanup-deferred`; removed at the next pass after the handle closes; no force, no attribute change | EC-3a | Step authorization | Test output | S5 |
+| **RW-W19** | Protected root with correctly inherited children, on a fixture created by the helper | Contract A on the fixture root; B and C on children, read through both the helper handle and the probe | EC-3b | **EC-3b authorization** | Test output | S3 |
+| **RW-W20** | Unexpected inherited access: fixture root created with an extra inheritable entry (for example Users read) | Children fail contract B/C; root fails A | EC-3b | EC-3b authorization | Test output | S3 |
+| **RW-W21** | Null DACL and empty DACL fixtures | Not private; not usable (as RW-L32), confirming the probe's SDDL on real NTFS | EC-3b | EC-3b authorization | Test output | S3 |
+| **RW-W22** | Insufficient owner rights and deny entries: fixtures with the user's entry missing, a deny entry, an `OWNER RIGHTS` entry | Not usable or `UNCERTAIN` as RW-L33 | EC-3b | EC-3b authorization | Test output | S3 |
+| **RW-W23** | Hard-linked external sentinel: a fixture file in an attempt folder hard-linked to a sentinel outside the fixture work root | Not removed; class B4; sentinel content, attributes, access list and link count unchanged | EC-3a | Step authorization | Before/after digests | S5 |
+| **RW-W24** | Read-only cleanup refusal: a fixture file with the read-only attribute (set by the test on its own fixture file); also hard-linked to an external read-only sentinel | Not removed; class A2 (and B4 for the hard link); no attribute changed on either | EC-3a | Step authorization | Before/after attributes | S5 |
+| **RW-W25** | Concurrent work-root creation collision: two helper calls on one fixture path; and a folder pre-created by the test | Exactly one creation succeeds; the other, and the pre-created case, `EXISTS_NOT_OWNED`; nothing written into the pre-created folder | EC-3b | EC-3b authorization | Test output | S3 |
+| **RW-W26** | Interrupted creation before marker completion (fault points C2 to C5 on a fixture) | R1 to R5 classification as RW-L38, on NTFS | EC-3b | EC-3b authorization | Test output | S3 |
+| **RW-W27** | Quarantine severity and recovery on NTFS: one fixture per class (A1, A2, B1, B3, B4, C1, C3) | As the 6.10 matrix | EC-3b (private fixture root) | EC-3b authorization | Test output | S5 |
+| **RW-W28** | Directory identity replacement during cleanup on NTFS (rename-swap of a subfolder between inventory and removal) | Stop; class B1; nothing removed after the swap | EC-3a | Step authorization | Test output | S5 |
+| **RW-W29** | Grok: a junction to a volume GUID path as ancestor (only if creatable without elevation; otherwise recorded as not testable and covered by RW-L29) | `INVALID` | EC-3a | Step authorization | Test output | S2 |
+
+### 8.5 Overlap review
+
+| New item | Overlaps | Resolution |
+|---|---|---|
+| Grok RW-W18 (locked files after job empty) | 005A RW-W15 (locked file, hook) | Merged into RW-W18; RW-W15 kept as a retired number so earlier references stay traceable |
+| Grok RW-L29 (mount points, volume GUID paths) | RW-L02 (UNC, `\\?\`), RW-L08 (links) | Kept separate: L29 covers the volume-specific forms; L02 and L08 unchanged |
+| Protected root with inherited children | RW-W05 (real root) | RW-L30 (parser), RW-W19 (fixture, S3) added; RW-W05 now expects contract B/C explicitly |
+| Unexpected inherited access | RW-L10 (root entries) | RW-L10 limited to the root; RW-L31 and RW-W20 cover children |
+| Null and empty DACLs | — | RW-L32, RW-W21 |
+| Insufficient owner rights | RW-L10 (partly) | RW-L33, RW-W22 |
+| Hard-linked sentinels | RW-L21, RW-W14 (symbolic links only) | RW-L35, RW-W23 |
+| Read-only cleanup refusal | — | RW-L36, RW-W24 |
+| Concurrent creation collision | RW-L14, RW-L15 (attempt folders) | RW-L37, RW-W25 (work root) |
+| Interrupted creation before marker | RW-L19 (attempt folders) | RW-L38, RW-W26 (work root) |
+| Quarantine severity and recovery | RW-L22 | RW-L39, RW-W27 |
+| Identity replacement during cleanup | RW-L16 (before and after launch) | RW-L40, RW-W28 |
+| Ancestor rename while in use | RW-W09 (folder itself) | RW-W09b |
+| Ancestor delete rights (G9) | — | RW-L34 |
+
+### 8.6 Existing evidence that is **not** repeated, and why some is
 
 | Existing evidence | Re-run? | Reason |
 |---|---|---|
-| M0A containment run 4 (21/21) | **Yes, as RW-W11/W17** | The launch path's working directory and pre-launch steps change in `spawn-attempt.ts`; the launcher binary does not change |
+| M0A containment run 4 (21/21) | **Yes, as RW-W11 / RW-W17** | The launch path's working directory and pre-launch steps change in `spawn-attempt.ts`; the launcher binary does not change |
 | Readiness run 2 W-R1 to W-R15 | **Partly** | W-R7 and W-R11 expectations change (work root); the rest is re-run only as part of `test:all` because the tool version changes |
 | R22 native junction tests | Not separately | Still part of the readiness suite; RW-W08 adds the work-root cases |
 | Discovery, signatures, identity | No | Unchanged code |
@@ -771,6 +1158,14 @@ deletes anything, and none runs a provider. Open "Windows PowerShell"
 normally (not as administrator). Before sharing the output, replace your
 user name and your own SID (the `S-1-5-21-...` value) with
 `<user>` / `<user-sid>`.
+
+**What these steps can and cannot establish** (A-015-06): they are
+evidence class EC-1 (section 8.1). They show the permissions, attributes
+and settings that exist on Eric's PC, and so confirm or contradict the
+documented defaults behind section 4. They **cannot** establish actual
+folder creation behaviour, exclusive creation, rename locking, junction
+removal, hard-link handling or any interaction with containment; those
+need the EC-3a, EC-3b and EC-4 tests named in section 8.1.
 
 ```powershell
 # 1. PowerShell and Windows version (read-only)
@@ -839,13 +1234,15 @@ decision).
 | `src/readiness/types.ts` | `WorkRootReport`, statuses, access verdict types |
 | `tools/readiness/run.ts` | `--work-root` option and usage text |
 | `tools/readiness/report.ts` | Work-root section; schema version; `READINESS_TOOL_VERSION`, `READINESS_ASSIGNMENT_ID` |
-| New: work-root creation (script or module) | Authorized creation with a private descriptor (`[System.IO.Directory]::CreateDirectory(path, DirectorySecurity)`), marker, verify after |
+| New: `native/win-workroot/` (separate from the launcher) | Small pinned helper: exclusive `CreateDirectoryW` with the private descriptor, handle-based readback (file ID, attributes, descriptor), refuses elevation; reproducible build and SHA-256 pin like the launcher (E-12) |
+| New: work-root creation module and command | Creation contract C0 to C6, work-root journal, recovery R1 to R6 (section 6.9) |
+| New: SDDL parser and contract evaluator | Contracts A to D, rules G1 to G9 (section 5.5) |
 | `src/m0/spawn-attempt.ts` | Steps 4c, 5a to 5c, 8, 9 of section 6.3; `mkdtempSync` replaced by exclusive `mkdir` of `a-<attemptId>` |
 | `src/m0/attempt-registry.ts` | `workdir*` journal entries, replay validation, recovery classification (6.7) |
 | `src/m0/types.ts` | `blocked_isolation` outcome; `workdirIntegrity` in `AttemptResult` |
 | New: `src/m0/attempt-workdir.ts` | Creation, identity binding, revalidation, cleanup walker |
 | `tools/diagnostics/*`, `test/fixtures/crash-host.ts`, `test/m0a/helpers.ts` | Pass a validated fixture work root; new crash points |
-| New tests | Readiness R25+ (RW-L01 to RW-L12, RW-L26), M0A T42+ (RW-L13 to RW-L25, RW-L27) |
+| New tests | Readiness R25+ (RW-L01 to RW-L12, RW-L26, RW-L29 to RW-L34, RW-L37, RW-L38), M0A T42+ (RW-L13 to RW-L25, RW-L27, RW-L35, RW-L36, RW-L39, RW-L40), native fixture tests (section 8.4) |
 | `tools/diagnostics/report.ts` | `ASSIGNMENT_ID`, tool version |
 | Unchanged | `native/win-job-launcher/*` (no launcher change), billing guard, containment verdict logic |
 
@@ -853,20 +1250,31 @@ decision).
 
 ## 11. Proposed implementation sequence
 
-Each step is a separate assignment number for the Architect to assign;
-none is authorized by this proposal.
+Each step is a separate assignment for the Architect to number. None is
+authorized by this proposal. Read-only validation, real work-root
+creation and the harness lifecycle are **never combined in one
+authorization**.
 
-| Step | Content | Needs | Native Windows |
-|---|---|---|---|
-| 1 | **TA-1** wording and regression (3.6) | Authorization | No (cloud tests suffice; picked up by the next native run) |
-| 2 | **Work-root configuration and read-only validation** in the readiness tool: `--work-root`, V1 to V12, probe extensions, report section, `NOT_CONFIGURED`, `--init` no longer plans the legacy work directory; tests RW-L01 to RW-L12; new ADR text | Authorization; E-1, E-3, E-7 | Yes: RW-W01 to RW-W03, RW-W07, RW-W08, RW-W10 (read-only) |
-| 3 | **Authorized work-root creation** with the private descriptor, marker, verify after; preview and apply separated as with `--init` | Authorization **including the permission setting (E-2)** | Yes: RW-W04 to RW-W06 |
-| 4 | **Harness attempt lifecycle**: section 6 in `src/m0`; tests RW-L13 to RW-L25, RW-L27; diagnostics | Authorization; E-5, E-6 | Yes: RW-W09, RW-W11 to RW-W17 |
-| 5 | Documentation, evidence, ADR acceptance request | Eric | — |
+| Step | Content | Creates a real work root? | Changes permissions? | Native Windows evidence | Depends on |
+|---|---|---|---|---|---|
+| **S1** | **TA-1** wording and regression (3.6, RW-L26) | No | No | None required (picked up by the next native run) | — |
+| **S2** | Work-root configuration and **read-only** validation in the readiness tool: `--work-root`, V1 to V12, contracts A to D and G1 to G9 (SDDL parser), probe extensions (attributes, SDDL, token SIDs), report section, `NOT_CONFIGURED`, `--init` stops planning the legacy work directory | No | No | EC-1: RW-W01 to RW-W03, RW-W07; EC-3a: RW-W08, RW-W10, RW-W29 | S1 (or merged with S1) |
+| **S3** | Creation helper (source, reproducible build, pin) and its **fixture** tests; creation contract C0 to C6, recovery R1 to R6 on fixtures | No | **Yes, on disposable fixtures only** (EC-3b) | EC-3b: RW-W19 to RW-W22, RW-W25, RW-W26 | S2; E-12 decided; EC-3b authorization |
+| **S4** | **Real work-root creation** on Eric's PC in the chosen location | **Yes** | **Yes** (private descriptor at creation) | EC-4: RW-W04 to RW-W06 | S2 native evidence reviewed (F-005A-1); S3 accepted; E-1, E-2 decided; explicit authorization |
+| **S5** | Harness attempt lifecycle in `src/m0` (sections 6.2 to 6.10): cloud tests RW-L13 to RW-L25, RW-L27, RW-L30, RW-L31, RW-L35, RW-L36, RW-L39, RW-L40; native fixture tests | No | Only for the EC-3b rows (RW-W13, RW-W27), which reuse S3's fixture authorization | EC-3a: RW-W09, RW-W09b, RW-W12, RW-W14, RW-W18, RW-W23, RW-W24, RW-W28; EC-3b: RW-W13, RW-W27 | Cloud part: S2 (shared validation module) only; native EC-3b part: S3 |
+| **S6** | Integration evidence with the real root; documentation; ADR-007 acceptance request | Uses S4's root | No | EC-4: RW-W11, RW-W12, RW-W17 | S4, S5 |
 
-Steps 1 and 2 can be one assignment if the Architect prefers. Step 4
-does not depend on step 3 for cloud work (fixtures), but its native run
-needs a real work root from step 3. M0B stays unauthorized throughout.
+**Which steps need no real work root and no permission change:** S1, S2
+and the cloud and EC-3a parts of S5. S3 needs a permission-setting
+authorization limited to disposable fixtures. Only S4 creates the real
+work root, and only S4 and S6 use it.
+
+**Dependency notes.** S5's cloud work can proceed in parallel with S3
+and S4, but per the project rules parallel development needs explicit
+authorization and must not touch the same files; the recommended order
+is S1 → S2 → S3 → S5 → S4 → S6 (S4 placed late, so the real folder is
+created only once the lifecycle that uses it is ready). M0B stays
+unauthorized throughout.
 
 ---
 
@@ -874,9 +1282,9 @@ needs a real work root from step 3. M0B stays unauthorized throughout.
 
 **[Recommendation]** Keep ADR-005 for the provider homes and move the
 runtime work-root rules into a new **ADR-007 "Runtime work root and
-per-attempt working directories" (Proposed)**, created by the step 2
+per-attempt working directories" (Proposed)**, created by the step S2
 assignment (E-8). ADR-005 then changes as follows. **None of these edits
-is applied in 005A**; the ADR file only gains a pointer to this section.
+is applied in 005A or 005A.1**; the ADR file only gains a pointer to this section.
 
 | Section | Current | Proposed revision |
 |---|---|---|
@@ -900,19 +1308,23 @@ into ADR-005 as a new section 1b and the title stays.
 
 ## 13. Decisions required from Eric
 
-| # | Decision | Options | Recommendation |
-|---|---|---|---|
-| E-1 | Runtime work-root location | (a) a new top-level folder on the system drive, name chosen by Eric; (b) a folder on another fixed NTFS drive; (c) defer | **(a)**, name of Eric's choosing (for example `C:\BoardroomRuntime`) |
-| E-2 | May Boardroom, in a later assignment, create that folder with a private security descriptor (a Windows permission setting on its own new folder, no elevation)? | (a) yes, at creation only; (b) no, Eric creates and hardens it by hand (L4) | **(a)**: no exposure window, no manual `icacls` steps |
-| E-3 | Who may access the work root | (a) Eric's account, SYSTEM, Administrators; (b) Eric's account and SYSTEM only | **(a)**: excluding administrators gives no real protection and complicates manual recovery |
-| E-4 | Is confidentiality against other local accounts mandatory (refuse non-private folders)? | (a) mandatory; (b) warning only | **(a)**: fail closed, matches spec rule 3 |
-| E-5 | Retention of attempt folders | (a) remove after each attempt; (b) keep the last N for diagnostics | **(a)** |
-| E-6 | Do quarantined (uncleanable) folders block new launches? | (a) no, reported only; (b) yes | **(a)**; foreign entries in the work root and unresolved processes still block |
-| E-7 | How owner, access and reparse attributes are read | (a) extend the existing read-only PowerShell probe; (b) a new pinned native helper | **(a)**: reuses a reviewed mechanism, no new binary |
-| E-8 | ADR form | (a) new ADR-007 for the runtime work root, ADR-005 narrowed; (b) everything in ADR-005 | **(a)** |
-| E-9 | Provider session data in the homes | (a) verify in M0B and rely on provider switches; (b) design a separate purge mechanism later | **(a)** first; revisit if M0B shows persistence cannot be switched off |
-| E-10 | Readiness without `--work-root` | (a) `NOT_CONFIGURED`; (b) keep reporting the legacy derived directory | **(a)** |
-| E-11 | Accept ADR-005 (still pending, unchanged by 005A) | — | Unchanged; Eric's decision |
+Revised in 005A.1. The Architect's current preferences are shown; they
+are recommendations, not approvals. No filesystem location is approved.
+
+| # | Decision | Options | Claude's recommendation | Architect (current) |
+|---|---|---|---|---|
+| E-1 | Runtime work-root location | (a) a new top-level folder on the system drive, name chosen by Eric; (b) a folder on another fixed NTFS drive; (c) defer | **(a)**, **conditional on** the EC-1 read-only evidence (RW-W01) confirming the documented `C:\` defaults on Eric's PC | Top-level system-drive folder, conditional on evidence |
+| E-2 | May Boardroom, in a later assignment (S4), create that folder with a private descriptor **at creation** (exclusive; never public-then-replaced; no elevation)? Separately: may S3 set permissions on disposable test fixtures? | (a) yes, each by its own authorization; (b) no | **(a)**, as two separate authorizations | Private descriptor at creation, separately authorized |
+| E-3 | Who may access the work root | (a) Eric's account, SYSTEM, Administrators; (b) Eric's account and SYSTEM only | **(a)** | (a) |
+| E-4 | Confidentiality against other local accounts | (a) mandatory (refuse non-private folders); (b) warning only | **(a)** | Mandatory |
+| E-5 | Retention of attempt folders | (a) remove after each attempt once integrity is decided; (b) keep the last N | **(a)** | Remove after completion |
+| E-6 | Quarantine policy (**revised**) | (a) severity-based matrix of section 6.10, all class B conditions block launches; (b) the same, but B3 and B4 (reparse points or hard links the provider created inside its own folder) withhold the reply without blocking; (c) the 005A blanket rule (withdrawn) | **(a)**; (b) is acceptable if blocking proves impractical | Severity-based policy |
+| E-7 | How attributes, owner and permissions are **read** | (a) extend the existing read-only PowerShell probe (SDDL text, attributes, token SIDs); (b) the native helper for reads as well | **(a)** where sufficient (all read-only checks); the helper's handle-based read is used only right after creation (C4) | Existing read-only probe where sufficient |
+| E-8 | ADR form | (a) new ADR-007 for the runtime work root, ADR-005 narrowed; (b) everything in ADR-005 | **(a)** | Separate ADR-007 |
+| E-9 | Provider session data in the homes | (a) verify in M0B and rely on provider switches; (b) design a purge mechanism later | **(a)** first | Verify provider session isolation during M0B |
+| E-10 | Readiness without `--work-root` | (a) `NOT_CONFIGURED`; (b) keep the legacy derived directory | **(a)** | `NOT_CONFIGURED` |
+| E-11 | Accept ADR-005 (still Proposed, unchanged by 005A and 005A.1) | — | Eric's decision | Deferred to Eric |
+| **E-12** (new) | Creation primitive for the work root (A-015-03) | (a) small separate native helper calling `CreateDirectoryW` with the descriptor, pinned like the launcher; (b) `CreateDirectoryW` through PowerShell `Add-Type`; (c) .NET `Directory.CreateDirectory` (rejected: not exclusive) | **(a)** | Not yet stated |
 
 ---
 
@@ -929,13 +1341,78 @@ into ADR-005 as a new section 1b and the title stays.
 | R-7 | Providers may persist session data in homes and reuse it | Documented in part; unverified for installed versions | Section 7.5; M0B; E-9 |
 | R-8 | Providers may load instructions from locations not in the 14 names | Documented limit | Unchanged ADR-005 limitation |
 | R-9 | Administrators and Eric's own processes are outside the threat model | Design choice | Section 4.3; E-3 |
-| R-10 | A new outcome `blocked_isolation` affects result consumers and tests | Design | Listed in step 4 |
+| R-10 | A new outcome `blocked_isolation` affects result consumers and tests | Design | Listed in step S5 |
 | R-11 | Antivirus or Controlled Folder Access could block writes in the new folder | Assumption | Observed in RW-W11; not changed by Boardroom |
 | R-12 | Long paths written by providers inside attempt folders | Assumption | V3 limit; step 10 of section 9 |
 | R-13 | `DriveInfo` reports NTFS for some volumes with unusual setups (for example mounted folders) | Assumption | V6 canonical check and reparse attribute catch mount points |
-| R-14 | Removing the legacy work-directory step changes the `--init` preview count | Assumption | Confirmed in step 2 tests |
+| R-14 | Removing the legacy work-directory step changes the `--init` preview count | Assumption | Confirmed in step S2 tests |
+| R-15 | A new native helper adds a reviewed, pinned binary (build, hash, review cost) | Design (E-12) | Same process as the launcher; launcher untouched |
+| R-16 | `Get-Acl` follows a link when reading permissions | Documented, re-verify | Attributes read first; reparse → no access-list read (5.5) |
+| R-17 | Renaming an ancestor of a folder in use may be allowed on NTFS | Evidence needed | RW-W09b; permissions (G9) are the primary control |
+| R-18 | Strict rules (deny entries, all class B blocking) may refuse more than necessary | Design choice | Fail closed; relaxations are explicit options (E-6) |
+| R-19 | Class A residue accumulates (read-only or locked files) | Assumption | Threshold of 20 blocks launches; manual removal |
 
 ---
 
-*Prepared in Assignment 005A. Documentation only; no code, dependency,
-permission or provider action. For independent architectural review.*
+---
+
+## 15. Review record and correction traceability (005A.1)
+
+### 15.1 Verdicts
+
+| Reviewer | Reviewed head | Verdict |
+|---|---|---|
+| Architect (ChatGPT) | `1d27b5d` | **Revisions required before merge**; Option B architecture approved |
+| Grok Review 015 | `1d27b5d` | **Approve with conditions**; Option B architecture approved |
+
+The review texts were relayed by Eric as a consolidated summary in
+Assignment 005A.1; the full texts were not supplied to Claude.
+
+### 15.2 Grok Review 015 dispositions
+
+| Finding | Disposition | Where |
+|---|---|---|
+| **F-005A-1** Native read-only permission inspection before authorizing actual work-root creation | **Accepted.** RW-W01 (EC-1) is a precondition of S4 and of the E-1 decision. Clarified throughout that the design sets the private descriptor **during** exclusive creation and never creates a public folder whose permissions are then replaced | Sections 1, 4.3, 6.9, 8.1, 11, 13 (E-1, E-2) |
+| **F-005A-2** Keep dual reparse-point detection; unknown reparse behaviour fails closed | **Accepted and retained.** Node `lstat` plus the `ReparsePoint` attribute for validation; in cleanup, unknown reparse types are never removed (class B3) | Sections 5.3, 5.5 (read order), 6.6, 6.10 |
+| **F-005A-3** Retain timing measurement; sequence interpretation | **Accepted with correction.** The review read the final revalidation as happening after the launcher reports `ready`. In section 6.3 it runs **before** `dispatch` and the spawn call. Section 5.8 now documents the exact order, the residual windows W1 to W4, and the timing evidence. Launcher protocol and containment unchanged | Sections 5.8, 6.3; RW-W12, RW-W09b |
+| Grok RW-L29 (mount points, volume GUID paths) | Added | RW-L29, RW-W29 |
+| Grok RW-W18 (locked files after the job reports empty) | Added; RW-W15 merged into it | RW-W18; section 8.5 |
+
+### 15.3 Correction traceability
+
+| Finding | Disposition | Revised section | Acceptance tests | Remaining evidence or owner decision |
+|---|---|---|---|---|
+| **A-015-01** Permission inheritance contradiction (P2 vs 5.10 vs RW-W05) | **Accepted.** Replaced the single "private" rule with contracts A (root: protected, three explicit entries), B (`attempts\`) and C (attempt folders): no explicit entries, exactly the root's entries inherited), D (homes: inherited from the profile). Every requirement now names owner, principals, flags, rights and failure | 5.5, 5.10, 6.3 | RW-L10, RW-L30, RW-L31, RW-W05, RW-W19, RW-W20 | Native confirmation (EC-3b, EC-4); E-3 |
+| **A-015-02** Hard links and cleanup safety | **Accepted.** Read-only attribute clearing withdrawn; cleanup never changes attributes or permissions; hard-linked files, read-only files, unknown reparse points and unverifiable objects are never removed; links removed as names only; replacement during cleanup stops it | 6.6, 6.10 | RW-L21, RW-L35, RW-L36, RW-L40, RW-W14, RW-W23, RW-W24, RW-W28 | Junction and link removal semantics on NTFS (RW-W14) |
+| **A-015-03** Exclusive creation and ownership | **Accepted.** Confirmed: `Directory.CreateDirectory(path, DirectorySecurity)` returns an existing folder successfully and creates missing parents, so its success cannot prove creation. Proposed creation contract C0 to C6, recovery R1 to R6, `EXISTS_NOT_OWNED`, no silent adoption (`ADOPTABLE` withdrawn), adoption only as a separate authorized operation. Recommended primitive: `CreateDirectoryW` with security attributes in a small separate pinned helper | 3.3, 3.4, 4.1, 4.3, 6.9 | RW-L12, RW-L37, RW-L38, RW-W25, RW-W26, RW-W04 | E-12 (primitive), E-2 (authorizations) |
+| **A-015-04** Access validation completeness | **Accepted.** Added missing descriptor, null and empty DACL, unreadable or malformed data, unexpected principals and entry types, deny entries (all fail closed), insufficient owner rights, elevated-token ownership, ancestor delete and rename rights (G9), inheritance and propagation flags, and a separate confidentiality and usability verdict. States plainly that this is an access-list check, not a complete effective-access test, and lists what it does not see | 5.5 | RW-L32, RW-L33, RW-L34, RW-W21, RW-W22 | Native SDDL rendering (RW-W21); E-7 |
+| **A-015-05** Quarantine policy | **Accepted.** Severity matrix: class A (ordinary), B (integrity), C (recovery), each with blocking, eligibility, retry, operator action, journal and recovery. Uncertain integrity withholds the reply; every attempt stays counted | 6.7, 6.10 | RW-L22, RW-L39, RW-W18, RW-W27 | **E-6** (revised options) |
+| **A-015-06** Evidence classification | **Accepted.** Evidence classes EC-1 to EC-5; table mapping each claim to the test that can establish it; fixture tests that set permissions (EC-3b) separated from those that do not (EC-3a). Section 9 now states what it cannot establish | 8.1, 8.4, 9 | All RW-W rows carry a class | EC-3b authorization (E-2) |
+| Matrix additions (item 9) | **Accepted.** Every row now names preconditions, expected result, environment or class, authorization, evidence and step; overlap review in 8.5 | 8.3 to 8.5 | RW-L29 to RW-L40, RW-W09b, RW-W18 to RW-W29 | — |
+| Decisions (item 10) | E-1 to E-11 retained with revised recommendations; E-12 added; Architect preferences recorded | 13 | — | All E-items are Eric's |
+| Sequence (item 11) | TA-1 stays first; S1 to S6 separate read-only validation, fixture permission tests, real creation and harness lifecycle; dependencies stated | 11 | — | Authorization of each step |
+
+### 15.4 Disagreements and remaining uncertainties
+
+- **No finding is disputed.** One point is a correction to the
+  review's reading rather than to the design: F-005A-3's sequence (see
+  15.2).
+- **Hard-link removal.** The review asked that cleanup never modify
+  attributes. Claude goes one step further and does not remove
+  hard-linked files at all, because removing one name changes the
+  shared record's link count and change time, which a strict "sentinel
+  unchanged" test would detect. Reviewers may prefer removal of the name
+  (content and attributes are unaffected); that would change RW-L35 and
+  RW-W23.
+- **Deny entries** are now `UNCERTAIN` everywhere (005A ignored them).
+  This is stricter than necessary for deny entries naming other
+  principals, but it follows "fail closed on unknown conditions".
+- **Uncertain on NTFS until tested:** renaming an ancestor of a folder
+  in use (RW-W09b); exact SDDL rendering of null DACLs by `Get-Acl`
+  (RW-W21); Node's `ino` stability (RW-W05); whether a junction to a
+  volume GUID path can be created without elevation (RW-W29).
+
+---
+
+*Prepared in Assignment 005A and revised in Assignment 005A.1. Documentation only; no code, dependency,
+permission or provider action. For Architect review.*
