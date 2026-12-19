@@ -8,6 +8,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.2A — ADR-007, runtime work root and attempt isolation (documentation only)
+
+#### Recorded
+- PR #6 (Assignment 005B.1, TA-1 / step S1) accepted and merged by Eric
+  on 2026-12-19 (merge commit `075abe3`, parents `efdb120` and
+  `86ebd5a`). Grok Review 017 approved it. TA-1 / S1 is complete. M0A
+  remains closed; M0B remains **not authorized**.
+
+#### Added
+- `docs/decisions/ADR-007-runtime-work-root-and-attempt-isolation.md`
+  (**Proposed**): formalizes the accepted 005A planning baseline:
+  independent work root (no default, no environment variable,
+  `NOT_CONFIGURED`), separation from the provider homes, precedence,
+  V1 to V12, G1 to G9, contracts A to D, confidentiality and usability,
+  ancestor and reparse-point detection, identity binding, exclusive
+  creation (C0 to C6, R1 to R6), per-attempt lifecycle, journals and
+  crash recovery, durable final-integrity and eligibility ordering,
+  cleanup and quarantine classes A, U, B and C, provider session
+  limits, evidence classes and step boundaries S1 to S6, consequences
+  and rejected alternatives. Every requirement is labelled implemented,
+  accepted direction, proposed, or awaiting Eric. Open items I-1 to I-4
+  for Architect review (readiness mapping of work-root statuses, elevated
+  readiness runs, non-private homes, journal location).
+- `docs/milestones/005B.2A-owner-decision-package.md`: E-1 to E-12 with
+  recommendation, consequence, alternative, earliest step, filesystem
+  effect and deferability, grouped A (before S2) to E (before live
+  verification).
+- `docs/milestones/005B.2A-S2-implementation-readiness.md`: files expected
+  to change in S2, implementation checklist, tests, native steps and
+  unresolved dependencies for Assignment 005B.2B.
+
+#### Changed
+- `docs/decisions/ADR-005-dedicated-provider-homes.md`: alignment with
+  ADR-007 (005A proposal section 12), each passage labelled "Current
+  (implemented)" or "Proposed (ADR-007)"; proposed title noted, current
+  title kept; historical text and review record preserved; status stays
+  **Proposed**.
+- `docs/decisions/README.md`, `docs/milestones/runtime-working-directory-direction.md`,
+  the 005A proposal status line, `PROJECT_STATUS.md`, `ROADMAP.md`,
+  `CLAUDE.md` (work-root rules summary).
+- No source, test, dependency, script, launcher, permission or provider
+  change. `Boardroom-v0.2.md` unchanged.
+
 ### Assignment 005B.1 — TA-1 diagnostic wording correction (step S1)
 
 #### Recorded

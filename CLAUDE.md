@@ -159,6 +159,14 @@ every write. When an assignment changes the readiness tool, update
 `READINESS_TOOL_VERSION` / `READINESS_ASSIGNMENT_ID` in
 `tools/readiness/report.ts`.
 
+Runtime work root rules (ADR-007, Proposed; not implemented apart from
+TA-1): the work root has no default and no environment variable;
+`--root` never decides where providers run; Boardroom never adopts an
+existing folder, never repairs permissions, and never changes attributes
+or permissions to make a removal succeed. Read-only validation (S2), the
+creation helper on fixtures (S3), the harness lifecycle (S5) and real
+work-root creation (S4) are separate authorizations, never combined.
+
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update
 `ASSIGNMENT_ID` (and the tool version) in `tools/diagnostics/report.ts`. The harness may only start the fake provider; never add a

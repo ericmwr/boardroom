@@ -8,6 +8,11 @@
   implementation-ready proposal:
   [005A-runtime-working-directory-proposal.md](005A-runtime-working-directory-proposal.md)
   (under review; nothing implemented; location still undecided).
+- **ADR:** formalized as
+  [ADR-007](../decisions/ADR-007-runtime-work-root-and-attempt-isolation.md)
+  (**Proposed**, Assignment 005B.2A). The proposal was accepted as a
+  planning baseline (PR #5); step S1 (TA-1) is merged (PR #6); S2 to S6
+  are not implemented; the location is still undecided.
 - **Sources:** Assignment 004B.5 investigation (runtime-directory
   decision matrix, Options A to D); Windows readiness run 1 evidence
   ([docs/reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md](../reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md));
