@@ -8,6 +8,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3A.1 — Consolidated architecture corrections after Grok Review 020 (documentation only)
+
+#### Recorded
+- Grok Review 020 (as summarized by the Architect; full text not
+  supplied): approves the S3 proposal as documentation; F-3A-1
+  (exclusive journal writer), F-3A-2 (torn-record continuation);
+  inspection limitations noted.
+- Architect decisions: I-4 accepted (subject to contract J and safe
+  recovery); A-3A-1 accepted (TrustedInstaller verified, not assumed;
+  readiness equivalent to be scheduled); A-3A-2 accepted; A-3A-3
+  accepted subject to recovery clarifications; A-3A-4 and A-3A-5
+  accepted subject to native evidence; keyed journal signature not
+  required. Record: `docs/reviews/M0B-prep/005B.3A-S3-review-record.md`.
+
+#### Changed (S3 proposal, matrix, decision package)
+- A-020-03: one exclusive writer transaction (T1 to T8) with a
+  named-pipe lock (Node built-in, released by the OS at process end, no
+  stale lock, no dependency, E-12 unchanged); bounded acquisition;
+  helper kill-on-close, 5-second helper self-deadline and 60-second
+  settle window; readiness reports `UNCERTAIN` while a writer is active.
+  The original "no lock" design is withdrawn.
+- A-020-04: tail classes TC0 to TC3; no write onto an unresolved tail;
+  evidence-preserving, separately authorized seal; no truncation.
+- A-020-05: C5 only after a durable `workroot-verified`; R3a and R3b;
+  re-verify recovery operation.
+- A-020-06: file-system versus journal table D1 to D17 (attest marker,
+  verify attempts).
+- A-020-07: path-level replay, precedence P1 to P7; R2 no longer
+  suggests removing a folder of unknown provenance.
+- Matrix: S3-L42 to S3-L70 and S3-W22 to S3-W29 added; ten outcomes
+  updated; traceability table. Decision package: Architect answers
+  recorded; E-12 text gains the helper self-deadline; E-2 (ii) names the
+  transient writer-lock pipe; recovery operations on a real work root
+  identified for authorization before S4.
+- Unchanged: E-12 and E-2 (ii) not approved; S3 not authorized;
+  ADR-005 and ADR-007 Proposed; A-020-01 open; M0A accepted; M0B not
+  authorized. No source, test, dependency, binary or build change.
+
 ### Assignment 005B.3A — S3 secure work-root creation: architecture and implementation plan (documentation only)
 
 #### Added

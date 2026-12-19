@@ -60,7 +60,11 @@ helper design for E-12, journal location and trust model for I-4
 an ancestor-owner rule in the creation preflight, ancestor pinning,
 creation time in the identity; items A-3A-1 to A-3A-5). None is
 binding until reviewed and accepted. This ADR stays **Proposed**; S3 is
-not authorized.
+not authorized. **005B.3A.1:** the Architect accepted the S3
+architecture in principle and decided I-4 and A-3A-1 to A-3A-5; the
+proposal adds an exclusive writer transaction, torn-tail rules, durable
+verification before the marker, a disagreement table and path-level
+replay (A-020-03 to A-020-07). Still Proposed.
 
 The detailed acceptance matrices (RW-L01 to RW-L48, RW-W01 to RW-W30),
 the creation-primitive evaluation, the location matrix and the read-only
@@ -626,7 +630,7 @@ the containment verdict logic. M0B stays unauthorized throughout.
 | I-1 | Readiness mapping of each work-root status (section 3.3) is not fixed by the baseline beyond `NOT_CONFIGURED` | Architect confirms the proposed table before S2. **Resolved (Architect, 2026-12-19):** confirmed as proposed: `NOT_CONFIGURED`, `ABSENT`, `UNCERTAIN` → `PREREQUISITES_MISSING` / stage 3 `INCOMPLETE`; `INCOMPLETE`, `EXISTS_NOT_OWNED`, `FOREIGN`, `INVALID` → `BLOCKED` / stage 3 `BLOCKED`; `OK` satisfies the work-root prerequisite only; independent blocker precedence preserved. Implemented in 005B.2B |
 | I-2 | G8 ("refused before any check") versus the read-only readiness tool, which runs and reports when elevated | Architect confirms section 5.2's clarification before S2. **Resolved (Architect, 2026-12-19):** the read-only tool may run and report elevated; owner and access are `UNCERTAIN`, identified as not evaluated; an elevated run never produces `OK`; future creation refuses elevation (S3/S4, not implemented). Implemented in 005B.2B |
 | I-3 | Readiness effect of a contract D `NOT_PRIVATE` home finding (block or missing prerequisite) | Recommended: `BLOCKED` for that provider (a home holding sign-in material readable by others); Architect confirms before S2. **Resolved (Architect, 2026-12-19):** `NOT_PRIVATE` blocks that provider; unverifiable permissions stay an unresolved prerequisite; providers are evaluated independently. Implemented in 005B.2B (contract D `NOT_USABLE` is treated as unresolved, finding F-S2-3, for review) |
-| I-4 | Work-root journal location (`%LOCALAPPDATA%\Boardroom\state\`) | Fixed in S3. **Proposed in 005B.3A** (section 6 of the S3 proposal): `%LOCALAPPDATA%\Boardroom\state\work-root.jsonl`, trusted through the verified privacy of the profile chain (contract J); awaiting Architect confirmation |
+| I-4 | Work-root journal location (`%LOCALAPPDATA%\Boardroom\state\`) | Fixed in S3. **Proposed in 005B.3A** (section 6 of the S3 proposal): `%LOCALAPPDATA%\Boardroom\state\work-root.jsonl`, trusted through the verified privacy of the profile chain (contract J). **Accepted by the Architect (2026-12-19), subject to contract J and safe recovery** (005B.3A.1) |
 
 ## 18. Review record
 
@@ -642,4 +646,4 @@ the containment verdict logic. M0B stays unauthorized throughout.
 | Architect, 2026-12-19 | I-1, I-2, I-3 resolved (section 17) |
 | 005B.2B (S2) | Read-only validation implemented; awaiting Architect and Grok review |
 | 005B.2C to 005B.2H (S2) | Corrections and native run 3 accepted by the Architect; PR #8 merged by Eric 2026-12-19 (`5bf58d0`) |
-| 005B.3A (S3 plan) | Proposal, matrix and decision package drafted; awaiting Architect and Grok review; status stays Proposed |
+| 005B.3A (S3 plan) | Proposal, matrix and decision package drafted; Grok Review 020 approved as documentation; Architect accepted in principle with corrections A-020-03 to A-020-07 (005B.3A.1); status stays Proposed |
