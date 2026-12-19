@@ -227,12 +227,14 @@ test('R21 combined regression command (C2)', async (t) => {
     };
     assert.equal(runWith([0, 0]), 0);
     assert.equal(runWith([1, 0]), 1);
-    assert.equal(order.length, 2, 'the readiness suite still runs after an M0A failure');
+    assert.equal(order.length, SUITES.length, 'the readiness suite (and, since 005B.3B, the S3 suite) still runs after an M0A failure');
+    assert.equal(SUITES.length, 3, '005B.3B: M0A, readiness and S3');
     assert.equal(runWith([0, 1]), 1);
+    assert.equal(runWith([0, 0, 1]), 1, '005B.3B: an S3 failure fails the command');
     assert.equal(runWith([null, 0]), 1, 'a suite that cannot start is a failure');
   });
 
-  await t.test('the suites are exactly npm test and npm run test:readiness; existing scripts are preserved', () => {
+  await t.test('the suites are exactly npm test, npm run test:readiness and (005B.3B) npm run test:s3; existing scripts are preserved', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     assert.equal(pkg.scripts.test, 'node --test --test-concurrency=1 "test/m0a/*.test.ts"');
     assert.equal(pkg.scripts['test:report'], 'node tools/diagnostics/test-report.ts');
@@ -242,6 +244,8 @@ test('R21 combined regression command (C2)', async (t) => {
     assert.equal(pkg.scripts['test:all'], 'node tools/test-all/run.ts');
     assert.equal(`node ${SUITES[0]!.args.map((a) => (a.includes('*') ? `"${a}"` : a)).join(' ')}`, pkg.scripts.test);
     assert.equal(`node ${SUITES[1]!.args.map((a) => (a.includes('*') ? `"${a}"` : a)).join(' ')}`, pkg.scripts['test:readiness']);
+    assert.equal(pkg.scripts['test:s3'], 'node --test --test-concurrency=1 "test/s3/*.test.ts"');
+    assert.equal(`node ${SUITES[2]!.args.map((a) => (a.includes('*') ? `"${a}"` : a)).join(' ')}`, pkg.scripts['test:s3']);
   });
 
   await t.test('the runner starts only the current Node.js executable, without a shell (no provider)', () => {
