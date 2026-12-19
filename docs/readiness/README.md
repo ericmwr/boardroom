@@ -517,7 +517,7 @@ for Boardroom, and personal installations that must stay untouched).
 
 ## 10. Remaining unknowns
 
-- Native Windows results of 004B.2 (W-R1 to W-R12), including the
+- Native Windows results of 004B.3 (W-R1 to W-R14), including the
   junction tests.
 - Codex official-installer location and Grok/Codex publishers.
 - Whether Constrained Language Mode or AppLocker policies block the
