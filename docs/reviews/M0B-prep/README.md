@@ -9,6 +9,7 @@ pull request #3).
 | [004B-windows-discovery-evidence.md](004B-windows-discovery-evidence.md) | Eric's native Windows discovery run of the 004B code (fingerprint `8a6e66d006f32dd9`), reconciled against the expected classifications, and what 004B.2 changes in the expected results |
 | [004B-windows-readiness-run-1-evidence.md](004B-windows-readiness-run-1-evidence.md) | Windows readiness run 1 of the 004B.3 code (fingerprint `f332db8adfb755d0`): test results, the fixture root cause (004B.5) and the real `CONTAMINATED` finding |
 | [004B-windows-readiness-run-2-evidence.md](004B-windows-readiness-run-2-evidence.md) | Windows readiness run 2 of the 004B.6 code (fingerprint `5b5c2188005a4eef`), from the Architect's reviewer summary: W-R1 to W-R15 all pass, run 1 findings resolved; diagnostic technically verified |
+| [005A proposal, section 15](../../milestones/005A-runtime-working-directory-proposal.md#15-review-record-and-correction-traceability-005a1) | Architect review and Grok Review 015 of the 005A runtime working-directory proposal (PR #5), dispositions and correction traceability (Assignment 005A.1) |
 | [PR-003-review-dispositions.md](PR-003-review-dispositions.md) | Assignment 004B.1 findings F-1 to F-9, the Architect and Grok Review 010 conditions C1 to C9 and F-008 to F-010, and their dispositions in Assignment 004B.2; Grok Reviews 011, 013 and 014 and F-011, F-012, F-B5-1; tracked action TA-1 |
 
 Reports are added only after Eric has reviewed them; they must never

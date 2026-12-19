@@ -8,6 +8,91 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005A.2 — Final architectural consistency corrections (documentation only, PR #5)
+
+#### Changed
+- `docs/milestones/005A-runtime-working-directory-proposal.md`:
+  - A-016-01: the post-attempt verdict is provisional; final
+    working-directory integrity (`workdir-final`) and reply eligibility
+    (`eligibility`) are journaled, in that order, only after phase 2
+    cleanup or its definitive classification. Replies stay pending until
+    `eligibility: true` is durable; a crash before it withholds the reply
+    without re-running checks; later housekeeping never changes the
+    decision.
+  - A-016-02: new class U (integrity not established) for an incomplete
+    inventory (entry or depth bound exceeded, unreadable or
+    unclassifiable entry): reply withheld, launches not blocked. Former
+    class A4 removed. Fully verified read-only or locked files stay
+    class A (reply eligible).
+  - Acceptance cases RW-L23, RW-L24, RW-L36, RW-L39, RW-L40, RW-W18,
+    RW-W24, RW-W27 amended; RW-L41 to RW-L48 and RW-W30 added.
+  - Section 15.5: Grok Review 016 (approve for documentation merge),
+    the Architect's disposition, and a note that the review's description
+    of a retained `Directory.CreateDirectory` approach does not match the
+    proposal (withdrawn in 005A.1; E-12 helper retained).
+- `PROJECT_STATUS.md`, ADR-005 review record (status still **Proposed**).
+- No code, test, dependency or configuration change.
+
+### Assignment 005A.1 — Consolidated architecture review corrections (documentation only, PR #5)
+
+#### Changed
+- `docs/milestones/005A-runtime-working-directory-proposal.md`, answering
+  the Architect's review (A-015-01 to A-015-06) and Grok Review 015
+  (F-005A-1 to F-005A-3, RW-L29, RW-W18):
+  - Permission contracts A (work root), B (`attempts\`), C (attempt
+    folders), D (provider homes) and rules G1 to G9: null, empty and
+    missing DACLs, unexpected principals and entry types, deny entries,
+    owner rights, ancestor delete and rename rights; separate
+    confidentiality and usability verdicts; stated limits of an
+    access-list check.
+  - Cleanup never changes attributes or permissions; hard-linked files,
+    read-only files and unknown reparse points are never removed; links
+    are removed as names only; replacement during cleanup stops it.
+  - Work-root creation contract: exclusive creation with a private
+    descriptor; the .NET `Directory.CreateDirectory` overload proposed in
+    005A is withdrawn (not exclusive); `CreateDirectoryW` in a small
+    separate pinned helper recommended (new decision E-12); recovery
+    states R1 to R6; `ADOPTABLE` withdrawn.
+  - Severity-based quarantine policy (classes A, B, C); revised E-6.
+  - Evidence classes EC-1 to EC-5; actual launch ordering and residual
+    windows; acceptance matrix extended (RW-L29 to RW-L40, RW-W09b,
+    RW-W18 to RW-W29; RW-W15 merged into RW-W18), each row with
+    preconditions, class, authorization, evidence and step.
+  - Implementation steps S1 to S6; review record and correction
+    traceability (section 15).
+- `PROJECT_STATUS.md`, ADR-005 review record (status still **Proposed**),
+  `docs/reviews/M0B-prep/README.md`.
+- No code, test, dependency or configuration change.
+
+### Assignment 005A — Runtime working-directory isolation proposal (documentation only)
+
+#### Added
+- `docs/milestones/005A-runtime-working-directory-proposal.md`:
+  implementation-ready proposal for Option B (a runtime work root
+  configured separately from the providers root). Configuration contract
+  (`--work-root`, no default, precedence, validation rules V1 to V12,
+  backward compatibility), Windows location decision matrix (L1 to L11)
+  and recommended strategy (an Eric-chosen folder outside the profile,
+  created with a private security descriptor), isolation and validation
+  (canonical paths, ancestors, reparse points, Git, owner and access
+  checks, replacement between validation and launch), per-attempt
+  lifecycle with journal entries and proven-ownership cleanup,
+  confidentiality analysis (including persistent provider homes),
+  acceptance matrix RW-L01 to RW-L28 (Linux) and RW-W01 to RW-W17
+  (native Windows), read-only PowerShell 5.1 steps (not run), affected
+  files, implementation sequence, proposed ADR-005 revisions and
+  decisions E-1 to E-11. Tracked action TA-1 wording and regression
+  proposed, not implemented.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`: PR #3 accepted and merged by Eric
+  on 2026-12-19 (merge commit `72de17b`); the offline provider-readiness
+  diagnostic is accepted; current assignment 005A; pending decisions.
+- ADR-005 (still **Proposed**) and
+  `docs/milestones/runtime-working-directory-direction.md`: pointer to
+  the 005A proposal. No requirement text changed.
+- No code, test, dependency or configuration change.
+
 ### Assignment 004B.8 — Native evidence recorded; PR #3 prepared for merge (documentation only)
 
 #### Added
