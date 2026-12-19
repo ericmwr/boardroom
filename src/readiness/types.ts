@@ -89,8 +89,60 @@ export interface ExecutableCandidate {
   signature: SignatureInfo;
   version: Fact<string>;
   fileMetadata: FileMetadata | null;
+  /**
+   * Content identity (SHA-256 of the file bytes), computed for native
+   * candidates only. Independent of the publisher check: a hash identifies
+   * content, it does not say who made it or whether it may run.
+   */
+  identity: ExecutableIdentity | null;
   /** Always false: discovery never runs a candidate. */
   executed: false;
+}
+
+// ---------------------------------------------------------------------------
+// Executable content identity and execution authorization (C7, F-010)
+// ---------------------------------------------------------------------------
+
+export type IdentityStatus = 'COMPUTED' | 'MISSING' | 'NOT_A_REGULAR_FILE' | 'UNREADABLE' | 'CHANGED_DURING_READ';
+
+export interface ExecutableIdentity {
+  status: IdentityStatus;
+  /**
+   * Full SHA-256 (64 hex characters). Kept in memory for comparison only;
+   * sanitized reports carry sha256Prefix instead (see tools/readiness/report.ts).
+   */
+  sha256: string | null;
+  /** First 16 hex characters, for reports. */
+  sha256Prefix: string | null;
+  sizeBytes: number | null;
+  /** Last-modified time in milliseconds since the epoch, observed while hashing. */
+  modifiedMs: number | null;
+  reason: string;
+}
+
+/** An execution identity approved by a reviewed, separately authorized change. */
+export interface ApprovedExecutableIdentity {
+  provider: ReadinessProvider;
+  /** Full SHA-256, lower-case hex. */
+  sha256: string;
+  publisher: string;
+  version: string;
+  /** The assignment that approved it (for the audit trail). */
+  approvedIn: string;
+}
+
+export type IdentityApproval = 'NO_APPROVED_IDENTITY' | 'MATCHES_APPROVED_IDENTITY' | 'DIFFERS_FROM_APPROVED_IDENTITY' | 'NOT_APPLICABLE';
+
+export interface ExecutionAuthorization {
+  approval: IdentityApproval;
+  /**
+   * Always false. Discovery, publisher verification and content identity
+   * never grant authority to run a provider (F-010). A future, separately
+   * authorized launch path must compare the full hash immediately before
+   * execution (verifyIdentityBeforeExecution) and hold its own authorization.
+   */
+  executionAuthorized: false;
+  reason: string;
 }
 
 export type ExecutableStatus =
@@ -113,6 +165,9 @@ export interface ExecutableAssessment {
   /** PATH matches in search order (what a terminal would find first). */
   pathMatches: string[];
   conflicts: string[];
+  /** Identity of the selected executable (null when nothing is selected). */
+  identity: ExecutableIdentity | null;
+  authorization: ExecutionAuthorization;
 }
 
 // ---------------------------------------------------------------------------
@@ -121,7 +176,14 @@ export interface ExecutableAssessment {
 
 export type HomeStatus = 'ABSENT' | 'EMPTY' | 'INITIALIZED' | 'MODIFIED' | 'FOREIGN' | 'INVALID' | 'UNAVAILABLE';
 
-export type TemplateFileState = 'absent' | 'matches' | 'differs' | 'not-inspected';
+export type TemplateFileState = 'absent' | 'matches' | 'differs' | 'not-a-regular-file' | 'not-inspected';
+
+/**
+ * Ownership marker validation (F-008). The marker is an organizational
+ * safeguard, not a security boundary: anyone who can write the directory can
+ * write a valid marker.
+ */
+export type MarkerState = 'absent' | 'valid' | 'malformed' | 'conflicting' | 'unsupported-version' | 'template-set-mismatch' | 'not-inspected';
 
 export interface HomeAssessment {
   provider: ReadinessProvider;
@@ -130,6 +192,7 @@ export interface HomeAssessment {
   status: HomeStatus;
   reason: string;
   markerPresent: boolean;
+  marker: { state: MarkerState; reason: string };
   templateFiles: { name: string; state: TemplateFileState }[];
   /** Entries other than Boardroom's own files. Count only: names and contents are never reported. */
   otherEntryCount: number | null;
@@ -145,6 +208,50 @@ export interface ProvidersRootInfo {
   exists: boolean;
   /** Directories that initialization would have to create above the provider homes, outermost first. */
   missingAncestors: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Working-directory isolation (C8)
+// ---------------------------------------------------------------------------
+
+export type WorkDirStatus = 'ABSENT' | 'EMPTY' | 'NOT_EMPTY' | 'INVALID' | 'UNAVAILABLE';
+
+/**
+ * NO_CONTAMINATION_FOUND is the best offline result. It never means that the
+ * provider is isolated: loaders, cloud-synchronized skills, connectors and
+ * hooks can only be checked empirically, in a later authorized step.
+ */
+export type IsolationStatus = 'NO_CONTAMINATION_FOUND' | 'UNCERTAIN' | 'CONTAMINATED' | 'UNAVAILABLE';
+
+export interface AncestorFinding {
+  /** The directory inspected (sanitized when written). */
+  directory: string;
+  /** The instruction or configuration name found there (presence only; never opened). */
+  name: string;
+  entryType: 'file' | 'directory' | 'link' | 'other' | 'unknown';
+  /**
+   * contamination: an instruction or configuration entry a provider may load from a parent folder.
+   * personal-home: a provider's personal home folder in the user profile; expected, but isolation from it is unproven.
+   * inaccessible: presence could not be established.
+   */
+  classification: 'contamination' | 'personal-home' | 'inaccessible';
+  providers: ReadinessProvider[];
+  note: string;
+}
+
+export interface WorkingDirectoryReport {
+  path: string | null;
+  status: WorkDirStatus;
+  reason: string;
+  /** Entries inside the working directory (count only; names never reported). */
+  entryCount: number | null;
+  /** Names checked in every ancestor. */
+  namesChecked: string[];
+  ancestorsInspected: number;
+  findings: AncestorFinding[];
+  isolation: IsolationStatus;
+  isolationReason: string;
+  limitations: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -170,6 +277,22 @@ export interface BillingEnvironment {
 
 export type ProviderReadiness = 'UNAVAILABLE' | 'BLOCKED' | 'PREREQUISITES_MISSING' | 'READY_FOR_PROVIDER_COMMAND_CHECKS';
 
+/** The six verification stages (C5). Only stages 1 to 3 can ever be completed offline. */
+export type StageId = 'executable-discovery' | 'executable-identity' | 'configuration-isolation' | 'authentication' | 'billing-subscription' | 'live-m0b';
+
+export type StageStatus = 'COMPLETE_OFFLINE' | 'INCOMPLETE' | 'BLOCKED' | 'NOT_VERIFIED' | 'NOT_AUTHORIZED';
+
+export interface StageReport {
+  number: 1 | 2 | 3 | 4 | 5 | 6;
+  id: StageId;
+  name: string;
+  status: StageStatus;
+  /** What this tool checked locally for the stage. */
+  checkedOffline: string;
+  /** What remains, and who or what establishes it. */
+  remaining: string;
+}
+
 export interface ProviderReport {
   provider: ReadinessProvider;
   displayName: string;
@@ -179,12 +302,15 @@ export interface ProviderReport {
   home: HomeAssessment;
   billing: BillingEnvironment;
   missingPrerequisites: string[];
+  /** Six-stage verification table (C5). */
+  stages: StageReport[];
   nextActions: string[];
   unverifiedAssumptions: string[];
   /** Fixed: discovery can never establish these. */
   authentication: 'NOT_VERIFIED';
   subscriptionEligibility: 'NOT_VERIFIED';
   billingBehaviour: 'NOT_VERIFIED';
+  liveVerification: 'NOT_AUTHORIZED';
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +347,7 @@ export interface EnvironmentReport {
   personalConfigurations: { label: string; path: string; present: boolean }[];
   envFindings: EnvFinding[];
   providersRoot: ProvidersRootInfo;
+  workingDirectory: WorkingDirectoryReport;
   probe: { name: string; ran: boolean; error: string | null };
 }
 
@@ -233,6 +360,7 @@ export type InitAction = 'create-directory' | 'create-file' | 'keep' | 'skip';
 export interface InitStep {
   action: InitAction;
   path: string;
+  /** null = shared Boardroom folders (root, working directory). */
   provider: ReadinessProvider | null;
   reason: string;
   /** For create-file: the template written (identifier only). */
@@ -242,16 +370,36 @@ export interface InitStep {
   contentHash?: string;
 }
 
+/**
+ * A directory condition recorded when the plan is made and re-checked
+ * immediately before any write (F-009). Internal: never written to a report.
+ */
+export interface DirectoryPrecondition {
+  path: string;
+  state: 'absent' | 'directory';
+  /** Device and file identity ("dev:ino") of an existing directory. */
+  identity: string | null;
+  /** Exact entry names expected (Boardroom-owned directories), or null when only the targets must stay absent. */
+  entries: string[] | null;
+  /** Short hash of the marker file content when the plan relies on an existing marker. */
+  markerHash: string | null;
+  provider: ReadinessProvider | null;
+}
+
 export interface InitPlan {
   root: ProvidersRootInfo;
   steps: InitStep[];
   /** Providers for which nothing will be written, with the reason. */
   blocked: { provider: ReadinessProvider | null; reason: string }[];
+  /** Internal; stripped from reports. */
+  preconditions: DirectoryPrecondition[];
 }
 
 export type InitStepOutcome = 'created' | 'already-exists' | 'kept' | 'skipped' | 'failed' | 'not-attempted';
 
 export interface InitResult {
+  /** Revalidation before the first write (F-009). When it fails nothing is written. */
+  preflight: { ok: boolean; problems: string[] };
   steps: (InitStep & { outcome: InitStepOutcome; detail: string })[];
   created: number;
   failed: number;

@@ -12,7 +12,10 @@
  * assignment never runs a provider.
  */
 import { createHash } from 'node:crypto';
+import { PROVIDER_HOME_VARIABLES } from '../m0/billing-guard.ts';
 import type { ReadinessProvider } from './types.ts';
+
+const HOME_VARIABLES: Readonly<Record<ReadinessProvider, string>> = PROVIDER_HOME_VARIABLES;
 
 export const TEMPLATE_VERSION = 1;
 export const HOME_MARKER_FILE = 'boardroom-home.json';
@@ -160,18 +163,49 @@ export const TEMPLATES: Readonly<Record<ReadinessProvider, readonly TemplateFile
   ],
 };
 
-export function markerContent(provider: ReadinessProvider): string {
-  return `${JSON.stringify(
-    {
-      boardroom: 'provider-home',
-      provider,
-      templateVersion: TEMPLATE_VERSION,
-      createdBy: 'Boardroom provider readiness initialization (Assignment 004B)',
-      note: 'This directory belongs to Boardroom. Do not copy personal configuration or credentials into it.',
-    },
-    null,
-    2,
-  )}\n`;
+export const MARKER_SCHEMA = 'boardroom.provider-home-marker';
+export const MARKER_SCHEMA_VERSION = 2;
+const MARKER_CREATED_BY = 'Boardroom provider readiness initialization (Assignment 004B.2)';
+const MARKER_NOTE = 'This directory belongs to Boardroom. Do not copy personal configuration or credentials into it. This marker is an organizational safeguard, not a security boundary.';
+
+/** Identity of the template set a home was initialized with (F-008). */
+export function templateSetId(provider: ReadinessProvider): string {
+  return `${provider}-templates-v${TEMPLATE_VERSION}`;
+}
+
+/** Short hash over every template of the provider (identifier, file name and content). */
+export function templateSetHash(provider: ReadinessProvider): string {
+  return shortHash(TEMPLATES[provider].map((t) => `${t.id}\n${t.fileName}\n${t.content}`).join('\n---\n'));
+}
+
+export interface MarkerFields {
+  schema: string;
+  schemaVersion: number;
+  boardroom: 'provider-home';
+  provider: ReadinessProvider;
+  homeVariable: string;
+  templateSet: string;
+  templateSetHash: string;
+  createdBy: string;
+  note: string;
+}
+
+export const MARKER_KEYS: readonly (keyof MarkerFields)[] = ['schema', 'schemaVersion', 'boardroom', 'provider', 'homeVariable', 'templateSet', 'templateSetHash', 'createdBy', 'note'];
+
+/** Marker content for a provider home. Deterministic, so drift can be detected by hash. */
+export function markerContent(provider: ReadinessProvider, homeVariable: string = HOME_VARIABLES[provider]): string {
+  const m: MarkerFields = {
+    schema: MARKER_SCHEMA,
+    schemaVersion: MARKER_SCHEMA_VERSION,
+    boardroom: 'provider-home',
+    provider,
+    homeVariable,
+    templateSet: templateSetId(provider),
+    templateSetHash: templateSetHash(provider),
+    createdBy: MARKER_CREATED_BY,
+    note: MARKER_NOTE,
+  };
+  return `${JSON.stringify(m, null, 2)}\n`;
 }
 
 /** Short content hash (16 hex characters; long hashes would trip the report's secret scanner). */

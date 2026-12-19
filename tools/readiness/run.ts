@@ -1,5 +1,5 @@
 /**
- * Boardroom offline provider-readiness diagnostic (Assignment 004B).
+ * Boardroom offline provider-readiness diagnostic (Assignments 004B, 004B.2).
  *
  *   node tools/readiness/run.ts                 read-only discovery; writes sanitized reports
  *   node tools/readiness/run.ts --init          preview of the proposed file-system changes; writes nothing
@@ -138,7 +138,7 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
     io.stdout('Initialization PREVIEW. Nothing has been created or changed.\n\n');
     io.stdout(`Providers root: ${clean(assessment.initPlan.root.path ?? 'unavailable')} (${assessment.initPlan.root.status}: ${clean(assessment.initPlan.root.reason)})\n`);
     for (const s of assessment.initPlan.steps) io.stdout(`  ${s.action.padEnd(16)} ${clean(s.path)}${s.bytes !== undefined ? ` (${s.bytes} bytes, hash ${s.contentHash})` : ''}\n`);
-    for (const b of assessment.initPlan.blocked) io.stdout(`  blocked (${b.provider ?? 'root'}): ${clean(b.reason)}\n`);
+    for (const b of assessment.initPlan.blocked) io.stdout(`  blocked (${b.provider ?? 'shared'}): ${clean(b.reason)}\n`);
     const changes = assessment.initPlan.steps.filter((s) => s.action === 'create-directory' || s.action === 'create-file').length;
     io.stdout(`\n${changes} change(s) proposed. Existing files are never overwritten; nothing is ever deleted.\n`);
     io.stdout('To carry them out (only when authorized): node tools/readiness/run.ts --init --apply\n');
@@ -150,6 +150,10 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
   if (parsed.init && parsed.apply) {
     io.stdout('Initialization requested (--init --apply). Creating only absent Boardroom-owned items.\n');
     result = applyInitialization(assessment.initPlan);
+    if (!result.preflight.ok) {
+      io.stdout('Revalidation FAILED: conditions changed since inspection. Nothing was written.\n');
+      for (const pr of result.preflight.problems) io.stdout(`  changed: ${clean(pr)}\n`);
+    }
     for (const s of result.steps) io.stdout(`  ${s.outcome.padEnd(15)} ${s.action.padEnd(16)} ${clean(s.path)}\n`);
     io.stdout(`Created ${result.created}, failed ${result.failed}. Nothing was overwritten or deleted.\n\n`);
     finalAssessment = refreshHomes(assessment, options);
@@ -178,7 +182,10 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
       'No sign-in, model request or API request was made. Nothing was installed, updated or removed.',
       'Environment variables were checked by name only; no credential value was read. Personal provider configuration was checked for presence only.',
       'Executable discovery cannot establish authentication, subscription eligibility or billing behaviour; they are NOT VERIFIED.',
-      'M0B live provider verification is not authorized by this report.',
+      'Executable files were read to compute a SHA-256 content identity; reports show a 16-character prefix. A hash identifies content only: it is not an approved execution identity and grants no authority to run anything.',
+      'Parent folders of the working directory were checked for instruction and configuration names by presence only; no such file was opened.',
+      'Environment-variable name checks are not account-side billing verification.',
+      'M0B live provider verification is NOT AUTHORIZED and is not authorized by this report.',
     ],
     summary: [],
     assessment: finalAssessment,
@@ -203,8 +210,10 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
   fs.writeFileSync(jsonPath, json + '\n');
   fs.writeFileSync(mdPath, md);
 
-  for (const s of report.summary) io.stdout(`  ${s.provider.padEnd(22)} ${s.readiness.padEnd(34)} executable ${s.executable}, home ${s.home}, billing environment ${s.billingEnvironment}\n`);
-  io.stdout('\nAuthentication, subscription eligibility and billing behaviour: NOT VERIFIED (not attempted).\n');
+  for (const s of report.summary) io.stdout(`  ${s.provider.padEnd(22)} ${s.readiness.padEnd(34)} executable ${s.executable}, identity ${s.identity}, home ${s.home}, billing environment names ${s.billingEnvironment}, isolation ${s.isolation}\n`);
+  io.stdout('\nStages 1-3 (discovery, identity, configuration/isolation) are the only ones checked offline.\n');
+  io.stdout('Authentication, subscription eligibility and billing behaviour: NOT VERIFIED (not attempted).\n');
+  io.stdout('Execution authorized: no. M0B live verification: NOT AUTHORIZED.\n');
   io.stdout(`\nReports written (review them before sharing):\n  ${path.relative(process.cwd(), mdPath) || mdPath}\n  ${path.relative(process.cwd(), jsonPath) || jsonPath}\n`);
   return 0;
 }

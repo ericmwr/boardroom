@@ -1,12 +1,15 @@
-# Provider readiness diagnostic (Assignment 004B)
+# Provider readiness diagnostic (Assignments 004B and 004B.2)
 
 | Item | Value |
 |---|---|
-| Assignment | 004B — Offline Provider Readiness Diagnostic |
-| Milestone | M0B Preparation (M0B itself is **not** authorized) |
-| Source proposal | 003B Provider Readiness Proposal, step 1 (reviewed by ChatGPT and Grok) |
-| Authorization | Offline implementation only |
-| Code | `src/readiness/`, `tools/readiness/`, `test/readiness/` |
+| Assignments | 004B — Offline Provider Readiness Diagnostic; 004B.2 — Provider Readiness Integration and Isolation Hardening |
+| Milestone | M0B Preparation (M0B itself is **NOT AUTHORIZED**) |
+| Source proposal | 003B Provider Readiness Proposal, step 1; 004B.1 assessment; Architect and Grok Review 010 conditions |
+| Authorization | Offline implementation only. No provider installation, initialization of Eric's real homes, sign-in or execution |
+| Code | `src/readiness/`, `tools/readiness/`, `tools/test-all/`, `test/readiness/` |
+| Decision record | [ADR-005](../decisions/ADR-005-dedicated-provider-homes.md) (Proposed) |
+| Rollback | [rollback.md](rollback.md) |
+| Provider directions | [M0B provider directions D1 to D9](../milestones/M0B-provider-directions.md) |
 
 This utility answers one question for each of OpenAI Codex, Anthropic
 Claude Code and xAI Grok Build: **how close is this PC to the next,
@@ -15,26 +18,27 @@ separately authorized step** (non-model provider commands such as
 in and without any model or API request.
 
 It never establishes that a provider is signed in, that a subscription
-covers headless use, or that billing is safe. Every report states
-authentication, subscription eligibility and billing behaviour as
-**NOT VERIFIED**.
+covers headless use, that billing is safe, or that a provider may be
+run. Every report states authentication, subscription eligibility and
+billing behaviour as **NOT VERIFIED**, execution as **not authorized**
+and M0B as **NOT AUTHORIZED**.
 
 ## 1. Commands
 
-Until the npm script is added (section 11), run the tool directly with
-Node.js 24 from the repository folder:
-
 | Command | What it does | Writes |
 |---|---|---|
-| `node tools/readiness/run.ts` | Read-only discovery. Sanitized Markdown and JSON reports | `diagnostics-output/boardroom-readiness-<time>.md/.json` (git-ignored) |
-| `node tools/readiness/run.ts --init` | **Preview** of every proposed file-system change | Nothing |
-| `node tools/readiness/run.ts --init --apply` | Creates absent Boardroom-owned provider homes and isolation files. **Do not run until separately authorized** | Only the items listed by `--init` |
-| `node --test --test-concurrency=1 "test/readiness/*.test.ts"` | Readiness tests R01 to R15 (synthetic fixtures only) | Temporary folders only |
+| `npm run readiness` | Read-only discovery. Sanitized Markdown and JSON reports | `diagnostics-output/boardroom-readiness-<time>.md/.json` (git-ignored) |
+| `npm run readiness -- --init` | **Preview** of every proposed file-system change | Nothing |
+| `npm run readiness -- --init --apply` | Creates absent Boardroom-owned provider homes, isolation files and the empty working directory, after revalidation. **Do not run until separately authorized** | Only the items listed by `--init` |
+| `npm run test:readiness` | Readiness regression suite R01 to R22 (synthetic fixtures only) | Temporary folders only |
+| `npm run test:all` | M0A suite (`npm test`) **and** readiness suite; both always run; fails if either fails | Temporary folders only |
 
-Options: `--exe <codex|claude|grok>=<absolute path>` (choose a native
-executable explicitly), `--root <absolute path>` (providers root other
-than the default), `--out <absolute path>` (report folder), `--help`.
-Unknown or malformed options stop the tool with exit code 1.
+`node tools/readiness/run.ts` still works directly. Options:
+`--exe <codex|claude|grok>=<absolute path>` (choose a native executable
+explicitly), `--root <absolute path>` (providers root other than the
+default; the working directory follows it), `--out <absolute path>`
+(report folder), `--help`. Unknown or malformed options stop the tool
+with exit code 1.
 
 Exit codes: 0 done; 1 usage error or failure; 2 reports withheld because
 the self-check found possibly sensitive content.
@@ -47,6 +51,10 @@ Does (passively):
   of each `.cmd`/`.ps1` launcher to find the file it points at.
 - Checks the supported installation locations (section 3).
 - Reads the `version` field of an npm package's own `package.json`.
+- Reads the bytes of each native candidate to compute its SHA-256
+  content identity (004B.2, section 12). Reading is not executing.
+- Checks, by presence only, the working directory's parent folders for
+  instruction and configuration names (section 13).
 - On Windows only: starts **one** Windows PowerShell 5.1 process from
   `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` with
   `-NoProfile -NonInteractive`. It reads, without executing them, the
@@ -135,14 +143,35 @@ file version resource (confirmed), the install path (inferred).
 
 | Level | Values |
 |---|---|
-| Executable | `NOT_FOUND`, `LAUNCHER_ONLY`, `UNSUPPORTED`, `AMBIGUOUS`, `EXPLICIT_INVALID`, `NATIVE_REJECTED`, `NATIVE_UNVERIFIED`, `NATIVE_VERIFIED` |
-| Dedicated home | `ABSENT`, `EMPTY`, `INITIALIZED` (marker + templates match), `MODIFIED` (marker, template missing or edited), `FOREIGN` (content not created by Boardroom), `INVALID` (link, file, bad root), `UNAVAILABLE` |
-| Billing environment | `CLEAR`, `CONFLICT` (names the M0A guard treats as blocking for this provider) |
-| **Provider** | `UNAVAILABLE` (no executable) · `BLOCKED` (launcher only, ambiguous, rejected, invalid explicit path, foreign or invalid home) · `PREREQUISITES_MISSING` (unverified signature, home not initialized, blocking variable names) · `READY_FOR_PROVIDER_COMMAND_CHECKS` (ready for the next, separately authorized step only) |
+| Executable (publisher check) | `NOT_FOUND`, `LAUNCHER_ONLY`, `UNSUPPORTED`, `AMBIGUOUS`, `EXPLICIT_INVALID`, `NATIVE_REJECTED`, `NATIVE_UNVERIFIED`, `NATIVE_VERIFIED` |
+| Content identity | `COMPUTED` (SHA-256), `MISSING`, `NOT_A_REGULAR_FILE`, `UNREADABLE`, `CHANGED_DURING_READ` |
+| Execution authorization | always `executionAuthorized: false`; approval `NO_APPROVED_IDENTITY`, `MATCHES_APPROVED_IDENTITY`, `DIFFERS_FROM_APPROVED_IDENTITY`, `NOT_APPLICABLE` |
+| Dedicated home | `ABSENT`, `EMPTY`, `INITIALIZED` (valid marker + templates match), `MODIFIED` (configuration drift: template missing, edited, not a regular file, or another template set), `FOREIGN` (content without a Boardroom marker), `INVALID` (link, file, malformed or conflicting marker, bad root), `UNAVAILABLE` |
+| Ownership marker | `absent`, `valid`, `malformed`, `conflicting`, `unsupported-version`, `template-set-mismatch` |
+| Working directory | `ABSENT`, `EMPTY`, `NOT_EMPTY`, `INVALID`, `UNAVAILABLE` |
+| Isolation (parent folders) | `NO_CONTAMINATION_FOUND` (never "isolated"), `UNCERTAIN`, `CONTAMINATED`, `UNAVAILABLE` |
+| Billing environment (variable **names**) | `CLEAR`, `CONFLICT` — a local name check, not account-side billing verification |
+| **Provider** | `UNAVAILABLE` (no executable) · `BLOCKED` (launcher only, ambiguous, rejected, invalid explicit path, content differs from an approved identity, foreign or invalid home, invalid working directory) · `PREREQUISITES_MISSING` (any offline prerequisite open, including an approved execution identity, which no assignment has granted) · `READY_FOR_PROVIDER_COMMAND_CHECKS` (offline prerequisites met; **grants no authority** to run anything) |
 
 Every fact carries a basis: `confirmed`, `inferred` or `unavailable`.
 
+### Six verification stages (C5)
+
+Every report has a per-provider stage table. Only stages 1 to 3 can be
+completed offline, and `COMPLETE_OFFLINE` never means authorized to run.
+
+| # | Stage | Possible statuses here | Never inferred from |
+|---|---|---|---|
+| 1 | Executable discovery | `COMPLETE_OFFLINE`, `INCOMPLETE`, `BLOCKED` | |
+| 2 | Executable identity verification (publisher **and** content, kept separate) | `COMPLETE_OFFLINE`, `INCOMPLETE`, `BLOCKED` | discovery |
+| 3 | Dedicated configuration and isolation | `COMPLETE_OFFLINE`, `INCOMPLETE`, `BLOCKED` | discovery or identity |
+| 4 | Authentication | always `NOT_VERIFIED` | anything offline |
+| 5 | Billing and subscription eligibility | always `NOT_VERIFIED`; shows the variable-name check separately, labelled "not account-side billing verification" | variable names |
+| 6 | Live M0B verification | always `NOT_AUTHORIZED` | anything |
+
 ## 5. Dedicated provider homes
+
+Decision record: [ADR-005](../decisions/ADR-005-dedicated-provider-homes.md) (Proposed).
 
 Default root: `%LOCALAPPDATA%\Boardroom\providers`, with one folder per
 provider:
@@ -155,23 +184,56 @@ provider:
 
 The root is refused (`INVALID`) if it is inside the Boardroom repository,
 inside any Git work tree, inside `~/.claude`, `~/.codex`, `~/.grok` or
-`~/.claude.json`, is relative, is or passes through a symbolic link or
-junction, or needs more than two missing parent folders.
+`~/.claude.json`, is relative, needs more than two missing parent
+folders, or if it or **any existing ancestor up to the drive root** is a
+symbolic link or junction (004B.2).
 
-Rules for initialization (`--init --apply`):
+### Ownership marker (F-008)
+
+`boardroom-home.json`, schema `boardroom.provider-home-marker` version 2,
+with fields `schema`, `schemaVersion`, `boardroom`, `provider`,
+`homeVariable`, `templateSet` (for example `claude-templates-v1`),
+`templateSetHash` (16 hex over the provider's templates), `createdBy`,
+`note`. Validation is strict (exact types, no unknown fields). A
+malformed, conflicting or unsupported marker makes the home `INVALID`; a
+marker for another template set is configuration drift (`MODIFIED`).
+Either way nothing is written into that home. The marker is an
+organizational safeguard, **not a security boundary**: anyone who can
+write the folder can write a valid marker.
+
+### Initialization rules (`--init --apply`)
 
 - Creates only absent directories (one level at a time) and absent files
-  (exclusive create: an existing file is never replaced, even if it
-  appears between the preview and the run).
-- Writes the ownership marker `boardroom-home.json` first, then the
-  isolation template.
-- Never writes into a folder that has content but no Boardroom marker
+  (exclusive create: an existing file is never replaced).
+- Writes the ownership marker first; a template file is written only
+  beside a valid marker.
+- Never adopts a folder that has content but no Boardroom marker
   (`FOREIGN`); never follows links; never deletes anything.
-- In a Boardroom home, recreates a missing template file but leaves an
-  edited one alone (`MODIFIED`, reported for review).
+- In a Boardroom home with a valid marker, recreates a missing template
+  file but leaves an edited one alone (`MODIFIED`, reported for review).
 - Other entries in a home (for example a sign-in store created later by
   the provider) are counted only; their names and contents are never
-  read.
+  reported.
+
+### Revalidation immediately before writes (F-009)
+
+The plan records the conditions it relies on: the identity (device and
+file ID) and type of every existing directory it writes into, the exact
+entries of Boardroom-owned directories, the marker content it relies on,
+and the absence of every path it will create. `--init --apply`:
+
+1. **Preflight:** re-checks all of them, plus links and junctions on the
+   whole ancestor chain. If anything changed since inspection, **nothing
+   is written** and the report lists what changed.
+2. **Before each write:** re-checks the parent's identity, type and
+   ancestors, and that it holds exactly the expected entries (recorded
+   ones plus those created by earlier steps of the same plan).
+3. **Fail closed:** the first failure stops the whole initialization;
+   later steps are "not-attempted". Nothing is rolled back by deleting.
+
+Behaviour change from 004B: a file or directory that appears between the
+preview and the apply used to be reported as "already-exists" while the
+other steps continued; it now stops the whole run.
 
 ### Exact proposed file-system changes (fresh PC, default root)
 
@@ -179,18 +241,20 @@ Rules for initialization (`--init --apply`):
 |---|---|---|---|---|
 | 1 | create directory | `%LOCALAPPDATA%\Boardroom` | | |
 | 2 | create directory | `%LOCALAPPDATA%\Boardroom\providers` | | |
-| 3 | create directory | `...\providers\codex` | | |
-| 4 | create file | `...\providers\codex\boardroom-home.json` | 271 | `14873610dfa45546` |
-| 5 | create file | `...\providers\codex\config.toml` | 411 | `eb07124aea9b0417` |
-| 6 | create directory | `...\providers\claude` | | |
-| 7 | create file | `...\providers\claude\boardroom-home.json` | 272 | `e328f5072df2cc5e` |
-| 8 | create file | `...\providers\claude\settings.json` | 423 | `a5851e6acfc9cb3f` |
-| 9 | create directory | `...\providers\grok` | | |
-| 10 | create file | `...\providers\grok\boardroom-home.json` | 270 | `37703f7af67eec3e` |
-| 11 | create file | `...\providers\grok\config.toml` | 838 | `748c95cb3095f732` |
+| 3 | create directory | `%LOCALAPPDATA%\Boardroom\work` (empty working directory, C8) | | |
+| 4 | create directory | `...\providers\codex` | | |
+| 5 | create file | `...\providers\codex\boardroom-home.json` | 498 | `ef7196e0b7a937ab` |
+| 6 | create file | `...\providers\codex\config.toml` | 411 | `eb07124aea9b0417` |
+| 7 | create directory | `...\providers\claude` | | |
+| 8 | create file | `...\providers\claude\boardroom-home.json` | 507 | `d0ca10a337ac37b8` |
+| 9 | create file | `...\providers\claude\settings.json` | 423 | `a5851e6acfc9cb3f` |
+| 10 | create directory | `...\providers\grok` | | |
+| 11 | create file | `...\providers\grok\boardroom-home.json` | 495 | `068fe0f2d10c7a4e` |
+| 12 | create file | `...\providers\grok\config.toml` | 838 | `748c95cb3095f732` |
 
 Nothing else is created anywhere. `--init` prints this list for the
 actual PC (steps for items that already exist become "keep" or "skip").
+Template files are unchanged from 004B; the markers changed (schema 2).
 
 ## 6. Isolation configuration templates
 
@@ -346,73 +410,145 @@ it is present. 003B D4 describes the per-window removal for M0B.
 | Claude managed settings | Presence of `%ProgramFiles%\ClaudeCode\managed-settings.json` | inferred location |
 | Anthropic profiles | Presence of `%APPDATA%\Anthropic` (profiles can outrank a claude.ai sign-in [003B A3]) | confirmed presence |
 
-## 8. Native Windows verification (Eric)
+## 8. Native Windows verification (Eric): discovery only
 
-Read-only. Nothing is installed, created or changed outside the
-git-ignored `diagnostics-output` folder.
+Read-only. Works in Windows PowerShell 5.1 (the built-in one) and in
+PowerShell 7. Type one command per line; do not join commands with
+`&&` (PowerShell 5.1 does not support it). Nothing is installed,
+created or changed outside the git-ignored `diagnostics-output` folder.
+**Do not run `--init --apply`**; initializing your real provider homes
+is not authorized.
 
 1. Open PowerShell (not as Administrator) in your Boardroom folder.
-2. Get the branch: `git fetch origin` then
-   `git checkout claude/project-thread-uxz3ij` and `git pull`.
-3. Check Node.js: `node --version` should print `v24.x`.
-4. Run the readiness tests: `node --test --test-concurrency=1 "test/readiness/*.test.ts"`.
-   Expect all to pass (R15 runs only on Windows and reads Node.js's own
-   signature).
-5. Run the existing suite to confirm nothing changed: `npm test`.
-6. Run the diagnostic: `node tools/readiness/run.ts`. It takes a few
-   seconds and prints a summary and two report paths.
-7. Optional preview: `node tools/readiness/run.ts --init`. It only
-   prints the proposed changes. **Do not run `--init --apply`** until it
-   is authorized.
-8. Open the `.md` report, check it, and share it (and the `.json` if
-   asked). It contains no user name, no credential value and no
-   user-specific path; the self-check withholds it otherwise.
+2. Get the branch (or download the branch ZIP from GitHub instead):
+   ```
+   git fetch origin
+   git checkout claude/project-thread-uxz3ij
+   git pull
+   ```
+3. `node --version` should print `v24.x`.
+4. `npm run typecheck` should finish with no output.
+5. `npm run test:all` runs both regression suites and ends with a
+   summary. Expect `Overall: PASS (both suites passed)`.
+6. `npm run readiness` prints a summary and two report paths.
+7. Optional: `npm run readiness -- --init` prints the proposed changes
+   only.
+8. Open the `.md` report, check it, and share it with the `.json`. They
+   contain no user name, no credential value and no user-specific path;
+   the self-check withholds them otherwise.
 
-Expected on Eric's PC (from the 004B assignment facts, to be confirmed):
-Claude `NATIVE_VERIFIED` through the npm package (publisher "Anthropic,
-PBC", version 2.1.322), Codex and Grok `UNAVAILABLE`, Codex billing
-environment `CONFLICT` (OPENAI_API_KEY), every home `ABSENT`.
+### Expected Windows acceptance matrix
+
+| # | Check | Expected | Notes |
+|---|---|---|---|
+| W-R1 | Source fingerprint in the report | Matches the value published for the final 004B.2 commit | A ZIP download shows no Git revision; the fingerprint still identifies the code |
+| W-R2 | `npm run typecheck` | No errors | |
+| W-R3 | `npm run test:all`, M0A suite | 0 failures; skips as documented for M0A run 4 | M0A code is unchanged |
+| W-R4 | `npm run test:all`, readiness suite | 0 failures; 121 tests, 3 skips on Windows (R11 POSIX stand-ins, R18 unreadable file, R22 file link) | R15 and the R22 junction tests **run** on Windows |
+| W-R5 | R22 native junction tests | Pass: junctions are reported as links and refused for root, home, ancestors and after planning | First native evidence for C6 |
+| W-R6 | Claude Code | Executable `NATIVE_VERIFIED` (Valid, "Anthropic, PBC", 2.1.322 or newer); content identity `sha256 <16 hex>`; stages 1 and 2 `COMPLETE_OFFLINE`; stage 3 `INCOMPLETE` (home and working directory absent); readiness `PREREQUISITES_MISSING` | Missing includes "Approved execution identity" |
+| W-R7 | Codex | `NOT_FOUND`, `UNAVAILABLE`; stage 5 shows `CONFLICT (OPENAI_API_KEY)` and stays `NOT_VERIFIED` | Variable left untouched |
+| W-R8 | Grok Build | `NOT_FOUND`, `UNAVAILABLE` | |
+| W-R9 | Every provider | Stage 4 `NOT_VERIFIED`, stage 5 `NOT_VERIFIED`, stage 6 `NOT_AUTHORIZED`; execution authorized "no" | |
+| W-R10 | Working directory | `ABSENT`; isolation `UNCERTAIN` if `%USERPROFILE%\.claude` (or another personal provider folder) exists, `CONTAMINATED` if an instruction file or `.git` exists in a parent folder | Either is a valid result to record |
+| W-R11 | `--init` preview | 12 proposed changes when nothing exists yet (section 5) | Nothing created |
+| W-R12 | Report self-check | `PASS`; no full 64-character hash in either report | |
 
 ## 9. Rollback
 
-- Discovery and `--init` change nothing; delete any
-  `diagnostics-output\boardroom-readiness-*` files to remove reports.
-- After an authorized `--init --apply`: delete
-  `%LOCALAPPDATA%\Boardroom\providers` (and `%LOCALAPPDATA%\Boardroom` if
-  it is then empty). Nothing outside that folder was created or changed.
-  Do this only before any provider sign-in has been made into those
-  folders, or accept that it also removes those Boardroom-only sign-ins.
-- Code: revert the 004B commit(s) or close the pull request; no existing
-  file was changed except as listed in the pull request.
+See [rollback.md](rollback.md) (application files, Boardroom-created
+configuration, dedicated homes, provider sign-out, software installed
+for Boardroom, and personal installations that must stay untouched).
 
 ## 10. Remaining unknowns
 
-- Real Authenticode results on Eric's PC (the probe has only run against
-  mocks in the cloud; R15 checks it natively on Node.js itself).
-- Exact Windows behaviour of `Get-AuthenticodeSignature` on the
-  npm-installed `claude.exe` (expected Valid, "Anthropic, PBC").
+- Native Windows results of 004B.2 (W-R1 to W-R12), including the
+  junction tests.
 - Codex official-installer location and Grok/Codex publishers.
 - Whether Constrained Language Mode or AppLocker policies block the
   probe (it then reports signature "unavailable" and nothing fails).
 - Version-dependent Claude settings (section 6) against the installed
   version.
+- Whether providers honour their home variables completely and ignore
+  parent-folder and cloud-synchronized material (needs authorized
+  provider commands; ADR-005 section 12).
 - All 003B unknowns U1 to U13 that need provider commands or M0B.
 
-## 11. Integration with Assignment 004A (shared files)
+## 11. Integration with Assignment 004A (done in 004B.2)
 
-004B adds only new files. It changes no existing file, so it does not
-touch `package.json`, `PROJECT_STATUS.md`, `CHANGELOG.md`, `CLAUDE.md`,
-native launcher, process-termination or containment code. To be applied
-when both assignments are integrated (one small change, owned by 004A or
-the integration step):
+004B.2 merged `main` (`1f3a892`, M0A accepted) into this branch and
+added `readiness`, `test:readiness` and `test:all` to `package.json`.
+`npm test`, `test:report` and `verify:windows` are unchanged and still
+cover M0A only. The shared status documents record 004B and 004B.2.
 
-```json
-"readiness": "node tools/readiness/run.ts",
-"test:readiness": "node --test --test-concurrency=1 \"test/readiness/*.test.ts\""
-```
+## 12. Executable content identity (C7, F-010)
 
-After that, `npm run readiness` replaces `node tools/readiness/run.ts`,
-and `npm run readiness -- --init` passes options. Optionally extend
-`npm test` to include `test/readiness/*.test.ts`. The shared status
-documents should then record 004B (not edited here to avoid concurrent
-edits with 004A).
+Four questions stay separate, and no answer implies the next:
+
+| Question | Answered by | Result field |
+|---|---|---|
+| Is there exactly one native executable? | Discovery | `executable.status`, `selected` |
+| Is it signed by the documented publisher? | Authenticode (Windows probe) | `executable.status` (`NATIVE_VERIFIED` etc.) |
+| Which exact bytes are they? | SHA-256 of the file content | `executable.identity` |
+| May Boardroom run them? | **Never this tool.** A reviewed change under a future authorized assignment | `executable.authorization` (`executionAuthorized: false`) |
+
+- The full SHA-256 is computed in memory for every native candidate
+  (size and modification time are checked before and after reading).
+  Reports show the first 16 hex characters only; the full value is
+  never written (a 64-hex run would also trip the secret scanner).
+- `APPROVED_EXECUTABLE_IDENTITIES` in `src/readiness/identity.ts` is
+  **empty**. A newly discovered hash never approves itself.
+- `verifyIdentityBeforeExecution(path, fullSha256)` is the comparison a
+  future launch path must call immediately before starting a provider.
+  It accepts only a full 64-character hash and fails closed on every
+  other outcome. It is not called by this tool.
+- Publisher checks are unchanged: ambiguous, unsigned and unexpected
+  executables stay `AMBIGUOUS`, `NATIVE_REJECTED` or
+  `NATIVE_UNVERIFIED`, even though they get a content identity.
+
+| Situation | Readiness result | Pre-execution check |
+|---|---|---|
+| Executable updated (new bytes) | New hash; if an approved identity exists: `DIFFERS_FROM_APPROVED_IDENTITY`, provider `BLOCKED` | `HASH_MISMATCH` |
+| Executable disappears | `NOT_FOUND` (or identity `MISSING` if it vanished during the run) | `EXECUTABLE_MISSING` |
+| Executable unreadable | identity `UNREADABLE`; prerequisite missing | `EXECUTABLE_UNREADABLE` |
+| Changes while being read | identity `CHANGED_DURING_READ` | `CHANGED_DURING_READ` |
+| Replaced by a folder or other non-file | identity `NOT_A_REGULAR_FILE` | `NOT_A_REGULAR_FILE` |
+
+Remaining gap: the file could still be replaced between the check and
+process creation (time of check to time of use). A future launch path
+should keep the window minimal and re-check after the process exits.
+
+## 13. Working-directory isolation (C8)
+
+- Designated working directory: `%LOCALAPPDATA%\Boardroom\work` (in
+  general `<parent of the providers root>\work`). It must be empty and
+  outside every repository and personal provider folder. Initialization
+  creates it empty (no marker inside, so it stays empty). Boardroom never
+  empties a non-empty one.
+- Every existing parent folder up to the drive root is checked **by
+  presence only** (`lstat`) for: `CLAUDE.md`, `AGENTS.md`, `GROK.md`,
+  `.claude`, `.codex`, `.grok`, `.cursor`, `.agents`, `.mcp.json`,
+  `.git` (named by 004B.2) and `CLAUDE.local.md`, `AGENTS.override.md`,
+  `.cursorrules`, `.envrc` (further provider-documented locations). No
+  instruction or configuration file is opened.
+- Findings: `contamination` (an entry a provider may load), 
+  `personal-home` (`.claude`, `.codex`, `.grok`, `.cursor` or `.agents`
+  in the user profile itself, expected but unproven), `inaccessible`.
+- Result: `CONTAMINATED`, `UNCERTAIN`, `NO_CONTAMINATION_FOUND`.
+  Because `%LOCALAPPDATA%` lies inside the user profile, a PC where Eric
+  uses any provider CLI will normally show `UNCERTAIN`. A root outside
+  the profile (`--root`) avoids that, at the cost of a folder outside
+  the profile (open question in ADR-005).
+- Offline inspection does **not** prove that cloud-synchronized skills,
+  connectors, hooks, managed settings or provider-specific loaders are
+  disabled; every report says so.
+
+## 14. Discovery precedence over the M0A diagnostic (C9)
+
+For **provider executable selection**, this readiness diagnostic
+supersedes the M0A diagnostic's `PROV-*` executable checks. The M0A
+checks look only at what PATH finds first (for Claude on Eric's PC, the
+npm `.cmd` shim, reported as FAIL in M0A run 4); readiness follows the
+launcher to the native, signed `claude.exe` behind it. Both are correct
+for their scope. The M0A tool and its historical evidence
+(`docs/reviews/M0/`) are unchanged and remain the record for M0A.

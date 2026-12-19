@@ -8,7 +8,7 @@ import { applyInitialization, inspectHome, planInitialization, resolveProvidersR
 import { NULL_PROBE } from '../../src/readiness/metadata-probe.ts';
 import { HOME_MARKER_FILE, markerContent, TEMPLATES } from '../../src/readiness/templates.ts';
 import { READINESS_PROVIDERS } from '../../src/readiness/types.ts';
-import { fakeWindows, IS_WINDOWS, PERSONAL_SENTINEL, REPO_ROOT, snapshotTree, tempDir, writeFile } from './helpers.ts';
+import { fakeWindows, makeDirLink, PERSONAL_SENTINEL, REPO_ROOT, snapshotTree, tempDir, writeFile } from './helpers.ts';
 
 function baseOpts(w: ReturnType<typeof fakeWindows>, override?: string): Parameters<typeof assessReadiness>[0] {
   return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, ...(override !== undefined ? { providersRootOverride: override } : {}) };
@@ -40,6 +40,7 @@ test('R06 default location, read-only discovery and the initialization preview',
     const expected = [
       `create-directory Boardroom`,
       `create-directory ${path.join('Boardroom', 'providers')}`,
+      `create-directory ${path.join('Boardroom', 'work')}`,
     ];
     for (const p of READINESS_PROVIDERS) {
       expected.push(`create-directory ${path.join('Boardroom', 'providers', p)}`);
@@ -131,14 +132,16 @@ test('R07 existing configuration and existing Boardroom directories are never ov
     assert.equal(fs.readFileSync(cfg, 'utf8'), TEMPLATES.codex[0]!.content);
   });
 
-  await t.test('a file that appears between preview and initialization is not overwritten', async () => {
+  await t.test('a file that appears between preview and initialization is not overwritten (004B.2: revalidation stops everything)', async () => {
     const w = fakeWindows('r07d');
     const a = await assessReadiness(baseOpts(w));
     const target = a.initPlan.steps.find((s) => s.action === 'create-file' && s.provider === 'grok' && s.template === 'grok-config-v1')!.path;
     writeFile(target, 'appeared later\n');
     const r = applyInitialization(a.initPlan);
     const step = r.steps.find((s) => s.path === target)!;
-    assert.equal(step.outcome, 'already-exists');
+    assert.equal(r.preflight.ok, false);
+    assert.equal(step.outcome, 'not-attempted');
+    assert.equal(r.created, 0, 'fail closed: nothing written once conditions changed');
     assert.equal(fs.readFileSync(target, 'utf8'), 'appeared later\n');
   });
 
@@ -192,10 +195,10 @@ test('R09 the providers root must be outside the repository, Git work trees, per
   });
   await t.test('inside a personal provider home', () => assert.equal(resolve(path.join(w.profile, '.claude', 'boardroom')).status, 'INVALID'));
   await t.test('relative path', () => assert.equal(resolve('relative/providers').status, 'INVALID'));
-  await t.test('a symbolic link', { skip: IS_WINDOWS ? 'creating links needs privileges on Windows' : false }, () => {
+  await t.test('a symbolic link (a junction on Windows, 004B.2)', () => {
     const target = tempDir('r09-target');
     const link = path.join(tempDir('r09-link'), 'providers');
-    fs.symlinkSync(target, link);
+    makeDirLink(target, link);
     assert.equal(resolve(link).status, 'INVALID');
   });
   await t.test('LOCALAPPDATA missing', () => {

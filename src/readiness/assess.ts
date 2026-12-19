@@ -9,10 +9,13 @@
  * that the provider is signed in, that the subscription covers headless use,
  * or that billing is safe: those stay NOT_VERIFIED in every report.
  */
-import { applyProbe, collectCandidates, selectExecutable } from './discovery.ts';
+import { applyProbe, collectCandidates, selectExecutable, withIdentity } from './discovery.ts';
 import { blockingNamesFor, createEnvView, type EnvView } from './env-access.ts';
 import { buildEnvironmentReport, gitCandidatePaths } from './environment.ts';
 import { inspectHome, planInitialization, resolveProvidersRoot } from './homes.ts';
+import { inspectWorkingDirectory } from './isolation.ts';
+import { listNames } from './names.ts';
+import { stageTable } from './stages.ts';
 import { NULL_PROBE, type MetadataProbe } from './metadata-probe.ts';
 import { PROVIDER_SPECS } from './providers.ts';
 import {
@@ -24,9 +27,11 @@ import {
   type ExecutableAssessment,
   type HomeAssessment,
   type ProviderReadiness,
+  type ApprovedExecutableIdentity,
   type ProviderReport,
   type ReadinessAssessment,
   type ReadinessProvider,
+  type WorkingDirectoryReport,
 } from './types.ts';
 
 export interface ReadinessOptions {
@@ -38,15 +43,14 @@ export interface ReadinessOptions {
   providersRootOverride?: string;
   explicitExecutables?: Partial<Record<ReadinessProvider, string>>;
   probe?: MetadataProbe;
+  /** Test hook: approved execution identities (default: the reviewed, empty list). */
+  approvedIdentities?: readonly ApprovedExecutableIdentity[];
   /** Test hooks. */
   osRelease?: string;
   osArch?: string;
 }
 
-/** A readable list of names: at most `max`, then a count. */
-export function listNames(names: readonly string[], max = 12): string {
-  return names.length <= max ? names.join(', ') : `${names.slice(0, max).join(', ')} (+${names.length - max} more)`;
-}
+export { listNames };
 
 const BLOCKING_EXEC = new Set(['LAUNCHER_ONLY', 'UNSUPPORTED', 'AMBIGUOUS', 'EXPLICIT_INVALID', 'NATIVE_REJECTED']);
 
@@ -94,7 +98,7 @@ const UNVERIFIED: Readonly<Record<ReadinessProvider, readonly string[]>> = {
   ],
 };
 
-function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment): string[] {
+function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment, work: WorkingDirectoryReport): string[] {
   const spec = PROVIDER_SPECS[provider];
   const out: string[] = [];
   switch (exec.status) {
@@ -121,22 +125,45 @@ function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment,
   }
   if (home.status === 'ABSENT' || home.status === 'EMPTY' || home.status === 'MODIFIED') out.push('Review the proposed file-system changes; initialization runs only when separately authorized (--init, then --init --apply).');
   if (home.status === 'FOREIGN') out.push('The dedicated home location holds content not created by Boardroom. Decide whether to move it yourself or choose another root; Boardroom will not touch it.');
-  if (home.status === 'INVALID' || home.status === 'UNAVAILABLE') out.push(`Fix the providers root: ${home.reason}`);
+  if (home.status === 'INVALID' || home.status === 'UNAVAILABLE') out.push(`Fix the dedicated home or providers root: ${home.reason}`);
+  if (home.status === 'MODIFIED') out.push('Configuration drift: compare the isolation files with docs/readiness/README.md by hand; Boardroom never overwrites them.');
+  if (exec.authorization.approval === 'DIFFERS_FROM_APPROVED_IDENTITY') out.push('The executable no longer matches its approved identity (for example after an update). Do not run it; a new identity needs review and approval.');
+  else if (exec.identity !== null && exec.identity.status !== 'COMPUTED') out.push(`The executable's content identity could not be established (${exec.identity.status}); run the diagnostic again once it is stable and readable.`);
+  if (work.isolation === 'CONTAMINATED') out.push(`Working directory isolation: ${work.isolationReason} Boardroom changes nothing there; remove or move the entries yourself, or choose another root with --root.`);
   if (billing.status === 'CONFLICT') out.push(provider === 'codex' && billing.blockingNames.includes('OPENAI_API_KEY') ? 'Keep OPENAI_API_KEY as it is; for M0B use the per-window removal in 003B D4.' : `Review the blocking variable names (${listNames(billing.blockingNames)}); they are left unchanged.`);
   out.push('Account-side billing settings (003B section 5.1) remain Eric\'s confirmation.');
   return out;
 }
 
-export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment): { readiness: ProviderReadiness; reason: string; missing: string[] } {
+export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment, work: WorkingDirectoryReport): { readiness: ProviderReadiness; reason: string; missing: string[] } {
   if (exec.status === 'NOT_FOUND') return { readiness: 'UNAVAILABLE', reason: 'No executable found.', missing: ['Native executable'] };
   if (BLOCKING_EXEC.has(exec.status)) return { readiness: 'BLOCKED', reason: `Executable: ${exec.status}.`, missing: ['A single, acceptable native executable'] };
+  if (exec.authorization.approval === 'DIFFERS_FROM_APPROVED_IDENTITY') return { readiness: 'BLOCKED', reason: 'Executable content differs from the approved identity.', missing: ['An executable matching an approved identity'] };
   if (home.status === 'FOREIGN' || home.status === 'INVALID' || home.status === 'UNAVAILABLE') return { readiness: 'BLOCKED', reason: `Dedicated home: ${home.status}.`, missing: ['A usable dedicated home location'] };
+  if (work.status === 'INVALID' || work.status === 'UNAVAILABLE') return { readiness: 'BLOCKED', reason: `Working directory: ${work.status}.`, missing: ['A usable empty working directory'] };
   const missing: string[] = [];
   if (exec.status === 'NATIVE_UNVERIFIED') missing.push('Verified signature and publisher');
+  if (exec.identity === null || exec.identity.status !== 'COMPUTED') missing.push('Readable, stable executable content identity');
   if (home.status !== 'INITIALIZED') missing.push(`Initialized dedicated home (${home.homeVariable})`);
+  if (work.status !== 'EMPTY') missing.push('Empty Boardroom working directory');
+  if (work.isolation === 'CONTAMINATED') missing.push('No instruction or configuration entries in the working directory\'s parent folders');
   if (billing.status === 'CONFLICT') missing.push(`Billing environment without blocking variable names (${listNames(billing.blockingNames)})`);
+  if (exec.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') missing.push('Approved execution identity (a separate, reviewed authorization; F-010)');
   if (missing.length > 0) return { readiness: 'PREREQUISITES_MISSING', reason: `Missing: ${missing.join('; ')}.`, missing };
-  return { readiness: 'READY_FOR_PROVIDER_COMMAND_CHECKS', reason: 'Native executable verified, dedicated home initialized, no blocking variable names. Authentication and billing remain NOT VERIFIED.', missing };
+  return {
+    readiness: 'READY_FOR_PROVIDER_COMMAND_CHECKS',
+    reason: `Offline prerequisites met. This grants no authority to run the provider. Isolation: ${work.isolation}. Authentication, subscription eligibility and billing remain NOT VERIFIED; M0B is NOT AUTHORIZED.`,
+    missing,
+  };
+}
+
+function providerFields(p: Pick<ProviderReport, 'provider' | 'executable' | 'home' | 'billing'>, work: WorkingDirectoryReport): Pick<ProviderReport, 'readiness' | 'readinessReason' | 'missingPrerequisites' | 'nextActions' | 'stages'> {
+  const cls = classifyProvider(p.executable, p.home, p.billing, work);
+  return { readiness: cls.readiness, readinessReason: cls.reason, missingPrerequisites: cls.missing, nextActions: nextActionsFor(p.provider, p.executable, p.home, p.billing, work), stages: stageTable(p.executable, p.home, work, p.billing) };
+}
+
+function profileDirFor(o: ReadinessOptions, view: EnvView): string {
+  return o.platform === 'win32' ? (view.get('USERPROFILE') ?? o.homeDir) : o.homeDir;
 }
 
 /**
@@ -147,12 +174,12 @@ export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessmen
 export function refreshHomes(a: ReadinessAssessment, o: ReadinessOptions): ReadinessAssessment {
   const view = createEnvView(o.env, o.platform);
   const root = resolveProvidersRoot({ platform: o.platform, env: view, homeDir: o.homeDir, repoRoot: o.repoRoot, ...(o.providersRootOverride !== undefined ? { override: o.providersRootOverride } : {}) });
+  const work = inspectWorkingDirectory({ platform: o.platform, profileDir: profileDirFor(o, view), repoRoot: o.repoRoot, root });
   const providers = a.providers.map((p) => {
     const home = inspectHome(root, p.provider);
-    const cls = classifyProvider(p.executable, home, p.billing);
-    return { ...p, home, readiness: cls.readiness, readinessReason: cls.reason, missingPrerequisites: cls.missing, nextActions: nextActionsFor(p.provider, p.executable, home, p.billing) };
+    return { ...p, home, ...providerFields({ ...p, home }, work) };
   });
-  return { environment: { ...a.environment, providersRoot: root }, providers, initPlan: a.initPlan };
+  return { environment: { ...a.environment, providersRoot: root, workingDirectory: work }, providers, initPlan: a.initPlan };
 }
 
 export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAssessment> {
@@ -172,11 +199,13 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
   const probed = probe.available ? await probe.probe(probeFiles) : null;
   const resultFor = (p: string) => (probed === null ? null : (probed.files[probeFiles.indexOf(p)] ?? null));
 
+  const work = inspectWorkingDirectory({ platform: o.platform, profileDir: profileDirFor(o, view), repoRoot: o.repoRoot, root });
   const findings = buildEnvironmentReport({
     platform: o.platform,
     env: view,
     homeDir: o.homeDir,
     providersRoot: root,
+    workingDirectory: work,
     system: probed?.system ?? null,
     probe: { name: probe.name, ran: probed !== null, error: probed?.error ?? (probe.available ? null : 'not available on this platform') },
     git: gitPaths.map((g) => {
@@ -191,27 +220,24 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
   const homes = READINESS_PROVIDERS.map((p) => inspectHome(root, p));
   const providers: ProviderReport[] = collected.map((c) => {
     const spec = PROVIDER_SPECS[c.provider];
-    const candidates = c.candidates.map((x) => (x.kind === 'native-exe' || x.kind === 'redirect-shim' ? applyProbe(x, resultFor(x.path), probe.name) : x));
-    const exec = selectExecutable(spec, { platform: o.platform, env: view, ...(c.explicit !== undefined ? { explicitPath: c.explicit } : {}) }, candidates, c.pathMatches);
+    const candidates = c.candidates.map((x) => withIdentity(x.kind === 'native-exe' || x.kind === 'redirect-shim' ? applyProbe(x, resultFor(x.path), probe.name) : x));
+    const exec = selectExecutable(spec, { platform: o.platform, env: view, ...(c.explicit !== undefined ? { explicitPath: c.explicit } : {}) }, candidates, c.pathMatches, o.approvedIdentities);
     const home = homes.find((h) => h.provider === c.provider)!;
     const billing = billingEnvironment(c.provider, findings.envFindings, view);
-    const cls = classifyProvider(exec, home, billing);
     return {
       provider: c.provider,
       displayName: spec.displayName,
-      readiness: cls.readiness,
-      readinessReason: cls.reason,
       executable: exec,
       home,
       billing,
-      missingPrerequisites: cls.missing,
-      nextActions: nextActionsFor(c.provider, exec, home, billing),
+      ...providerFields({ provider: c.provider, executable: exec, home, billing }, work),
       unverifiedAssumptions: [...UNVERIFIED[c.provider]],
       authentication: 'NOT_VERIFIED',
       subscriptionEligibility: 'NOT_VERIFIED',
       billingBehaviour: 'NOT_VERIFIED',
+      liveVerification: 'NOT_AUTHORIZED',
     };
   });
 
-  return { environment: findings, providers, initPlan: planInitialization(root, homes) };
+  return { environment: findings, providers, initPlan: planInitialization(root, homes, work) };
 }

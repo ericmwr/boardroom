@@ -17,15 +17,25 @@
  *   never named, read or copied.
  * - The root must lie outside the Git repository and outside any Git work
  *   tree, and outside the personal provider homes.
+ * - 004B.2: no existing ancestor of the root may be a link or junction; the
+ *   ownership marker is validated field by field (F-008); every condition the
+ *   plan relied on is re-checked immediately before the first write and
+ *   before each write (F-009); the empty working directory is part of the
+ *   plan (C8). The marker is an organizational safeguard, not a security
+ *   boundary.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvView } from './env-access.ts';
 import { PROVIDER_SPECS } from './providers.ts';
-import { HOME_MARKER_FILE, markerContent, shortHash, TEMPLATES } from './templates.ts';
+import { workDirFor } from './isolation.ts';
+import { HOME_MARKER_FILE, MARKER_KEYS, MARKER_SCHEMA, MARKER_SCHEMA_VERSION, markerContent, shortHash, templateSetHash, templateSetId, TEMPLATES } from './templates.ts';
 import {
   READINESS_PROVIDERS,
+  type DirectoryPrecondition,
   type HomeAssessment,
+  type MarkerState,
+  type WorkingDirectoryReport,
   type InitPlan,
   type InitResult,
   type InitStep,
@@ -116,10 +126,32 @@ export function resolveProvidersRoot(o: RootOptions): ProvidersRootInfo {
     if (parent === cur) return invalid('No existing parent directory was found.');
     cur = parent;
   }
+  const linkProblem = linkInAncestors(cur);
+  if (linkProblem !== null) return invalid(linkProblem);
   const git = enclosingGitTree(cur);
   if (git !== null) return invalid('The providers root lies inside a Git work tree; it must stay outside every repository.');
   const exists = missing.length === 0;
   return { path: root, source, status: 'OK', reason: exists ? 'Exists.' : 'Does not exist yet (initialization would create it).', exists, missingAncestors: missing.filter((m) => m !== root) };
+}
+
+/**
+ * Checks an existing directory and every ancestor up to the file-system root
+ * for links and junctions (lstat only). Returns a problem description, or null.
+ */
+export function linkInAncestors(dir: string): string | null {
+  let cur = path.resolve(dir);
+  for (;;) {
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (e) {
+      return `A parent folder of the providers root could not be verified (${(e as NodeJS.ErrnoException).code ?? 'error'}); Boardroom fails closed.`;
+    }
+    if (st.isSymbolicLink()) return 'A parent folder of the providers root is a symbolic link or junction; Boardroom does not follow links.';
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
 }
 
 export function homePath(root: string, provider: ReadinessProvider): string {
@@ -136,108 +168,241 @@ function readOwnFile(p: string): string | null {
   }
 }
 
-/** True when the marker file is Boardroom's marker for this provider. */
-function isOwnMarker(p: string, provider: ReadinessProvider): boolean {
-  const text = readOwnFile(p);
-  if (text === null) return false;
+/** Device and file identity of an existing directory (not a link), or null. */
+export function dirIdentity(p: string): string | null {
   try {
-    const j = JSON.parse(text) as { boardroom?: unknown; provider?: unknown };
-    return j.boardroom === 'provider-home' && j.provider === provider;
+    const st = fs.lstatSync(p, { bigint: true });
+    if (st.isSymbolicLink() || !st.isDirectory()) return null;
+    return `${st.dev}:${st.ino}`;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function listSorted(p: string): string[] | null {
+  try {
+    return fs.readdirSync(p).sort();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validate an ownership marker's text for a provider (F-008). Strict: every
+ * required field with its exact type and value, and no unknown fields.
+ */
+export function validateMarker(text: string | null, provider: ReadinessProvider): { state: MarkerState; reason: string } {
+  if (text === null) return { state: 'malformed', reason: 'The marker is not a readable regular file of at most 64 KB.' };
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return { state: 'malformed', reason: 'The marker is not valid JSON.' };
+  }
+  if (typeof j !== 'object' || j === null || Array.isArray(j)) return { state: 'malformed', reason: 'The marker is not a JSON object.' };
+  const m = j as Record<string, unknown>;
+  if (m.boardroom === 'provider-home' && m.schema === undefined && m.schemaVersion === undefined) {
+    return { state: 'unsupported-version', reason: 'The marker uses the earlier 004B format (schema version 1). It is not upgraded automatically.' };
+  }
+  if (m.schema !== MARKER_SCHEMA) return { state: 'malformed', reason: 'The marker schema identifier is missing or wrong.' };
+  if (typeof m.schemaVersion !== 'number' || !Number.isInteger(m.schemaVersion)) return { state: 'malformed', reason: 'schemaVersion is missing or not an integer.' };
+  if (m.schemaVersion !== MARKER_SCHEMA_VERSION) return { state: 'unsupported-version', reason: `Marker schema version ${m.schemaVersion} is not supported (expected ${MARKER_SCHEMA_VERSION}).` };
+  const unknown = Object.keys(m).filter((k) => !(MARKER_KEYS as readonly string[]).includes(k));
+  if (unknown.length > 0) return { state: 'malformed', reason: `The marker has ${unknown.length} unexpected field(s).` };
+  for (const k of MARKER_KEYS) {
+    if (k === 'schemaVersion') continue;
+    if (typeof m[k] !== 'string' || (m[k] as string).length === 0) return { state: 'malformed', reason: `Required field "${k}" is missing or not a non-empty string.` };
+  }
+  if (m.boardroom !== 'provider-home') return { state: 'malformed', reason: 'The marker does not identify a Boardroom provider home.' };
+  if (!/^[0-9a-f]{16}$/.test(m.templateSetHash as string)) return { state: 'malformed', reason: 'templateSetHash is not 16 lower-case hex characters.' };
+  if (m.provider !== provider) return { state: 'conflicting', reason: `The marker names provider "${String(m.provider).slice(0, 20)}", not "${provider}".` };
+  if (m.homeVariable !== PROVIDER_SPECS[provider].homeVariable) return { state: 'conflicting', reason: `The marker names home variable "${String(m.homeVariable).slice(0, 40)}", not ${PROVIDER_SPECS[provider].homeVariable}.` };
+  if (m.templateSet !== templateSetId(provider) || m.templateSetHash !== templateSetHash(provider)) {
+    return { state: 'template-set-mismatch', reason: `The home was initialized with template set ${String(m.templateSet).slice(0, 40)} (${String(m.templateSetHash)}); the reviewed set is ${templateSetId(provider)} (${templateSetHash(provider)}). Nothing is changed automatically.` };
+  }
+  return { state: 'valid', reason: 'Valid Boardroom marker for this provider and template set.' };
+}
+
+function templateFileState(home: string, fileName: string, content: string, entries: readonly string[]): TemplateFileState {
+  if (!entries.includes(fileName)) return 'absent';
+  const p = path.join(home, fileName);
+  try {
+    const st = fs.lstatSync(p);
+    if (st.isSymbolicLink() || !st.isFile()) return 'not-a-regular-file';
+  } catch {
+    return 'not-a-regular-file';
+  }
+  const text = readOwnFile(p);
+  return text !== null && shortHash(text) === shortHash(content) ? 'matches' : 'differs';
 }
 
 /** Read-only inspection of one dedicated home. */
 export function inspectHome(rootInfo: ProvidersRootInfo, provider: ReadinessProvider): HomeAssessment {
   const spec = PROVIDER_SPECS[provider];
   const templates = TEMPLATES[provider];
-  const base = { provider, homeVariable: spec.homeVariable, markerPresent: false, otherEntryCount: null as number | null };
+  const base = { provider, homeVariable: spec.homeVariable, markerPresent: false, marker: { state: 'not-inspected' as MarkerState, reason: 'Not inspected.' }, otherEntryCount: null as number | null };
   const notInspected = templates.map((t) => ({ name: t.fileName, state: 'not-inspected' as TemplateFileState }));
+  const absentFiles = templates.map((t) => ({ name: t.fileName, state: 'absent' as TemplateFileState }));
   if (rootInfo.status !== 'OK' || rootInfo.path === null) {
     return { ...base, path: rootInfo.path === null ? null : homePath(rootInfo.path, provider), status: rootInfo.status === 'INVALID' ? 'INVALID' : 'UNAVAILABLE', reason: `Providers root: ${rootInfo.reason}`, templateFiles: notInspected };
   }
   const home = homePath(rootInfo.path, provider);
   const st = lstatOrNull(home);
-  if (st === null) return { ...base, path: home, status: 'ABSENT', reason: 'The dedicated home does not exist yet.', templateFiles: templates.map((t) => ({ name: t.fileName, state: 'absent' })) };
+  const markerAbsent = { state: 'absent' as MarkerState, reason: 'No marker.' };
+  if (st === null) return { ...base, marker: markerAbsent, path: home, status: 'ABSENT', reason: 'The dedicated home does not exist yet.', templateFiles: absentFiles };
   if (st.isSymbolicLink()) return { ...base, path: home, status: 'INVALID', reason: 'The dedicated home is a symbolic link or junction; Boardroom does not follow links.', templateFiles: notInspected };
   if (!st.isDirectory()) return { ...base, path: home, status: 'INVALID', reason: 'A file exists where the dedicated home directory should be.', templateFiles: notInspected };
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(home);
-  } catch {
-    return { ...base, path: home, status: 'INVALID', reason: 'The dedicated home could not be listed.', templateFiles: notInspected };
-  }
+  const entries = listSorted(home);
+  if (entries === null) return { ...base, path: home, status: 'INVALID', reason: 'The dedicated home could not be listed.', templateFiles: notInspected };
   const own = new Set([HOME_MARKER_FILE, ...templates.map((t) => t.fileName)]);
   const other = entries.filter((e) => !own.has(e)).length;
-  if (entries.length === 0) return { ...base, path: home, status: 'EMPTY', reason: 'The dedicated home exists and is empty.', otherEntryCount: 0, templateFiles: templates.map((t) => ({ name: t.fileName, state: 'absent' })) };
-  const markerPath = path.join(home, HOME_MARKER_FILE);
-  if (!entries.includes(HOME_MARKER_FILE) || !isOwnMarker(markerPath, provider)) {
+  if (entries.length === 0) return { ...base, marker: markerAbsent, path: home, status: 'EMPTY', reason: 'The dedicated home exists and is empty.', otherEntryCount: 0, templateFiles: absentFiles };
+  if (!entries.includes(HOME_MARKER_FILE)) {
     return {
       ...base,
+      marker: markerAbsent,
       path: home,
       status: 'FOREIGN',
-      reason: 'The directory exists and holds content that Boardroom did not create (no Boardroom marker). Nothing in it is read or changed.',
+      reason: 'The directory exists and holds content that Boardroom did not create (no Boardroom marker). Boardroom does not adopt unmarked, non-empty directories; nothing in it is read or changed.',
       otherEntryCount: entries.length,
       templateFiles: notInspected,
     };
   }
-  const files = templates.map((t) => {
-    const p = path.join(home, t.fileName);
-    if (!entries.includes(t.fileName)) return { name: t.fileName, state: 'absent' as TemplateFileState };
-    const text = readOwnFile(p);
-    return { name: t.fileName, state: (text !== null && shortHash(text) === shortHash(t.content) ? 'matches' : 'differs') as TemplateFileState };
-  });
-  const allMatch = files.every((f) => f.state === 'matches');
+  const marker = validateMarker(readOwnFile(path.join(home, HOME_MARKER_FILE)), provider);
+  if (marker.state !== 'valid' && marker.state !== 'template-set-mismatch') {
+    return { ...base, marker, markerPresent: true, path: home, status: 'INVALID', reason: `Ownership marker ${marker.state}: ${marker.reason} Nothing in the directory is changed.`, otherEntryCount: other, templateFiles: notInspected };
+  }
+  const files = templates.map((t) => ({ name: t.fileName, state: templateFileState(home, t.fileName, t.content, entries) }));
+  const allMatch = files.every((f) => f.state === 'matches') && marker.state === 'valid';
+  const otherNote = other > 0 ? ` ${other} other entr${other === 1 ? 'y' : 'ies'} present (for example a provider sign-in store); not inspected.` : '';
   return {
     ...base,
+    marker,
     path: home,
     markerPresent: true,
     otherEntryCount: other,
     templateFiles: files,
     status: allMatch ? 'INITIALIZED' : 'MODIFIED',
     reason: allMatch
-      ? `Initialized by Boardroom; isolation configuration matches template ${TEMPLATES[provider].map((t) => t.id).join(', ')}.${other > 0 ? ` ${other} other entr${other === 1 ? 'y' : 'ies'} present (for example a provider sign-in store); not inspected.` : ''}`
-      : 'Created by Boardroom, but the isolation configuration is missing or differs from the reviewed template. It is not overwritten.',
+      ? `Initialized by Boardroom; isolation configuration matches template set ${templateSetId(provider)}.${otherNote}`
+      : marker.state === 'template-set-mismatch'
+        ? `Configuration drift: ${marker.reason}${otherNote}`
+        : `Configuration drift: created by Boardroom, but an isolation file is missing, is not a regular file, or differs from the reviewed template. It is not overwritten.${otherNote}`,
   };
 }
 
-/** The exact list of proposed file-system changes. Computing it changes nothing. */
-export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly HomeAssessment[]): InitPlan {
+/**
+ * The exact list of proposed file-system changes, and the conditions they
+ * rely on. Computing it changes nothing.
+ */
+export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly HomeAssessment[], work: WorkingDirectoryReport | null = null): InitPlan {
   const steps: InitStep[] = [];
   const blocked: InitPlan['blocked'] = [];
+  const preconditions: DirectoryPrecondition[] = [];
   if (rootInfo.status !== 'OK' || rootInfo.path === null) {
     blocked.push({ provider: null, reason: `Providers root not usable: ${rootInfo.reason}` });
-    return { root: rootInfo, steps, blocked };
+    return { root: rootInfo, steps, blocked, preconditions };
   }
   const root = rootInfo.path;
+  const existingDir = (p: string, entries: boolean, provider: ReadinessProvider | null = null, markerHash: string | null = null): boolean => {
+    const id = dirIdentity(p);
+    if (id === null) return false;
+    const list = entries ? listSorted(p) : null;
+    if (entries && list === null) return false;
+    preconditions.push({ path: p, state: 'directory', identity: id, entries: list, markerHash, provider });
+    return true;
+  };
+  const absent = (p: string, provider: ReadinessProvider | null = null): boolean => {
+    if (lstatOrNull(p) !== null) return false;
+    preconditions.push({ path: p, state: 'absent', identity: null, entries: null, markerHash: null, provider });
+    return true;
+  };
+
+  // Shared folders: missing ancestors and the root itself.
+  const firstToCreate = rootInfo.missingAncestors[0] ?? (rootInfo.exists ? null : root);
+  if (firstToCreate !== null) {
+    if (!existingDir(path.dirname(firstToCreate), false)) {
+      blocked.push({ provider: null, reason: 'The existing parent of the Boardroom folders could not be identified.' });
+      return { root: rootInfo, steps, blocked, preconditions };
+    }
+    for (const a of [...rootInfo.missingAncestors, ...(rootInfo.exists ? [] : [root])]) {
+      if (!absent(a)) {
+        blocked.push({ provider: null, reason: 'A Boardroom folder appeared during inspection; run the diagnostic again.' });
+        return { root: rootInfo, steps: [], blocked, preconditions: [] };
+      }
+    }
+  } else if (!existingDir(root, true)) {
+    blocked.push({ provider: null, reason: 'The providers root could not be identified or listed.' });
+    return { root: rootInfo, steps, blocked, preconditions };
+  }
   for (const a of rootInfo.missingAncestors) steps.push({ action: 'create-directory', path: a, provider: null, reason: 'Boardroom folder (absent)' });
   if (!rootInfo.exists) steps.push({ action: 'create-directory', path: root, provider: null, reason: 'Providers root (absent)' });
+
+  // The empty working directory (C8).
+  const workPath = workDirFor(rootInfo);
+  if (work !== null && workPath !== null) {
+    if (work.status === 'ABSENT') {
+      const parent = path.dirname(workPath);
+      const parentPlanned = rootInfo.missingAncestors.includes(parent) || parent === root;
+      if (!parentPlanned && !preconditions.some((pc) => pc.path === parent)) existingDir(parent, false);
+      if (absent(workPath)) steps.push({ action: 'create-directory', path: workPath, provider: null, reason: 'Empty Boardroom working directory (absent)' });
+      else blocked.push({ provider: null, reason: 'Working directory: it appeared during inspection; run the diagnostic again.' });
+    } else if (work.status === 'EMPTY') {
+      if (existingDir(workPath, true) && preconditions.at(-1)?.entries?.length === 0) steps.push({ action: 'keep', path: workPath, provider: null, reason: 'Empty working directory present; unchanged.' });
+      else blocked.push({ provider: null, reason: 'Working directory: it changed during inspection; run the diagnostic again.' });
+    } else {
+      blocked.push({ provider: null, reason: `Working directory ${work.status}: ${work.reason}` });
+      steps.push({ action: 'skip', path: workPath, provider: null, reason: `Not touched (${work.status}).` });
+    }
+  }
+
   for (const provider of READINESS_PROVIDERS) {
     const h = homes.find((x) => x.provider === provider);
     if (h === undefined) continue;
     const home = homePath(root, provider);
+    const skipAll = (reason: string): void => {
+      blocked.push({ provider, reason });
+      steps.push({ action: 'skip', path: home, provider, reason: `Not touched (${reason.split(':')[0]}).` });
+    };
     if (h.status === 'FOREIGN' || h.status === 'INVALID' || h.status === 'UNAVAILABLE') {
-      blocked.push({ provider, reason: `${h.status}: ${h.reason}` });
-      steps.push({ action: 'skip', path: home, provider, reason: `Not touched (${h.status}).` });
+      skipAll(`${h.status}: ${h.reason}`);
+      continue;
+    }
+    if (h.marker.state === 'template-set-mismatch') {
+      skipAll(`TEMPLATE_SET_MISMATCH: ${h.marker.reason}`);
+      continue;
+    }
+    // Record the condition the decision relies on; a contradiction blocks the provider.
+    const markerPath = path.join(home, HOME_MARKER_FILE);
+    const ok =
+      h.status === 'ABSENT'
+        ? absent(home, provider)
+        : h.status === 'EMPTY'
+          ? existingDir(home, true, provider) && preconditions.at(-1)?.entries?.length === 0
+          : existingDir(home, true, provider, (() => {
+              const t = readOwnFile(markerPath);
+              return t === null ? null : shortHash(t);
+            })()) && preconditions.at(-1)?.markerHash !== null;
+    if (!ok) {
+      skipAll('CHANGED: the home changed during inspection; run the diagnostic again.');
       continue;
     }
     if (h.status === 'ABSENT') steps.push({ action: 'create-directory', path: home, provider, reason: `Dedicated ${h.homeVariable} home (absent)` });
     const marker = markerContent(provider);
     if (h.status === 'ABSENT' || h.status === 'EMPTY') {
-      steps.push({ action: 'create-file', path: path.join(home, HOME_MARKER_FILE), provider, reason: 'Boardroom ownership marker', template: 'boardroom-home-marker', bytes: Buffer.byteLength(marker), contentHash: shortHash(marker) });
+      steps.push({ action: 'create-file', path: markerPath, provider, reason: 'Boardroom ownership marker', template: 'boardroom-home-marker', bytes: Buffer.byteLength(marker), contentHash: shortHash(marker) });
     } else {
-      steps.push({ action: 'keep', path: path.join(home, HOME_MARKER_FILE), provider, reason: 'Marker present; unchanged.' });
+      steps.push({ action: 'keep', path: markerPath, provider, reason: 'Valid marker present; unchanged.' });
     }
     for (const t of TEMPLATES[provider]) {
       const p = path.join(home, t.fileName);
       const state = h.templateFiles.find((f) => f.name === t.fileName)?.state ?? 'absent';
       if (state === 'absent') steps.push({ action: 'create-file', path: p, provider, reason: t.description, template: t.id, bytes: Buffer.byteLength(t.content), contentHash: shortHash(t.content) });
       else if (state === 'matches') steps.push({ action: 'keep', path: p, provider, reason: 'Matches the reviewed template; unchanged.' });
-      else steps.push({ action: 'skip', path: p, provider, reason: 'Exists and differs from the template. Not overwritten; review it by hand.' });
+      else steps.push({ action: 'skip', path: p, provider, reason: `Exists and ${state === 'differs' ? 'differs from the template' : 'is not a regular file'} (configuration drift). Not overwritten; review it by hand.` });
     }
   }
-  return { root: rootInfo, steps, blocked };
+  return { root: rootInfo, steps, blocked, preconditions };
 }
 
 function contentFor(step: InitStep): string | null {
@@ -246,62 +411,160 @@ function contentFor(step: InitStep): string | null {
   return TEMPLATES[step.provider].find((t) => t.id === step.template)?.content ?? null;
 }
 
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const x = [...a].sort();
+  const y = [...b].sort();
+  return x.every((v, i) => v === y[i]);
+}
+
+/** Re-check every recorded condition (F-009). Returns problems; empty means unchanged. */
+export function revalidatePlan(plan: InitPlan): string[] {
+  const problems: string[] = [];
+  if (plan.root.status !== 'OK' || plan.root.path === null) return ['The providers root is not usable.'];
+  for (const pc of plan.preconditions) {
+    const st = lstatOrNull(pc.path);
+    if (pc.state === 'absent') {
+      if (st !== null) problems.push(`${pc.path}: now exists, but was absent when the plan was made.`);
+      continue;
+    }
+    if (st === null) {
+      problems.push(`${pc.path}: no longer exists.`);
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      problems.push(`${pc.path}: is now a symbolic link or junction.`);
+      continue;
+    }
+    if (!st.isDirectory()) {
+      problems.push(`${pc.path}: is no longer a directory.`);
+      continue;
+    }
+    if (dirIdentity(pc.path) !== pc.identity) problems.push(`${pc.path}: was replaced by a different directory.`);
+    if (pc.entries !== null) {
+      const now = listSorted(pc.path);
+      if (now === null || !sameList(now, pc.entries)) problems.push(`${pc.path}: its entries changed since inspection.`);
+    }
+    if (pc.markerHash !== null && pc.provider !== null) {
+      const text = readOwnFile(path.join(pc.path, HOME_MARKER_FILE));
+      if (text === null || shortHash(text) !== pc.markerHash || validateMarker(text, pc.provider).state !== 'valid') problems.push(`${pc.path}: its ownership marker changed or is no longer valid.`);
+    }
+  }
+  const anchor = plan.preconditions.find((pc) => pc.state === 'directory');
+  if (anchor !== undefined) {
+    const lp = linkInAncestors(path.dirname(anchor.path));
+    if (lp !== null) problems.push(lp);
+  }
+  for (const s of plan.steps) {
+    if ((s.action === 'create-directory' || s.action === 'create-file') && lstatOrNull(s.path) !== null && !plan.preconditions.some((pc) => pc.path === s.path && pc.state === 'absent')) {
+      problems.push(`${s.path}: already exists.`);
+    }
+  }
+  return problems;
+}
+
 /**
  * Carry out a plan. Only 'create-directory' and 'create-file' steps change
- * anything, and each re-checks the file system first: an existing path is
- * reported and left alone, a link is refused, a file is created with the
- * exclusive flag so it can never replace an existing one.
+ * anything.
+ *
+ * 1. Preflight: every recorded condition is re-checked; if anything changed
+ *    since the plan was made, nothing is written.
+ * 2. Before each write: the parent directory must be the same directory
+ *    (identity) the plan recorded or that an earlier step created, must not
+ *    be a link, must have no link among its ancestors, and must hold exactly
+ *    the expected entries (the recorded ones plus those created by earlier
+ *    steps). Template files are written only beside a valid marker.
+ * 3. Directories are created one level at a time, files with the exclusive
+ *    flag: an existing path is never replaced.
+ * The first failure stops the whole initialization (fail closed); later
+ * steps are not attempted. Nothing is ever deleted, including on failure.
  */
 export function applyInitialization(plan: InitPlan): InitResult {
   const out: InitResult['steps'] = [];
-  const failedProviders = new Set<ReadinessProvider | 'root'>();
+  const done = (r: InitResult['steps'], preflight: InitResult['preflight']): InitResult => ({ preflight, steps: r, created: r.filter((s) => s.outcome === 'created').length, failed: r.filter((s) => s.outcome === 'failed').length });
+  const problems = revalidatePlan(plan);
+  if (problems.length > 0) {
+    return done(
+      plan.steps.map((s) => ({ ...s, outcome: 'not-attempted' as const, detail: 'Conditions changed since the preview; nothing was written. Run the diagnostic again.' })),
+      { ok: false, problems },
+    );
+  }
+  const known = new Map<string, { identity: string; entries: string[] | null }>();
+  for (const pc of plan.preconditions) if (pc.state === 'directory' && pc.identity !== null) known.set(pc.path, { identity: pc.identity, entries: pc.entries === null ? null : [...pc.entries] });
+
+  let stopped = false;
+  const fail = (step: InitStep, detail: string): void => {
+    stopped = true;
+    out.push({ ...step, outcome: 'failed', detail });
+  };
   for (const step of plan.steps) {
-    const key = step.provider ?? 'root';
-    if (failedProviders.has(key) || (step.provider !== null && failedProviders.has('root'))) {
-      out.push({ ...step, outcome: 'not-attempted', detail: 'An earlier step for this location failed.' });
+    if (stopped) {
+      out.push({ ...step, outcome: 'not-attempted', detail: 'An earlier step failed; initialization stopped (fail closed).' });
       continue;
     }
     if (step.action === 'keep' || step.action === 'skip') {
       out.push({ ...step, outcome: step.action === 'keep' ? 'kept' : 'skipped', detail: step.reason });
       continue;
     }
-    const parent = lstatOrNull(path.dirname(step.path));
-    if (parent === null || parent.isSymbolicLink() || !parent.isDirectory()) {
-      failedProviders.add(key);
-      out.push({ ...step, outcome: 'failed', detail: 'The parent directory is missing, is a link, or is not a directory.' });
+    const parentPath = path.dirname(step.path);
+    const name = path.basename(step.path);
+    const expected = known.get(parentPath);
+    if (expected === undefined) {
+      fail(step, 'The parent directory is not covered by the plan.');
       continue;
+    }
+    if (dirIdentity(parentPath) !== expected.identity) {
+      fail(step, 'The parent directory is missing, is a link, is not a directory, or was replaced since the plan was made.');
+      continue;
+    }
+    const lp = linkInAncestors(parentPath);
+    if (lp !== null) {
+      fail(step, lp);
+      continue;
+    }
+    if (expected.entries !== null) {
+      const now = listSorted(parentPath);
+      if (now === null || !sameList(now, expected.entries)) {
+        fail(step, 'Unexpected files or directories appeared in the parent directory since the plan was made.');
+        continue;
+      }
+    }
+    if (step.action === 'create-file' && step.template !== 'boardroom-home-marker' && step.provider !== null) {
+      if (validateMarker(readOwnFile(path.join(parentPath, HOME_MARKER_FILE)), step.provider).state !== 'valid') {
+        fail(step, 'The ownership marker is missing or not valid; template files are written only beside a valid marker.');
+        continue;
+      }
     }
     if (step.action === 'create-directory') {
       try {
         fs.mkdirSync(step.path);
-        out.push({ ...step, outcome: 'created', detail: 'Directory created.' });
       } catch (e) {
-        const st = lstatOrNull(step.path);
-        if ((e as NodeJS.ErrnoException).code === 'EEXIST' && st !== null && st.isDirectory() && !st.isSymbolicLink()) {
-          out.push({ ...step, outcome: 'already-exists', detail: 'Directory already existed; left unchanged.' });
-        } else {
-          failedProviders.add(key);
-          out.push({ ...step, outcome: 'failed', detail: `Could not create the directory (${(e as NodeJS.ErrnoException).code ?? 'error'}).` });
-        }
+        fail(step, (e as NodeJS.ErrnoException).code === 'EEXIST' ? 'The directory appeared since the plan was made; it was not adopted.' : `Could not create the directory (${(e as NodeJS.ErrnoException).code ?? 'error'}).`);
+        continue;
       }
+      const id = dirIdentity(step.path);
+      if (id === null) {
+        fail(step, 'The new directory could not be verified after creation.');
+        continue;
+      }
+      known.set(step.path, { identity: id, entries: [] });
+      expected.entries?.push(name);
+      out.push({ ...step, outcome: 'created', detail: 'Directory created.' });
       continue;
     }
     const content = contentFor(step);
     if (content === null) {
-      failedProviders.add(key);
-      out.push({ ...step, outcome: 'failed', detail: 'Unknown template.' });
+      fail(step, 'Unknown template.');
       continue;
     }
     try {
       fs.writeFileSync(step.path, content, { flag: 'wx', encoding: 'utf8' });
-      out.push({ ...step, outcome: 'created', detail: 'File created.' });
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EEXIST') out.push({ ...step, outcome: 'already-exists', detail: 'A file already existed; it was NOT overwritten.' });
-      else {
-        failedProviders.add(key);
-        out.push({ ...step, outcome: 'failed', detail: `Could not create the file (${(e as NodeJS.ErrnoException).code ?? 'error'}).` });
-      }
+      fail(step, (e as NodeJS.ErrnoException).code === 'EEXIST' ? 'A file already existed; it was NOT overwritten.' : `Could not create the file (${(e as NodeJS.ErrnoException).code ?? 'error'}).`);
+      continue;
     }
+    expected.entries?.push(name);
+    out.push({ ...step, outcome: 'created', detail: 'File created.' });
   }
-  return { steps: out, created: out.filter((s) => s.outcome === 'created').length, failed: out.filter((s) => s.outcome === 'failed').length };
+  return done(out, { ok: true, problems: [] });
 }

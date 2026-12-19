@@ -13,13 +13,14 @@ import path from 'node:path';
 import { classifyEnvironmentNames, type EnvView } from './env-access.ts';
 import type { SystemProbeResult } from './metadata-probe.ts';
 import { pathMatches } from './discovery.ts';
-import { fact, unavailable, type EnvironmentReport, type Fact, type GitCandidate, type ProvidersRootInfo } from './types.ts';
+import { fact, unavailable, type EnvironmentReport, type Fact, type GitCandidate, type ProvidersRootInfo, type WorkingDirectoryReport } from './types.ts';
 
 export interface EnvironmentInputs {
   platform: NodeJS.Platform;
   env: EnvView;
   homeDir: string;
   providersRoot: ProvidersRootInfo;
+  workingDirectory: WorkingDirectoryReport;
   system: SystemProbeResult | null;
   probe: { name: string; ran: boolean; error: string | null };
   /** Git candidates with their version metadata (filled by the caller from the same probe run). */
@@ -132,6 +133,7 @@ export function buildEnvironmentReport(i: EnvironmentInputs): EnvironmentReport 
     personalConfigurations: personal,
     envFindings: classifyEnvironmentNames(i.env),
     providersRoot: i.providersRoot,
+    workingDirectory: i.workingDirectory,
     probe: i.probe,
   };
 }

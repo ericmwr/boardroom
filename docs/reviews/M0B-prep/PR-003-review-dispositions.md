@@ -1,0 +1,75 @@
+# PR #3 review dispositions (Assignments 004B.1 and 004B.2)
+
+| Item | Value |
+|---|---|
+| Pull request | #3, branch `claude/project-thread-uxz3ij` |
+| Base for 004B.2 | `main` at `1f3a892` (M0A accepted and merged), merged into the branch (no rebase, no force push) |
+| Reviews | 004B.1 assessment (Claude); Architect review and Grok Review 010 approving the 004B.1 integration plan with conditions, as relayed by Eric in Assignment 004B.2 |
+| Review material not given to Claude | The full texts of the Architect review and Grok Review 010; the Architect and Grok reviews of 003B and 004B. Dispositions below follow the conditions as relayed. Nothing is assumed resolved beyond what the conditions state |
+
+## C1 to C9 (004B.1 changes, approved in 004B.2)
+
+| # | Condition | Disposition | Where |
+|---|---|---|---|
+| C1 | Merge approved `main` into PR #3; preserve M0A; report conflicts | **Done.** Merge commit `5d5c43a` (`git merge --no-ff origin/main`): no conflict, no unexpected baseline change. M0A sources, native launcher and binaries byte-identical to `main` | merge commit |
+| C2 | `npm run readiness`, `test:readiness`, `test:all`; keep `npm test`, `verify:windows`, `test:report`; document in CLAUDE.md | **Done.** `test:all` runs both suites always and fails if either fails (`tools/test-all/run.ts`) | `package.json`, `CLAUDE.md`, R21 |
+| C3 | Shared documentation | **Done.** M0A accepted and merged; 004B development; Windows discovery evidence; remaining gaps; M0B not authorized | `PROJECT_STATUS.md`, `CHANGELOG.md`, `ROADMAP.md`, `docs/reviews/M0B-prep/` |
+| C4 | ADR-005 (Proposed) | **Done** | `docs/decisions/ADR-005-dedicated-provider-homes.md` |
+| C5 | Six-stage reporting; environment names vs account billing; M0B NOT AUTHORIZED | **Done.** Per-provider `stages` in JSON and Markdown; stages 4 and 5 always `NOT_VERIFIED`, 6 always `NOT_AUTHORIZED` | `src/readiness/stages.ts`, report, R20 |
+| C6 | Windows-native junction tests (root, home, ancestors, links after planning), disposable fixtures, no admin | **Done.** R22 (plus R09) use NTFS junctions on Windows and symlinks elsewhere. **Native Windows evidence pending** | R09, R22 |
+| C7 | Full SHA-256, separate from publisher; 16-hex prefix in reports; full-hash comparison before execution; no self-approval; change/update/disappear/unreadable behaviour | **Done** | `src/readiness/identity.ts`, README section 12, R18 |
+| C8 | Empty working directory; presence-only ancestor scan; report contamination, inaccessible and uncertain; no claim of proof | **Done.** `%LOCALAPPDATA%\Boardroom\work` | `src/readiness/isolation.ts`, README section 13, R19 |
+| C9 | Readiness supersedes M0A executable-discovery findings for provider selection; preserve M0A evidence | **Done** (documentation) | README section 14; M0A evidence unchanged |
+
+## Architect requirements F-008 to F-010
+
+| # | Requirement | Disposition |
+|---|---|---|
+| F-008 | Marker strengthening: schema version, Boardroom and provider identity, template-set identity, required-field validation, malformed or conflicting detection; organizational safeguard only; refuse unmarked non-empty directories; never overwrite or delete | **Done.** Marker schema 2 with strict validation (`validateMarker`); states `malformed`, `conflicting`, `unsupported-version`, `template-set-mismatch`. R16 |
+| F-009 | Revalidation before writes: parent identity and type, ancestor links and junctions, changes since inspection, unexpected entries, marker consistency, exclusive creation; fail closed; account for earlier steps; no unnecessary locking | **Done.** Plan preconditions, preflight (`revalidatePlan`) and per-step checks; first failure stops everything. No lock files. R17, R22 |
+| F-010 | Keep discovery, publisher verification, content identity and execution authorization distinct; no readiness result grants execution | **Done.** `executionAuthorized` is the literal `false`; `APPROVED_EXECUTABLE_IDENTITIES` is empty; an approved identity is required for `READY_FOR_PROVIDER_COMMAND_CHECKS`, which still grants nothing. R18, R20 |
+
+## Grok Review 010
+
+Disposition: the conditions relayed in Assignment 004B.2 (C1 to C9,
+F-008 to F-010, D1 to D9, rollback, testing) are implemented as listed
+above. The review text itself was not available, so any finding in it
+beyond those conditions is **not** dispositioned here and remains open
+until the text is supplied.
+
+## 004B.1 findings F-1 to F-9
+
+| # | Finding | Disposition |
+|---|---|---|
+| F-1 | Windows junctions untested | Closed by C6 (native evidence pending) |
+| F-2 | Marker-only ownership | Accepted limitation, documented in ADR-005 section 9; strengthened by F-008 |
+| F-3 | No binary identity across steps | Closed by C7 (pre-execution check provided for future use) |
+| F-4 | ADR-005 unwritten | Closed by C4 (Proposed) |
+| F-5 | Plaintext credential stores | Documented trade-off, ADR-005 section 8 |
+| F-6 | No working-directory guard | Closed by C8 |
+| F-7 | M0A `PROV-*` vs readiness disagree | Closed by C9 |
+| F-8 | D5 not on record | D5 recorded as a direction (`docs/milestones/M0B-provider-directions.md`); ADR-005 Proposed |
+| F-9 | Stage labels | Closed by C5 |
+
+## Judgement calls flagged for review
+
+1. **Personal provider folders in the user profile are `UNCERTAIN`, not
+   `CONTAMINATED`.** `%LOCALAPPDATA%` is inside the profile, so
+   `%USERPROFILE%\.claude` is always a parent-folder entry on a PC where
+   Eric uses Claude Code. Treating it as contamination would make the
+   default location unusable. Instruction files (`CLAUDE.md`, ...) and
+   `.git` in the profile are still `CONTAMINATED`. Alternative: a root
+   outside the profile (ADR-005, alternatives).
+2. **An approved execution identity is a readiness prerequisite.** No
+   provider can reach `READY_FOR_PROVIDER_COMMAND_CHECKS` until a
+   reviewed change approves its hash. This makes the readiness level
+   unreachable today, which reflects F-010.
+3. **Revalidation stops the whole initialization on the first change**,
+   not only the affected provider (stricter than 004B).
+4. **The M0A diagnostics `ASSIGNMENT_ID` stays `004A.3`.** The M0A
+   harness and diagnostics are unchanged; the readiness tool carries its
+   own identifiers (0.2.0, schema 2, `004B.2`). The source fingerprint
+   covers both and changes with this assignment.
+5. **Working directory name.** `%LOCALAPPDATA%\Boardroom\work` rather
+   than the `work\empty` suggested in 004B.1, because an empty folder
+   one level deeper adds nothing.

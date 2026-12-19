@@ -17,6 +17,7 @@ import { classifyLauncher } from '../m0/resolve-executable.ts';
 import type { EnvView } from './env-access.ts';
 import type { FileProbeResult, MetadataProbe } from './metadata-probe.ts';
 import { publisherFromSubject } from './metadata-probe.ts';
+import { authorizationFor, computeExecutableIdentity } from './identity.ts';
 import { knownLocations, PROVIDER_SPECS, type ProviderSpec } from './providers.ts';
 import {
   fact,
@@ -25,6 +26,7 @@ import {
   type CandidateSource,
   type ExecutableAssessment,
   type ExecutableCandidate,
+  type ApprovedExecutableIdentity,
   type ExecutableStatus,
   type InstallMethod,
   type ReadinessProvider,
@@ -267,6 +269,7 @@ export function collectCandidates(provider: ReadinessProvider, ctx: DiscoveryCon
       signature: NO_SIGNATURE,
       version,
       fileMetadata: null,
+      identity: null,
       executed: false,
     });
   }
@@ -320,10 +323,27 @@ export async function discoverExecutable(provider: ReadinessProvider, ctx: Disco
     if (i < 0) return c;
     return applyProbe(c, probed?.files[i] ?? null, probe.name);
   });
-  return selectExecutable(spec, ctx, candidates, matches);
+  return selectExecutable(spec, ctx, candidates.map(withIdentity), matches);
 }
 
-export function selectExecutable(spec: ProviderSpec, ctx: DiscoveryContext, candidates: ExecutableCandidate[], matches: string[]): ExecutableAssessment {
+/** Add the content identity (SHA-256) to a usable native candidate. Reads the file; never executes it. */
+export function withIdentity(c: ExecutableCandidate): ExecutableCandidate {
+  return c.usable && c.identity === null ? { ...c, identity: computeExecutableIdentity(c.path) } : c;
+}
+
+/**
+ * Select at most one native executable, then attach the selected file's
+ * content identity and the (always negative) execution authorization. The
+ * publisher verdict (status) and the content identity stay separate fields.
+ */
+export function selectExecutable(spec: ProviderSpec, ctx: DiscoveryContext, candidates: ExecutableCandidate[], matches: string[], approved?: readonly ApprovedExecutableIdentity[]): ExecutableAssessment {
+  const sel = selectBase(spec, ctx, candidates, matches);
+  const chosen = sel.selected === null ? null : (candidates.find((c) => c.path === sel.selected) ?? null);
+  const identity = chosen === null ? null : (chosen.identity ?? computeExecutableIdentity(chosen.path));
+  return { ...sel, identity, authorization: authorizationFor(spec.id, identity, approved) };
+}
+
+function selectBase(spec: ProviderSpec, ctx: DiscoveryContext, candidates: ExecutableCandidate[], matches: string[]): Omit<ExecutableAssessment, 'identity' | 'authorization'> {
   const base = { provider: spec.id, candidates, pathMatches: matches };
   const conflicts: string[] = [];
   const usable = candidates.filter((c) => c.usable);

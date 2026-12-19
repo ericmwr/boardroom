@@ -1,0 +1,90 @@
+# Provider readiness: rollback (Assignment 004B.2, section 4)
+
+Rollback is documented by category. **No destructive cleanup is
+automated**: Boardroom never deletes anything, and every step below is a
+manual action by Eric, taken only when he decides to.
+
+Order when undoing everything: 4 (sign out) before 3 (remove homes),
+then 5, then 1 and 2. Category 6 is never touched.
+
+## 1. Boardroom application files (repository)
+
+| Situation | Rollback |
+|---|---|
+| PR #3 not merged | Close the pull request, or check out `main`. Nothing on `main` changes |
+| PR #3 merged | Eric reverts the merge commit on GitHub (a new commit; history is kept). No force push |
+| Local reports | Delete `diagnostics-output\boardroom-readiness-*` (git-ignored) |
+
+## 2. Boardroom-created configuration files
+
+The only configuration files Boardroom ever creates are, per provider,
+`boardroom-home.json` and one isolation template (`config.toml` or
+`settings.json`) inside the dedicated home (README section 5). Nothing
+is written anywhere else: not in `~/.claude`, `~/.claude.json`,
+`~/.codex`, `~/.grok`, `%APPDATA%`, the registry or the environment.
+
+To undo only the configuration (for example to replace a drifted
+template), delete those two files in the affected home by hand; the next
+`npm run readiness -- --init` shows the home as `EMPTY` or `MODIFIED`
+and proposes recreating them. Do this before a provider sign-in, or the
+home is no longer empty and is reported `FOREIGN` (it will not be
+adopted again automatically).
+
+## 3. Dedicated provider homes and the working directory
+
+`%LOCALAPPDATA%\Boardroom` holds `providers\codex`, `providers\claude`,
+`providers\grok` and `work`. Removing the folder removes everything the
+readiness tool created. Before removing a provider's home, sign out of
+that provider with its home set (category 4), because the home also
+holds Boardroom's sign-in for that provider.
+
+Manual removal (PowerShell 5.1, not as Administrator), only after
+checking the path:
+
+```
+Remove-Item -LiteralPath "$env:LOCALAPPDATA\Boardroom" -Recurse
+```
+
+Use `-LiteralPath`, check the path first, and do not run it against any
+other folder.
+
+## 4. Provider authentication and session revocation
+
+Not applicable yet: no Boardroom sign-in exists (authentication is not
+authorized). When a later, authorized step signs a provider in to its
+dedicated home, rollback is:
+
+| Provider | Sign out (with that provider's home variable set for that window only) | Account side |
+|---|---|---|
+| Codex | `codex logout` with `CODEX_HOME` = Boardroom's codex home | Review signed-in devices or sessions in the ChatGPT account settings |
+| Claude Code | `claude auth logout` with `CLAUDE_CONFIG_DIR` = Boardroom's claude home | Review sessions in the claude.ai account settings |
+| Grok Build | `grok logout` with `GROK_HOME` = Boardroom's grok home | Review sessions in the xAI / Grok account settings |
+
+Exact commands and account pages are to be confirmed in the authorized
+step (003B unknowns). Eric's personal sign-ins use the personal homes
+and are not affected (003B U11, to confirm empirically).
+
+## 5. Software installed specifically for Boardroom
+
+Nothing has been installed for Boardroom; the readiness tool never
+installs. Per directions D2 and D3, a later authorized step may install:
+
+| Software | Rollback |
+|---|---|
+| Codex (official installer, D2) | Uninstall by the method used; the official installer's uninstall procedure is undocumented (003B U7), so record what the installer did at install time |
+| Grok Build (official installer, D3) | Remove `%USERPROFILE%\.grok\bin` and its User PATH entry; the installer's bundled Git side effect must be assessed before installing (003B U6) |
+| Claude Code | Nothing: D1 reuses the existing signed native executable |
+
+## 6. Pre-existing personal installations (never touched)
+
+These stay exactly as they are in every rollback and every step:
+
+- Eric's `claude` (npm global install, `claude.cmd` and `claude.exe`),
+  and any later personal `codex` or `grok` installation.
+- Personal homes and configuration: `~/.claude`, `~/.claude.json`,
+  `~/.codex`, `~/.grok`, `%APPDATA%\Anthropic`, Claude managed settings.
+- Global environment variables, including `OPENAI_API_KEY` (D4).
+- Windows security settings, ACLs and Smart App Control.
+
+If anything in this list ever appears changed, stop and report it: no
+Boardroom code path is allowed to change it.

@@ -11,7 +11,8 @@ import { createRequire, syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FileProbeResult, MetadataProbe, SystemProbeResult } from '../../src/readiness/metadata-probe.ts';
+import type { ReadinessOptions } from '../../src/readiness/assess.ts';
+import { NULL_PROBE, type FileProbeResult, type MetadataProbe, type SystemProbeResult } from '../../src/readiness/metadata-probe.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, '..', '..');
@@ -177,4 +178,18 @@ export async function withProcessRecorder<T>(fn: () => Promise<T>): Promise<{ re
     for (const [name, f] of saved) cp[name] = f;
     syncBuiltinESMExports();
   }
+}
+
+/**
+ * A directory link without administrator rights: an NTFS junction on Windows
+ * (the case Boardroom must refuse on Eric's PC), a symbolic link elsewhere.
+ */
+export function makeDirLink(target: string, link: string): void {
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, IS_WINDOWS ? 'junction' : 'dir');
+}
+
+/** Standard assessment options for a fake Windows layout. */
+export function fakeOpts(w: FakeWindows, extra: Partial<ReadinessOptions> = {}): ReadinessOptions {
+  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, ...extra };
 }

@@ -17,10 +17,18 @@ import { LAUNCH_REQUIREMENTS, shortHash, TEMPLATES } from '../../src/readiness/t
 import { READINESS_PROVIDERS, type Fact, type InitResult, type ReadinessAssessment } from '../../src/readiness/types.ts';
 import { selfCheck } from '../diagnostics/report.ts';
 
-export const READINESS_SCHEMA_VERSION = 1;
+export const READINESS_SCHEMA_VERSION = 2;
 export const READINESS_TOOL_NAME = 'boardroom-provider-readiness';
-export const READINESS_TOOL_VERSION = '0.1.0';
-export const READINESS_ASSIGNMENT_ID = '004B';
+export const READINESS_TOOL_VERSION = '0.2.0';
+export const READINESS_ASSIGNMENT_ID = '004B.2';
+
+/**
+ * Fields never written to a report: full SHA-256 values (reports carry the
+ * 16-character sha256Prefix; a 64-hex run would also trip the secret scan)
+ * and the plan's internal directory preconditions (file identities and
+ * entry names used only for revalidation before writes).
+ */
+export const OMITTED_REPORT_KEYS: ReadonlySet<string> = new Set(['sha256', 'preconditions']);
 
 export interface ReadinessReport {
   schemaVersion: number;
@@ -34,7 +42,7 @@ export interface ReadinessReport {
   node: string;
   source: { gitRevision: string | null; sourceFingerprint: string } | null;
   notice: string[];
-  summary: { provider: string; readiness: string; executable: string; signature: string; version: string; home: string; billingEnvironment: string }[];
+  summary: { provider: string; readiness: string; executable: string; signature: string; identity: string; version: string; home: string; billingEnvironment: string; isolation: string; executionAuthorized: false }[];
   assessment: ReadinessAssessment;
   templates: { provider: string; id: string; fileName: string; bytes: number; contentHash: string }[];
   initialization: { applied: boolean; result: InitResult | null };
@@ -84,7 +92,10 @@ export function sanitizeReport<T>(value: T, tokenize: (s: string) => string, tmp
   if (Array.isArray(value)) return value.map((v) => sanitizeReport(v, tokenize, tmpDir, literals)) as unknown as T;
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = sanitizeReport(v, tokenize, tmpDir, literals);
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (OMITTED_REPORT_KEYS.has(k)) continue;
+      out[k] = sanitizeReport(v, tokenize, tmpDir, literals);
+    }
     return out as T;
   }
   return value;
@@ -102,9 +113,12 @@ export function summarize(a: ReadinessAssessment): ReadinessReport['summary'] {
       readiness: p.readiness,
       executable: p.executable.status,
       signature: sel === null ? '—' : sel.signature.status === null ? 'unavailable' : `${sel.signature.status}${sel.signature.publisher !== null ? ` (${sel.signature.publisher})` : ''}`,
+      identity: p.executable.identity === null ? '—' : p.executable.identity.status === 'COMPUTED' ? `sha256 ${p.executable.identity.sha256Prefix}` : p.executable.identity.status,
       version: sel === null || sel.version.value === null ? '—' : `${sel.version.value} (${sel.version.basis})`,
       home: p.home.status,
       billingEnvironment: p.billing.status,
+      isolation: a.environment.workingDirectory.isolation,
+      executionAuthorized: false,
     };
   });
 }
@@ -139,9 +153,15 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   L.push(`| Report self-check | ${r.selfCheck.status} |`, '');
   for (const n of r.notice) L.push(`> ${n}`);
   L.push('', '## Readiness summary', '');
-  L.push('| Provider | Readiness | Executable | Signature | Version | Dedicated home | Billing environment |', '|---|---|---|---|---|---|---|');
-  for (const s of r.summary) L.push(`| ${s.provider} | **${s.readiness}** | ${s.executable} | ${cell(s.signature)} | ${cell(s.version)} | ${s.home} | ${s.billingEnvironment} |`);
-  L.push('', 'Authentication, subscription eligibility and billing behaviour: **NOT VERIFIED** for every provider (not attempted; executable discovery cannot establish them).', '');
+  L.push('**M0B live provider verification: NOT AUTHORIZED.** No readiness result grants authority to run a provider.', '');
+  L.push('| Provider | Readiness | Executable | Signature | Content identity | Version | Dedicated home | Billing env. names | Isolation | Execution authorized |', '|---|---|---|---|---|---|---|---|---|---|');
+  for (const s of r.summary) L.push(`| ${s.provider} | **${s.readiness}** | ${s.executable} | ${cell(s.signature)} | ${cell(s.identity)} | ${cell(s.version)} | ${s.home} | ${s.billingEnvironment} | ${s.isolation} | no |`);
+  L.push('', 'Authentication, subscription eligibility and billing behaviour: **NOT VERIFIED** for every provider (not attempted; executable discovery cannot establish them). "Billing env. names" is a local check of environment-variable names only, not account-side billing verification.', '');
+  L.push('## Verification stages', '');
+  L.push('Only stages 1 to 3 can be completed offline. COMPLETE_OFFLINE never means authorized to run.', '');
+  L.push('| Provider | 1 Discovery | 2 Identity | 3 Config & isolation | 4 Authentication | 5 Billing & subscription | 6 Live M0B |', '|---|---|---|---|---|---|---|');
+  for (const p of a.providers) L.push(`| ${p.displayName} | ${p.stages.map((st) => st.status).join(' | ')} |`);
+  L.push('');
   L.push('Classifications: UNAVAILABLE (no executable) · BLOCKED (cannot be used without owner action) · PREREQUISITES_MISSING (usable after the listed items) · READY_FOR_PROVIDER_COMMAND_CHECKS (ready for the next, separately authorized step only).', '');
 
   for (const p of a.providers) {
@@ -149,17 +169,24 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
     L.push(`- Readiness: **${p.readiness}** — ${p.readinessReason}`);
     L.push(`- Executable: **${p.executable.status}** — ${p.executable.selectionReason}`);
     L.push(`- Selected: ${p.executable.selected ?? 'none'}`);
+    const idn = p.executable.identity;
+    L.push(`- Content identity (SHA-256, file read, never executed): ${idn === null ? 'none' : idn.status === 'COMPUTED' ? `${idn.sha256Prefix}… (${idn.sizeBytes} bytes; first 16 hex characters shown)` : `${idn.status} — ${idn.reason}`}`);
+    L.push(`- Execution authorization: **not authorized**. Approved identity: ${p.executable.authorization.approval}. ${p.executable.authorization.reason}`);
+    L.push('', '| Stage | Status | Checked offline | Remaining |', '|---|---|---|---|');
+    for (const st of p.stages) L.push(`| ${st.number}. ${st.name} | **${st.status}** | ${cell(st.checkedOffline)} | ${cell(st.remaining)} |`);
+    L.push('');
     L.push(`- PATH matches (search order): ${p.executable.pathMatches.length === 0 ? 'none' : p.executable.pathMatches.join(' ; ')}`);
     if (p.executable.conflicts.length > 0) for (const c of p.executable.conflicts) L.push(`- Conflict: ${c}`);
-    L.push('', '| Candidate | Kind | Install method | Found via | Signature | Publisher | Version | Size | Executed |', '|---|---|---|---|---|---|---|---|---|');
-    if (p.executable.candidates.length === 0) L.push('| (none) | | | | | | | | |');
+    L.push('', '| Candidate | Kind | Install method | Found via | Signature | Publisher | SHA-256 (prefix) | Version | Size | Executed |', '|---|---|---|---|---|---|---|---|---|---|');
+    if (p.executable.candidates.length === 0) L.push('| (none) | | | | | | | | | |');
     for (const c of p.executable.candidates) {
       L.push(
-        `| ${cell(c.path)}${c.launcherTarget !== null ? ` → ${cell(c.launcherTarget)}` : ''} | ${c.kind} | ${c.installMethod} | ${cell(c.locations.join('; '))} | ${c.signature.status ?? 'unavailable'} (${c.signature.basis}) | ${cell(c.signature.publisher ?? '—')} | ${cell(c.version.value === null ? '—' : `${c.version.value} (${c.version.basis}: ${c.version.source})`)} | ${c.sizeBytes ?? '—'} | no |`,
+        `| ${cell(c.path)}${c.launcherTarget !== null ? ` → ${cell(c.launcherTarget)}` : ''} | ${c.kind} | ${c.installMethod} | ${cell(c.locations.join('; '))} | ${c.signature.status ?? 'unavailable'} (${c.signature.basis}) | ${cell(c.signature.publisher ?? '—')} | ${c.identity === null ? '—' : c.identity.status === 'COMPUTED' ? (c.identity.sha256Prefix ?? '—') : c.identity.status} | ${cell(c.version.value === null ? '—' : `${c.version.value} (${c.version.basis}: ${c.version.source})`)} | ${c.sizeBytes ?? '—'} | no |`,
       );
     }
     L.push('');
     L.push(`- Dedicated home (${p.home.homeVariable}): **${p.home.status}** — ${p.home.path ?? 'unavailable'}. ${p.home.reason}`);
+    L.push(`  - Ownership marker: ${p.home.marker.state} — ${p.home.marker.reason}`);
     L.push(`  - Isolation files: ${p.home.templateFiles.map((t) => `${t.name}=${t.state}`).join(', ')}; other entries: ${p.home.otherEntryCount ?? 'not listed'} (names and contents never read)`);
     L.push(`- Billing environment: **${p.billing.status}**${p.billing.blockingNames.length > 0 ? ` — names: ${listNames(p.billing.blockingNames, 25)}` : ''} (values never read)${p.billing.homeVariableSetGlobally ? `; ${p.home.homeVariable} is set globally (left unchanged)` : ''}`);
     for (const n of p.billing.notes) L.push(`  - ${n}`);
@@ -186,6 +213,15 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   L.push(`| Claude managed settings | ${cell(f(env.claudeManagedSettings))} |`);
   L.push(`| Anthropic profiles folder | ${cell(f(env.anthropicProfilesDirectory))} |`);
   L.push(`| Providers root | ${env.providersRoot.status}: ${cell(env.providersRoot.path ?? 'unavailable')} (${env.providersRoot.source}; ${cell(env.providersRoot.reason)}) |`);
+  const wd = env.workingDirectory;
+  L.push('', '## Working directory and parent-folder isolation', '');
+  L.push(`- Working directory: **${wd.status}** — ${wd.path ?? 'unavailable'}. ${wd.reason}`);
+  L.push(`- Isolation: **${wd.isolation}** — ${wd.isolationReason}`);
+  L.push(`- Parent folders inspected: ${wd.ancestorsInspected}; names checked (presence only): ${wd.namesChecked.join(', ')}`);
+  if (wd.findings.length === 0) L.push('- Findings: none');
+  for (const fd of wd.findings) L.push(`- ${fd.classification}: ${fd.directory} → ${fd.name} (${fd.entryType}; ${fd.providers.join(', ')}) — ${fd.note}`);
+  L.push('- Limitations:');
+  for (const lm of wd.limitations) L.push(`  - ${lm}`);
   L.push('', 'Personal provider configuration (presence only; preserved, never read, never copied):', '');
   for (const pc of env.personalConfigurations) L.push(`- ${pc.label}: ${pc.present ? 'present' : 'absent'}`);
   L.push('', '## Environment variables (names only)', '');
@@ -200,6 +236,8 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   for (const b of a.initPlan.blocked) L.push(`- blocked (${b.provider ?? 'root'}): ${b.reason}`);
   if (r.initialization.result !== null) {
     L.push('', '## Initialization results', '');
+    L.push(`Revalidation before writing: ${r.initialization.result.preflight.ok ? 'passed' : 'FAILED — nothing was written'}`);
+    for (const pr of r.initialization.result.preflight.problems) L.push(`- changed: ${pr}`);
     for (const s of r.initialization.result.steps) L.push(`- ${s.outcome}: ${s.action} ${s.path} — ${s.detail}`);
     L.push('', `Created: ${r.initialization.result.created}; failed: ${r.initialization.result.failed}. Nothing was overwritten or deleted.`);
   }
