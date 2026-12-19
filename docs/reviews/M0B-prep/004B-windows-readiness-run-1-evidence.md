@@ -100,6 +100,13 @@ directory inside the profile. The file's content was not read.
 - Report sanitization: self-check `PASS`; no full 64-character hash and
   no user name or profile path in either report (checked in 004B.5).
 
+## Resolution (run 2)
+
+Every run 1 test failure was resolved in 004B.6, and Windows readiness
+run 2 (`b222080`) confirmed it: 0 failures, and R01, R18 and R20 did not
+recur. See [004B-windows-readiness-run-2-evidence.md](004B-windows-readiness-run-2-evidence.md).
+The `CONTAMINATED` finding remains, as an accepted protective refusal.
+
 ## Matrix outcome (004B.3 matrix)
 
 W-R1, W-R3, W-R6, W-R8 to W-R11, W-R13 and W-R14 passed. W-R4 and W-R5

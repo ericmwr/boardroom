@@ -1,4 +1,4 @@
-# PR #3 review dispositions (Assignments 004B.1 to 004B.6)
+# PR #3 review dispositions (Assignments 004B.1 to 004B.8)
 
 | Item | Value |
 |---|---|
@@ -164,3 +164,33 @@ tool keeps reporting `CONTAMINATED` and `BLOCKED`; nothing in Eric's
 profile is read, moved, edited or deleted, and the next action says no
 personal file needs to change. The runtime location is resolved in a
 separate assignment **before** any initialization or provider execution.
+
+## Grok Review 014 and Windows readiness run 2 (004B.8)
+
+Grok Review 014's full text was not supplied to Claude. The table
+records the Architect-supplied summary from Assignment 004B.8. The run 2
+evidence is in [004B-windows-readiness-run-2-evidence.md](004B-windows-readiness-run-2-evidence.md).
+
+| # | Grok Review 014 point (summary) | Disposition (004B.8) |
+|---|---|---|
+| 1 | Fixture confinement accepted | Recorded; confirmed natively (R01, R18 and R20 did not recur in run 2) |
+| 2 | R24 mutation evidence accepted | Recorded; R24 passed natively in run 2 |
+| 3 | O-1 reporting accepted | Recorded; run 2 listed the isolation item first, then the home, working-directory and identity items |
+| 4 | Windows discovery accepted | Recorded; run 2 passed W-R1 to W-R15 |
+| 5 | Supports merge after satisfactory native evidence | Noted. Run 2 supplies that evidence. The merge is Eric's decision |
+| 6 | Agrees to remove the `--root` suggestion from the `UNCERTAIN` next action (non-blocking wording change) | **Tracked action TA-1**, deferred to Assignment 005A. No code change in 004B.8 |
+
+### Tracked action TA-1 — `UNCERTAIN` next-action wording
+
+- **Where:** `src/readiness/assess.ts`, `nextActionsFor`, the
+  `UNCERTAIN` branch. It currently suggests "choosing a root whose
+  parent folders hold no personal provider folders (--root)".
+- **Why:** `--root` also moves the credential-bearing provider homes out
+  of `%LOCALAPPDATA%`. Option B (ADR-005 section 1a) separates the
+  working directory from the homes instead. The `CONTAMINATED` next
+  action already dropped this suggestion in 004B.6 (O-1).
+- **Change:** remove the `--root` suggestion and point to the separate
+  runtime working-directory assignment. Add a regression assertion in
+  the style of R23 subtest 6.
+- **Status:** open, non-blocking for the PR #3 merge (Grok Review 014),
+  scheduled for **Assignment 005A**. The code is unchanged at `b222080`.

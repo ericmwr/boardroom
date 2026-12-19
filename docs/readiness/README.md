@@ -537,6 +537,10 @@ sanitized and pass their own self-check; do not edit them.
 
 Run 1 results (004B.3 code) are recorded in
 [docs/reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md](../reviews/M0B-prep/004B-windows-readiness-run-1-evidence.md).
+**Run 2 (004B.6 code, `b222080`): every row W-R1 to W-R15 passed**
+([run 2 evidence](../reviews/M0B-prep/004B-windows-readiness-run-2-evidence.md)).
+The offline diagnostic is technically verified on native Windows; formal
+acceptance and the merge are Eric's.
 
 | # | Check | Expected | Notes |
 |---|---|---|---|
@@ -564,8 +568,9 @@ for Boardroom, and personal installations that must stay untouched).
 
 ## 10. Remaining unknowns
 
-- Native Windows results of 004B.6 (W-R1 to W-R15). Run 1 (004B.3)
-  confirmed the junction protection (R22) and the probe (R15).
+- (Resolved) Native Windows results: run 2 of the 004B.6 code passed
+  W-R1 to W-R15 (Assignment 004B.7, recorded in 004B.8). Run 1 had
+  already confirmed the junction protection (R22) and the probe (R15).
 - The runtime working-directory location (004B.5 Option B preferred;
   location undecided; separate assignment).
 - Codex official-installer location and Grok/Codex publishers.

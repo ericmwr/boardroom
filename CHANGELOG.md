@@ -8,6 +8,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 004B.8 — Native evidence recorded; PR #3 prepared for merge (documentation only)
+
+#### Added
+- `docs/reviews/M0B-prep/004B-windows-readiness-run-2-evidence.md`:
+  Windows readiness run 2 (004B.7) of `b222080`, fingerprint
+  `5b5c2188005a4eef`, from the Architect-checked reviewer summary.
+  W-R1 to W-R15 all pass; M0A 148/0/13; readiness 132 passed, 0 failed,
+  3 skipped. Run 1 findings are resolved. The offline diagnostic is
+  technically verified, pending Eric's acceptance and merge.
+- Grok Review 014 dispositions and tracked action TA-1 (remove the
+  `--root` suggestion from the `UNCERTAIN` next action; non-blocking;
+  deferred to 005A).
+
+#### Changed
+- ADR-005 (still Proposed): run 2 and Grok Review 014 in the review
+  record; open items listed. Run 1 evidence, readiness README section 8
+  and section 10, review index, `PROJECT_STATUS.md`, `ROADMAP.md`. No
+  code change.
+
 ### Assignment 004B.6 — Readiness test corrections and Windows run 2 preparation (on PR #3)
 
 #### Fixed

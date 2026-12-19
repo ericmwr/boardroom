@@ -1,7 +1,7 @@
 # ADR-005 — Dedicated provider homes and working-directory isolation
 
-- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification; Grok Review 013 approved the 004B.5 investigation and the preferred runtime-directory direction (section 1a). **Formal acceptance is Eric's.**
-- **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3 and 004B.6)
+- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification; Grok Review 013 approved the 004B.5 investigation and the preferred runtime-directory direction (section 1a). Windows readiness run 2 (004B.6 code, `b222080`) passed W-R1 to W-R15, and Grok Review 014 supports the merge after that native evidence. **Formal acceptance is Eric's.**
+- **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3, 004B.6 and 004B.8)
 - **Source:** Proposal 003B (section 6, option 6.4 A; decision D5), Assignment 004B (readiness diagnostic), Assignment 004B.1 assessment (findings F-1 to F-9), Assignment 004B.2 with Architect and Grok Review 010 conditions (C1 to C9, F-008 to F-010)
 - **Related:** ADR-003 (project independence), ADR-006 (Windows containment)
 
@@ -83,6 +83,14 @@ Therefore:
   Planning notes: [docs/milestones/runtime-working-directory-direction.md](../milestones/runtime-working-directory-direction.md).
 - Until then, initialization (`--init --apply`) and any provider
   execution stay unauthorized.
+- **Open after Windows readiness run 2 (004B.8):** run 2 verified the
+  offline diagnostic, and the profile `CLAUDE.md` was again correctly
+  reported `CONTAMINATED`. The following remain open and unauthorized:
+  working-directory isolation in practice (location undecided; actual
+  loading untested), provider installation, authentication, billing
+  and subscription verification, and provider execution. Tracked action
+  TA-1 (drop the `--root` suggestion from the `UNCERTAIN` next action)
+  is deferred to Assignment 005A.
 
 ### 2. Separation from personal provider homes
 
@@ -290,4 +298,6 @@ authorized by this ADR.
 | Grok Review 011 (Architect-supplied summary) | Directory protections appropriate for a single-user local application; executable identity design acceptable (full SHA-256 verification remains mandatory); suitable for acceptance after the F-011 clarification |
 | Assignment 004B.5 (investigation) | Windows run 1 failures were test-fixture defects; real `CONTAMINATED` finding legitimate (F-B5-1); Option B recommended |
 | Architect and Grok Review 013 (Architect-supplied summary) | 004B.5 approved; default fixture confinement, R24 and O-1 approved; revised acceptance matrix approved; Option B preferred; per-attempt working directories and a separate runtime-directory assignment approved; no blocking findings; merge of PR #3 appropriate after successful corrected Windows verification |
+| Windows readiness run 2, Assignment 004B.7 (Architect-checked reviewer summary) | W-R1 to W-R15 pass at `b222080` (fingerprint `5b5c2188005a4eef`); offline diagnostic technically verified; `CONTAMINATED` working directory confirmed as protective behaviour |
+| Grok Review 014 (Architect-supplied summary) | Fixture confinement, R24 mutation evidence, O-1 reporting and Windows discovery accepted; merge supported after satisfactory native evidence; `UNCERTAIN` `--root` wording to be removed (TA-1, non-blocking, deferred to 005A) |
 | Eric | Formal acceptance pending |
