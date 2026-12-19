@@ -8,6 +8,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3B — S3.1 ownership journal and simulated runtime creation (cloud only)
+
+#### Recorded
+- PR #9 (005B.3A to 005B.3A.2) merged by Eric on 2026-12-19
+  (`cae5fc0`): S3 planning accepted. E-12 and E-2 (ii) remain unapproved.
+
+#### Added
+- `src/workroot/`: journal record schema (section 21.3 kinds), canonical
+  serialization, per-record SHA-256 digests, strict validation and bounds;
+  journal analysis (TC0 to TC3, `CORRUPT`, trust states, sequence
+  validation, clock check); path-level replay P1 to P7 with R1 to R8 and
+  D1 to D17 classification and the three permitted continuations; helper
+  termination from an injected process oracle; writer-lock interface with
+  bounded acquisition, an in-process fake and a Linux abstract-socket lock;
+  transaction T1 to T8 and C0 to C6 with the H1 to H7 go-handshake against
+  injected ports; G1 to G6 readiness consistency as a pure function.
+- `test/s3/` and `npm run test:s3` (213 tests): the 47 active S3.1 matrix
+  rows, S3-L41, the pure part of S3-L45, A-022-01 and A-022-02; simulated
+  helper and journal store with injected faults; Linux multi-process writer
+  tests in disposable `br-s3-*` fixtures removed with `removeFixtureSafely`.
+- `docs/milestones/005B.3B-S3.1-implementation-record.md`: architecture,
+  interpretations, A-022-01 and A-022-02 dispositions, traceability,
+  results, native evidence still required, findings F-3B-1 to F-3B-5.
+
+#### Changed
+- `npm run test:all` runs a third suite (S3); summary wording "all N
+  suites". R21 extended for the third suite (no assertion removed).
+
+#### Unchanged
+- Native launcher and pin, provider execution, readiness classifications,
+  readiness CLI and report schema (tool 0.3.1), homes, authentication,
+  billing, permissions; no dependency added; no real journal or work root;
+  A-020-01 open; ADR-005 and ADR-007 Proposed; M0A and S2 accepted; M0B
+  not authorized; `Boardroom-v0.2.md` unchanged.
+
 ### Assignment 005B.3A.2 — Final S3 architecture simplification (documentation only)
 
 #### Recorded
