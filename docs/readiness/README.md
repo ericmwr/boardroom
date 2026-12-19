@@ -494,7 +494,7 @@ provider homes). Do not run it.
 
 | # | Check | Expected | Notes |
 |---|---|---|---|
-| W-R1 | Source fingerprint in the readiness report | `<published in the 004B.3 review packet and PR #3>` | A ZIP download shows Git revision "unavailable"; the fingerprint identifies the code |
+| W-R1 | Source fingerprint in the readiness report | `f332db8adfb755d0` (code commit `918fa31`; later documentation-only commits keep it) | A ZIP download shows Git revision "unavailable"; the fingerprint identifies the code |
 | W-R2 | `npm.cmd run typecheck` | No errors | |
 | W-R3 | `test:all`, M0A suite | 0 failures. Expected 161 tests, 148 passed, 13 skipped, as in M0A run 4 | M0A code unchanged since run 4 [assumption: same counts on the same PC] |
 | W-R4 | `test:all`, readiness suite | 0 failures. 128 tests: 125 passed, 3 skipped (R11 POSIX stand-ins, R18 unreadable file, R22 file link) | R15 and the R22 junction tests **run** on Windows (cloud skips them) |
