@@ -183,7 +183,7 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
     }
     for (const s of result.steps) io.stdout(`  ${s.outcome.padEnd(15)} ${s.action.padEnd(16)} ${clean(s.path)}\n`);
     io.stdout(`Created ${result.created}, failed ${result.failed}. Nothing was overwritten or deleted.\n\n`);
-    finalAssessment = refreshHomes(assessment, options);
+    finalAssessment = await refreshHomes(assessment, options);
   }
 
   let src: ReadinessReport['source'] = null;

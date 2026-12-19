@@ -30,7 +30,7 @@ and M0B as **NOT AUTHORIZED**.
 | `npm run readiness` | Read-only discovery. Sanitized Markdown and JSON reports | `diagnostics-output/boardroom-readiness-<time>.md/.json` (git-ignored) |
 | `npm run readiness -- --init` | **Preview** of every proposed file-system change | Nothing |
 | `npm run readiness -- --init --apply` | Creates absent Boardroom-owned provider homes and isolation files, after revalidation. Since 005B.2B it never plans or creates a working directory or the runtime work root. **Do not run until separately authorized** | Only the items listed by `--init` |
-| `npm run test:readiness` | Readiness regression suite R01 to R30 (synthetic fixtures only; work-root reads confined to a simulated drive inside each fixture, 004B.6 and 005B.2B; R30 runs native junction fixtures on Windows only) | Temporary folders only |
+| `npm run test:readiness` | Readiness regression suite R01 to R31 (synthetic fixtures only; work-root reads confined to a simulated drive inside each fixture, 004B.6 and 005B.2B; R30 runs native junction fixtures on Windows only; R31 checks the inspection order, 005B.2C) | Temporary folders only |
 | `npm run test:all` | M0A suite (`npm test`) **and** readiness suite; both always run; fails if either fails | Temporary folders only |
 
 `node tools/readiness/run.ts` still works directly. Options:

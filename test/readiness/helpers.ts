@@ -12,12 +12,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReadinessOptions } from '../../src/readiness/assess.ts';
-import { NULL_PROBE, type FileProbeResult, type MetadataProbe, type SecurityPathResult, type SecurityProbeRequest, type SecurityProbeResult, type SystemProbeResult } from '../../src/readiness/metadata-probe.ts';
+import { type FileProbeResult, type MetadataProbe, type SecurityPathResult, type SecurityProbeRequest, type SecurityProbeResult, type SystemProbeResult } from '../../src/readiness/metadata-probe.ts';
 import type { WorkRootIo, WorkRootOwnershipEvidence } from '../../src/readiness/work-root.ts';
+import { NATIVE_VERIFIED_READ_IO, type FsGuard } from '../../src/readiness/fs-guard.ts';
+import { homesGuard } from '../../src/readiness/homes.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, '..', '..');
 export const IS_WINDOWS = process.platform === 'win32';
+/** The original lstat, captured before any recorder runs: the emulated probe's own reads are not Boardroom's reads. */
+const rawLstat = fs.lstatSync;
 
 /** Synthetic values that must never appear in any output. */
 export const SENTINELS: Readonly<Record<string, string>> = {
@@ -109,21 +113,42 @@ export function probeResult(over: Partial<FileProbeResult> = {}): FileProbeResul
 
 export const ANTHROPIC_VALID = probeResult({ signatureStatus: 'Valid', signerSubject: 'CN="Anthropic, PBC", O="Anthropic, PBC", L=San Francisco, S=California, C=US', timestamped: true, fileVersion: '2.1.322.0', productVersion: '2.1.322.0', companyName: 'Anthropic, PBC' });
 
-/** A mock metadata probe that records what it was asked and answers from a function. */
-export function mockProbe(answer: (file: string) => FileProbeResult | null, system: SystemProbeResult | null = null, security?: (r: SecurityProbeRequest) => SecurityProbeResult | null): MetadataProbe & { calls: string[][]; securityCalls: SecurityProbeRequest[] } {
+/** Maps a simulated drive-letter path to its host path inside a fixture. */
+export type HostOf = (p: string) => string;
+
+/** Answers a security request; drive maps simulated drive-letter paths (null when no simulated drive is bound). */
+export type SecurityAnswer = (r: SecurityProbeRequest, drive: HostOf | null) => SecurityProbeResult | null;
+
+export type MockProbe = MetadataProbe & { calls: string[][]; securityCalls: SecurityProbeRequest[]; drive: HostOf | null };
+
+/**
+ * A mock metadata probe that records what it was asked and answers from a
+ * function. Security: by default the emulated probe (securityFixture());
+ * null = the probe gives no security answer.
+ */
+export function mockProbe(answer: (file: string) => FileProbeResult | null, system: SystemProbeResult | null = null, security?: SecurityAnswer | null): MockProbe {
   const calls: string[][] = [];
   const securityCalls: SecurityProbeRequest[] = [];
-  return {
+  const sec = security === undefined ? securityFixture() : security;
+  const probe: MockProbe = {
     name: 'mock probe',
     available: true,
     calls,
     securityCalls,
+    drive: null,
     probe: async (files, req) => {
       calls.push([...files]);
-      if (req !== undefined) securityCalls.push({ ...req, paths: [...req.paths] });
-      return { files: files.map((f) => answer(f)), system, ...(req !== undefined ? { security: security === undefined ? null : security(req) } : {}), error: null };
+      fsLog?.push({ op: 'probe', path: '' });
+      if (req !== undefined) securityCalls.push({ ...req, nodes: req.nodes.map((n) => ({ ...n })) });
+      return { files: files.map((f) => answer(f)), system, ...(req !== undefined ? { security: sec === null ? null : sec(req, probe.drive) } : {}), error: null };
     },
   };
+  return probe;
+}
+
+/** The emulated probe with no file answers (the default probe of fakeOpts). */
+export function emulatedProbe(security: SecurityFixtureOptions = {}): MockProbe {
+  return mockProbe(() => null, null, securityFixture(security));
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +180,7 @@ export const TOKEN = { userSid: SID.user, groupSids: [SID.users, SID.authenticat
 export interface SecurityFixtureOptions {
   token?: SecurityProbeResult['token'];
   volume?: SecurityProbeResult['volume'];
-  /** Per simulated or host path (case-insensitive): a replacement result. */
+  /** Per node path (simulated or host, case-insensitive): a replacement result (null = malformed entry). */
   paths?: Record<string, Partial<SecurityPathResult> | null>;
   /** Default SDDL by role. */
   driveRoot?: string;
@@ -167,27 +192,57 @@ export interface SecurityFixtureOptions {
   workRootPath?: string;
 }
 
+const HOME_NAMES = new Set(['codex', 'claude', 'grok']);
+
 /**
- * Synthetic security answers, by role: drive root, other ancestors, the work
- * root, attempts\ (chain positions) and dedicated homes (after the chain).
- * Mirrors the probe's taint rule: nothing below a reparse point is read.
+ * The emulated probe (005B.2C): answers a tree request the way the real
+ * probe script does, from the fixture's real file system (simulated drive
+ * paths through the bound drive): a node is inspected only when its parent
+ * node is a plain directory; absent = not-found; a link = reparse point
+ * (0x410, no access list); a directory = 0x10 with an SDDL by role; a file
+ * = 0x20 with no access list. Overrides replace a node's answer, and the
+ * parent rule then applies to its children exactly as in the script.
  */
-export function securityFixture(o: SecurityFixtureOptions = {}): (r: SecurityProbeRequest) => SecurityProbeResult {
-  return (r) => {
-    let taint = false;
-    const paths = r.paths.map((p, k): SecurityPathResult | null => {
-      const inChain = k < r.chainLength;
-      if (inChain && taint) return { attributes: null, sddl: null, error: 'skipped-below-reparse-point' };
-      const wr = (o.workRootPath ?? 'C:\\BoardroomRuntime').toLowerCase();
-      const lp = p.toLowerCase();
-      const role = !inChain ? (o.home ?? SDDL_HOME) : k === 0 ? (o.driveRoot ?? SDDL_DRIVE_ROOT) : lp === wr ? (o.workRoot ?? SDDL_A) : lp === `${wr}\\attempts` ? (o.attempts ?? SDDL_B) : (o.ancestor ?? SDDL_DRIVE_ROOT);
-      const base: SecurityPathResult = { attributes: 0x10, sddl: role, error: null };
-      const key = Object.keys(o.paths ?? {}).find((x) => x.toLowerCase() === p.toLowerCase());
-      if (key === undefined) return base;
-      const over = o.paths![key];
-      if (over === null) return null;
-      const res = { ...base, ...over };
-      if (inChain && (res.error === 'reparse-point' || res.error === 'attributes-unavailable')) taint = true;
+export function securityFixture(o: SecurityFixtureOptions = {}): SecurityAnswer {
+  return (r, drive) => {
+    const wr = (o.workRootPath ?? 'C:\\BoardroomRuntime').toLowerCase();
+    const ok: boolean[] = [];
+    const paths = r.nodes.map((n, i): SecurityPathResult | null => {
+      let res: SecurityPathResult | null;
+      if (n.parent >= 0 && ok[n.parent] !== true) res = { attributes: null, sddl: null, error: 'skipped-unverified-parent' };
+      else {
+        const isDrive = /^[A-Za-z]:\\/.test(n.path);
+        let host: string | null = null;
+        try {
+          host = isDrive ? (drive === null ? null : drive(n.path)) : n.path;
+        } catch {
+          host = null;
+        }
+        let st: fs.Stats | null = null;
+        let code: string | null = null;
+        if (host === null) code = 'EACCES';
+        else {
+          try {
+            st = rawLstat(host);
+          } catch (e) {
+            code = (e as NodeJS.ErrnoException).code ?? 'error';
+          }
+        }
+        const lp = n.path.toLowerCase();
+        const sep = isDrive ? '\\' : '/';
+        const isHome = !isDrive && HOME_NAMES.has(path.posix.basename(lp)) && path.posix.basename(path.posix.dirname(lp)) === 'providers';
+        const role = n.parent === -1 ? (o.driveRoot ?? SDDL_DRIVE_ROOT) : lp === wr ? (o.workRoot ?? SDDL_A) : lp === `${wr}${sep}attempts` ? (o.attempts ?? SDDL_B) : isHome ? (o.home ?? SDDL_HOME) : (o.ancestor ?? SDDL_DRIVE_ROOT);
+        if (st === null) res = { attributes: null, sddl: null, error: code === 'ENOENT' || code === 'ENOTDIR' ? 'not-found' : 'attributes-unavailable' };
+        else if (st.isSymbolicLink()) res = { ...(REPARSE as SecurityPathResult) };
+        else if (st.isDirectory()) res = { attributes: 0x10, sddl: n.acl ? role : null, error: null };
+        else res = { attributes: 0x20, sddl: null, error: null };
+      }
+      const key = Object.keys(o.paths ?? {}).find((x) => x.toLowerCase() === n.path.toLowerCase());
+      if (key !== undefined) {
+        const over = o.paths![key];
+        res = over === null ? null : { ...(res ?? { attributes: null, sddl: null, error: null }), ...over };
+      }
+      ok[i] = res !== null && res.attributes !== null && (res.attributes & 0x10) !== 0 && (res.attributes & 0x400) === 0 && (res.error === null || res.error === 'acl-unavailable');
       return res;
     });
     return { token: o.token === undefined ? TOKEN : o.token, volume: o.volume === undefined ? { driveType: 'Fixed', driveFormat: 'NTFS' } : o.volume, paths, error: null };
@@ -230,11 +285,17 @@ export function fixtureDriveIo(base: string): WorkRootIo & { hostOf: (p: string)
       return `${drive!.replace(/^drive-/, '')}:\\${rest.join('\\')}`;
     },
     readdir: (p) => fs.readdirSync(hostOf(p)),
-    readSmallFile: (p, max) => {
+    leafIdentity: (p) => {
       try {
-        const st = fs.lstatSync(hostOf(p));
-        if (!st.isFile() || st.size > max) return null;
-        return fs.readFileSync(hostOf(p), 'utf8');
+        const st = fs.lstatSync(hostOf(p), { bigint: true });
+        return st.isFile() ? `${st.dev}:${st.ino}` : null;
+      } catch {
+        return null;
+      }
+    },
+    openRead: (p, max) => {
+      try {
+        return NATIVE_VERIFIED_READ_IO.openRead(hostOf(p), max);
       } catch {
         return null;
       }
@@ -335,7 +396,16 @@ export function makeDirLink(target: string, link: string): void {
  * production code never supplies workRootIo.
  */
 export function fakeOpts(w: FakeWindows, extra: Partial<ReadinessOptions> = {}): ReadinessOptions {
-  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, workRootIo: simulatedDrive(w.root), ...extra };
+  const o: ReadinessOptions = { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe(), workRootIo: simulatedDrive(w.root), ...extra };
+  bindDrive(o.probe, o.workRootIo);
+  return o;
+}
+
+/** Lets an emulated probe see the simulated drive of the run (no effect on other probes). */
+export function bindDrive<T extends MetadataProbe | undefined>(probe: T, io: unknown): T {
+  const hostOf = (io as { hostOf?: HostOf } | undefined)?.hostOf;
+  if (probe !== undefined && 'drive' in probe && (probe as MockProbe).drive === null && typeof hostOf === 'function') (probe as MockProbe).drive = hostOf;
+  return probe;
 }
 
 /** The simulated drive of a fake Windows layout (same mapping as fakeOpts). */
@@ -356,6 +426,7 @@ export function readyOptions(w: FakeWindows, exe: string, sha256: string, extra:
   const drive = driveOf(w);
   if (!fs.existsSync(drive.hostOf(WORK_ROOT))) buildWorkRoot(drive, WORK_ROOT);
   const probe = mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null), null, securityFixture(security));
+  probe.drive = drive.hostOf;
   return fakeOpts(w, {
     probe,
     workRootIo: drive,
@@ -364,4 +435,70 @@ export function readyOptions(w: FakeWindows, exe: string, sha256: string, extra:
     approvedIdentities: [{ provider: 'claude', sha256, publisher: 'Anthropic, PBC', version: '2.1.322', approvedIn: 'test' }],
     ...extra,
   });
+}
+
+// ---------------------------------------------------------------------------
+// 005B.2C: file-system operation recording (ordering evidence)
+// ---------------------------------------------------------------------------
+
+export interface FsOp {
+  op: 'probe' | 'lstat' | 'stat' | 'readdir' | 'open' | 'readFile' | 'realpath' | 'exists';
+  path: string;
+}
+
+let fsLog: FsOp[] | null = null;
+
+const RECORDED: readonly [string, FsOp['op']][] = [
+  ['lstatSync', 'lstat'],
+  ['statSync', 'stat'],
+  ['readdirSync', 'readdir'],
+  ['openSync', 'open'],
+  ['readFileSync', 'readFile'],
+  ['existsSync', 'exists'],
+];
+
+/**
+ * Records, in order, every synchronous file-system call made while fn runs
+ * (through the built-in module, so production code and the confined test
+ * I/O are both covered), together with each mock-probe run ('probe'). The
+ * calls still happen; nothing is blocked.
+ */
+export async function withFsRecorder<T>(fn: () => Promise<T>): Promise<{ result: T; ops: FsOp[] }> {
+  const require = createRequire(import.meta.url);
+  const nfs = require('node:fs') as Record<string, unknown> & { realpathSync: Record<string, unknown> };
+  const saved = new Map<string, unknown>();
+  const ops: FsOp[] = [];
+  for (const [name, op] of RECORDED) {
+    const orig = nfs[name] as (...a: unknown[]) => unknown;
+    saved.set(name, orig);
+    nfs[name] = function (this: unknown, ...args: unknown[]) {
+      if (typeof args[0] === 'string') ops.push({ op, path: args[0] });
+      return orig.apply(this, args);
+    };
+  }
+  const origNative = nfs.realpathSync.native as (...a: unknown[]) => unknown;
+  nfs.realpathSync.native = (...args: unknown[]) => {
+    if (typeof args[0] === 'string') ops.push({ op: 'realpath', path: args[0] });
+    return origNative(...args);
+  };
+  syncBuiltinESMExports();
+  fsLog = ops;
+  try {
+    const result = await fn();
+    return { result, ops: [...ops] };
+  } finally {
+    fsLog = null;
+    for (const [name, f] of saved) nfs[name] = f;
+    nfs.realpathSync.native = origNative;
+    syncBuiltinESMExports();
+  }
+}
+
+/**
+ * An lstat-only guard for tests of home logic that does not concern the
+ * probe (the POSIX rule). Production on Windows never builds a guard
+ * without the probe tree (assess.ts, homesGuard).
+ */
+export function nodeGuard(): FsGuard {
+  return homesGuard('linux', null);
 }

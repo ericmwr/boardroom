@@ -8,6 +8,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.2C — S2 file-system inspection ordering corrections
+
+#### Recorded
+- Grok Review 019 approved native Windows verification of 005B.2B. The
+  Architect's independent findings A-019-01 (work-root inspection
+  order), A-019-02 (marker content without ownership evidence) and
+  A-019-03 (provider-home inspection order) are accepted and corrected
+  before any native run. F-S2-3 accepted as implemented; F-S2-2 (no
+  location approved) and F-S2-10 (PowerShell 5.1) await native evidence.
+
+#### Changed
+- The single readiness probe walks a tree root to leaf: each node names
+  its parent node and is inspected only when the parent is a plain
+  directory (`skipped-unverified-parent` otherwise; `not-found` for a
+  missing node); access lists only for plain directories that need one
+  (work-root chain, `attempts\`, homes). Request validation and output
+  parsing are strict for the new shape.
+- New `src/readiness/fs-guard.ts`: every Node check of the work root, the
+  providers root and the homes runs after the probe, component by
+  component, and nothing beneath an unverified component is touched.
+  Without a probe answer on Windows, components are unverified.
+- Work-root marker: presence only without trusted ownership evidence
+  (`present-not-read`); with synthetic test evidence a verified read
+  (same device and file ID before and after opening).
+- Providers root and homes: new `UNVERIFIED` status (missing
+  prerequisite; initialization skips it). Home markers and templates are
+  verified reads. `--init --apply` refreshes the report with a second
+  read-only probe run.
+- Isolation is `UNCERTAIN` when the walk stopped before every parent
+  folder was scanned.
+- Readiness tool 0.3.1, `READINESS_ASSIGNMENT_ID` 005B.2C, schema 3
+  (additive values). Source fingerprint `fa54cd9bfdc70d86`.
+
+#### Added
+- R31 inspection-order regression tests A to H with a file-system
+  operation recorder; R30 (Windows only) runs the real probe script on
+  fixture-rooted trees.
+- docs/milestones/005B.2C-inspection-ordering-corrections.md.
+
 ### Assignment 005B.2B — Runtime work-root configuration and read-only validation (step S2)
 
 #### Recorded

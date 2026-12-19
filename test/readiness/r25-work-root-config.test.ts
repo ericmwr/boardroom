@@ -109,7 +109,7 @@ test('R25 --root sets only the providers root (RW-L03)', async () => {
   const outA = tempDir('r25-root-a');
   const outB = tempDir('r25-root-b');
   const io = { stdout: () => undefined, stderr: () => undefined };
-  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: mockProbe(() => ANTHROPIC_VALID), workRootIo: driveOf(w) };
+  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: mockProbe(() => ANTHROPIC_VALID, null, null), workRootIo: driveOf(w) };
   assert.equal(await runReadiness(['--root', altRoot, '--out', outA], io, deps), 0);
   assert.equal(await runReadiness(['--root', altRoot, '--work-root', WORK_ROOT, '--out', outB], io, deps), 0);
   const read = (d: string) => JSON.parse(fs.readFileSync(path.join(d, fs.readdirSync(d).find((f) => f.endsWith('.json'))!), 'utf8')) as { assessment: { initPlan: { root: { path: string } }; environment: { workRoot: { status: string; path: string | null } } } };
@@ -191,7 +191,7 @@ test('R25 separation V5 (RW-L04, Windows paths simulated)', () => {
 
 test('R25 V5 failure gives INVALID without touching the file system', () => {
   let touched = 0;
-  const io = { lstat: () => { touched += 1; throw new Error('no'); }, identity: () => null, realpath: () => '', readdir: () => [], readSmallFile: () => null };
+  const io = { lstat: () => { touched += 1; throw new Error('no'); }, identity: () => null, realpath: () => '', readdir: () => [], leafIdentity: () => null, openRead: () => null };
   const out = validateWorkRootOffline({ ...sepInputs(), configured: 'C:\\Users\\tester\\Runtime', io });
   assert.equal(out.report.status, 'INVALID');
   assert.match(out.report.reason, /^V5: /);
@@ -233,10 +233,12 @@ test('R25 mount points and volumes (RW-L29, V4, V7)', async (t) => {
       assert.equal(r.rules.find((x) => x.id === 'V6')!.result, 'NOT_EVALUATED', 'realpath never resolves an unverified reparse point');
       assert.equal(r.marker.state, 'not-inspected');
       assert.ok(r.contractA === null, 'no access list evaluated for or below the mount point');
-      // The probe itself reports nothing below the mount point.
-      const answer = security(probe.securityCalls[0]!);
-      const k = probe.securityCalls[0]!.paths.findIndex((p) => p.toLowerCase() === where.toLowerCase());
-      for (let j = k + 1; j < probe.securityCalls[0]!.chainLength; j++) assert.equal(answer.paths[j]!.error, 'skipped-below-reparse-point');
+      // The probe itself inspects nothing below the mount point (005B.2C tree walk).
+      const req = probe.securityCalls[0]!;
+      const answer = security(req, drive.hostOf)!;
+      const below = req.nodes.map((_, j) => j).filter((j) => req.nodes[j]!.path.toLowerCase().startsWith(`${where.toLowerCase()}\\`));
+      assert.ok(below.length > 0, 'nodes below the mount point were requested');
+      for (const j of below) assert.equal(answer.paths[j]!.error, 'skipped-unverified-parent');
     }
   });
 

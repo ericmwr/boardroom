@@ -14,10 +14,10 @@ import { createEnvView } from '../../src/readiness/env-access.ts';
 import { APPROVED_EXECUTABLE_IDENTITIES, authorizationFor, computeExecutableIdentity, verifyIdentityBeforeExecution } from '../../src/readiness/identity.ts';
 import { HOME_MARKER_FILE, MARKER_SCHEMA, markerContent, templateSetHash, templateSetId } from '../../src/readiness/templates.ts';
 import { READINESS_PROVIDERS, type ApprovedExecutableIdentity, type InitPlan } from '../../src/readiness/types.ts';
-import { ANTHROPIC_VALID, fakeOpts, fakeWindows, IS_WINDOWS, installFakeClaudeNpm, mockProbe, probeResult, REPO_ROOT, snapshotTree, tempDir, withProcessRecorder, writeFakeExe, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, fakeOpts, fakeWindows, IS_WINDOWS, installFakeClaudeNpm, mockProbe, probeResult, REPO_ROOT, snapshotTree, tempDir, withProcessRecorder, writeFakeExe, writeFile, nodeGuard } from './helpers.ts';
 
 const rootOf = (w: ReturnType<typeof fakeWindows>): string => path.join(w.localAppData, 'Boardroom', 'providers');
-const rootInfo = (w: ReturnType<typeof fakeWindows>) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT });
+const rootInfo = (w: ReturnType<typeof fakeWindows>) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT }, nodeGuard());
 const sha = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
 
 async function initialized(prefix: string) {
@@ -105,7 +105,7 @@ test('R16 ownership marker: schema, identity, template set and strict validation
     const w = await initialized('r16-drift');
     const cfg = path.join(rootOf(w), 'grok', 'config.toml');
     fs.appendFileSync(cfg, '\n[extra]\nx = 1\n');
-    const h = inspectHome(rootInfo(w), 'grok');
+    const h = inspectHome(rootInfo(w), 'grok', nodeGuard());
     assert.equal(h.status, 'MODIFIED');
     assert.match(h.reason, /drift/i);
     assert.deepEqual(h.templateFiles, [{ name: 'config.toml', state: 'differs' }]);

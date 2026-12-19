@@ -13,10 +13,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { assessReadiness, type ReadinessOptions } from '../../src/readiness/assess.ts';
+import { NULL_PROBE } from '../../src/readiness/metadata-probe.ts';
 import { applyInitialization } from '../../src/readiness/homes.ts';
 import { readinessSelfCheck } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
-import { ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, readyOptions, SDDL_A, SDDL_DEFAULT_INHERITED, securityFixture, SID, syntheticEvidence, tempDir, TOKEN, WORK_ROOT, type SecurityFixtureOptions } from './helpers.ts';
+import { ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, readyOptions, SDDL_A, SDDL_DEFAULT_INHERITED, securityFixture, SID, syntheticEvidence, tempDir, TOKEN, WORK_ROOT, type SecurityFixtureOptions, bindDrive } from './helpers.ts';
 import { sha256Of } from './sha.ts';
 
 type W = ReturnType<typeof fakeWindows>;
@@ -124,15 +125,20 @@ test('R28 missing paths, read errors and probe failure (RW-L11)', async (t) => {
     assert.equal(a.environment.workRoot.status, 'UNCERTAIN');
   });
 
-  await t.test('probe unavailable (null probe): UNCERTAIN, and the existing root is still never adopted', async () => {
+  await t.test('probe unavailable (null probe): UNCERTAIN, nothing beneath the drive root is inspected, never adopted (A-019-01)', async () => {
     const w = fakeWindows('r28-null');
     const drive = driveOf(w);
     buildWorkRoot(drive, WORK_ROOT);
-    const absent = await assessReadiness(fakeOpts(w, { workRootOverride: 'C:\\Other' }));
+    const absent = await assessReadiness(fakeOpts(w, { probe: NULL_PROBE, workRootOverride: 'C:\\Other' }));
     assert.equal(absent.environment.workRoot.status, 'UNCERTAIN');
-    const existing = await assessReadiness(fakeOpts(w, { workRootOverride: WORK_ROOT }));
-    assert.equal(existing.environment.workRoot.status, 'EXISTS_NOT_OWNED');
+    const existing = await assessReadiness(fakeOpts(w, { probe: NULL_PROBE, workRootOverride: WORK_ROOT, workRootOwnershipEvidence: syntheticEvidence() }));
+    // 005B.2B reported EXISTS_NOT_OWNED here from lstat alone; without the second detection the folder is not inspected at all.
+    assert.equal(existing.environment.workRoot.status, 'UNCERTAIN');
+    assert.equal(existing.environment.workRoot.exists, null, 'existence not established without both detections');
     assert.equal(existing.environment.workRoot.marker.state, 'not-inspected', 'not listed without both detections');
+    assert.equal(existing.environment.workRoot.entryCount, null);
+    assert.match(existing.environment.workRoot.rules.find((x) => x.id === 'V7')!.detail, /^The drive root could not be verified/);
+    for (const p of existing.providers) assert.equal(p.home.status, 'UNVERIFIED', 'homes are not inspected without the probe either (A-019-03)');
   });
 });
 
@@ -226,7 +232,7 @@ test('R28 nothing is created implicitly; initialization never plans the work roo
   const out = tempDir('r28-create-out');
   const lines: string[] = [];
   const io = { stdout: (s: string) => lines.push(s), stderr: (s: string) => lines.push(s) };
-  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: mockProbe(() => ANTHROPIC_VALID, null, securityFixture()), workRootIo: drive };
+  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID, null, securityFixture()), drive), workRootIo: drive };
   assert.equal(await runReadiness(['--work-root', WORK_ROOT, '--out', out], io, deps), 0);
   assert.equal(await runReadiness(['--init', '--work-root', WORK_ROOT], io, deps), 0);
   assert.match(lines.join(''), /runtime work root is never created by initialization/);
@@ -245,15 +251,15 @@ test('R28 schema 3 report: work-root section, consistent JSON and Markdown, sani
   const out = tempDir('r28-report-out');
   const lines: string[] = [];
   const io = { stdout: (s: string) => lines.push(s), stderr: (s: string) => lines.push(s) };
-  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: mockProbe(() => ANTHROPIC_VALID, null, securityFixture({ workRootPath: wr })), workRootIo: drive };
+  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID, null, securityFixture({ workRootPath: wr })), drive), workRootIo: drive };
   assert.equal(await runReadiness(['--work-root', wr, '--out', out], io, deps), 0);
   const files = fs.readdirSync(out);
   const md = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.md'))!), 'utf8');
   const jsonText = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.json'))!), 'utf8');
   const json = JSON.parse(jsonText) as { schemaVersion: number; toolVersion: string; assignment: string; selfCheck: { status: string }; summary: { workRoot: string; homePermissions: string }[]; assessment: { environment: { workRoot: { status: string; path: string } } } };
   assert.equal(json.schemaVersion, 3);
-  assert.equal(json.toolVersion, '0.3.0');
-  assert.equal(json.assignment, '005B.2B');
+  assert.equal(json.toolVersion, '0.3.1');
+  assert.equal(json.assignment, '005B.2C');
   assert.equal(json.selfCheck.status, 'PASS');
   assert.equal(json.assessment.environment.workRoot.status, 'EXISTS_NOT_OWNED');
   assert.equal(json.assessment.environment.workRoot.path, '<work-root>');

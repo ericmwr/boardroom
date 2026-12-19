@@ -7,19 +7,25 @@
  * means NOT_CONFIGURED. A configured but invalid value is INVALID; nothing
  * falls back to another source.
  *
- * Validation order (ADR-007 section 4, rules V1 to V12):
+ * Validation order (ADR-007 section 4, rules V1 to V12; ordering corrected
+ * in 005B.2C, Architect finding A-019-01):
  *   1. lexical rules V1 to V3 and separation V5, before any file-system call;
- *   2. a lstat-only walk from the drive root down: V9 (parent exists), the
- *      Node link detection of V7, and the presence-only name scan of V8;
- *   3. one read-only Windows PowerShell probe per run (shared with
- *      executable metadata): attributes first, access lists only where no
- *      reparse point was found (second V7 detection), V4 volume, token;
- *   4. only when both detections found no reparse point anywhere in the
- *      chain: V6 canonical path (realpath), G9 on the ancestors, and for an
- *      existing folder its listing, marker and contracts (V10 to V12).
- * Attribute lookups (lstat, Get-Item) resolve a path's parent components as
- * any lookup does; nothing is listed, opened, read or resolved through a
- * folder until both detections have cleared it and every folder above it.
+ *   2. one read-only Windows PowerShell probe per run (shared with
+ *      executable metadata) walks the chain root to leaf: attributes first,
+ *      access lists only for plain directories, and nothing beneath a node it
+ *      could not establish as a plain directory (first V7 detection, V4
+ *      volume, token);
+ *   3. Node, component by component and only below components that passed
+ *      both detections (fs-guard.ts): lstat of the component itself (second
+ *      V7 detection, V9); then, only once the component itself passed, the
+ *      presence-only name scan inside it (V8);
+ *   4. only when every component passed both detections: V6 canonical path
+ *      (realpath), G9 on the ancestors, and for an existing folder its
+ *      identity, listing and contracts (V10 to V12). The marker's content is
+ *      read only with trusted ownership evidence (A-019-02); otherwise its
+ *      presence is reported and nothing inside is read.
+ * On Windows, without a usable probe answer for a component, nothing beneath
+ * it is inspected and the result is UNCERTAIN (fail closed).
  *
  * Nothing is created, changed, adopted or repaired. No work-root journal
  * exists before step S3, so an existing folder is EXISTS_NOT_OWNED or
@@ -29,8 +35,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvView } from './env-access.ts';
+import { FsGuard, NATIVE_VERIFIED_READ_IO, readVerifiedFile, type GuardVerdict, type ProbeNode, type ProbeTarget, type VerifiedReadIo } from './fs-guard.ts';
 import { scanDirectory } from './isolation.ts';
-import { ATTRIBUTE_DIRECTORY, ATTRIBUTE_REPARSE_POINT, type SecurityPathResult, type SecurityProbeResult } from './metadata-probe.ts';
+import type { SecurityPathResult, SecurityProbeResult } from './metadata-probe.ts';
 import {
   evaluateAncestorRights,
   evaluateContractA,
@@ -52,7 +59,8 @@ export const WORK_ROOT_LIMITATIONS: readonly string[] = [
   'Access lists are read strictly, entry by entry. This is not a complete effective-access calculation: privileges (backup, restore, take ownership), group membership, integrity labels, central access policies (the SACL is not read) and grants outside the DACL are not evaluated (ADR-007 section 5.5).',
   'G9 does not cover the implicit rights of an ancestor\'s owner; ancestor owners are reported by class for review.',
   'No work-root journal exists before step S3: an existing folder cannot be proven Boardroom-created and is never adopted.',
-  'The probe reads attributes before access lists and never reads an access list, lists a folder or resolves a path through a reparse point.',
+  'Inspection is ordered root to leaf: the probe reads attributes before access lists and skips everything beneath a folder it cannot establish as a plain directory; Node then inspects a component only below components that passed both detections (A-019-01).',
+  'The work-root marker\'s content is read only with trusted ownership evidence; before step S3 there is none, so only its presence is reported (A-019-02).',
 ];
 
 // ---------------------------------------------------------------------------
@@ -60,14 +68,12 @@ export const WORK_ROOT_LIMITATIONS: readonly string[] = [
 // ---------------------------------------------------------------------------
 
 /** Read-only file-system access used by the validation. Production uses NATIVE_WORK_ROOT_IO. */
-export interface WorkRootIo {
+export interface WorkRootIo extends VerifiedReadIo {
   lstat(p: string): fs.Stats;
   /** "dev:ino" of an existing directory that is not a link, or null. */
   identity(p: string): string | null;
   realpath(p: string): string;
   readdir(p: string): string[];
-  /** A regular file of at most `max` bytes, or null. */
-  readSmallFile(p: string, max: number): string | null;
 }
 
 export const NATIVE_WORK_ROOT_IO: WorkRootIo = {
@@ -82,15 +88,8 @@ export const NATIVE_WORK_ROOT_IO: WorkRootIo = {
   },
   realpath: (p) => fs.realpathSync.native(p),
   readdir: (p) => fs.readdirSync(p),
-  readSmallFile: (p, max) => {
-    try {
-      const st = fs.lstatSync(p);
-      if (!st.isFile() || st.size > max) return null;
-      return fs.readFileSync(p, 'utf8');
-    } catch {
-      return null;
-    }
-  },
+  leafIdentity: NATIVE_VERIFIED_READ_IO.leafIdentity,
+  openRead: NATIVE_VERIFIED_READ_IO.openRead,
 };
 
 /**
@@ -304,11 +303,17 @@ export interface WorkRootInputs extends SeparationInputs {
   ownershipEvidence?: WorkRootOwnershipEvidence;
 }
 
-/** What the single readiness probe must read for the work root. */
+/** What the single readiness probe must read for the work root (Windows only). */
 export interface WorkRootProbeNeeds {
-  /** Drive root first, down to the parent; then the work root and attempts\ when they exist. */
-  chain: string[];
+  /** The work root itself (its whole chain is walked root to leaf), attempts\\ and the marker file. */
+  targets: ProbeTarget[];
   volumeRoot: string | null;
+}
+
+/** The probe tree that was sent and its answer (null when the probe was unavailable, failed or timed out). */
+export interface ProbeAnswer {
+  nodes: readonly ProbeNode[];
+  result: SecurityProbeResult | null;
 }
 
 export interface WorkRootOutcome {
@@ -316,13 +321,18 @@ export interface WorkRootOutcome {
   /** Presence-only findings in the work root's ancestors (directories as labels, never full paths). */
   findings: AncestorFinding[];
   ancestorsInspected: number;
+  /** True when every ancestor of the work root was scanned (the walk reached the work root). */
+  ancestorsComplete: boolean;
 }
 
 export interface PreparedWorkRoot {
-  /** null when nothing needs the probe (not configured, or refused before any file-system access). */
+  /** null when the probe is not needed (not configured, refused before any file-system access, or not Windows). */
   needs: WorkRootProbeNeeds | null;
-  /** Completes the validation with the probe's security result (null or undefined when it is unavailable). */
-  finish(security: SecurityProbeResult | null | undefined): WorkRootOutcome;
+  /**
+   * Completes the validation after the probe. On Windows a missing answer
+   * (null) leaves every component unverified: nothing is inspected.
+   */
+  finish(probe: ProbeAnswer | null): WorkRootOutcome;
 }
 
 const RULE_IDS: readonly RuleId[] = ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12'];
@@ -376,19 +386,19 @@ function baseReport(configured: string | undefined): WorkRootReport {
   };
 }
 
+
 /**
- * Phase 1 (no probe): configuration, lexical and separation rules, and the
- * lstat-only walk. Returns what the probe must read and a function that
- * completes the validation.
+ * Phase 1 (no file-system access): configuration, lexical and separation
+ * rules. Returns what the probe must read and a function that completes the
+ * validation once the probe has answered.
  */
 export function prepareWorkRoot(i: WorkRootInputs): PreparedWorkRoot {
-  const io = i.io ?? NATIVE_WORK_ROOT_IO;
   const r = baseReport(i.configured);
   r.ownershipEvidence = i.ownershipEvidence !== undefined ? 'synthetic-test-only' : 'none';
   const rules = new Rules();
-  const done = (status: WorkRootStatus, reason: string, findings: AncestorFinding[] = [], inspected = 0): PreparedWorkRoot => {
+  const done = (status: WorkRootStatus, reason: string): PreparedWorkRoot => {
     const report: WorkRootReport = { ...r, status, reason, rules: rules.list() };
-    return { needs: null, finish: () => ({ report, findings, ancestorsInspected: inspected }) };
+    return { needs: null, finish: () => ({ report, findings: [], ancestorsInspected: 0, ancestorsComplete: false }) };
   };
 
   if (i.configured === undefined) {
@@ -405,114 +415,28 @@ export function prepareWorkRoot(i: WorkRootInputs): PreparedWorkRoot {
   rules.set('V5', sep.result, sep.reason);
   if (sep.result === 'FAIL') return done('INVALID', `V5: ${sep.reason}`);
 
-  // lstat-only walk, drive root first (V9, V7 Node detection, V8 names).
-  const chain = lex.chain; // [root, ..., parent, W]
-  const findings: AncestorFinding[] = [];
-  const ancestors: WorkRootAncestor[] = [];
-  let inspected = 0;
-  let wExists: boolean | null = null;
-  let attemptsState: WorkRootReport['attempts']['state'] = 'not-inspected';
-  const walkProblems: { rule: RuleId; result: RuleResult; reason: string }[] = [];
-  const depthOf = (idx: number): number => chain.length - 1 - idx;
-  let stopped = false;
-  for (let idx = 0; idx < chain.length && !stopped; idx++) {
-    const p = chain[idx]!;
-    const isW = idx === chain.length - 1;
-    let st: fs.Stats | null = null;
-    try {
-      st = io.lstat(p);
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'ENOTDIR') {
-        if (isW) wExists = false;
-        else walkProblems.push({ rule: 'V9', result: 'FAIL', reason: idx === chain.length - 2 ? 'The parent folder of the work root does not exist (at most one level may be missing).' : 'More than one level of the work root path is missing.' });
-      } else {
-        walkProblems.push({ rule: 'V7', result: 'UNCERTAIN', reason: `${isW ? 'The work root' : 'An ancestor'} could not be inspected (${code ?? 'error'}).` });
+  const win = i.platform === 'win32';
+  const P = win ? path.win32 : path.posix;
+  const needs: WorkRootProbeNeeds | null = win
+    ? {
+        targets: [
+          // Access lists of the whole chain (G9, contracts A and B); the marker: attributes only.
+          { path: P.join(w, ATTEMPTS_DIR_NAME), api: P, caseInsensitive: true, acl: 'chain' },
+          { path: P.join(w, WORK_ROOT_MARKER_FILE), api: P, caseInsensitive: true, acl: 'none' },
+        ],
+        volumeRoot: lex.chain[0]!,
       }
-      stopped = true;
-      continue;
-    }
-    if (st.isSymbolicLink()) {
-      walkProblems.push({ rule: 'V7', result: 'FAIL', reason: `${isW ? 'The work root' : 'An ancestor of the work root'} is a symbolic link or junction (lstat); Boardroom does not follow links.` });
-      if (!isW) ancestors.unshift({ label: labelFor(depthOf(idx), i.platform), driveRoot: idx === 0, nodeLink: true, reparse: 'unknown', rights: 'NOT_EVALUATED', owner: null, findings: ['Link or junction (lstat).'] });
-      stopped = true;
-      continue;
-    }
-    if (!st.isDirectory()) {
-      walkProblems.push({ rule: 'V7', result: 'FAIL', reason: `${isW ? 'A file exists where the work root should be' : 'An ancestor of the work root is not a directory'}.` });
-      stopped = true;
-      continue;
-    }
-    if (isW) {
-      wExists = true;
-      try {
-        const a = io.lstat((i.platform === 'win32' ? path.win32 : path.posix).join(p, ATTEMPTS_DIR_NAME));
-        attemptsState = a.isSymbolicLink() ? 'link' : a.isDirectory() ? 'directory' : 'not-a-directory';
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        attemptsState = code === 'ENOENT' ? 'absent' : 'not-inspected';
-        if (code !== 'ENOENT') walkProblems.push({ rule: 'V7', result: 'UNCERTAIN', reason: `attempts\\ could not be inspected (${code ?? 'error'}).` });
-      }
-      if (attemptsState === 'link') walkProblems.push({ rule: 'V7', result: 'FAIL', reason: 'attempts\\ is a symbolic link or junction (lstat).' });
-      continue;
-    }
-    // An existing ancestor: presence-only name scan (V8). Outside the profile every listed name is contamination.
-    inspected += 1;
-    const label = labelFor(depthOf(idx), i.platform);
-    const scanned = scanDirectory(p, { platform: i.platform, profileDir: i.profileDir, lstat: (x) => io.lstat(x) }).map((f): AncestorFinding => ({
-      ...f,
-      directory: label,
-      classification: f.classification === 'personal-home' ? 'contamination' : f.classification,
-      note: f.classification === 'personal-home' ? 'A provider folder above the work root (outside the user profile, so it is contamination, not a personal home).' : f.note,
-    }));
-    findings.push(...scanned);
-    ancestors.unshift({ label, driveRoot: idx === 0, nodeLink: false, reparse: 'unknown', rights: 'NOT_EVALUATED', owner: null, findings: [] });
-  }
-  for (const wp of walkProblems) rules.set(wp.rule, wp.result, wp.reason);
-  if (!walkProblems.some((x) => x.rule === 'V9')) rules.set('V9', 'PASS', wExists === false ? 'The work root is absent; its parent exists.' : 'Every folder of the path exists.');
-  const contamination = findings.filter((f) => f.classification === 'contamination');
-  const inaccessible = findings.filter((f) => f.classification === 'inaccessible');
-  if (contamination.length > 0) rules.set('V8', 'FAIL', `Instruction or configuration names above the work root: ${[...new Set(contamination.map((c) => c.name))].join(', ')}${contamination.some((c) => c.name === '.git') ? ' (inside a Git work tree)' : ''}.`);
-  else if (inaccessible.length > 0) rules.set('V8', 'UNCERTAIN', `${inaccessible.length} name check(s) above the work root could not be completed.`);
-  else if (!stopped || wExists === false) rules.set('V8', 'PASS', 'No listed instruction or configuration name in any ancestor; not inside a Git work tree.');
-  r.ancestors = ancestors;
-  r.exists = wExists;
-  r.attempts = { state: attemptsState, contract: null };
-
-  const nodeFailed = walkProblems.some((x) => x.result === 'FAIL') || contamination.length > 0;
-  if (nodeFailed) {
-    const first = rules.firstWith('FAIL')!;
-    return done('INVALID', `${first.id}: ${first.detail}`, findings, inspected);
-  }
-
-  // The probe reads the existing chain: drive root down to the parent, then W and attempts\ when they exist.
-  const probeChain = chain.slice(0, -1);
-  if (wExists === true) probeChain.push(w);
-  if (wExists === true && attemptsState === 'directory') probeChain.push((i.platform === 'win32' ? path.win32 : path.posix).join(w, ATTEMPTS_DIR_NAME));
-  const walkUncertain = walkProblems.some((x) => x.result === 'UNCERTAIN');
-  const needs: WorkRootProbeNeeds | null = i.platform === 'win32' && !walkUncertain ? { chain: probeChain, volumeRoot: chain[0]! } : null;
-
-  return {
-    needs,
-    finish: (security) => finishWorkRoot({ i, io, r, rules, w, chain, probeChain, findings, inspected, ancestors, wExists, attemptsState, walkUncertain, security: needs === null ? null : (security ?? null) }),
-  };
+    : null;
+  return { needs, finish: (probe) => evaluateWorkRoot({ i, r, rules, w, chain: lex.chain, probe }) };
 }
 
-interface FinishState {
+interface EvaluateState {
   i: WorkRootInputs;
-  io: WorkRootIo;
   r: WorkRootReport;
   rules: Rules;
   w: string;
   chain: string[];
-  probeChain: string[];
-  findings: AncestorFinding[];
-  inspected: number;
-  ancestors: WorkRootAncestor[];
-  wExists: boolean | null;
-  attemptsState: WorkRootReport['attempts']['state'];
-  walkUncertain: boolean;
-  security: SecurityProbeResult | null;
+  probe: ProbeAnswer | null;
 }
 
 function combineConfidentiality(vs: readonly ConfidentialityVerdict[]): ConfidentialityVerdict {
@@ -531,60 +455,122 @@ function combineUsability(vs: readonly UsabilityVerdict[]): UsabilityVerdict {
   return 'USABLE';
 }
 
-function finishWorkRoot(s: FinishState): WorkRootOutcome {
-  const { i, io, r, rules, w } = s;
+/** The guard for a run: the probe tree and answer on Windows (no answer = every component unverified), lstat alone elsewhere. */
+export function workRootGuard(platform: NodeJS.Platform, io: Pick<WorkRootIo, 'lstat'>, probe: ProbeAnswer | null): FsGuard {
+  const win = platform === 'win32';
+  return new FsGuard({ api: win ? path.win32 : path.posix, caseInsensitive: win, lstat: (p) => io.lstat(p), ...(win ? { probe: probe ?? { nodes: [], result: null } } : {}) });
+}
+
+function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
+  const { i, r, rules, w, chain } = s;
+  const io = i.io ?? NATIVE_WORK_ROOT_IO;
   const win = i.platform === 'win32';
   const P = win ? path.win32 : path.posix;
-  const sec = s.security;
+  const guard = workRootGuard(i.platform, io, s.probe);
+  const sec: SecurityProbeResult | null = win ? (s.probe?.result ?? null) : null;
   const ctx: EvaluationContext = { token: sec?.token ?? null };
   r.elevated = sec?.token?.elevated ?? null;
 
-  if (!win) {
-    rules.set('V4', 'UNCERTAIN', `Volume type and format are checked on Windows only (platform ${i.platform}).`);
-    rules.set('V7', 'UNCERTAIN', 'The ReparsePoint attribute (second detection) is read on Windows only.');
-    rules.set('V6', 'NOT_EVALUATED', 'Canonical-path comparison runs only after both reparse-point detections.');
-  } else if (sec === null) {
-    rules.set('V4', 'UNCERTAIN', s.walkUncertain ? 'Not read: the path could not be fully inspected.' : 'Volume not read: the probe was unavailable, failed or timed out.');
-    rules.set('V7', 'UNCERTAIN', 'Attributes not read: the probe was unavailable, failed or timed out (a reparse point Node does not report cannot be excluded).');
+  // V4: the volume (probe, Windows only).
+  if (!win) rules.set('V4', 'UNCERTAIN', `Volume type and format are checked on Windows only (platform ${i.platform}).`);
+  else if (sec === null) rules.set('V4', 'UNCERTAIN', 'Volume not read: the probe was unavailable, failed or timed out.');
+  else if (sec.volume === null) rules.set('V4', 'UNCERTAIN', 'The volume type and format could not be read.');
+  else {
+    r.volume = { drive: chain[0]!.slice(0, 2), driveType: sec.volume.driveType, driveFormat: sec.volume.driveFormat, basis: 'probe' };
+    if (sec.volume.driveType !== 'Fixed') rules.set('V4', sec.volume.driveType === 'Unknown' ? 'UNCERTAIN' : 'FAIL', `The drive is ${sec.volume.driveType}, not a local fixed drive.`);
+    else if (sec.volume.driveFormat === null) rules.set('V4', 'UNCERTAIN', 'The file-system format could not be read.');
+    else if (sec.volume.driveFormat !== 'NTFS') rules.set('V4', 'FAIL', `The drive is formatted ${sec.volume.driveFormat}, not NTFS.`);
+    else rules.set('V4', 'PASS', 'Local fixed drive formatted NTFS.');
   }
 
-  // Attributes of the chain (second V7 detection). probeChain[k] lines up with sec.paths[k].
-  let chainVerified = win && sec !== null;
-  const pathResult = (k: number): SecurityPathResult | null => (sec === null ? null : (sec.paths[k] ?? null));
-  const ancestorCount = s.probeChain.length - (s.wExists === true ? 1 : 0) - (s.wExists === true && s.attemptsState === 'directory' ? 1 : 0);
-  if (win && sec !== null) {
-    if (sec.volume === null) rules.set('V4', 'UNCERTAIN', 'The volume type and format could not be read.');
-    else {
-      r.volume = { drive: s.chain[0]!.slice(0, 2), driveType: sec.volume.driveType, driveFormat: sec.volume.driveFormat, basis: 'probe' };
-      if (sec.volume.driveType !== 'Fixed') rules.set('V4', sec.volume.driveType === 'Unknown' ? 'UNCERTAIN' : 'FAIL', `The drive is ${sec.volume.driveType}, not a local fixed drive.`);
-      else if (sec.volume.driveFormat === null) rules.set('V4', 'UNCERTAIN', 'The file-system format could not be read.');
-      else if (sec.volume.driveFormat !== 'NTFS') rules.set('V4', 'FAIL', `The drive is formatted ${sec.volume.driveFormat}, not NTFS.`);
-      else rules.set('V4', 'PASS', 'Local fixed drive formatted NTFS.');
+  // Root-to-leaf walk. Each component's own metadata only after its parent
+  // passed both detections; the name scan inside it only after it passed.
+  const findings: AncestorFinding[] = [];
+  const passed: { entry: WorkRootAncestor; probe: SecurityPathResult | null }[] = []; // drive root first
+  let inspected = 0;
+  let wExists: boolean | null = null;
+  let wVerdict: GuardVerdict | null = null;
+  let reachedW = false;
+  let missingBelow = false; // the walk stopped at a missing folder: every existing ancestor was scanned
+  const depthOf = (idx: number): number => chain.length - 1 - idx;
+  const detected = (v: GuardVerdict): string => (v.state === 'link' ? 'a symbolic link or junction (lstat); Boardroom does not follow links' : 'a reparse point (the probe reports the ReparsePoint attribute, which lstat did not report); nothing beneath it was inspected');
+  for (let idx = 0; idx < chain.length; idx++) {
+    const c = chain[idx]!;
+    const isW = idx === chain.length - 1;
+    const v = guard.dir(c);
+    if (isW) {
+      reachedW = true;
+      wVerdict = v;
+      if (v.state === 'directory') wExists = true;
+      else if (v.state === 'absent') wExists = false;
+      else if (v.state === 'link' || v.state === 'reparse-point') rules.set('V7', 'FAIL', `The work root is ${detected(v)}.`);
+      else if (v.state === 'not-a-directory') rules.set('V7', 'FAIL', 'A file exists where the work root should be.');
+      else rules.set('V7', 'UNCERTAIN', `The work root could not be verified: ${v.reason}`);
+      break;
     }
-    for (let k = 0; k < s.probeChain.length; k++) {
-      const pr = pathResult(k);
-      const what = k < ancestorCount ? 'An ancestor' : k === ancestorCount ? 'The work root' : 'attempts\\';
-      let reparse: WorkRootAncestor['reparse'] = 'unknown';
-      if (pr === null) {
-        rules.set('V7', 'UNCERTAIN', `${what}: the probe result is missing or malformed.`);
-        chainVerified = false;
-      } else if (pr.error === 'reparse-point') {
-        reparse = 'reparse-point';
-        rules.set('V7', 'FAIL', `${what} carries the ReparsePoint attribute (probe), which Node's lstat did not report; its access list was not read.`);
-        chainVerified = false;
-      } else if (pr.error === 'attributes-unavailable' || pr.error === 'skipped-below-reparse-point' || pr.attributes === null) {
-        rules.set('V7', 'UNCERTAIN', `${what}: attributes could not be read.`);
-        chainVerified = false;
-      } else if ((pr.attributes & ATTRIBUTE_DIRECTORY) === 0) {
-        rules.set('V7', 'UNCERTAIN', `${what}: the probe and lstat disagree about the folder type.`);
-        chainVerified = false;
-      } else reparse = 'none';
-      if (k < ancestorCount) {
-        const a = s.ancestors[ancestorCount - 1 - k];
-        if (a !== undefined) a.reparse = reparse;
-      }
+    const label = labelFor(depthOf(idx), i.platform);
+    if (v.state === 'directory') {
+      const entry: WorkRootAncestor = { label, driveRoot: idx === 0, nodeLink: false, reparse: guard.usesProbe ? 'none' : 'unknown', rights: 'NOT_EVALUATED', owner: null, findings: [] };
+      passed.push({ entry, probe: v.probe });
+      // Presence-only name scan (V8) inside a component that passed. Outside the profile every listed name is contamination.
+      inspected += 1;
+      findings.push(
+        ...scanDirectory(c, { platform: i.platform, profileDir: i.profileDir, lstat: (x) => io.lstat(x) }).map((f): AncestorFinding => ({
+          ...f,
+          directory: label,
+          classification: f.classification === 'personal-home' ? 'contamination' : f.classification,
+          note: f.classification === 'personal-home' ? 'A provider folder above the work root (outside the user profile, so it is contamination, not a personal home).' : f.note,
+        })),
+      );
+      continue;
     }
-    if (chainVerified) rules.set('V7', 'PASS', 'No link, junction or other reparse point in the chain (lstat and the ReparsePoint attribute).');
+    if (v.state === 'absent') missingBelow = true;
+    if (v.state === 'absent') rules.set('V9', 'FAIL', idx === chain.length - 2 ? 'The parent folder of the work root does not exist (at most one level may be missing).' : 'More than one level of the work root path is missing.');
+    else if (v.state === 'link' || v.state === 'reparse-point') {
+      rules.set('V7', 'FAIL', `An ancestor of the work root is ${detected(v)}.`);
+      passed.push({ entry: { label, driveRoot: idx === 0, nodeLink: v.state === 'link', reparse: v.probe?.error === 'reparse-point' ? 'reparse-point' : 'unknown', rights: 'NOT_EVALUATED', owner: null, findings: [v.state === 'link' ? 'Link or junction (lstat).' : 'ReparsePoint attribute (probe).'] }, probe: null });
+    } else if (v.state === 'not-a-directory') rules.set('V7', 'FAIL', 'An ancestor of the work root is not a directory.');
+    else rules.set('V7', 'UNCERTAIN', `${idx === 0 ? 'The drive root' : 'An ancestor'} could not be verified, so nothing beneath it was inspected: ${v.reason}`);
+    break;
+  }
+
+  // attempts\ (only once the work root itself passed).
+  let attemptsState: WorkRootReport['attempts']['state'] = 'not-inspected';
+  let attemptsVerdict: GuardVerdict | null = null;
+  if (wExists === true) {
+    attemptsVerdict = guard.dir(P.join(w, ATTEMPTS_DIR_NAME));
+    const st = attemptsVerdict.state;
+    attemptsState = st === 'directory' ? 'directory' : st === 'absent' ? 'absent' : st === 'link' ? 'link' : st === 'reparse-point' ? 'reparse-point' : st === 'not-a-directory' ? 'not-a-directory' : 'not-inspected';
+    if (st === 'link' || st === 'reparse-point') rules.set('V7', 'FAIL', `attempts\\ is ${detected(attemptsVerdict)}.`);
+    else if (attemptsState === 'not-inspected') rules.set('V7', 'UNCERTAIN', `attempts\\ could not be verified: ${attemptsVerdict.reason}`);
+  }
+
+  if (wExists !== null && rules.get('V9') === undefined) rules.set('V9', 'PASS', wExists === false ? 'The work root is absent; its parent exists.' : 'Every folder of the path exists.');
+  const contamination = findings.filter((f) => f.classification === 'contamination');
+  const inaccessible = findings.filter((f) => f.classification === 'inaccessible');
+  if (contamination.length > 0) rules.set('V8', 'FAIL', `Instruction or configuration names above the work root: ${[...new Set(contamination.map((c) => c.name))].join(', ')}${contamination.some((c) => c.name === '.git') ? ' (inside a Git work tree)' : ''}.`);
+  else if (inaccessible.length > 0) rules.set('V8', 'UNCERTAIN', `${inaccessible.length} name check(s) above the work root could not be completed.`);
+  else if (reachedW) rules.set('V8', 'PASS', 'No listed instruction or configuration name in any ancestor; not inside a Git work tree.');
+  r.ancestors = passed.map((x) => x.entry).reverse();
+  r.exists = wExists;
+  r.attempts = { state: attemptsState, contract: null };
+
+  const walkFailed = rules.list().some((x) => x.result === 'FAIL' && ['V7', 'V8', 'V9'].includes(x.id));
+  if (walkFailed) {
+    r.rules = rules.list();
+    const first = rules.firstWith('FAIL')!;
+    return { report: { ...r, status: 'INVALID', reason: `${first.id}: ${first.detail}` }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow };
+  }
+
+  // Both detections cleared every component (Windows only).
+  const chainVerified = win && sec !== null && reachedW && wExists !== null && (wExists === false || attemptsState !== 'not-inspected');
+  if (!win) {
+    rules.set('V7', 'UNCERTAIN', 'The ReparsePoint attribute (second detection) is read on Windows only.');
+    rules.set('V6', 'NOT_EVALUATED', 'Canonical-path comparison runs only after both reparse-point detections.');
+  } else if (chainVerified) {
+    rules.set('V7', 'PASS', 'No link, junction or other reparse point in the chain (the ReparsePoint attribute and lstat, root to leaf).');
+  } else {
+    rules.set('V6', 'NOT_EVALUATED', 'Not evaluated: realpath would resolve through a component that was not verified.');
   }
 
   // V6 and G9 only once both detections cleared the whole chain.
@@ -593,7 +579,7 @@ function finishWorkRoot(s: FinishState): WorkRootOutcome {
   let g9Fail: string | null = null;
   let g9Uncertain: string | null = null;
   if (chainVerified) {
-    const nearest = s.wExists === true ? w : P.dirname(w);
+    const nearest = wExists === true ? w : P.dirname(w);
     try {
       const real = io.realpath(nearest);
       const same = win ? real.toLowerCase() === nearest.toLowerCase() : real === nearest;
@@ -601,41 +587,35 @@ function finishWorkRoot(s: FinishState): WorkRootOutcome {
     } catch (e) {
       rules.set('V6', 'UNCERTAIN', `The real path could not be determined (${(e as NodeJS.ErrnoException).code ?? 'error'}).`);
     }
-    for (let k = 0; k < ancestorCount; k++) {
-      const a = s.ancestors[ancestorCount - 1 - k]!;
-      const g = evaluateAncestorRights(pathResult(k)?.sddl ?? null, ctx);
-      a.rights = g.verdict;
-      a.owner = g.owner;
-      a.findings = g.findings;
-      if (g.verdict === 'FAIL' && g9Fail === null) g9Fail = `${a.label}: ${g.findings.find((f) => f.startsWith('G9')) ?? 'G9 failed'}`;
-      if (g.verdict === 'UNCERTAIN' && g9Uncertain === null) g9Uncertain = `${a.label}: ${g.findings[0] ?? 'not evaluated'}`;
+    for (const a of passed) {
+      const g = evaluateAncestorRights(a.probe?.sddl ?? null, ctx);
+      a.entry.rights = g.verdict;
+      a.entry.owner = g.owner;
+      a.entry.findings = g.findings;
+      if (g.verdict === 'FAIL' && g9Fail === null) g9Fail = `${a.entry.label}: ${g.findings.find((f) => f.startsWith('G9')) ?? 'G9 failed'}`;
+      if (g.verdict === 'UNCERTAIN' && g9Uncertain === null) g9Uncertain = `${a.entry.label}: ${g.findings[0] ?? 'not evaluated'}`;
       verdictsC.push(g.verdict === 'PASS' ? 'PRIVATE' : g.verdict === 'FAIL' ? 'NOT_PRIVATE' : 'UNCERTAIN');
     }
-  } else if (win && sec !== null) {
-    rules.set('V6', 'NOT_EVALUATED', 'Not evaluated: a reparse point or an unreadable folder in the chain must not be resolved.');
-  } else if (win) {
-    rules.set('V6', 'NOT_EVALUATED', 'Not evaluated without the probe (realpath would resolve an unverified reparse point).');
   }
 
-  // Existing work root: listing, marker and contracts only when verified; never adopted (V10 to V12).
+  // Existing work root: identity, listing and contracts only when verified; never adopted (V10 to V12).
   let existence: WorkRootStatus | null = null;
   let existenceReason = '';
-  if (s.wExists === true) {
-    const identity = io.identity(w);
-    const proves = i.ownershipEvidence !== undefined && i.ownershipEvidence.provesCreation(cmpForm(w, i.platform) ?? w, identity);
+  if (wExists === true) {
+    let proves = false;
     let entries: string[] | null = null;
     if (chainVerified) {
+      const identity = io.identity(w);
+      proves = i.ownershipEvidence !== undefined && i.ownershipEvidence.provesCreation(cmpForm(w, i.platform) ?? w, identity);
       try {
         entries = io.readdir(w);
       } catch {
         entries = null;
       }
       r.entryCount = entries === null ? null : entries.length;
-      const markerPresent = entries !== null && entries.includes(WORK_ROOT_MARKER_FILE);
-      r.marker = entries === null ? { state: 'not-inspected', reason: 'The work root could not be listed.' } : markerPresent ? validateWorkRootMarker(io.readSmallFile(P.join(w, WORK_ROOT_MARKER_FILE), MARKER_READ_LIMIT)) : { state: 'absent', reason: 'No work-root marker.' };
-      const wk = ancestorCount;
-      r.contractA = evaluateContractA(pathResult(wk)?.sddl ?? null, ctx);
-      if (s.attemptsState === 'directory') r.attempts = { state: 'directory', contract: evaluateInheritedContract('B', pathResult(wk + 1)?.sddl ?? null, ctx) };
+      r.marker = markerFor(entries, proves, guard, P.join(w, WORK_ROOT_MARKER_FILE), io);
+      r.contractA = evaluateContractA(wVerdict?.probe?.sddl ?? null, ctx);
+      if (attemptsState === 'directory') r.attempts = { state: 'directory', contract: evaluateInheritedContract('B', attemptsVerdict?.probe?.sddl ?? null, ctx) };
     } else {
       r.marker = { state: 'not-inspected', reason: 'Not inspected: the folder was not cleared by both reparse-point detections.' };
     }
@@ -648,18 +628,19 @@ function finishWorkRoot(s: FinishState): WorkRootOutcome {
       verdictsC.push(r.attempts.contract.confidentiality);
       verdictsU.push(r.attempts.contract.usability);
     }
+    const markerNamed = entries !== null && entries.includes(WORK_ROOT_MARKER_FILE);
     if (!proves) {
       rules.set('V10', 'NOT_APPLICABLE', 'No work-root journal proves that Boardroom created this folder (the journal arrives with step S3).');
       rules.set('V11', 'FAIL', 'The folder exists, but Boardroom cannot prove it created it; it is never adopted, whatever its content or permissions.');
-      const nonEmptyUnmarked = entries !== null && entries.length > 0 && !entries.includes(WORK_ROOT_MARKER_FILE);
-      rules.set('V12', nonEmptyUnmarked ? 'FAIL' : 'PASS', nonEmptyUnmarked ? 'Unmarked and not empty; nothing inside is named or read.' : entries === null ? 'Not listed.' : 'Empty or marked.');
+      const nonEmptyUnmarked = entries !== null && entries.length > 0 && !markerNamed;
+      rules.set('V12', nonEmptyUnmarked ? 'FAIL' : 'PASS', nonEmptyUnmarked ? 'Unmarked and not empty; nothing inside is named or read.' : entries === null ? 'Not listed.' : markerNamed ? 'A file with the marker\'s name is present (presence only; its content was not read).' : 'Empty.');
       existence = nonEmptyUnmarked ? 'FOREIGN' : 'EXISTS_NOT_OWNED';
-      existenceReason = nonEmptyUnmarked ? 'V12: the folder exists, holds content and carries no Boardroom marker. Nothing inside is named, read or changed.' : 'V11: the folder already exists and Boardroom cannot prove it created it (no work-root journal before step S3). It is never adopted.';
+      existenceReason = nonEmptyUnmarked ? 'V12: the folder exists, holds content and carries no Boardroom marker. Nothing inside is named, read or changed.' : 'V11: the folder already exists and Boardroom cannot prove it created it (no work-root journal before step S3). It is never adopted, and nothing inside it is read.';
     } else {
       rules.set('V11', 'PASS', 'Synthetic ownership evidence (test fixture only).');
       const own = new Set([WORK_ROOT_MARKER_FILE, ATTEMPTS_DIR_NAME]);
       const extra = entries === null ? null : entries.filter((e) => !own.has(e)).length;
-      if (!chainVerified || entries === null || r.contractA === null) {
+      if (entries === null || r.contractA === null) {
         rules.set('V10', 'UNCERTAIN', 'The folder could not be verified.');
         existence = 'UNCERTAIN';
         existenceReason = 'V10: the work root could not be verified.';
@@ -667,7 +648,7 @@ function finishWorkRoot(s: FinishState): WorkRootOutcome {
         rules.set('V10', 'FAIL', `${extra} unexpected entr${extra === 1 ? 'y' : 'ies'} in the work root (names not reported).`);
       } else if (r.contractA.outcome === 'NOT_MET' || r.attempts.contract?.outcome === 'NOT_MET') {
         rules.set('V10', 'FAIL', `Permission contract not met: ${[...(r.contractA.outcome === 'NOT_MET' ? r.contractA.findings : []), ...(r.attempts.contract?.outcome === 'NOT_MET' ? r.attempts.contract.findings : [])].join(' ')}`);
-      } else if (r.marker.state !== 'valid' || s.attemptsState !== 'directory') {
+      } else if (r.marker.state !== 'valid' || attemptsState !== 'directory') {
         rules.set('V10', 'FAIL', r.marker.state !== 'valid' ? `Marker ${r.marker.state}.` : 'attempts\\ is missing.');
         existence = 'INCOMPLETE';
         existenceReason = `V10: creation is incomplete (${r.marker.state !== 'valid' ? `marker ${r.marker.state}` : 'attempts\\ missing'}). Resuming needs the same separate authorization as creation.`;
@@ -680,14 +661,14 @@ function finishWorkRoot(s: FinishState): WorkRootOutcome {
       }
       rules.set('V12', 'PASS', 'Marked by Boardroom.');
     }
-  } else if (s.wExists === false) {
+  } else if (wExists === false) {
     r.owner = 'NOT_APPLICABLE';
     for (const id of ['V10', 'V11', 'V12'] as const) rules.set(id, 'NOT_APPLICABLE', 'The work root does not exist.');
   }
 
   if (g9Fail !== null) verdictsC.push('NOT_PRIVATE');
   r.confidentiality = combineConfidentiality(verdictsC);
-  r.usability = s.wExists === true ? combineUsability(verdictsU) : 'NOT_EVALUATED';
+  r.usability = wExists === true ? combineUsability(verdictsU) : 'NOT_EVALUATED';
   if (r.elevated === true) {
     r.owner = 'UNCERTAIN';
     r.confidentiality = 'UNCERTAIN';
@@ -696,12 +677,11 @@ function finishWorkRoot(s: FinishState): WorkRootOutcome {
 
   // Status: INVALID > FOREIGN > EXISTS_NOT_OWNED > INCOMPLETE > UNCERTAIN > ABSENT / OK.
   r.rules = rules.list();
-  const fail = rules.firstWith('FAIL');
-  const ruleFail = fail !== undefined && !(fail.id === 'V11' || (fail.id === 'V12' && existence === 'FOREIGN') || (fail.id === 'V10' && existence === 'INCOMPLETE'));
+  const isExistenceFail = (x: WorkRootRule): boolean => x.id === 'V11' || (x.id === 'V12' && existence === 'FOREIGN') || (x.id === 'V10' && existence === 'INCOMPLETE');
+  const firstRealFail = r.rules.find((x) => x.result === 'FAIL' && !isExistenceFail(x));
   let status: WorkRootStatus;
   let reason: string;
-  const firstRealFail = r.rules.find((x) => x.result === 'FAIL' && !(x.id === 'V11' || (x.id === 'V12' && existence === 'FOREIGN') || (x.id === 'V10' && existence === 'INCOMPLETE')));
-  if (ruleFail && firstRealFail !== undefined) {
+  if (firstRealFail !== undefined) {
     status = 'INVALID';
     reason = `${firstRealFail.id}: ${firstRealFail.detail}`;
   } else if (g9Fail !== null) {
@@ -710,21 +690,37 @@ function finishWorkRoot(s: FinishState): WorkRootOutcome {
   } else if (existence === 'FOREIGN' || existence === 'EXISTS_NOT_OWNED' || existence === 'INCOMPLETE') {
     status = existence;
     reason = existenceReason;
-  } else if (r.rules.some((x) => x.result === 'UNCERTAIN') || g9Uncertain !== null || existence === 'UNCERTAIN' || r.elevated === true || (win && sec === null) || r.rules.some((x) => x.result === 'NOT_EVALUATED' && ['V4', 'V6', 'V7'].includes(x.id))) {
+  } else if (r.rules.some((x) => x.result === 'UNCERTAIN') || g9Uncertain !== null || existence === 'UNCERTAIN' || r.elevated === true || (win && sec === null) || wExists === null || r.rules.some((x) => x.result === 'NOT_EVALUATED' && ['V4', 'V6', 'V7'].includes(x.id))) {
     status = 'UNCERTAIN';
     const u = r.rules.find((x) => x.result === 'UNCERTAIN');
     reason = r.elevated === true ? 'I-2: the diagnostic runs elevated; owner and access were not evaluated, so the work root cannot be confirmed. Run it again from a normal (not elevated) window.' : u !== undefined ? `${u.id}: ${u.detail}` : g9Uncertain !== null ? `G9: ${g9Uncertain}` : existence === 'UNCERTAIN' ? existenceReason : 'The work root could not be fully verified.';
-  } else if (s.wExists === false) {
+  } else if (wExists === false) {
     status = 'ABSENT';
     reason = 'The work root does not exist; its parent and every ancestor passed the read-only checks. Creating it is a separate, authorized step (S4); this tool never creates it.';
   } else {
     status = 'OK';
     reason = 'Created by Boardroom (synthetic test evidence only), every rule V1 to V12 and contracts A and B passed.';
   }
-  return { report: { ...r, status, reason }, findings: s.findings, ancestorsInspected: s.inspected };
+  return { report: { ...r, status, reason }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow };
 }
 
-/** Convenience: validate without a probe result (the probe is unavailable). */
+/**
+ * A-019-02: the marker's content is read only with trusted ownership
+ * evidence, and then only as a verified regular file (both detections,
+ * same device and file ID before and after opening, size limit). Without
+ * that evidence only the presence of the name is reported.
+ */
+function markerFor(entries: readonly string[] | null, proves: boolean, guard: FsGuard, markerPath: string, io: VerifiedReadIo): { state: MarkerState; reason: string } {
+  if (entries === null) return { state: 'not-inspected', reason: 'The work root could not be listed.' };
+  if (!entries.includes(WORK_ROOT_MARKER_FILE)) return { state: 'absent', reason: 'No work-root marker.' };
+  if (!proves) return { state: 'present-not-read', reason: 'A file with the work-root marker\'s name is present. Without trusted ownership evidence its content is not read; the name alone proves nothing (A-019-02).' };
+  const got = readVerifiedFile(guard, markerPath, MARKER_READ_LIMIT, io);
+  if (got.verdict.state !== 'file') return { state: 'malformed', reason: `The marker is not a verified regular file (${got.verdict.state}); it was not read.` };
+  if (got.text === null) return { state: 'malformed', reason: 'The marker could not be read as the same verified regular file of at most 64 KB.' };
+  return validateWorkRootMarker(got.text);
+}
+
+/** Convenience: validate without a probe answer (on Windows every component then stays unverified). */
 export function validateWorkRootOffline(i: WorkRootInputs): WorkRootOutcome {
   return prepareWorkRoot(i).finish(null);
 }

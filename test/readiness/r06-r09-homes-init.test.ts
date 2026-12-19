@@ -5,13 +5,12 @@ import { test } from 'node:test';
 import { assessReadiness, refreshHomes } from '../../src/readiness/assess.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { applyInitialization, inspectHome, planInitialization, resolveProvidersRoot } from '../../src/readiness/homes.ts';
-import { NULL_PROBE } from '../../src/readiness/metadata-probe.ts';
 import { HOME_MARKER_FILE, markerContent, TEMPLATES } from '../../src/readiness/templates.ts';
 import { READINESS_PROVIDERS } from '../../src/readiness/types.ts';
-import { fakeWindows, makeDirLink, PERSONAL_SENTINEL, REPO_ROOT, snapshotTree, tempDir, writeFile } from './helpers.ts';
+import { fakeWindows, makeDirLink, PERSONAL_SENTINEL, REPO_ROOT, snapshotTree, tempDir, writeFile, nodeGuard, emulatedProbe } from './helpers.ts';
 
 function baseOpts(w: ReturnType<typeof fakeWindows>, override?: string): Parameters<typeof assessReadiness>[0] {
-  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE, ...(override !== undefined ? { providersRootOverride: override } : {}) };
+  return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe(), ...(override !== undefined ? { providersRootOverride: override } : {}) };
 }
 
 test('R06 default location, read-only discovery and the initialization preview', async (t) => {
@@ -19,7 +18,7 @@ test('R06 default location, read-only discovery and the initialization preview',
   const root = path.join(w.localAppData, 'Boardroom', 'providers');
 
   await t.test('the default root is %LOCALAPPDATA%\\Boardroom\\providers, outside the repository', () => {
-    const r = resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT });
+    const r = resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT }, nodeGuard());
     assert.equal(r.path, root);
     assert.equal(r.status, 'OK');
     assert.equal(r.exists, false);
@@ -65,7 +64,7 @@ test('R06 default location, read-only discovery and the initialization preview',
       for (const tf of TEMPLATES[p]) assert.equal(fs.readFileSync(path.join(home, tf.fileName), 'utf8'), tf.content);
       assert.deepEqual(fs.readdirSync(home).sort(), [HOME_MARKER_FILE, ...TEMPLATES[p].map((x) => x.fileName)].sort());
     }
-    const after = refreshHomes(a, opts);
+    const after = (await refreshHomes(a, opts));
     for (const p of after.providers) assert.equal(p.home.status, 'INITIALIZED', p.provider);
     const before2 = snapshotTree(w.root);
     const a2 = await assessReadiness(opts);
@@ -77,7 +76,7 @@ test('R06 default location, read-only discovery and the initialization preview',
 
   await t.test('entries added later (for example a sign-in store) are counted, never read', async () => {
     writeFile(path.join(root, 'claude', '.credentials.json'), `{"x":"${PERSONAL_SENTINEL}"}`);
-    const h = inspectHome(resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT }), 'claude');
+    const h = inspectHome(resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT }, nodeGuard()), 'claude', nodeGuard());
     assert.equal(h.status, 'INITIALIZED');
     assert.equal(h.otherEntryCount, 1);
     assert.doesNotMatch(JSON.stringify(h), /SENTINEL|credentials/);
@@ -180,13 +179,13 @@ test('R08 personal provider configuration is preserved and never imported', asyn
   for (const p of personal) assert.deepEqual(after.get(p), before.get(p), `personal file unchanged: ${p}`);
   const root = path.join(w.localAppData, 'Boardroom', 'providers');
   for (const [p, e] of snapshotTree(root)) assert.ok(!e.content.includes(PERSONAL_SENTINEL), `no personal content copied into ${p}`);
-  assert.ok(!JSON.stringify(refreshHomes(a, opts)).includes(PERSONAL_SENTINEL), 'no personal content in the assessment');
+  assert.ok(!JSON.stringify((await refreshHomes(a, opts))).includes(PERSONAL_SENTINEL), 'no personal content in the assessment');
 });
 
 test('R09 the providers root must be outside the repository, Git work trees, personal homes and links', async (t) => {
   const w = fakeWindows('r09');
   const view = createEnvView(w.env, 'win32');
-  const resolve = (override?: string) => resolveProvidersRoot({ platform: 'win32', env: view, homeDir: w.profile, repoRoot: REPO_ROOT, ...(override !== undefined ? { override } : {}) });
+  const resolve = (override?: string) => resolveProvidersRoot({ platform: 'win32', env: view, homeDir: w.profile, repoRoot: REPO_ROOT, ...(override !== undefined ? { override } : {}) }, nodeGuard());
 
   await t.test('inside the repository', () => assert.equal(resolve(path.join(REPO_ROOT, 'provider-homes')).status, 'INVALID'));
   await t.test('inside another Git work tree', () => {
@@ -205,7 +204,7 @@ test('R09 the providers root must be outside the repository, Git work trees, per
   await t.test('LOCALAPPDATA missing', () => {
     const env = { ...w.env };
     delete env.LOCALAPPDATA;
-    assert.equal(resolveProvidersRoot({ platform: 'win32', env: createEnvView(env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT }).status, 'UNAVAILABLE');
+    assert.equal(resolveProvidersRoot({ platform: 'win32', env: createEnvView(env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT }, nodeGuard()).status, 'UNAVAILABLE');
   });
   await t.test('an invalid root blocks every write', async () => {
     const bad = path.join(REPO_ROOT, 'provider-homes');
@@ -218,6 +217,6 @@ test('R09 the providers root must be outside the repository, Git work trees, per
   });
   await t.test('planning on an invalid root yields no steps', () => {
     const r = resolve(path.join(REPO_ROOT, 'x'));
-    assert.equal(planInitialization(r, READINESS_PROVIDERS.map((p) => inspectHome(r, p))).steps.length, 0);
+    assert.equal(planInitialization(r, READINESS_PROVIDERS.map((p) => inspectHome(r, p, nodeGuard())), nodeGuard()).steps.length, 0);
   });
 });

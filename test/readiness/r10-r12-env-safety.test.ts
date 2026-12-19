@@ -6,11 +6,11 @@ import { checkBillingGuard, isDenylistedName } from '../../src/m0/billing-guard.
 import { buildChildEnv } from '../../src/m0/child-env.ts';
 import { assessReadiness } from '../../src/readiness/assess.ts';
 import { createEnvView, NON_SECRET_VALUE_NAMES } from '../../src/readiness/env-access.ts';
-import { buildProbeInvocation, createWindowsProbe, NULL_PROBE, PROBE_INPUT_VARIABLE, type ProcessRunner } from '../../src/readiness/metadata-probe.ts';
+import { buildProbeInvocation, createWindowsProbe, PROBE_INPUT_VARIABLE, type ProcessRunner } from '../../src/readiness/metadata-probe.ts';
 import { TEMPLATES } from '../../src/readiness/templates.ts';
 import { READINESS_PROVIDERS } from '../../src/readiness/types.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
-import { fakeWindows, installFakeClaudeNpm, IS_WINDOWS, REPO_ROOT, SENTINELS, tempDir, withProcessRecorder, writeFile } from './helpers.ts';
+import { emulatedProbe, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, REPO_ROOT, SENTINELS, tempDir, withProcessRecorder, writeFile } from './helpers.ts';
 
 test('R10 environment variables: names only, conflicts classified, OPENAI_API_KEY preserved, guard unchanged', async (t) => {
   await t.test('the value of a non-allowlisted variable can never be read', () => {
@@ -30,7 +30,7 @@ test('R10 environment variables: names only, conflicts classified, OPENAI_API_KE
         return Reflect.get(target, key);
       },
     });
-    const a = await assessReadiness({ platform: 'win32', env: trapped, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE });
+    const a = await assessReadiness({ platform: 'win32', env: trapped, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe() });
     const readUpper = new Set(reads.map((r) => r.toUpperCase()));
     for (const name of Object.keys(SENTINELS)) assert.equal(readUpper.has(name), false, `value of ${name} was read`);
     assert.ok(!JSON.stringify(a).includes('SENTINEL'), 'no sentinel value in the assessment');
@@ -51,7 +51,7 @@ test('R10 environment variables: names only, conflicts classified, OPENAI_API_KE
   await t.test('process.env is not modified', async () => {
     const before = JSON.stringify(Object.keys(process.env).sort());
     const w = fakeWindows('r10b', SENTINELS);
-    await assessReadiness({ platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE });
+    await assessReadiness({ platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe() });
     assert.equal(JSON.stringify(Object.keys(process.env).sort()), before);
     assert.equal(w.env.OPENAI_API_KEY, SENTINELS.OPENAI_API_KEY, 'fixture environment unchanged');
   });
@@ -134,7 +134,7 @@ test('R11 no genuine provider client is launched and readiness failures never in
 
   await t.test('unavailable providers produce advice only, never an install step', async () => {
     const w = fakeWindows('r11n');
-    const a = await assessReadiness({ platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: NULL_PROBE });
+    const a = await assessReadiness({ platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe() });
     for (const p of a.providers) {
       assert.equal(p.readiness, 'UNAVAILABLE');
       assert.ok(p.nextActions.some((n) => /approv|D1/.test(n)));
@@ -150,7 +150,7 @@ test('R12 reports are sanitized; initialization is explicit', async (t) => {
   const out = tempDir('r12-out');
   const lines: string[] = [];
   const io = { stdout: (s: string) => lines.push(s), stderr: (s: string) => lines.push(s) };
-  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: NULL_PROBE };
+  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: emulatedProbe() };
 
   await t.test('usage errors fail closed', async () => {
     assert.equal(await runReadiness(['--apply'], io, deps), 1);

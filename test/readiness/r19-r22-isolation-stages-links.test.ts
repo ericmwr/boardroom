@@ -23,11 +23,11 @@ import type { ProviderReport } from '../../src/readiness/types.ts';
 import { READINESS_ASSIGNMENT_ID } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
 import { defaultRunner, runSuites, SUITES } from '../../tools/test-all/run.ts';
-import { ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, readyOptions, REPO_ROOT, securityFixture, SENTINELS, snapshotTree, tempDir, WORK_ROOT, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, readyOptions, REPO_ROOT, securityFixture, SENTINELS, snapshotTree, tempDir, WORK_ROOT, writeFile, nodeGuard } from './helpers.ts';
 
 type W = ReturnType<typeof fakeWindows>;
 const rootOf = (w: W): string => path.join(w.localAppData, 'Boardroom', 'providers');
-const resolveRoot = (w: W, override?: string) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT, ...(override !== undefined ? { override } : {}) });
+const resolveRoot = (w: W, override?: string) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT, ...(override !== undefined ? { override } : {}) }, nodeGuard());
 /** Assessment with a configured work root on the simulated drive and synthetic security data. */
 const withWorkRoot = (w: W, extra: Parameters<typeof fakeOpts>[1] = {}) => assessReadiness(fakeOpts(w, { workRootIo: driveOf(w), workRootOverride: WORK_ROOT, probe: mockProbe(() => null, null, securityFixture()), ...extra }));
 const PARENT_WORK_ROOT = 'C:\\Parent\\BoardroomRuntime';
@@ -350,7 +350,7 @@ test('R22 links and junctions are refused at every level (C6)', async (t) => {
     const elsewhere = writeFile(path.join(tempDir('r22-file-target'), 'config.toml'), 'personal\n');
     fs.rmSync(cfg);
     fs.symlinkSync(elsewhere, cfg, 'file');
-    const h = inspectHome(resolveRoot(w), 'codex');
+    const h = inspectHome(resolveRoot(w), 'codex', nodeGuard());
     assert.equal(h.status, 'MODIFIED');
     assert.deepEqual(h.templateFiles, [{ name: 'config.toml', state: 'not-a-regular-file' }]);
     applyInitialization((await assessReadiness(fakeOpts(w))).initPlan);

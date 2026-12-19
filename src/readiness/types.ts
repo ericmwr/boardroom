@@ -174,7 +174,8 @@ export interface ExecutableAssessment {
 // Dedicated provider homes
 // ---------------------------------------------------------------------------
 
-export type HomeStatus = 'ABSENT' | 'EMPTY' | 'INITIALIZED' | 'MODIFIED' | 'FOREIGN' | 'INVALID' | 'UNAVAILABLE';
+/** UNVERIFIED (005B.2C, A-019-03): the home or a folder above it could not be cleared by every reparse-point detection, so nothing inside it was inspected. A missing prerequisite, not a block. */
+export type HomeStatus = 'ABSENT' | 'EMPTY' | 'INITIALIZED' | 'MODIFIED' | 'FOREIGN' | 'INVALID' | 'UNAVAILABLE' | 'UNVERIFIED';
 
 export type TemplateFileState = 'absent' | 'matches' | 'differs' | 'not-a-regular-file' | 'not-inspected';
 
@@ -183,7 +184,8 @@ export type TemplateFileState = 'absent' | 'matches' | 'differs' | 'not-a-regula
  * safeguard, not a security boundary: anyone who can write the directory can
  * write a valid marker.
  */
-export type MarkerState = 'absent' | 'valid' | 'malformed' | 'conflicting' | 'unsupported-version' | 'template-set-mismatch' | 'not-inspected';
+/** present-not-read (005B.2C, A-019-02): a file with the marker's name exists, but without trusted ownership evidence its content is not read. */
+export type MarkerState = 'absent' | 'valid' | 'malformed' | 'conflicting' | 'unsupported-version' | 'template-set-mismatch' | 'not-inspected' | 'present-not-read';
 
 /**
  * Read-only contract D check of a dedicated home (005B.2B; ADR-007 section
@@ -212,7 +214,8 @@ export interface HomeAssessment {
   otherEntryCount: number | null;
 }
 
-export type RootStatus = 'OK' | 'INVALID' | 'UNAVAILABLE';
+/** UNVERIFIED (005B.2C): the providers root or a parent could not be cleared by every reparse-point detection. */
+export type RootStatus = 'OK' | 'INVALID' | 'UNAVAILABLE' | 'UNVERIFIED';
 
 export interface ProvidersRootInfo {
   path: string | null;
@@ -277,7 +280,7 @@ export interface WorkRootReport {
   /** Entries inside an existing work root (count only; names never reported). */
   entryCount: number | null;
   marker: { state: MarkerState; reason: string };
-  attempts: { state: 'absent' | 'directory' | 'link' | 'not-a-directory' | 'not-inspected'; contract: import('./sddl.ts').ContractResult | null };
+  attempts: { state: 'absent' | 'directory' | 'link' | 'reparse-point' | 'not-a-directory' | 'not-inspected'; contract: import('./sddl.ts').ContractResult | null };
   /** Contract A on the work root (evaluated on an existing folder for evidence, RW-W07). */
   contractA: import('./sddl.ts').ContractResult | null;
   owner: import('./sddl.ts').OwnerVerdict;

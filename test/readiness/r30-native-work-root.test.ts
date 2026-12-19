@@ -22,10 +22,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createEnvView } from '../../src/readiness/env-access.ts';
-import { ATTRIBUTE_REPARSE_POINT, createWindowsProbe } from '../../src/readiness/metadata-probe.ts';
+import { buildProbeTree, type ProbeNode } from '../../src/readiness/fs-guard.ts';
+import { ATTRIBUTE_REPARSE_POINT, buildProbeInvocation, defaultRunner, parseProbeOutput, type SecurityProbeResult } from '../../src/readiness/metadata-probe.ts';
 import { parseSddl } from '../../src/readiness/sddl.ts';
-import { NATIVE_WORK_ROOT_IO, validateWorkRootOffline, type WorkRootIo } from '../../src/readiness/work-root.ts';
-import { IS_WINDOWS, REPO_ROOT } from './helpers.ts';
+import { NATIVE_WORK_ROOT_IO, prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOutcome } from '../../src/readiness/work-root.ts';
+import { IS_WINDOWS, REPO_ROOT, SDDL_DRIVE_ROOT } from './helpers.ts';
 
 const SKIP = IS_WINDOWS ? false : 'Windows only (EC-3a native fixtures)';
 
@@ -54,7 +55,8 @@ function confinedNativeIo(root: string): WorkRootIo {
     identity: (p) => (inside(p) ? NATIVE_WORK_ROOT_IO.identity(p) : null),
     realpath: (p) => (inside(p) ? NATIVE_WORK_ROOT_IO.realpath(p) : p),
     readdir: (p) => (inside(p) ? NATIVE_WORK_ROOT_IO.readdir(p) : []),
-    readSmallFile: (p, max) => (inside(p) ? NATIVE_WORK_ROOT_IO.readSmallFile(p, max) : null),
+    leafIdentity: (p) => (inside(p) ? NATIVE_WORK_ROOT_IO.leafIdentity(p) : null),
+    openRead: (p, max) => (inside(p) ? NATIVE_WORK_ROOT_IO.openRead(p, max) : null),
   };
 }
 
@@ -63,8 +65,40 @@ function inputs(root: string, configured: string) {
   return { platform: 'win32' as const, env: createEnvView({}, 'win32'), profileDir: 'Q:\\NoProfile', repoRoot: REPO_ROOT, providersRoot: null, homePaths: [], configured, io: confinedNativeIo(root) };
 }
 
-function probe() {
-  return createWindowsProbe({ systemRoot: process.env.SystemRoot ?? 'C:\\Windows', parentEnv: process.env, timeoutMs: 90_000 });
+const insideOf = (root: string) => (p: string): boolean => p.toLowerCase() === root.toLowerCase() || p.toLowerCase().startsWith(`${root.toLowerCase()}\\`);
+
+/**
+ * Runs the real probe script (one Windows PowerShell 5.1 process) on a tree
+ * rooted at the fixture folder only, so nothing above the fixture is read.
+ * The tree is passed straight to the script (fixture-rooted trees are not a
+ * production request shape, so createWindowsProbe's validation is bypassed
+ * here on purpose; the script itself is unchanged).
+ */
+async function runProbeScript(nodes: ProbeNode[], volumeRoot: string | null): Promise<SecurityProbeResult> {
+  const inv = buildProbeInvocation({ systemRoot: process.env.SystemRoot ?? 'C:\\Windows', parentEnv: process.env }, [], { nodes, volumeRoot });
+  const r = await defaultRunner(inv.executable, inv.args, inv.env, 90_000);
+  assert.equal(r.code, 0, `probe exit ${String(r.code)} ${r.spawnError ?? ''}`);
+  const out = parseProbeOutput(r.stdout, 0, nodes.length, nodes.map((n) => n.acl));
+  assert.ok(out.security !== null && out.security !== undefined, out.error ?? 'no security section');
+  assert.equal(out.security!.error, null, out.security!.error ?? '');
+  return out.security!;
+}
+
+/**
+ * Validation with a probe answer: real probe results for every node inside
+ * the fixture, synthetic plain-folder answers for the folders above it
+ * (which the confined I/O also presents as plain, empty folders).
+ */
+async function validateNative(root: string, configured: string): Promise<WorkRootOutcome> {
+  const prepared = prepareWorkRoot(inputs(root, configured));
+  const nodes = buildProbeTree(prepared.needs!.targets);
+  const inside = insideOf(root);
+  const idx = nodes.map((_, i) => i).filter((i) => inside(nodes[i]!.path));
+  const sub = idx.map((i) => ({ path: nodes[i]!.path, parent: idx.indexOf(nodes[i]!.parent), acl: nodes[i]!.acl }));
+  const sec = await runProbeScript(sub, `${root.slice(0, 2)}\\`);
+  const paths = nodes.map((n, i) => (idx.includes(i) ? sec.paths[idx.indexOf(i)]! : { attributes: 0x10, sddl: n.acl ? SDDL_DRIVE_ROOT : null, error: null }));
+  const answer: ProbeAnswer = { nodes, result: { token: sec.token, volume: sec.volume, paths, error: null } };
+  return prepared.finish(answer);
 }
 
 test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list; a plain folder SDDL parses', { skip: SKIP }, async () => {
@@ -74,11 +108,28 @@ test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list;
     const link = path.join(root, 'junction');
     fs.mkdirSync(plain);
     fs.symlinkSync(plain, link, 'junction');
-    const out = await probe().probe([], { paths: [plain, link], chainLength: 0, volumeRoot: `${root.slice(0, 2)}\\` });
-    assert.equal(out.error, null, out.error ?? '');
-    assert.ok(out.security !== null && out.security !== undefined);
-    assert.equal(out.security!.error, null, out.security!.error ?? '');
-    const [p, j] = out.security!.paths;
+    fs.mkdirSync(path.join(plain, 'child'));
+    fs.writeFileSync(path.join(plain, 'file.txt'), 'x');
+    const sec = await runProbeScript(
+      [
+        { path: root, parent: -1, acl: false },
+        { path: plain, parent: 0, acl: true },
+        { path: link, parent: 0, acl: true },
+        { path: path.join(link, 'child'), parent: 2, acl: true },
+        { path: path.join(plain, 'file.txt'), parent: 1, acl: true },
+        { path: path.join(root, 'missing'), parent: 0, acl: true },
+        { path: path.join(root, 'missing', 'below'), parent: 5, acl: true },
+      ],
+      `${root.slice(0, 2)}\\`,
+    );
+    const out = { security: sec };
+    const [top, p, j, belowJunction, file, missing, belowMissing] = sec.paths;
+    assert.ok(top !== null && top !== undefined && top.sddl === null && top.error === null, 'a folder whose access list was not requested: attributes only');
+    // A-019-01 native evidence: nothing below the junction or below an absent folder is inspected.
+    assert.deepEqual(belowJunction, { attributes: null, sddl: null, error: 'skipped-unverified-parent' });
+    assert.deepEqual(belowMissing, { attributes: null, sddl: null, error: 'skipped-unverified-parent' });
+    assert.deepEqual(missing, { attributes: null, sddl: null, error: 'not-found' });
+    assert.ok(file !== null && file !== undefined && file.sddl === null && file.error === null && (file.attributes! & 0x10) === 0, 'a file: attributes only, no access list');
     assert.ok(p !== null && p !== undefined && p.sddl !== null && p.error === null, 'plain folder access list read');
     assert.ok(parseSddl(p!.sddl!).ok, 'the strict parser accepts real NTFS SDDL');
     assert.ok(j !== null && j !== undefined);
@@ -92,7 +143,7 @@ test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list;
   }
 });
 
-test('R30 RW-W08 a junction as the work root or as an ancestor is refused (lstat, native)', { skip: SKIP }, () => {
+test('R30 RW-W08 a junction as the work root or as an ancestor is refused (probe and lstat, native)', { skip: SKIP }, async () => {
   const root = fixture('w08');
   try {
     const target = path.join(root, 'target');
@@ -102,7 +153,7 @@ test('R30 RW-W08 a junction as the work root or as an ancestor is refused (lstat
     const asAncestor = path.join(root, 'parent-junction');
     fs.symlinkSync(target, asAncestor, 'junction');
     for (const configured of [asRoot, path.join(asAncestor, 'inner')]) {
-      const r = validateWorkRootOffline(inputs(root, configured)).report;
+      const r = (await validateNative(root, configured)).report;
       assert.equal(r.status, 'INVALID', configured === asRoot ? 'junction as work root' : 'junction as ancestor');
       assert.match(r.reason, /^V7: .*symbolic link or junction/);
       assert.equal(r.marker.state, 'not-inspected');
@@ -138,12 +189,13 @@ test('R30 RW-W29 a junction to a volume GUID path as an ancestor (if creatable w
       t.skip('not testable without elevation on this machine; covered by RW-L29 (R25)');
       return;
     }
-    const r = validateWorkRootOffline(inputs(root, path.join(link, 'BoardroomRuntime'))).report;
+    const r = (await validateNative(root, path.join(link, 'BoardroomRuntime'))).report;
     assert.equal(r.status, 'INVALID');
     assert.match(r.reason, /^V7: /);
-    const out = await probe().probe([], { paths: [link], chainLength: 0, volumeRoot: null });
-    assert.equal(out.security?.paths[0]?.error, 'reparse-point');
-    assert.equal(out.security?.paths[0]?.sddl, null);
+    const sec = await runProbeScript([{ path: root, parent: -1, acl: false }, { path: link, parent: 0, acl: true }, { path: path.join(link, 'BoardroomRuntime'), parent: 1, acl: true }], null);
+    assert.equal(sec.paths[1]?.error, 'reparse-point');
+    assert.equal(sec.paths[1]?.sddl, null);
+    assert.equal(sec.paths[2]?.error, 'skipped-unverified-parent');
   } finally {
     removeFixture(root);
   }

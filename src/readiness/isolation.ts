@@ -113,7 +113,7 @@ export function scanDirectory(dir: string, o: { platform: NodeJS.Platform; profi
  * every listed name is contamination; an ancestor that cannot be inspected
  * is UNCERTAIN, never clean.
  */
-export function inspectWorkingDirectory(o: { workRoot: WorkRootReport; findings: readonly AncestorFinding[]; ancestorsInspected: number }): WorkingDirectoryReport {
+export function inspectWorkingDirectory(o: { workRoot: WorkRootReport; findings: readonly AncestorFinding[]; ancestorsInspected: number; ancestorsComplete?: boolean }): WorkingDirectoryReport {
   const wr = o.workRoot;
   const namesChecked = ANCESTOR_NAMES.map((n) => n.name);
   const base = { source: 'work-root' as const, path: wr.path, status: wr.status, reason: wr.reason, entryCount: wr.entryCount, namesChecked, limitations: [...ISOLATION_LIMITATIONS] };
@@ -121,7 +121,7 @@ export function inspectWorkingDirectory(o: { workRoot: WorkRootReport; findings:
     return { ...base, ancestorsInspected: 0, findings: [], isolation: 'UNAVAILABLE', isolationReason: 'Runtime work root not configured (Option B); providers will not reach the top readiness level.' };
   }
   if (o.ancestorsInspected === 0 && o.findings.length === 0) {
-    return { ...base, ancestorsInspected: 0, findings: [], isolation: 'UNAVAILABLE', isolationReason: `Parent folders not inspected: the work root was refused before any file-system access (${wr.reason})` };
+    return { ...base, ancestorsInspected: 0, findings: [], isolation: 'UNAVAILABLE', isolationReason: `Parent folders not inspected (${wr.reason})` };
   }
   // By construction (V5) the work root lies outside the profile; personal-home is never a classification here.
   const findings = o.findings.map((f) => (f.classification === 'personal-home' ? { ...f, classification: 'contamination' as const } : f));
@@ -135,6 +135,10 @@ export function inspectWorkingDirectory(o: { workRoot: WorkRootReport; findings:
   } else if (uncertain.length > 0) {
     isolation = 'UNCERTAIN';
     isolationReason = `No contamination found, but isolation is uncertain: ${[...new Set(uncertain.map((u) => `${u.name} not inspectable`))].join('; ')}.`;
+  } else if (o.ancestorsComplete === false) {
+    // 005B.2C: a parent folder that could not be verified was not scanned; nothing beneath it was looked at.
+    isolation = 'UNCERTAIN';
+    isolationReason = `No contamination found in the ${o.ancestorsInspected} parent folder(s) inspected, but not every parent folder of the work root could be verified and scanned (${wr.reason})`;
   } else {
     isolation = 'NO_CONTAMINATION_FOUND';
     isolationReason = 'No listed instruction or configuration entry was found in the parent folders of the work root. This is not proof of isolation (see limitations).';

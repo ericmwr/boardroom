@@ -55,17 +55,22 @@ test('R26 .git folder and .git file in an ancestor (RW-L07)', async () => {
 });
 
 test('R26 injected ReparsePoint attribute on an ancestor that lstat reports as a plain folder (RW-L09)', async () => {
-  const { a, probe } = await assess('r26-reparse', () => undefined, { paths: { 'C:\\Parent': REPARSE } });
+  const { a, probe, drive } = await assess('r26-reparse', () => undefined, { paths: { 'C:\\Parent': REPARSE } });
   const r = a.environment.workRoot;
   assert.equal(r.status, 'INVALID');
-  assert.match(r.reason, /^V7: An ancestor carries the ReparsePoint attribute/);
+  assert.match(r.reason, /^V7: An ancestor of the work root is a reparse point \(the probe reports the ReparsePoint attribute/);
   const parent = r.ancestors.find((x) => x.label === '<work-root>\\..')!;
   assert.equal(parent.reparse, 'reparse-point');
   assert.equal(parent.rights, 'NOT_EVALUATED', 'no access list evaluated for that path');
   assert.equal(r.rules.find((x) => x.id === 'V6')!.result, 'NOT_EVALUATED');
-  // The probe was asked once and read no access list for or below the reparse point.
+  // The probe was asked once (one tree, root to leaf) and inspected nothing below the reparse point.
   assert.equal(probe.securityCalls.length, 1);
-  assert.deepEqual(probe.securityCalls[0]!.paths, ['C:\\', 'C:\\Parent']);
+  const req = probe.securityCalls[0]!;
+  assert.deepEqual(req.nodes.filter((n) => /^C:/.test(n.path)).map((n) => n.path), ['C:\\', 'C:\\Parent', WR, `${WR}\\attempts`, `${WR}\\boardroom-work-root.json`]);
+  const answer = securityFixture({ workRootPath: WR, paths: { 'C:\\Parent': REPARSE } })(req, drive.hostOf)!;
+  req.nodes.forEach((n, j) => {
+    if (n.path.toLowerCase().startsWith('c:\\parent\\')) assert.equal(answer.paths[j]!.error, 'skipped-unverified-parent', n.path);
+  });
 });
 
 test('R26 attributes unreadable or the probe result missing for an ancestor: UNCERTAIN', async () => {

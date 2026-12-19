@@ -59,7 +59,7 @@ export function stageTable(exec: ExecutableAssessment, home: HomeAssessment, wor
     s3 = { number: 3, id: 'configuration-isolation', name: 'Dedicated configuration and isolation', status: 'BLOCKED', checkedOffline: s3Checked, remaining: `${parts.join(' ')} ${s3Pending}` };
   } else if (home.status !== 'INITIALIZED' || homePrivacyOpen || workRoot.status !== 'OK' || work.isolation !== 'NO_CONTAMINATION_FOUND') {
     const items = [
-      home.status !== 'INITIALIZED' ? `initialize the dedicated home (now ${home.status})` : null,
+      home.status === 'UNVERIFIED' ? 'verify the dedicated home (now UNVERIFIED)' : home.status !== 'INITIALIZED' ? `initialize the dedicated home (now ${home.status})` : null,
       homePrivacyOpen ? `confirm the dedicated home's permissions (contract D now ${home.privacy.privacy})` : null,
       workRoot.status === 'NOT_CONFIGURED' ? 'configure the runtime work root with --work-root (now NOT_CONFIGURED)' : workRoot.status === 'ABSENT' ? 'have Boardroom create the runtime work root in the separately authorized step S4 (now ABSENT)' : workRoot.status === 'UNCERTAIN' ? `verify the runtime work root (now UNCERTAIN: ${workRoot.reason})` : null,
       work.isolation === 'UNCERTAIN' ? `resolve or accept uncertain isolation: ${work.isolationReason}` : null,

@@ -134,7 +134,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
 | `npm run test:all` | M0A suite (`npm test`) and readiness suite (`npm run test:readiness`); both always run; non-zero exit if either fails. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 3) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
-| `npm run test:readiness` | Readiness regression suite R01 to R30 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows) |
+| `npm run test:readiness` | Readiness regression suite R01 to R31 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
 On Windows, the harness starts the provider only through the pinned
@@ -166,7 +166,12 @@ validation (S2, 005B.2B) implemented): the work root comes only from
 `--work-root`, has no default and no environment variable; an existing
 folder is never `OK` before the S3 journal can prove Boardroom created
 it; nothing is read through an unverified reparse point;
-`--root` never decides where providers run; Boardroom never adopts an
+`--root` never decides where providers run; inspection is ordered root
+to leaf: the single probe runs first and skips everything below a folder
+it cannot confirm as plain, and Node inspects nothing beneath a component
+that has not passed every reparse-point detection (`fs-guard.ts`,
+005B.2C); a marker's content is read only with trusted ownership
+evidence; Boardroom never adopts an
 existing folder, never repairs permissions, and never changes attributes
 or permissions to make a removal succeed. Read-only validation (S2), the
 creation helper on fixtures (S3), the harness lifecycle (S5) and real

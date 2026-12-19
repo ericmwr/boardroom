@@ -17,7 +17,7 @@ import { assessReadiness } from '../../src/readiness/assess.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { validateWorkRootOffline } from '../../src/readiness/work-root.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
-import { ANTHROPIC_VALID, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, REPO_ROOT, tempDir, WORK_ROOT, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, REPO_ROOT, tempDir, WORK_ROOT, writeFile, bindDrive } from './helpers.ts';
 
 type W = ReturnType<typeof fakeWindows>;
 
@@ -77,7 +77,7 @@ test('R24 fixture confinement is test-only and never weakens the production scan
     const { w } = nestedFixture('r24-confined');
     // The simulated drive lives inside the fixture; nothing above w.root is ever read.
     const a = await assessReadiness(fakeOpts(w, { workRootOverride: WORK_ROOT }));
-    assert.equal(a.environment.workRoot.status, 'UNCERTAIN', 'no probe: Windows-only checks stay open');
+    assert.equal(a.environment.workRoot.status, 'ABSENT', 'the emulated probe answers from the simulated drive only');
     assert.ok(!a.environment.workingDirectory.findings.some((f) => f.name === 'CLAUDE.md'), 'the outer CLAUDE.md is not observed');
     assert.equal(a.environment.workingDirectory.isolation, 'NO_CONTAMINATION_FOUND', 'fakeOpts confines by default');
     // Reads that leave the simulated drive are refused by the fixture io itself.
@@ -133,7 +133,7 @@ test('R24 fixture confinement is test-only and never weakens the production scan
     installFakeClaudeNpm(w);
     const out = tempDir('r24-cli-out');
     const io = { stdout: () => undefined, stderr: () => undefined };
-    assert.equal(await runReadiness(['--out', out, '--work-root', WORK_ROOT], io, { env: w.env, platform: 'win32', homeDir: w.profile, probe: mockProbe(() => ANTHROPIC_VALID), workRootIo: driveOf(w) }), 0);
+    assert.equal(await runReadiness(['--out', out, '--work-root', WORK_ROOT], io, { env: w.env, platform: 'win32', homeDir: w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID), driveOf(w)), workRootIo: driveOf(w) }), 0);
     const json = JSON.parse(fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.endsWith('.json'))!), 'utf8')) as { assessment: { environment: { workRoot: { status: string; ownershipEvidence: string } } }; summary: { isolation: string }[] };
     assert.equal(json.assessment.environment.workRoot.ownershipEvidence, 'none', 'the command never has ownership evidence');
     for (const s of json.summary) assert.equal(s.isolation, 'NO_CONTAMINATION_FOUND');

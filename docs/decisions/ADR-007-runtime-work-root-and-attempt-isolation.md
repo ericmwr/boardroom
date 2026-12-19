@@ -1,6 +1,6 @@
 # ADR-007 — Runtime work root and per-attempt working-directory isolation
 
-- **Status:** **Proposed** (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, pending review; see the 005B.2B note below). This record authorizes no folder creation, permission change, initialization or provider command.
+- **Status:** **Proposed** (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, with the 005B.2C inspection-ordering corrections, pending review; see the notes below). This record authorizes no folder creation, permission change, initialization or provider command.
 - **Date:** 2026-12-19
 - **Source:** Accepted planning baseline [005A proposal](../milestones/005A-runtime-working-directory-proposal.md) (Assignments 005A, 005A.1, 005A.2; PR #5, merge `efdb120`), its reviews (Architect; Grok Reviews 015 and 016), [runtime-working-directory-direction.md](../milestones/runtime-working-directory-direction.md) (Option B, Grok Review 013), Windows readiness runs 1 and 2
 - **Related:** [ADR-005](ADR-005-dedicated-provider-homes.md) (dedicated provider homes, Proposed), [ADR-006](ADR-006-windows-job-object-containment.md) (containment launcher, Accepted), ADR-003 (project independence), [Boardroom-v0.3.md](../../Boardroom-v0.3.md) rule 3
@@ -30,6 +30,18 @@ ADR. Creation (section 8), the journal (section 10), the attempt
 lifecycle (sections 9, 11, 12) and real work-root creation remain
 unimplemented. Details, deviations and findings F-S2-1 to F-S2-11:
 [005B.2B-S2-implementation-record.md](../milestones/005B.2B-S2-implementation-record.md).
+
+**005B.2C note (step S2 corrections, added without rewriting the text
+below).** The Architect's findings A-019-01 to A-019-03 are corrected:
+the single probe walks each path root to leaf and skips everything
+below a node it cannot establish as a plain directory; every Node check
+of the work root, the providers root and the homes runs after the probe
+and only below components that passed both reparse-point detections
+(section 4 ordering, V7 before V6, V8 inside a component only after that
+component passed); the work-root marker's content is read only with
+trusted ownership evidence (presence only before S3). The ADR stays
+**Proposed**. Record:
+[005B.2C-inspection-ordering-corrections.md](../milestones/005B.2C-inspection-ordering-corrections.md).
 
 The detailed acceptance matrices (RW-L01 to RW-L48, RW-W01 to RW-W30),
 the creation-primitive evaluation, the location matrix and the read-only
