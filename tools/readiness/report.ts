@@ -9,6 +9,12 @@
  *     directory, key-like patterns).
  * The finished texts are then scanned with the M0A self-check; if anything
  * is found the reports are not written.
+ *
+ * Schema 3 (005B.2B, step S2): the runtime work root is tokenized as
+ * <work-root>; ancestors appear only as <work-root>\.. labels; security
+ * identifiers never appear (principal classes only), and the self-check
+ * also refuses any SID-shaped text. Reports of schema 2 (Windows readiness
+ * runs 1 and 2) stay historical evidence and are not rewritten.
  */
 import { redact } from '../../src/m0/redact.ts';
 import { listNames } from '../../src/readiness/assess.ts';
@@ -17,10 +23,10 @@ import { LAUNCH_REQUIREMENTS, shortHash, TEMPLATES } from '../../src/readiness/t
 import { READINESS_PROVIDERS, type Fact, type InitResult, type ReadinessAssessment } from '../../src/readiness/types.ts';
 import { selfCheck } from '../diagnostics/report.ts';
 
-export const READINESS_SCHEMA_VERSION = 2;
+export const READINESS_SCHEMA_VERSION = 3;
 export const READINESS_TOOL_NAME = 'boardroom-provider-readiness';
-export const READINESS_TOOL_VERSION = '0.2.3';
-export const READINESS_ASSIGNMENT_ID = '005B.1';
+export const READINESS_TOOL_VERSION = '0.3.1';
+export const READINESS_ASSIGNMENT_ID = '005B.2C';
 
 /**
  * Fields never written to a report: full SHA-256 values (reports carry the
@@ -42,7 +48,7 @@ export interface ReadinessReport {
   node: string;
   source: { gitRevision: string | null; sourceFingerprint: string } | null;
   notice: string[];
-  summary: { provider: string; readiness: string; executable: string; signature: string; identity: string; version: string; home: string; billingEnvironment: string; isolation: string; executionAuthorized: false }[];
+  summary: { provider: string; readiness: string; executable: string; signature: string; identity: string; version: string; home: string; homePermissions: string; billingEnvironment: string; workRoot: string; isolation: string; executionAuthorized: false }[];
   assessment: ReadinessAssessment;
   templates: { provider: string; id: string; fileName: string; bytes: number; contentHash: string }[];
   initialization: { applied: boolean; result: InitResult | null };
@@ -64,24 +70,27 @@ function escapeRe(s: string): string {
 }
 
 /** Build a function that replaces location roots with their variable names (longest first). */
-export function rootTokenizer(view: EnvView, platform: NodeJS.Platform, providersRoot: string | null = null): (s: string) => string {
-  const pairs: [string, string][] = [];
+export function rootTokenizer(view: EnvView, platform: NodeJS.Platform, providersRoot: string | null = null, workRoot: string | null = null): (s: string) => string {
+  /** [value, token, whole path component only] */
+  const pairs: [string, string, boolean][] = [];
+  // The runtime work root (005B.2B) is always shown as <work-root>, whatever it is named; only whole path components match.
+  if (workRoot !== null && workRoot.length >= 2) pairs.push([workRoot.replace(/[\\/]+$/, ''), '<work-root>', true]);
   // Paths inside the providers root are shown relative to it (the root itself is shown once, tokenized below).
   // This also keeps long POSIX paths from resembling base64 in the secret scan.
   if (providersRoot !== null && providersRoot.length >= 3) {
     const r = providersRoot.replace(/[\\/]+$/, '');
-    pairs.push([`${r}${platform === 'win32' ? '\\' : '/'}`, `<providers-root>${platform === 'win32' ? '\\' : '/'}`]);
+    pairs.push([`${r}${platform === 'win32' ? '\\' : '/'}`, `<providers-root>${platform === 'win32' ? '\\' : '/'}`, false]);
   }
   for (const [name, token] of ROOT_TOKENS) {
     const v = view.get(name);
-    if (v !== undefined && v.length >= 3) pairs.push([v.replace(/[\\/]+$/, ''), token]);
+    if (v !== undefined && v.length >= 3) pairs.push([v.replace(/[\\/]+$/, ''), token, false]);
   }
   pairs.sort((a, b) => b[0].length - a[0].length);
   return (s: string) => {
     let out = s;
-    for (const [value, token] of pairs) {
+    for (const [value, token, whole] of pairs) {
       const variants = [value, value.replace(/\\/g, '/'), value.replace(/\//g, '\\')];
-      for (const v of new Set(variants)) out = out.replace(new RegExp(escapeRe(v), platform === 'win32' ? 'gi' : 'g'), token);
+      for (const v of new Set(variants)) out = out.replace(new RegExp(`${escapeRe(v)}${whole ? '(?![^\\\\/\\s"\'|),;.:])' : ''}`, platform === 'win32' ? 'gi' : 'g'), token);
     }
     return out;
   };
@@ -116,16 +125,23 @@ export function summarize(a: ReadinessAssessment): ReadinessReport['summary'] {
       identity: p.executable.identity === null ? '—' : p.executable.identity.status === 'COMPUTED' ? `sha256 ${p.executable.identity.sha256Prefix}` : p.executable.identity.status,
       version: sel === null || sel.version.value === null ? '—' : `${sel.version.value} (${sel.version.basis})`,
       home: p.home.status,
+      homePermissions: p.home.privacy.privacy,
       billingEnvironment: p.billing.status,
+      workRoot: a.environment.workRoot.status,
       isolation: a.environment.workingDirectory.isolation,
       executionAuthorized: false,
     };
   });
 }
 
+/** A security identifier (S-1-...). Reports carry principal classes only (005B.2B). */
+export const SID_PATTERN = /\bS-1-\d+(?:-\d+)+/;
+
 /** Scan finished texts; returns finding ids (never the matching text). */
 export function readinessSelfCheck(texts: readonly string[], literals: readonly string[] = []): string[] {
-  return selfCheck(texts, literals);
+  const findings = selfCheck(texts, literals);
+  if (texts.some((t) => SID_PATTERN.test(t))) findings.push('security-identifier (raw SID)');
+  return findings.sort();
 }
 
 function f<T>(x: Fact<T>): string {
@@ -154,8 +170,8 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   for (const n of r.notice) L.push(`> ${n}`);
   L.push('', '## Readiness summary', '');
   L.push('**M0B live provider verification: NOT AUTHORIZED.** No readiness result grants authority to run a provider.', '');
-  L.push('| Provider | Readiness | Executable | Signature | Content identity | Version | Dedicated home | Billing env. names | Isolation | Execution authorized |', '|---|---|---|---|---|---|---|---|---|---|');
-  for (const s of r.summary) L.push(`| ${s.provider} | **${s.readiness}** | ${s.executable} | ${cell(s.signature)} | ${cell(s.identity)} | ${cell(s.version)} | ${s.home} | ${s.billingEnvironment} | ${s.isolation} | no |`);
+  L.push('| Provider | Readiness | Executable | Signature | Content identity | Version | Dedicated home | Home permissions | Billing env. names | Work root | Isolation | Execution authorized |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const s of r.summary) L.push(`| ${s.provider} | **${s.readiness}** | ${s.executable} | ${cell(s.signature)} | ${cell(s.identity)} | ${cell(s.version)} | ${s.home} | ${s.homePermissions} | ${s.billingEnvironment} | ${s.workRoot} | ${s.isolation} | no |`);
   L.push('', 'Authentication, subscription eligibility and billing behaviour: **NOT VERIFIED** for every provider (not attempted; executable discovery cannot establish them). "Billing env. names" is a local check of environment-variable names only, not account-side billing verification.', '');
   L.push('## Verification stages', '');
   L.push('Only stages 1 to 3 can be completed offline. COMPLETE_OFFLINE never means authorized to run.', '');
@@ -187,6 +203,8 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
     L.push('');
     L.push(`- Dedicated home (${p.home.homeVariable}): **${p.home.status}** — ${p.home.path ?? 'unavailable'}. ${p.home.reason}`);
     L.push(`  - Ownership marker: ${p.home.marker.state} — ${p.home.marker.reason}`);
+    L.push(`  - Permissions (contract D, read only; never repaired): **${p.home.privacy.privacy}** — ${p.home.privacy.reason}`);
+    if (p.home.privacy.contract !== null) L.push(`    - Owner ${p.home.privacy.contract.owner}; entries: ${p.home.privacy.contract.entries.map((e) => `${e.principal} ${e.type} ${e.rights}${e.flags.length > 0 ? ` ${e.flags}` : ''}`).join('; ') || 'none'}`);
     L.push(`  - Isolation files: ${p.home.templateFiles.map((t) => `${t.name}=${t.state}`).join(', ')}; other entries: ${p.home.otherEntryCount ?? 'not listed'} (names and contents never read)`);
     L.push(`- Billing environment: **${p.billing.status}**${p.billing.blockingNames.length > 0 ? ` — names: ${listNames(p.billing.blockingNames, 25)}` : ''} (values never read)${p.billing.homeVariableSetGlobally ? `; ${p.home.homeVariable} is set globally (left unchanged)` : ''}`);
     for (const n of p.billing.notes) L.push(`  - ${n}`);
@@ -213,9 +231,38 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   L.push(`| Claude managed settings | ${cell(f(env.claudeManagedSettings))} |`);
   L.push(`| Anthropic profiles folder | ${cell(f(env.anthropicProfilesDirectory))} |`);
   L.push(`| Providers root | ${env.providersRoot.status}: ${cell(env.providersRoot.path ?? 'unavailable')} (${env.providersRoot.source}; ${cell(env.providersRoot.reason)}) |`);
+  const wr = env.workRoot;
+  L.push('', '## Runtime work root', '');
+  L.push('Configured only with --work-root; no default, no environment variable, no configuration file. Read-only: this tool never creates, changes, adopts or repairs a work root (ADR-007, step S2).', '');
+  L.push('| Item | Value |', '|---|---|');
+  L.push(`| Status | **${wr.status}** — ${cell(wr.reason)} |`);
+  L.push(`| Path | ${wr.path === null ? 'not configured' : cell(wr.path)} |`);
+  L.push(`| Exists | ${wr.exists === null ? 'not inspected' : wr.exists ? `yes (${wr.entryCount === null ? 'entries not listed' : `${wr.entryCount} entr${wr.entryCount === 1 ? 'y' : 'ies'}, names never read`})` : 'no'} |`);
+  L.push(`| Volume | ${wr.volume.basis === 'probe' ? `${wr.volume.drive ?? '?'} ${wr.volume.driveType ?? '?'} ${wr.volume.driveFormat ?? '?'}` : wr.volume.basis} |`);
+  L.push(`| Owner verdict | ${wr.owner} |`);
+  L.push(`| Confidentiality / usability | ${wr.confidentiality} / ${wr.usability} |`);
+  L.push(`| Running elevated | ${wr.elevated === null ? 'unknown' : wr.elevated ? 'yes (I-2: owner and access not evaluated)' : 'no'} |`);
+  L.push(`| Ownership evidence | ${wr.ownershipEvidence === 'none' ? 'none (no work-root journal before step S3; an existing folder is never adopted)' : 'SYNTHETIC TEST EVIDENCE (never in a real run)'} |`);
+  L.push(`| Marker | ${wr.marker.state} — ${cell(wr.marker.reason)} |`);
+  L.push(`| attempts\\ | ${wr.attempts.state}${wr.attempts.contract !== null ? ` (contract B ${wr.attempts.contract.outcome})` : ''} |`, '');
+  L.push('| Rule | Result | Detail |', '|---|---|---|');
+  for (const ru of wr.rules) L.push(`| ${ru.id} | ${ru.result} | ${cell(ru.detail)} |`);
+  if (wr.ancestors.length > 0) {
+    L.push('', '| Ancestor | Link (lstat) | ReparsePoint (probe) | G9 rights | Owner class | Notes |', '|---|---|---|---|---|---|');
+    for (const an of wr.ancestors) L.push(`| ${cell(an.label)}${an.driveRoot ? ' (drive root)' : ''} | ${an.nodeLink ? 'yes' : 'no'} | ${an.reparse} | ${an.rights} | ${an.owner ?? '—'} | ${cell(an.findings.join(' '))} |`);
+  }
+  for (const [label, c] of [['Contract A (work root)', wr.contractA], ['Contract B (attempts\\)', wr.attempts.contract]] as const) {
+    if (c === null) continue;
+    L.push('', `- ${label}: **${c.outcome}**; confidentiality ${c.confidentiality}; usability ${c.usability}; owner ${c.owner}; protected ${c.protectedDacl === null ? 'unknown' : c.protectedDacl ? 'yes' : 'no'}`);
+    L.push(`  - Entries by principal class: ${c.entries.map((e) => `${e.principal} ${e.type} ${e.rights}${e.flags.length > 0 ? ` ${e.flags}` : ''}`).join('; ') || 'none'}`);
+    for (const fnd of c.findings) L.push(`  - ${fnd}`);
+  }
+  L.push('', 'Limitations:');
+  for (const lm of wr.limitations) L.push(`- ${lm}`);
   const wd = env.workingDirectory;
   L.push('', '## Working directory and parent-folder isolation', '');
-  L.push(`- Working directory: **${wd.status}** — ${wd.path ?? 'unavailable'}. ${wd.reason}`);
+  L.push('Providers will run in a fresh attempts\\a-<id> folder below the runtime work root (step S5). Nothing is derived from the providers root.', '');
+  L.push(`- Working directory (from the runtime work root): **${wd.status}** — ${wd.path ?? 'not configured'}. ${wd.reason}`);
   L.push(`- Isolation: **${wd.isolation}** — ${wd.isolationReason}`);
   L.push(`- Parent folders inspected: ${wd.ancestorsInspected}; names checked (presence only): ${wd.namesChecked.join(', ')}`);
   if (wd.findings.length === 0) L.push('- Findings: none');

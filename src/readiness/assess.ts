@@ -12,11 +12,14 @@
 import { applyProbe, collectCandidates, selectExecutable, withIdentity } from './discovery.ts';
 import { blockingNamesFor, createEnvView, type EnvView } from './env-access.ts';
 import { buildEnvironmentReport, gitCandidatePaths } from './environment.ts';
-import { inspectHome, planInitialization, resolveProvidersRoot } from './homes.ts';
+import { buildProbeTree } from './fs-guard.ts';
+import { homeNeedsPrivacyCheck, homePath, homesGuard, homesProbeTargets, inspectHome, planInitialization, providersRootLocation, resolveProvidersRoot, HOME_PRIVACY_NOT_EVALUATED, type RootOptions } from './homes.ts';
 import { inspectWorkingDirectory } from './isolation.ts';
+import { evaluateContractD } from './sddl.ts';
+import { prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOwnershipEvidence } from './work-root.ts';
 import { listNames } from './names.ts';
 import { stageTable } from './stages.ts';
-import { NULL_PROBE, type MetadataProbe } from './metadata-probe.ts';
+import { NULL_PROBE, type MetadataProbe, type SecurityProbeRequest } from './metadata-probe.ts';
 import { PROVIDER_SPECS } from './providers.ts';
 import {
   fact,
@@ -32,6 +35,8 @@ import {
   type ReadinessAssessment,
   type ReadinessProvider,
   type WorkingDirectoryReport,
+  type WorkRootReport,
+  type WorkRootStatus,
 } from './types.ts';
 
 export interface ReadinessOptions {
@@ -41,10 +46,21 @@ export interface ReadinessOptions {
   homeDir: string;
   repoRoot: string;
   providersRootOverride?: string;
+  /**
+   * The runtime work root (--work-root). Absent = NOT_CONFIGURED: there is no
+   * default, no environment variable and no configuration file (E-10, A).
+   */
+  workRootOverride?: string;
   explicitExecutables?: Partial<Record<ReadinessProvider, string>>;
   probe?: MetadataProbe;
-  /** Test hook: replaces fs.lstatSync for the parent-folder presence checks (isolation.ts). */
-  isolationLstat?: (p: string) => import('node:fs').Stats;
+  /**
+   * Test hook (confined fixtures only; R24, R25 to R29): replaces every
+   * file-system read of the work-root validation, including the
+   * parent-folder presence checks. Production never supplies it.
+   */
+  workRootIo?: WorkRootIo;
+  /** Test hook (confined fixtures only): synthetic ownership evidence. Production has none before S3. */
+  workRootOwnershipEvidence?: WorkRootOwnershipEvidence;
   /** Test hook: approved execution identities (default: the reviewed, empty list). */
   approvedIdentities?: readonly ApprovedExecutableIdentity[];
   /** Test hooks. */
@@ -100,7 +116,47 @@ const UNVERIFIED: Readonly<Record<ReadinessProvider, readonly string[]>> = {
   ],
 };
 
-function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment, work: WorkingDirectoryReport): string[] {
+const NO_ROOT_MOVE = 'Do not move the providers root (--root) for this: it holds the dedicated provider homes, which stay under %LOCALAPPDATA%.';
+
+function workRootActions(work: WorkingDirectoryReport, wr: WorkRootReport): string[] {
+  const out: string[] = [];
+  switch (wr.status) {
+    case 'NOT_CONFIGURED':
+      out.push(`Configure the runtime work root: run the diagnostic again with --work-root <absolute path>, a folder outside your user profile, every repository and the providers root (Option B, ADR-007). There is no default location. This tool only checks it; it never creates it. ${NO_ROOT_MOVE}`);
+      break;
+    case 'ABSENT':
+      out.push('The configured runtime work root does not exist yet. Creating it with a private, protected access list is a separate, authorized step (S4) that this tool never performs. Do not create the folder by hand: a folder Boardroom did not create is never adopted.');
+      break;
+    case 'UNCERTAIN':
+      out.push(`The runtime work root could not be fully verified (${wr.reason}) Run the diagnostic on native Windows from a normal (not elevated) window. Until it is verified, providers cannot reach the top readiness level.`);
+      break;
+    case 'INVALID':
+      out.push(`The configured runtime work root was refused (${wr.reason}) Choose another --work-root; Boardroom never changes the folder or its parents. ${NO_ROOT_MOVE}`);
+      break;
+    case 'EXISTS_NOT_OWNED':
+    case 'FOREIGN':
+      out.push(`The folder named by --work-root already exists (${wr.status}). Boardroom cannot prove it created it, so it is never adopted, and nothing in it is read or changed. Choose a --work-root path that does not exist yet.`);
+      break;
+    case 'INCOMPLETE':
+      out.push('The runtime work root was only partly created. Resuming needs the same separate authorization as creation (steps S3 and S4); nothing is repaired automatically.');
+      break;
+    default:
+      break;
+  }
+  if (work.isolation === 'CONTAMINATED') {
+    out.push(
+      `Working directory isolation is CONTAMINATED: ${work.isolationReason} This is a protective refusal. Boardroom never reads, changes, moves or deletes these entries, and you do not need to change your own instruction or configuration files. Choose a --work-root whose parent folders hold no such entries; until then, readiness stays BLOCKED.`,
+    );
+  }
+  if (work.isolation === 'UNCERTAIN') {
+    out.push(
+      `Working directory isolation is UNCERTAIN: ${work.isolationReason} This blocks the highest readiness level (F-011). It can be resolved by a future, separately authorized, narrowly scoped isolation diagnostic (not part of this tool), or by configuring --work-root with a runtime work root outside the user profile whose parent folders can all be inspected (Option B, ADR-007). ${NO_ROOT_MOVE} Boardroom never moves or changes personal provider folders.`,
+    );
+  }
+  return out;
+}
+
+function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment, work: WorkingDirectoryReport, workRoot: WorkRootReport): string[] {
   const spec = PROVIDER_SPECS[provider];
   const out: string[] = [];
   switch (exec.status) {
@@ -128,49 +184,73 @@ function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment,
   if (home.status === 'ABSENT' || home.status === 'EMPTY' || home.status === 'MODIFIED') out.push('Review the proposed file-system changes; initialization runs only when separately authorized (--init, then --init --apply).');
   if (home.status === 'FOREIGN') out.push('The dedicated home location holds content not created by Boardroom. Decide whether to move it yourself or choose another root; Boardroom will not touch it.');
   if (home.status === 'INVALID' || home.status === 'UNAVAILABLE') out.push(`Fix the dedicated home or providers root: ${home.reason}`);
+  if (home.status === 'UNVERIFIED') out.push(`The dedicated home or a folder above it could not be verified, so nothing inside it was inspected (${home.reason}). Run the diagnostic on native Windows from a normal (not elevated) window.`);
   if (home.status === 'MODIFIED') out.push('Configuration drift: compare the isolation files with docs/readiness/README.md by hand; Boardroom never overwrites them.');
   if (exec.authorization.approval === 'DIFFERS_FROM_APPROVED_IDENTITY') out.push('The executable no longer matches its approved identity (for example after an update). Do not run it; a new identity needs review and approval.');
   else if (exec.identity !== null && exec.identity.status !== 'COMPUTED') out.push(`The executable's content identity could not be established (${exec.identity.status}); run the diagnostic again once it is stable and readable.`);
-  if (work.isolation === 'CONTAMINATED') {
-    out.push(
-      `Working directory isolation is CONTAMINATED: ${work.isolationReason} This is a protective refusal. Boardroom never reads, changes, moves or deletes these entries, and you do not need to change your own instruction or configuration files. A working-directory location outside unrelated folders will be set up by a separate, authorized assignment (004B.5, Option B); until then, readiness stays BLOCKED.`,
-    );
-    if (home.status === 'ABSENT' || home.status === 'EMPTY') out.push('Do not apply initialization (--init --apply) until the working-directory location is resolved; the read-only preview (--init) remains available.');
-  }
-  if (work.isolation === 'UNCERTAIN') {
-    out.push(
-      `Working directory isolation is UNCERTAIN: ${work.isolationReason} This blocks the highest readiness level (F-011). It can be resolved by a future, separately authorized, narrowly scoped isolation diagnostic (not part of this tool), or by a separately configured runtime work root outside the user profile (Option B, ADR-005 section 1a), which a separate, authorized assignment provides. Do not move the providers root (--root) for this: it holds the dedicated provider homes, which stay under %LOCALAPPDATA%. Boardroom never moves or changes personal provider folders.`,
-    );
-  }
+  out.push(...workRootActions(work, workRoot));
+  if (home.privacy.privacy === 'NOT_PRIVATE') out.push(`The dedicated home's access list grants access to another account or group (contract D, I-3): ${home.privacy.reason} Boardroom never changes permissions; review them yourself. This provider stays BLOCKED until the home is private.`);
+  else if (home.privacy.privacy === 'NOT_USABLE' || home.privacy.privacy === 'UNCERTAIN' || home.privacy.privacy === 'NOT_EVALUATED') out.push(`The dedicated home's permissions could not be confirmed (contract D ${home.privacy.privacy}): ${home.privacy.reason} Run the diagnostic on native Windows from a normal (not elevated) window.`);
   if (billing.status === 'CONFLICT') out.push(provider === 'codex' && billing.blockingNames.includes('OPENAI_API_KEY') ? 'Keep OPENAI_API_KEY as it is; for M0B use the per-window removal in 003B D4.' : `Review the blocking variable names (${listNames(billing.blockingNames)}); they are left unchanged.`);
   out.push('Account-side billing settings (003B section 5.1) remain Eric\'s confirmation.');
   return out;
 }
 
-export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment, work: WorkingDirectoryReport): { readiness: ProviderReadiness; reason: string; missing: string[] } {
+/** ADR-007 section 3.3, Architect decision I-1. */
+export const WORK_ROOT_BLOCKING: ReadonlySet<WorkRootStatus> = new Set(['INCOMPLETE', 'EXISTS_NOT_OWNED', 'FOREIGN', 'INVALID']);
+
+function workRootItem(wr: WorkRootReport): string | null {
+  switch (wr.status) {
+    case 'OK':
+      return null;
+    case 'NOT_CONFIGURED':
+      return 'Runtime work root configured with --work-root (now NOT_CONFIGURED; Option B)';
+    case 'ABSENT':
+      return 'Runtime work root created by Boardroom (now ABSENT; creation is a separate, authorized step S4)';
+    case 'UNCERTAIN':
+      return 'Verified runtime work root (now UNCERTAIN)';
+    default:
+      return `A usable runtime work root (now ${wr.status})`;
+  }
+}
+
+/**
+ * Independent blockers keep their precedence (I-1): an unavailable
+ * executable stays UNAVAILABLE; executable and identity blockers, unusable
+ * homes, a NOT_PRIVATE home (I-3), a blocking work-root status and
+ * contamination each block; a missing work-root configuration only adds a
+ * prerequisite and never overrides a block. Every other outstanding offline
+ * prerequisite is still listed after a block (O-1).
+ */
+export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessment, billing: BillingEnvironment, work: WorkingDirectoryReport, workRoot: WorkRootReport): { readiness: ProviderReadiness; reason: string; missing: string[] } {
   if (exec.status === 'NOT_FOUND') return { readiness: 'UNAVAILABLE', reason: 'No executable found.', missing: ['Native executable'] };
   if (BLOCKING_EXEC.has(exec.status)) return { readiness: 'BLOCKED', reason: `Executable: ${exec.status}.`, missing: ['A single, acceptable native executable'] };
   if (exec.authorization.approval === 'DIFFERS_FROM_APPROVED_IDENTITY') return { readiness: 'BLOCKED', reason: 'Executable content differs from the approved identity.', missing: ['An executable matching an approved identity'] };
   if (home.status === 'FOREIGN' || home.status === 'INVALID' || home.status === 'UNAVAILABLE') return { readiness: 'BLOCKED', reason: `Dedicated home: ${home.status}.`, missing: ['A usable dedicated home location'] };
-  if (work.status === 'INVALID' || work.status === 'UNAVAILABLE') return { readiness: 'BLOCKED', reason: `Working directory: ${work.status}.`, missing: ['A usable empty working directory'] };
   const missing: string[] = [];
   if (exec.status === 'NATIVE_UNVERIFIED') missing.push('Verified signature and publisher');
   if (exec.identity === null || exec.identity.status !== 'COMPUTED') missing.push('Readable, stable executable content identity');
-  if (home.status !== 'INITIALIZED') missing.push(`Initialized dedicated home (${home.homeVariable})`);
-  if (work.status !== 'EMPTY') missing.push('Empty Boardroom working directory');
-  const isolationItem = work.isolation === 'NO_CONTAMINATION_FOUND' ? null
-    // F-011: uncertain isolation is not resolved isolation. It stays distinct from CONTAMINATED
-    // (a prerequisite, not a block), so a future authorized isolation diagnostic is not itself blocked.
-    : work.isolation === 'UNCERTAIN' ? 'Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or a separate runtime work root, Option B)'
-    : work.isolation === 'CONTAMINATED' ? null
-    : `Resolved working-directory isolation (now ${work.isolation})`;
-  if (isolationItem !== null) missing.push(isolationItem);
+  if (home.status === 'UNVERIFIED') missing.push(`Verified dedicated home (${home.homeVariable}; now UNVERIFIED)`);
+  else if (home.status !== 'INITIALIZED') missing.push(`Initialized dedicated home (${home.homeVariable})`);
+  const hp = home.privacy.privacy;
+  if (hp === 'UNCERTAIN' || hp === 'NOT_EVALUATED' || hp === 'NOT_USABLE') missing.push(`Confirmed private dedicated home permissions (contract D, now ${hp})`);
+  const wrItem = workRootItem(workRoot);
+  if (wrItem !== null && !WORK_ROOT_BLOCKING.has(workRoot.status)) missing.push(wrItem);
+  // F-011: uncertain isolation is not resolved isolation (a prerequisite, not a block).
+  // UNAVAILABLE isolation follows from the work root itself and is covered by its item.
+  if (work.isolation === 'UNCERTAIN') missing.push('Resolved working-directory isolation (now UNCERTAIN; needs a separately authorized isolation diagnostic or a --work-root whose parent folders can all be inspected, Option B)');
   if (billing.status === 'CONFLICT') missing.push(`Billing environment without blocking variable names (${listNames(billing.blockingNames)})`);
   if (exec.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') missing.push('Approved execution identity (a separate, reviewed authorization; F-010)');
-  // Consistent with stage 3 (BLOCKED): contamination blocks (004B.3, F-011). The other
-  // outstanding offline prerequisites are still listed after it (004B.6, O-1).
+  // Blocks, in order; each still lists the other outstanding prerequisites after its own item.
+  if (hp === 'NOT_PRIVATE') {
+    return { readiness: 'BLOCKED', reason: `Dedicated home not private (contract D, I-3): ${home.privacy.reason}`, missing: ['A dedicated home whose access list grants only the current user, SYSTEM and Administrators (now NOT_PRIVATE)', ...missing] };
+  }
+  if (WORK_ROOT_BLOCKING.has(workRoot.status)) {
+    const extra = work.isolation === 'CONTAMINATED' ? ['A work root whose parent folders hold no instruction or configuration entries (now CONTAMINATED)'] : [];
+    return { readiness: 'BLOCKED', reason: `Runtime work root: ${workRoot.status}. ${workRoot.reason}`, missing: [wrItem!, ...extra, ...missing] };
+  }
   if (work.isolation === 'CONTAMINATED') {
-    return { readiness: 'BLOCKED', reason: `Working-directory isolation: CONTAMINATED. ${work.isolationReason}`, missing: ['A working directory whose parent folders hold no instruction or configuration entries (now CONTAMINATED)', ...missing] };
+    return { readiness: 'BLOCKED', reason: `Working-directory isolation: CONTAMINATED. ${work.isolationReason}`, missing: ['A work root whose parent folders hold no instruction or configuration entries (now CONTAMINATED)', ...missing] };
   }
   if (missing.length > 0) return { readiness: 'PREREQUISITES_MISSING', reason: `Missing: ${missing.join('; ')}.`, missing };
   return {
@@ -180,13 +260,34 @@ export function classifyProvider(exec: ExecutableAssessment, home: HomeAssessmen
   };
 }
 
-function providerFields(p: Pick<ProviderReport, 'provider' | 'executable' | 'home' | 'billing'>, work: WorkingDirectoryReport): Pick<ProviderReport, 'readiness' | 'readinessReason' | 'missingPrerequisites' | 'nextActions' | 'stages'> {
-  const cls = classifyProvider(p.executable, p.home, p.billing, work);
-  return { readiness: cls.readiness, readinessReason: cls.reason, missingPrerequisites: cls.missing, nextActions: nextActionsFor(p.provider, p.executable, p.home, p.billing, work), stages: stageTable(p.executable, p.home, work, p.billing) };
+function providerFields(p: Pick<ProviderReport, 'provider' | 'executable' | 'home' | 'billing'>, work: WorkingDirectoryReport, workRoot: WorkRootReport): Pick<ProviderReport, 'readiness' | 'readinessReason' | 'missingPrerequisites' | 'nextActions' | 'stages'> {
+  const cls = classifyProvider(p.executable, p.home, p.billing, work, workRoot);
+  return { readiness: cls.readiness, readinessReason: cls.reason, missingPrerequisites: cls.missing, nextActions: nextActionsFor(p.provider, p.executable, p.home, p.billing, work, workRoot), stages: stageTable(p.executable, p.home, work, p.billing, workRoot) };
 }
 
 function profileDirFor(o: ReadinessOptions, view: EnvView): string {
   return o.platform === 'win32' ? (view.get('USERPROFILE') ?? o.homeDir) : o.homeDir;
+}
+
+function rootOptions(o: ReadinessOptions, view: EnvView): RootOptions {
+  return { platform: o.platform, env: view, homeDir: o.homeDir, repoRoot: o.repoRoot, ...(o.providersRootOverride !== undefined ? { override: o.providersRootOverride } : {}) };
+}
+
+/**
+ * The providers root's chain and the homes, read by one probe run and then
+ * inspected through the ordered guard (A-019-03). Used after an explicit
+ * initialization (--init --apply only): a second, read-only probe run covers
+ * the folders and files that initialization just created.
+ */
+async function probeHomesOnly(o: ReadinessOptions, view: EnvView): Promise<ReturnType<typeof homesGuard>> {
+  const probe = o.probe ?? NULL_PROBE;
+  const nodes = o.platform === 'win32' ? buildProbeTree(homesProbeTargets(rootOptions(o, view))) : [];
+  let answer: ProbeAnswer | null = null;
+  if (o.platform === 'win32' && probe.available && nodes.length > 0) {
+    const out = await probe.probe([], { nodes, volumeRoot: null });
+    answer = { nodes, result: out.security ?? null };
+  }
+  return homesGuard(o.platform, answer);
 }
 
 /**
@@ -194,21 +295,27 @@ function profileDirFor(o: ReadinessOptions, view: EnvView): string {
  * homes (read-only) and recompute each provider's classification. Executable
  * and environment facts are kept from the original pass.
  */
-export function refreshHomes(a: ReadinessAssessment, o: ReadinessOptions): ReadinessAssessment {
+export async function refreshHomes(a: ReadinessAssessment, o: ReadinessOptions): Promise<ReadinessAssessment> {
   const view = createEnvView(o.env, o.platform);
-  const root = resolveProvidersRoot({ platform: o.platform, env: view, homeDir: o.homeDir, repoRoot: o.repoRoot, ...(o.providersRootOverride !== undefined ? { override: o.providersRootOverride } : {}) });
-  const work = inspectWorkingDirectory({ platform: o.platform, profileDir: profileDirFor(o, view), repoRoot: o.repoRoot, root, ...(o.isolationLstat !== undefined ? { lstat: o.isolationLstat } : {}) });
+  const guard = await probeHomesOnly(o, view);
+  const root = resolveProvidersRoot(rootOptions(o, view), guard);
+  // The work root is unchanged by initialization (it is never created by it); its result is kept.
+  // Contract D of a newly created home is not re-evaluated here: it stays NOT_EVALUATED (unresolved).
+  const workRoot = a.environment.workRoot;
+  const work = a.environment.workingDirectory;
   const providers = a.providers.map((p) => {
-    const home = inspectHome(root, p.provider);
-    return { ...p, home, ...providerFields({ ...p, home }, work) };
+    const fresh = inspectHome(root, p.provider, guard);
+    const home = fresh.status === p.home.status && fresh.path === p.home.path ? { ...fresh, privacy: p.home.privacy } : fresh;
+    return { ...p, home, ...providerFields({ ...p, home }, work, workRoot) };
   });
-  return { environment: { ...a.environment, providersRoot: root, workingDirectory: work }, providers, initPlan: a.initPlan };
+  return { environment: { ...a.environment, providersRoot: root }, providers, initPlan: a.initPlan };
 }
 
 export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAssessment> {
   const view = createEnvView(o.env, o.platform);
   const probe = o.probe ?? NULL_PROBE;
-  const root = resolveProvidersRoot({ platform: o.platform, env: view, homeDir: o.homeDir, repoRoot: o.repoRoot, ...(o.providersRootOverride !== undefined ? { override: o.providersRootOverride } : {}) });
+  const rootOpts = rootOptions(o, view);
+  const rootPath = providersRootLocation(rootOpts).root;
 
   // Collect every candidate first, so one probe run covers all files.
   const collected = READINESS_PROVIDERS.map((p) => {
@@ -219,15 +326,49 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
   const probeFiles: string[] = [];
   for (const c of collected) for (const x of c.candidates) if ((x.kind === 'native-exe' || x.kind === 'redirect-shim') && !probeFiles.includes(x.path)) probeFiles.push(x.path);
   for (const g of gitPaths) if (!probeFiles.includes(g)) probeFiles.push(g);
-  const probed = probe.available ? await probe.probe(probeFiles) : null;
+  // 005B.2C (A-019-01, A-019-03): no file-system inspection of the work root,
+  // the providers root or the homes before the single probe run. The probe
+  // walks one tree root to leaf; Node then inspects through the ordered guard.
+  const preparedWorkRoot = prepareWorkRoot({
+    platform: o.platform,
+    env: view,
+    profileDir: profileDirFor(o, view),
+    repoRoot: o.repoRoot,
+    providersRoot: rootPath,
+    homePaths: rootPath === null ? [] : READINESS_PROVIDERS.map((p) => homePath(rootPath, p)),
+    configured: o.workRootOverride,
+    ...(o.workRootIo !== undefined ? { io: o.workRootIo } : {}),
+    ...(o.workRootOwnershipEvidence !== undefined ? { ownershipEvidence: o.workRootOwnershipEvidence } : {}),
+  });
+  const nodes = o.platform === 'win32' ? buildProbeTree([...(preparedWorkRoot.needs?.targets ?? []), ...homesProbeTargets(rootOpts)]) : [];
+  const securityRequest: SecurityProbeRequest | undefined = o.platform === 'win32' && nodes.length > 0 ? { nodes, volumeRoot: preparedWorkRoot.needs?.volumeRoot ?? null } : undefined;
+  const probed = probe.available ? await probe.probe(probeFiles, securityRequest) : null;
   const resultFor = (p: string) => (probed === null ? null : (probed.files[probeFiles.indexOf(p)] ?? null));
-
-  const work = inspectWorkingDirectory({ platform: o.platform, profileDir: profileDirFor(o, view), repoRoot: o.repoRoot, root, ...(o.isolationLstat !== undefined ? { lstat: o.isolationLstat } : {}) });
+  const answer: ProbeAnswer | null = securityRequest === undefined ? null : { nodes, result: probed === null ? null : (probed.security ?? null) };
+  const security = answer?.result ?? null;
+  const wrOutcome = preparedWorkRoot.finish(answer);
+  const workRoot = wrOutcome.report;
+  const work = inspectWorkingDirectory({ workRoot, findings: wrOutcome.findings, ancestorsInspected: wrOutcome.ancestorsInspected, ancestorsComplete: wrOutcome.ancestorsComplete });
+  const guard = homesGuard(o.platform, answer);
+  const root = resolveProvidersRoot(rootOpts, guard);
+  const homes = READINESS_PROVIDERS.map((p) => inspectHome(root, p, guard)).map((h) => {
+    if (!homeNeedsPrivacyCheck(h)) return h;
+    if (security === null) return { ...h, privacy: { ...HOME_PRIVACY_NOT_EVALUATED, reason: o.platform === 'win32' ? 'Contract D not read: the probe was unavailable, failed or timed out.' : `Contract D is read on Windows only (platform ${o.platform}).` } };
+    // The home passed every detection (homeNeedsPrivacyCheck); its access list comes from the same probe answer.
+    const pr = guard.dir(h.path!).probe;
+    if (pr === null || pr.error !== null || pr.sddl === null) {
+      return { ...h, privacy: { privacy: 'UNCERTAIN' as const, reason: 'The home\'s access list could not be read.', contract: null } };
+    }
+    const d = evaluateContractD(pr.sddl, { token: security.token });
+    const { privacy, ...contract } = d;
+    return { ...h, privacy: { privacy, reason: contract.findings.join(' '), contract } };
+  });
   const findings = buildEnvironmentReport({
     platform: o.platform,
     env: view,
     homeDir: o.homeDir,
     providersRoot: root,
+    workRoot,
     workingDirectory: work,
     system: probed?.system ?? null,
     probe: { name: probe.name, ran: probed !== null, error: probed?.error ?? (probe.available ? null : 'not available on this platform') },
@@ -240,7 +381,6 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
     ...(o.osArch !== undefined ? { osArch: o.osArch } : {}),
   });
 
-  const homes = READINESS_PROVIDERS.map((p) => inspectHome(root, p));
   const providers: ProviderReport[] = collected.map((c) => {
     const spec = PROVIDER_SPECS[c.provider];
     const candidates = c.candidates.map((x) => withIdentity(x.kind === 'native-exe' || x.kind === 'redirect-shim' ? applyProbe(x, resultFor(x.path), probe.name) : x));
@@ -253,7 +393,7 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
       executable: exec,
       home,
       billing,
-      ...providerFields({ provider: c.provider, executable: exec, home, billing }, work),
+      ...providerFields({ provider: c.provider, executable: exec, home, billing }, work, workRoot),
       unverifiedAssumptions: [...UNVERIFIED[c.provider]],
       authentication: 'NOT_VERIFIED',
       subscriptionEligibility: 'NOT_VERIFIED',
@@ -262,5 +402,5 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
     };
   });
 
-  return { environment: findings, providers, initPlan: planInitialization(root, homes, work) };
+  return { environment: findings, providers, initPlan: planInitialization(root, homes, guard) };
 }

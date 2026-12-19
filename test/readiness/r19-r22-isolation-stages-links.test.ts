@@ -4,6 +4,10 @@
  * (C6). On Windows the link cases use NTFS junctions created without
  * administrator rights; elsewhere they use symbolic links. Disposable
  * fixtures only.
+ *
+ * 005B.2B: the working directory is the runtime work root (--work-root),
+ * validated on a simulated drive inside the fixture; nothing is derived from
+ * the providers root and initialization never creates a working directory.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,34 +17,33 @@ import { assessReadiness } from '../../src/readiness/assess.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { applyInitialization, inspectHome, resolveProvidersRoot } from '../../src/readiness/homes.ts';
 import { sha256Of } from './sha.ts';
-import { ANCESTOR_NAMES, inspectWorkingDirectory, ISOLATION_LIMITATIONS, scanDirectory } from '../../src/readiness/isolation.ts';
+import { ANCESTOR_NAMES, ISOLATION_LIMITATIONS, scanDirectory } from '../../src/readiness/isolation.ts';
 import { HOME_MARKER_FILE } from '../../src/readiness/templates.ts';
-import type { AncestorFinding, ProviderReport } from '../../src/readiness/types.ts';
+import type { ProviderReport } from '../../src/readiness/types.ts';
 import { READINESS_ASSIGNMENT_ID } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
 import { defaultRunner, runSuites, SUITES } from '../../tools/test-all/run.ts';
-import { ANTHROPIC_VALID, fakeOpts, fakeWindows, fixtureOnlyLstat, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, REPO_ROOT, SENTINELS, snapshotTree, tempDir, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, readyOptions, REPO_ROOT, securityFixture, SENTINELS, snapshotTree, tempDir, WORK_ROOT, writeFile, nodeGuard } from './helpers.ts';
 
 type W = ReturnType<typeof fakeWindows>;
 const rootOf = (w: W): string => path.join(w.localAppData, 'Boardroom', 'providers');
-const workOf = (w: W): string => path.join(w.localAppData, 'Boardroom', 'work');
-const resolveRoot = (w: W, override?: string) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT, ...(override !== undefined ? { override } : {}) });
-/** Findings inside the fixture only: the real machine's folders above the fixture are not under test. */
-const inFixture = (w: W, f: readonly AncestorFinding[]): AncestorFinding[] => f.filter((x) => x.directory === w.root || x.directory.startsWith(w.root + path.sep));
-const inspectWork = (w: W, extra: Partial<Parameters<typeof inspectWorkingDirectory>[0]> = {}) => inspectWorkingDirectory({ platform: 'win32', profileDir: w.profile, repoRoot: REPO_ROOT, root: resolveRoot(w), lstat: fixtureOnlyLstat(w), ...extra });
+const resolveRoot = (w: W, override?: string) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT, ...(override !== undefined ? { override } : {}) }, nodeGuard());
+/** Assessment with a configured work root on the simulated drive and synthetic security data. */
+const withWorkRoot = (w: W, extra: Parameters<typeof fakeOpts>[1] = {}) => assessReadiness(fakeOpts(w, { workRootIo: driveOf(w), workRootOverride: WORK_ROOT, probe: mockProbe(() => null, null, securityFixture()), ...extra }));
+const PARENT_WORK_ROOT = 'C:\\Parent\\BoardroomRuntime';
 
-test('R19 working-directory isolation: empty Boardroom directory, presence-only parent scan (C8)', async (t) => {
-  await t.test('the working directory is designated next to the providers root and created empty by initialization', async () => {
+test('R19 working-directory isolation: derived from the runtime work root, presence-only parent scan (C8, 005B.2B)', async (t) => {
+  await t.test('the working directory is the runtime work root; initialization neither plans nor creates it', async () => {
     const w = fakeWindows('r19-create');
-    const wd = inspectWork(w);
-    assert.equal(wd.path, workOf(w));
-    assert.equal(wd.status, 'ABSENT');
-    assert.deepEqual(inFixture(w, wd.findings), []);
-    const a = await assessReadiness(fakeOpts(w));
-    assert.ok(a.initPlan.steps.some((s) => s.action === 'create-directory' && s.path === workOf(w)));
+    const a = await withWorkRoot(w);
+    assert.equal(a.environment.workingDirectory.source, 'work-root');
+    assert.equal(a.environment.workingDirectory.path, WORK_ROOT);
+    assert.equal(a.environment.workingDirectory.status, 'ABSENT');
+    assert.equal(a.environment.workingDirectory.isolation, 'NO_CONTAMINATION_FOUND');
+    assert.ok(!a.initPlan.steps.some((s) => /BoardroomRuntime|[\\/]work$/.test(s.path)), 'no working-directory step');
     applyInitialization(a.initPlan);
-    assert.deepEqual(fs.readdirSync(workOf(w)), [], 'created empty (no marker inside)');
-    assert.equal(inspectWork(w).status, 'EMPTY');
+    assert.equal(fs.existsSync(driveOf(w).hostOf(WORK_ROOT)), false, 'initialization never creates the work root');
+    assert.equal(fs.existsSync(path.join(w.localAppData, 'Boardroom', 'work')), false, 'nor the legacy directory');
   });
 
   await t.test('every listed name is checked, including the twelve the assignment names', () => {
@@ -49,90 +52,83 @@ test('R19 working-directory isolation: empty Boardroom directory, presence-only 
   });
 
   for (const [name, where] of [
-    ['CLAUDE.md', 'localAppData'],
-    ['AGENTS.md', 'root'],
-    ['GROK.md', 'localAppData'],
-    ['.mcp.json', 'localAppData'],
-    ['.cursor', 'localAppData'],
-    ['CLAUDE.md', 'profile'],
+    ['CLAUDE.md', 'C:\\'],
+    ['AGENTS.md', 'C:\\Parent'],
+    ['GROK.md', 'C:\\Parent'],
+    ['.mcp.json', 'C:\\'],
+    ['.cursor', 'C:\\Parent'],
   ] as const) {
-    await t.test(`${name} in a parent folder (${where}) is contamination, found by presence only`, async () => {
+    await t.test(`${name} in a parent folder of the work root (${where}) is contamination, found by presence only`, async () => {
       const w = fakeWindows('r19-contam');
-      const dir = where === 'root' ? w.root : where === 'profile' ? w.profile : w.localAppData;
-      if (name.startsWith('.') && !name.includes('.json')) fs.mkdirSync(path.join(dir, name));
-      else writeFile(path.join(dir, name), `instructions ${PERSONAL_SENTINEL}\n`);
-      const wd = inspectWork(w);
-      const f = inFixture(w, wd.findings).filter((x) => x.name === name);
+      const drive = driveOf(w);
+      fs.mkdirSync(drive.hostOf('C:\\Parent'), { recursive: true });
+      if (name.startsWith('.') && !name.includes('.json')) fs.mkdirSync(path.join(drive.hostOf(where), name));
+      else writeFile(path.join(drive.hostOf(where), name), `instructions ${PERSONAL_SENTINEL}\n`);
+      const a = await withWorkRoot(w, { workRootOverride: PARENT_WORK_ROOT });
+      const wd = a.environment.workingDirectory;
+      const f = wd.findings.filter((x) => x.name === name);
       assert.equal(f.length, 1);
       assert.equal(f[0]!.classification, 'contamination');
       assert.equal(wd.isolation, 'CONTAMINATED');
-      assert.doesNotMatch(JSON.stringify(wd), new RegExp(PERSONAL_SENTINEL), 'content never read');
-      const a = await assessReadiness(fakeOpts(w));
+      assert.equal(a.environment.workRoot.status, 'INVALID');
+      assert.doesNotMatch(JSON.stringify(a.environment), new RegExp(PERSONAL_SENTINEL), 'content never read');
       for (const p of a.providers) assert.equal(p.stages[2]!.status, 'BLOCKED');
     });
   }
 
-  await t.test('.git in a parent folder: contamination, and the providers root itself is refused', async () => {
-    const w = fakeWindows('r19-git');
-    fs.mkdirSync(path.join(w.root, '.git'));
-    assert.deepEqual(scanDirectory(w.root, { platform: 'win32', profileDir: w.profile }).map((f) => `${f.name}:${f.classification}`), ['.git:contamination']);
-    assert.equal(resolveRoot(w).status, 'INVALID');
-    assert.equal(inspectWork(w).status, 'UNAVAILABLE');
+  await t.test('(RW-W02 shape) an instruction file and personal provider folders in the user profile no longer drive the verdict', async () => {
+    const w = fakeWindows('r19-profile');
+    writeFile(path.join(w.profile, 'CLAUDE.md'), 'personal instructions\n');
+    fs.mkdirSync(path.join(w.profile, '.claude'));
+    fs.mkdirSync(path.join(w.profile, '.codex'));
     const a = await assessReadiness(fakeOpts(w));
+    assert.equal(a.environment.workRoot.status, 'NOT_CONFIGURED');
+    assert.equal(a.environment.workingDirectory.isolation, 'UNAVAILABLE');
+    assert.deepEqual(a.environment.workingDirectory.findings, []);
+    for (const p of a.providers) assert.equal(p.stages[2]!.status, 'INCOMPLETE', p.provider);
+  });
+
+  await t.test('.git in a parent folder: contamination, and the work root is refused (inside a Git work tree)', async () => {
+    const w = fakeWindows('r19-git');
+    const drive = driveOf(w);
+    fs.mkdirSync(path.join(drive.hostOf('C:\\Parent'), '.git'), { recursive: true });
+    assert.deepEqual(scanDirectory(drive.hostOf('C:\\Parent'), { platform: 'win32', profileDir: w.profile }).map((f) => `${f.name}:${f.classification}`), ['.git:contamination']);
+    const a = await withWorkRoot(w, { workRootOverride: PARENT_WORK_ROOT });
+    assert.equal(a.environment.workRoot.status, 'INVALID');
+    assert.match(a.environment.workRoot.reason, /V8: .*\.git.*Git work tree/);
     for (const p of a.providers) assert.equal(p.stages[2]!.status, 'BLOCKED');
   });
 
-  await t.test('personal provider folders in the user profile are reported as uncertain, not contamination', () => {
-    const w = fakeWindows('r19-personal');
-    fs.mkdirSync(path.join(w.profile, '.claude'));
-    fs.mkdirSync(path.join(w.profile, '.codex'));
-    const wd = inspectWork(w);
-    const f = inFixture(w, wd.findings);
-    assert.deepEqual(f.map((x) => `${x.name}:${x.classification}`).sort(), ['.claude:personal-home', '.codex:personal-home']);
-    assert.equal(wd.isolation, 'UNCERTAIN');
-  });
-
-  await t.test('a non-empty working directory is contamination; its content is never named, changed or removed', async () => {
+  await t.test('a non-empty, unmarked work root is FOREIGN; its content is never named, changed or removed', async () => {
     const w = fakeWindows('r19-nonempty');
-    writeFile(path.join(workOf(w), 'leftover-secret-name.txt'), 'x');
-    const wd = inspectWork(w);
-    assert.equal(wd.status, 'NOT_EMPTY');
-    assert.equal(wd.entryCount, 1);
-    assert.equal(wd.isolation, 'CONTAMINATED');
-    assert.doesNotMatch(JSON.stringify(wd), /leftover-secret-name/);
-    const a = await assessReadiness(fakeOpts(w));
-    assert.ok(a.initPlan.steps.some((s) => s.action === 'skip' && s.path === workOf(w)));
+    const drive = driveOf(w);
+    writeFile(path.join(drive.hostOf(WORK_ROOT), 'leftover-secret-name.txt'), 'x');
+    const a = await withWorkRoot(w);
+    assert.equal(a.environment.workRoot.status, 'FOREIGN');
+    assert.equal(a.environment.workRoot.entryCount, 1);
+    assert.doesNotMatch(JSON.stringify(a), /leftover-secret-name/);
     applyInitialization(a.initPlan);
-    assert.deepEqual(fs.readdirSync(workOf(w)), ['leftover-secret-name.txt']);
+    assert.deepEqual(fs.readdirSync(drive.hostOf(WORK_ROOT)), ['leftover-secret-name.txt']);
   });
 
-  await t.test('inaccessible locations are reported as uncertain, never as clean', () => {
+  await t.test('inaccessible locations are reported as uncertain, never as clean', async () => {
     const w = fakeWindows('r19-eacces');
-    const lstat = (p: string): fs.Stats => {
-      if (p === path.join(w.localAppData, 'AGENTS.md')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
-      return fixtureOnlyLstat(w)(p);
-    };
-    const wd = inspectWork(w, { lstat });
-    const f = inFixture(w, wd.findings).find((x) => x.name === 'AGENTS.md')!;
+    const drive = driveOf(w);
+    const io = { ...drive, lstat: (p: string): fs.Stats => (/[\\/]AGENTS\.md$/.test(p) ? (() => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); })() : drive.lstat(p)) };
+    const a = await withWorkRoot(w, { workRootIo: io });
+    const f = a.environment.workingDirectory.findings.find((x) => x.name === 'AGENTS.md')!;
     assert.equal(f.classification, 'inaccessible');
-    assert.notEqual(wd.isolation, 'NO_CONTAMINATION_FOUND');
+    assert.equal(a.environment.workingDirectory.isolation, 'UNCERTAIN');
+    assert.equal(a.environment.workRoot.status, 'UNCERTAIN');
   });
 
-  await t.test('the result never claims proof of isolation', () => {
+  await t.test('the result never claims proof of isolation', async () => {
     const w = fakeWindows('r19-limits');
-    const wd = inspectWork(w);
+    const wd = (await withWorkRoot(w)).environment.workingDirectory;
     assert.deepEqual(wd.limitations, [...ISOLATION_LIMITATIONS]);
     assert.ok(wd.limitations.some((l) => /cannot prove/.test(l) && /cloud-synchronized skills/.test(l) && /hooks/.test(l)));
     assert.equal(wd.isolation, 'NO_CONTAMINATION_FOUND');
     assert.match(wd.isolationReason, /not proof/);
-  });
-
-  await t.test('a working directory inside the repository or a personal provider folder is invalid', () => {
-    const w = fakeWindows('r19-invalid');
-    const inRepo = inspectWorkingDirectory({ platform: 'win32', profileDir: w.profile, repoRoot: REPO_ROOT, root: { ...resolveRoot(w), path: path.join(REPO_ROOT, 'x', 'providers') } });
-    assert.equal(inRepo.status, 'INVALID');
-    const inPersonal = inspectWorkingDirectory({ platform: 'win32', profileDir: w.profile, repoRoot: REPO_ROOT, root: { ...resolveRoot(w), path: path.join(w.profile, '.claude', 'b', 'providers') } });
-    assert.equal(inPersonal.status, 'INVALID');
   });
 });
 
@@ -177,13 +173,13 @@ test('R20 six-stage reporting never implies authentication, billing, subscriptio
     assert.match(c.stages[4]!.checkedOffline, /CLEAR/);
   });
 
-  await t.test('every offline prerequisite met, including an approved identity: still no authority and stages 4 to 6 unchanged', async () => {
+  await t.test('every offline prerequisite met (synthetic work-root evidence), including an approved identity: still no authority and stages 4 to 6 unchanged', async () => {
     const w = fakeWindows('r20-ready');
     const exe = installFakeClaudeNpm(w);
-    const probe = mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null));
-    applyInitialization((await assessReadiness(fakeOpts(w, { probe }))).initPlan);
-    const approvedIdentities = [{ provider: 'claude' as const, sha256: sha256Of(fs.readFileSync(exe)), publisher: 'Anthropic, PBC', version: '2.1.322', approvedIn: 'test' }];
-    const a = await assessReadiness(fakeOpts(w, { probe, approvedIdentities }));
+    const opts = readyOptions(w, exe, sha256Of(fs.readFileSync(exe)));
+    applyInitialization((await assessReadiness(opts)).initPlan);
+    const a = await assessReadiness(opts);
+    assert.equal(a.environment.workRoot.status, 'OK');
     const c = a.providers.find((p) => p.provider === 'claude')!;
     checkFixed(c);
     assert.equal(a.environment.workingDirectory.isolation, 'NO_CONTAMINATION_FOUND');
@@ -206,8 +202,10 @@ test('R20 six-stage reporting never implies authentication, billing, subscriptio
     assert.match(md, /not account-side billing verification/);
     assert.doesNotMatch(json, /[0-9a-f]{64}/, 'no full SHA-256 in the report');
     assert.doesNotMatch(json, /"preconditions"/, 'internal plan conditions are not reported');
-    const report = JSON.parse(json) as { schemaVersion: number; assignment: string; summary: { executionAuthorized: boolean; identity: string }[] };
-    assert.equal(report.schemaVersion, 2);
+    const report = JSON.parse(json) as { schemaVersion: number; assignment: string; summary: { executionAuthorized: boolean; identity: string; workRoot: string }[] };
+    assert.equal(report.schemaVersion, 3);
+    assert.ok(report.summary.every((s) => s.workRoot === 'NOT_CONFIGURED'));
+    assert.match(md, /## Runtime work root/);
     assert.equal(report.assignment, READINESS_ASSIGNMENT_ID);
     assert.ok(report.summary.every((s) => s.executionAuthorized === false));
     assert.ok(report.summary.some((s) => /^sha256 [0-9a-f]{16}$/.test(s.identity)));
@@ -331,11 +329,18 @@ test('R22 links and junctions are refused at every level (C6)', async (t) => {
     assert.deepEqual(fs.readdirSync(target), []);
   });
 
-  await t.test('the working directory is a link', () => {
-    const w = fakeWindows('r22-work');
-    makeDirLink(tempDir('r22-work-target'), workOf(w));
-    const wd = inspectWork(w);
-    assert.equal(wd.status, 'INVALID');
+  await t.test('the work root, attempts\\ or an ancestor is a link (RW-L08)', async () => {
+    for (const [what, link] of [['work root', WORK_ROOT], ['ancestor', 'C:\\Parent'], ['attempts', `${WORK_ROOT}\\attempts`]] as const) {
+      const w = fakeWindows('r22-work');
+      const drive = driveOf(w);
+      if (what === 'attempts') fs.mkdirSync(drive.hostOf(WORK_ROOT), { recursive: true });
+      const target = tempDir('r22-work-target');
+      makeDirLink(target, drive.hostOf(link));
+      const a = await withWorkRoot(w, { workRootOverride: what === 'ancestor' ? PARENT_WORK_ROOT : WORK_ROOT });
+      assert.equal(a.environment.workRoot.status, 'INVALID', what);
+      assert.match(a.environment.workRoot.reason, /V7: .*link or junction/, what);
+      assert.deepEqual(fs.readdirSync(target), [], `${what}: nothing written through the link`);
+    }
   });
 
   await t.test('an isolation file replaced by a link is drift and is not followed', { skip: IS_WINDOWS ? 'file links need Developer Mode or privileges on Windows' : false }, async () => {
@@ -345,7 +350,7 @@ test('R22 links and junctions are refused at every level (C6)', async (t) => {
     const elsewhere = writeFile(path.join(tempDir('r22-file-target'), 'config.toml'), 'personal\n');
     fs.rmSync(cfg);
     fs.symlinkSync(elsewhere, cfg, 'file');
-    const h = inspectHome(resolveRoot(w), 'codex');
+    const h = inspectHome(resolveRoot(w), 'codex', nodeGuard());
     assert.equal(h.status, 'MODIFIED');
     assert.deepEqual(h.templateFiles, [{ name: 'config.toml', state: 'not-a-regular-file' }]);
     applyInitialization((await assessReadiness(fakeOpts(w))).initPlan);

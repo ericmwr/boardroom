@@ -20,22 +20,35 @@
  * - 004B.2: no existing ancestor of the root may be a link or junction; the
  *   ownership marker is validated field by field (F-008); every condition the
  *   plan relied on is re-checked immediately before the first write and
- *   before each write (F-009); the empty working directory is part of the
- *   plan (C8). The marker is an organizational safeguard, not a security
- *   boundary.
+ *   before each write (F-009). The marker is an organizational safeguard,
+ *   not a security boundary.
+ * - 005B.2B (ADR-007): initialization never plans or creates a working
+ *   directory or a runtime work root (the legacy <parent of root>\work step
+ *   is removed); creating the work root is a separate, authorized step (S4).
+ *   Contract D of a home is read by the readiness probe and never repaired.
+ * - 005B.2C (Architect finding A-019-03): every inspection runs after the
+ *   single readiness probe and through the ordered guard (fs-guard.ts). A
+ *   component's own metadata is taken only after its parent passed every
+ *   reparse-point detection; a home is listed, and its marker and templates
+ *   are read, only once the home itself passed. On Windows, without a usable
+ *   probe answer, the root or home is UNVERIFIED and nothing inside it is
+ *   inspected. Marker and template reads are verified reads (same device
+ *   and file ID before and after opening). Revalidation and application
+ *   (--init --apply, not authorized on Eric's PC) keep their Node checks.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvView } from './env-access.ts';
+import { componentsOf, FsGuard, NATIVE_VERIFIED_READ_IO, readVerifiedFile, type ProbeNode, type ProbeTarget } from './fs-guard.ts';
+import type { SecurityProbeResult } from './metadata-probe.ts';
 import { PROVIDER_SPECS } from './providers.ts';
-import { workDirFor } from './isolation.ts';
 import { HOME_MARKER_FILE, MARKER_KEYS, MARKER_SCHEMA, MARKER_SCHEMA_VERSION, markerContent, shortHash, templateSetHash, templateSetId, TEMPLATES } from './templates.ts';
 import {
   READINESS_PROVIDERS,
   type DirectoryPrecondition,
   type HomeAssessment,
+  type HomePrivacyReport,
   type MarkerState,
-  type WorkingDirectoryReport,
   type InitPlan,
   type InitResult,
   type InitStep,
@@ -100,36 +113,73 @@ export function defaultProvidersRoot(platform: NodeJS.Platform, env: EnvView, ho
   return path.join(base, 'Boardroom', 'providers');
 }
 
-export function resolveProvidersRoot(o: RootOptions): ProvidersRootInfo {
+/**
+ * The guard for the providers root and the homes: host path rules; on
+ * Windows the probe tree and answer (none = every component unverified).
+ */
+export function homesGuard(platform: NodeJS.Platform, probe: { nodes: readonly ProbeNode[]; result: SecurityProbeResult | null } | null): FsGuard {
+  return new FsGuard({ api: path, caseInsensitive: platform === 'win32', lstat: (p) => fs.lstatSync(p), ...(platform === 'win32' ? { probe: probe ?? { nodes: [], result: null } } : {}) });
+}
+
+/** The providers root's location by its text only (no file-system access), or a refusal. */
+export function providersRootLocation(o: RootOptions): { root: string | null; source: ProvidersRootInfo['source']; refusal: ProvidersRootInfo | null } {
   const source: ProvidersRootInfo['source'] = o.override !== undefined ? 'override' : 'default';
   const root = o.override ?? defaultProvidersRoot(o.platform, o.env, o.homeDir);
-  const invalid = (reason: string, p: string | null = root): ProvidersRootInfo => ({ path: p, source, status: 'INVALID', reason, exists: p !== null && lstatOrNull(p) !== null, missingAncestors: [] });
-  if (root === null) return { path: null, source, status: 'UNAVAILABLE', reason: 'LOCALAPPDATA is not set, so the default location cannot be determined.', exists: false, missingAncestors: [] };
-  if (!path.isAbsolute(root)) return invalid('The providers root must be an absolute path.');
-  if (isWithin(root, o.repoRoot, o.platform) || isWithin(o.repoRoot, root, o.platform)) return invalid('The providers root must lie outside the Boardroom Git repository.');
+  const refuse = (status: ProvidersRootInfo['status'], reason: string): { root: string | null; source: ProvidersRootInfo['source']; refusal: ProvidersRootInfo } => ({ root, source, refusal: { path: root, source, status, reason, exists: false, missingAncestors: [] } });
+  if (root === null) return refuse('UNAVAILABLE', 'LOCALAPPDATA is not set, so the default location cannot be determined.');
+  if (!path.isAbsolute(root)) return refuse('INVALID', 'The providers root must be an absolute path.');
+  if (isWithin(root, o.repoRoot, o.platform) || isWithin(o.repoRoot, root, o.platform)) return refuse('INVALID', 'The providers root must lie outside the Boardroom Git repository.');
   for (const personal of ['.claude', '.codex', '.grok', '.claude.json']) {
-    if (isWithin(root, path.join(o.homeDir, personal), o.platform)) return invalid(`The providers root must not lie inside a personal provider location (~/${personal}).`);
+    if (isWithin(root, path.join(o.homeDir, personal), o.platform)) return refuse('INVALID', `The providers root must not lie inside a personal provider location (~/${personal}).`);
   }
-  // Walk up to the nearest existing ancestor: nothing on the way may be a link, and at most two levels may be missing.
-  const missing: string[] = [];
-  let cur = root;
-  for (;;) {
-    const st = lstatOrNull(cur);
-    if (st !== null) {
-      if (st.isSymbolicLink()) return invalid('The providers root or one of its parents is a symbolic link or junction; Boardroom does not follow links.');
-      if (!st.isDirectory()) return invalid('The providers root or one of its parents exists but is not a directory.');
-      break;
+  return { root, source, refusal: null };
+}
+
+/**
+ * What the single readiness probe must read for the providers root (Windows):
+ * the root's chain, each home, and each home's own files (marker and
+ * templates). Pure; the probe walks it root to leaf.
+ */
+export function homesProbeTargets(o: RootOptions): ProbeTarget[] {
+  const loc = providersRootLocation(o);
+  if (loc.refusal !== null || loc.root === null) return [];
+  const out: ProbeTarget[] = [];
+  for (const provider of READINESS_PROVIDERS) {
+    const home = homePath(loc.root, provider);
+    // Contract D needs the home's own access list; its parents and files: attributes only.
+    out.push({ path: home, api: path, caseInsensitive: o.platform === 'win32', acl: 'leaf' });
+    for (const f of [HOME_MARKER_FILE, ...TEMPLATES[provider].map((t) => t.fileName)]) out.push({ path: path.join(home, f), api: path, caseInsensitive: o.platform === 'win32', acl: 'none' });
+  }
+  return out;
+}
+
+export function resolveProvidersRoot(o: RootOptions, guard: FsGuard): ProvidersRootInfo {
+  const loc = providersRootLocation(o);
+  if (loc.refusal !== null) return loc.refusal;
+  const root = loc.root!;
+  const source = loc.source;
+  // Root to leaf: each component only after its parent passed every reparse-point detection.
+  const comps = componentsOf(root, path);
+  let lastDir = -1;
+  for (let k = 0; k < comps.length; k++) {
+    const v = guard.dir(comps[k]!);
+    if (v.state === 'directory') {
+      lastDir = k;
+      continue;
     }
-    missing.unshift(cur);
-    if (missing.length > MAX_MISSING_ANCESTORS + 1) return invalid('Too many missing parent directories; the location looks wrong.');
-    const parent = path.dirname(cur);
-    if (parent === cur) return invalid('No existing parent directory was found.');
-    cur = parent;
+    if (v.state === 'absent') break;
+    const exists = k === comps.length - 1;
+    if (v.state === 'link' || v.state === 'reparse-point') return { path: root, source, status: 'INVALID', reason: 'The providers root or one of its parents is a symbolic link or junction (or another reparse point); Boardroom does not follow links.', exists, missingAncestors: [] };
+    if (v.state === 'not-a-directory') return { path: root, source, status: 'INVALID', reason: 'The providers root or one of its parents exists but is not a directory.', exists, missingAncestors: [] };
+    return { path: root, source, status: 'UNVERIFIED', reason: `The providers root or one of its parents could not be verified, so nothing beneath it was inspected: ${v.reason}`, exists: false, missingAncestors: [] };
   }
-  const linkProblem = linkInAncestors(cur);
-  if (linkProblem !== null) return invalid(linkProblem);
-  const git = enclosingGitTree(cur);
-  if (git !== null) return invalid('The providers root lies inside a Git work tree; it must stay outside every repository.');
+  if (lastDir === -1) return { path: root, source, status: 'INVALID', reason: 'No existing parent directory was found.', exists: false, missingAncestors: [] };
+  const missing = comps.slice(lastDir + 1);
+  if (missing.length > MAX_MISSING_ANCESTORS + 1) return { path: root, source, status: 'INVALID', reason: 'Too many missing parent directories; the location looks wrong.', exists: false, missingAncestors: [] };
+  // Presence of .git inside each verified folder (the folders themselves already passed).
+  for (let k = lastDir; k >= 0; k--) {
+    if (lstatOrNull(path.join(comps[k]!, '.git')) !== null) return { path: root, source, status: 'INVALID', reason: 'The providers root lies inside a Git work tree; it must stay outside every repository.', exists: missing.length === 0, missingAncestors: [] };
+  }
   const exists = missing.length === 0;
   return { path: root, source, status: 'OK', reason: exists ? 'Exists.' : 'Does not exist yet (initialization would create it).', exists, missingAncestors: missing.filter((m) => m !== root) };
 }
@@ -145,9 +195,9 @@ export function linkInAncestors(dir: string): string | null {
     try {
       st = fs.lstatSync(cur);
     } catch (e) {
-      return `A parent folder of the providers root could not be verified (${(e as NodeJS.ErrnoException).code ?? 'error'}); Boardroom fails closed.`;
+      return `A parent folder could not be verified (${(e as NodeJS.ErrnoException).code ?? 'error'}); Boardroom fails closed.`;
     }
-    if (st.isSymbolicLink()) return 'A parent folder of the providers root is a symbolic link or junction; Boardroom does not follow links.';
+    if (st.isSymbolicLink()) return 'A parent folder is a symbolic link or junction; Boardroom does not follow links.';
     const parent = path.dirname(cur);
     if (parent === cur) return null;
     cur = parent;
@@ -158,6 +208,7 @@ export function homePath(root: string, provider: ReadinessProvider): string {
   return path.join(root, provider);
 }
 
+/** Revalidation and application only (Node checks; --init --apply). */
 function readOwnFile(p: string): string | null {
   try {
     const st = fs.lstatSync(p);
@@ -166,6 +217,11 @@ function readOwnFile(p: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Inspection: a verified read through the guard (A-019-03). */
+function readGuarded(guard: FsGuard, p: string): string | null {
+  return readVerifiedFile(guard, p, OWN_FILE_READ_LIMIT, NATIVE_VERIFIED_READ_IO).text;
 }
 
 /** Device and file identity of an existing directory (not a link), or null. */
@@ -223,35 +279,49 @@ export function validateMarker(text: string | null, provider: ReadinessProvider)
   return { state: 'valid', reason: 'Valid Boardroom marker for this provider and template set.' };
 }
 
-function templateFileState(home: string, fileName: string, content: string, entries: readonly string[]): TemplateFileState {
+function templateFileState(guard: FsGuard, home: string, fileName: string, content: string, entries: readonly string[]): TemplateFileState {
   if (!entries.includes(fileName)) return 'absent';
   const p = path.join(home, fileName);
-  try {
-    const st = fs.lstatSync(p);
-    if (st.isSymbolicLink() || !st.isFile()) return 'not-a-regular-file';
-  } catch {
-    return 'not-a-regular-file';
-  }
-  const text = readOwnFile(p);
+  if (guard.leaf(p).state !== 'file') return 'not-a-regular-file';
+  const text = readGuarded(guard, p);
   return text !== null && shortHash(text) === shortHash(content) ? 'matches' : 'differs';
 }
 
+export const HOME_PRIVACY_NOT_APPLICABLE: HomePrivacyReport = { privacy: 'NOT_APPLICABLE', reason: 'The dedicated home does not exist as a plain folder; contract D does not apply.', contract: null };
+export const HOME_PRIVACY_NOT_EVALUATED: HomePrivacyReport = { privacy: 'NOT_EVALUATED', reason: 'Contract D (owner and access list of the home) was not read in this run.', contract: null };
+
+/** Homes whose access list contract D applies to: existing plain folders. */
+export const HOME_PRIVACY_UNVERIFIED: HomePrivacyReport = { privacy: 'NOT_EVALUATED', reason: 'Contract D was not read: the home could not be cleared by every reparse-point detection.', contract: null };
+
+export function homeNeedsPrivacyCheck(h: HomeAssessment): boolean {
+  return h.path !== null && (h.status === 'EMPTY' || h.status === 'INITIALIZED' || h.status === 'MODIFIED' || h.status === 'FOREIGN');
+}
+
 /** Read-only inspection of one dedicated home. */
-export function inspectHome(rootInfo: ProvidersRootInfo, provider: ReadinessProvider): HomeAssessment {
+export function inspectHome(rootInfo: ProvidersRootInfo, provider: ReadinessProvider, guard: FsGuard): HomeAssessment {
+  const h = inspectHomeOnly(rootInfo, provider, guard);
+  if (h.status === 'UNVERIFIED') return { ...h, privacy: HOME_PRIVACY_UNVERIFIED };
+  return homeNeedsPrivacyCheck(h) ? { ...h, privacy: HOME_PRIVACY_NOT_EVALUATED } : h;
+}
+
+function inspectHomeOnly(rootInfo: ProvidersRootInfo, provider: ReadinessProvider, guard: FsGuard): HomeAssessment {
   const spec = PROVIDER_SPECS[provider];
   const templates = TEMPLATES[provider];
-  const base = { provider, homeVariable: spec.homeVariable, markerPresent: false, marker: { state: 'not-inspected' as MarkerState, reason: 'Not inspected.' }, otherEntryCount: null as number | null };
+  const base = { provider, homeVariable: spec.homeVariable, markerPresent: false, marker: { state: 'not-inspected' as MarkerState, reason: 'Not inspected.' }, otherEntryCount: null as number | null, privacy: HOME_PRIVACY_NOT_APPLICABLE };
   const notInspected = templates.map((t) => ({ name: t.fileName, state: 'not-inspected' as TemplateFileState }));
   const absentFiles = templates.map((t) => ({ name: t.fileName, state: 'absent' as TemplateFileState }));
   if (rootInfo.status !== 'OK' || rootInfo.path === null) {
-    return { ...base, path: rootInfo.path === null ? null : homePath(rootInfo.path, provider), status: rootInfo.status === 'INVALID' ? 'INVALID' : 'UNAVAILABLE', reason: `Providers root: ${rootInfo.reason}`, templateFiles: notInspected };
+    const status = rootInfo.status === 'INVALID' ? 'INVALID' : rootInfo.status === 'UNVERIFIED' ? 'UNVERIFIED' : 'UNAVAILABLE';
+    return { ...base, path: rootInfo.path === null ? null : homePath(rootInfo.path, provider), status, reason: `Providers root: ${rootInfo.reason}`, templateFiles: notInspected };
   }
   const home = homePath(rootInfo.path, provider);
-  const st = lstatOrNull(home);
   const markerAbsent = { state: 'absent' as MarkerState, reason: 'No marker.' };
-  if (st === null) return { ...base, marker: markerAbsent, path: home, status: 'ABSENT', reason: 'The dedicated home does not exist yet.', templateFiles: absentFiles };
-  if (st.isSymbolicLink()) return { ...base, path: home, status: 'INVALID', reason: 'The dedicated home is a symbolic link or junction; Boardroom does not follow links.', templateFiles: notInspected };
-  if (!st.isDirectory()) return { ...base, path: home, status: 'INVALID', reason: 'A file exists where the dedicated home directory should be.', templateFiles: notInspected };
+  // The home's own metadata only after the root passed; its contents only after the home itself passed.
+  const v = guard.dir(home);
+  if (v.state === 'absent') return { ...base, marker: markerAbsent, path: home, status: 'ABSENT', reason: 'The dedicated home does not exist yet.', templateFiles: absentFiles };
+  if (v.state === 'link' || v.state === 'reparse-point') return { ...base, path: home, status: 'INVALID', reason: `The dedicated home is a ${v.state === 'link' ? 'symbolic link or junction' : 'reparse point (ReparsePoint attribute)'}; Boardroom does not follow links.`, templateFiles: notInspected };
+  if (v.state === 'not-a-directory') return { ...base, path: home, status: 'INVALID', reason: 'A file exists where the dedicated home directory should be.', templateFiles: notInspected };
+  if (v.state !== 'directory') return { ...base, path: home, status: 'UNVERIFIED', reason: `The dedicated home could not be verified, so nothing inside it was listed or read: ${v.reason}`, templateFiles: notInspected };
   const entries = listSorted(home);
   if (entries === null) return { ...base, path: home, status: 'INVALID', reason: 'The dedicated home could not be listed.', templateFiles: notInspected };
   const own = new Set([HOME_MARKER_FILE, ...templates.map((t) => t.fileName)]);
@@ -268,11 +338,11 @@ export function inspectHome(rootInfo: ProvidersRootInfo, provider: ReadinessProv
       templateFiles: notInspected,
     };
   }
-  const marker = validateMarker(readOwnFile(path.join(home, HOME_MARKER_FILE)), provider);
+  const marker = validateMarker(readGuarded(guard, path.join(home, HOME_MARKER_FILE)), provider);
   if (marker.state !== 'valid' && marker.state !== 'template-set-mismatch') {
     return { ...base, marker, markerPresent: true, path: home, status: 'INVALID', reason: `Ownership marker ${marker.state}: ${marker.reason} Nothing in the directory is changed.`, otherEntryCount: other, templateFiles: notInspected };
   }
-  const files = templates.map((t) => ({ name: t.fileName, state: templateFileState(home, t.fileName, t.content, entries) }));
+  const files = templates.map((t) => ({ name: t.fileName, state: templateFileState(guard, home, t.fileName, t.content, entries) }));
   const allMatch = files.every((f) => f.state === 'matches') && marker.state === 'valid';
   const otherNote = other > 0 ? ` ${other} other entr${other === 1 ? 'y' : 'ies'} present (for example a provider sign-in store); not inspected.` : '';
   return {
@@ -295,7 +365,7 @@ export function inspectHome(rootInfo: ProvidersRootInfo, provider: ReadinessProv
  * The exact list of proposed file-system changes, and the conditions they
  * rely on. Computing it changes nothing.
  */
-export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly HomeAssessment[], work: WorkingDirectoryReport | null = null): InitPlan {
+export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly HomeAssessment[], guard: FsGuard): InitPlan {
   const steps: InitStep[] = [];
   const blocked: InitPlan['blocked'] = [];
   const preconditions: DirectoryPrecondition[] = [];
@@ -305,6 +375,7 @@ export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly 
   }
   const root = rootInfo.path;
   const existingDir = (p: string, entries: boolean, provider: ReadinessProvider | null = null, markerHash: string | null = null): boolean => {
+    if (guard.dir(p).state !== 'directory') return false;
     const id = dirIdentity(p);
     if (id === null) return false;
     const list = entries ? listSorted(p) : null;
@@ -313,7 +384,7 @@ export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly 
     return true;
   };
   const absent = (p: string, provider: ReadinessProvider | null = null): boolean => {
-    if (lstatOrNull(p) !== null) return false;
+    if (guard.dir(p).state !== 'absent') return false;
     preconditions.push({ path: p, state: 'absent', identity: null, entries: null, markerHash: null, provider });
     return true;
   };
@@ -338,23 +409,7 @@ export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly 
   for (const a of rootInfo.missingAncestors) steps.push({ action: 'create-directory', path: a, provider: null, reason: 'Boardroom folder (absent)' });
   if (!rootInfo.exists) steps.push({ action: 'create-directory', path: root, provider: null, reason: 'Providers root (absent)' });
 
-  // The empty working directory (C8).
-  const workPath = workDirFor(rootInfo);
-  if (work !== null && workPath !== null) {
-    if (work.status === 'ABSENT') {
-      const parent = path.dirname(workPath);
-      const parentPlanned = rootInfo.missingAncestors.includes(parent) || parent === root;
-      if (!parentPlanned && !preconditions.some((pc) => pc.path === parent)) existingDir(parent, false);
-      if (absent(workPath)) steps.push({ action: 'create-directory', path: workPath, provider: null, reason: 'Empty Boardroom working directory (absent)' });
-      else blocked.push({ provider: null, reason: 'Working directory: it appeared during inspection; run the diagnostic again.' });
-    } else if (work.status === 'EMPTY') {
-      if (existingDir(workPath, true) && preconditions.at(-1)?.entries?.length === 0) steps.push({ action: 'keep', path: workPath, provider: null, reason: 'Empty working directory present; unchanged.' });
-      else blocked.push({ provider: null, reason: 'Working directory: it changed during inspection; run the diagnostic again.' });
-    } else {
-      blocked.push({ provider: null, reason: `Working directory ${work.status}: ${work.reason}` });
-      steps.push({ action: 'skip', path: workPath, provider: null, reason: `Not touched (${work.status}).` });
-    }
-  }
+  // 005B.2B: no working-directory step. The runtime work root is never created by initialization.
 
   for (const provider of READINESS_PROVIDERS) {
     const h = homes.find((x) => x.provider === provider);
@@ -364,7 +419,7 @@ export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly 
       blocked.push({ provider, reason });
       steps.push({ action: 'skip', path: home, provider, reason: `Not touched (${reason.split(':')[0]}).` });
     };
-    if (h.status === 'FOREIGN' || h.status === 'INVALID' || h.status === 'UNAVAILABLE') {
+    if (h.status === 'FOREIGN' || h.status === 'INVALID' || h.status === 'UNAVAILABLE' || h.status === 'UNVERIFIED') {
       skipAll(`${h.status}: ${h.reason}`);
       continue;
     }
@@ -380,7 +435,7 @@ export function planInitialization(rootInfo: ProvidersRootInfo, homes: readonly 
         : h.status === 'EMPTY'
           ? existingDir(home, true, provider) && preconditions.at(-1)?.entries?.length === 0
           : existingDir(home, true, provider, (() => {
-              const t = readOwnFile(markerPath);
+              const t = readGuarded(guard, markerPath);
               return t === null ? null : shortHash(t);
             })()) && preconditions.at(-1)?.markerHash !== null;
     if (!ok) {

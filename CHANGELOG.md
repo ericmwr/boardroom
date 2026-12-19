@@ -8,6 +8,179 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.2H — S2 Windows verification closeout (documentation only)
+
+#### Recorded
+- Native Windows run 3 of PR #8 at `eed153f` (fingerprint
+  `9421aed0a523fcec`, 114 files; Node 24.20.0; Windows PowerShell
+  5.1.26100.10248; Windows 10.0.26300; readiness tool 0.3.1, schema 3),
+  **accepted by the Architect** from the logs and both reports
+  (Architect-supplied evidence; Claude ran nothing natively). Typecheck
+  exit 0; readiness 282/277/0/5, exit 0; M0A 161/148/0/13 retained from
+  run 2 (only R24 and documentation changed since). R24 1, 1b, 1c, R30
+  RW-W08/RW-W10 and R32 pass; RW-W01, RW-W02, RW-W03 and RW-W16 pass;
+  RW-W07 skipped (optional). Evidence ids
+  `boardroom-readiness-2026-12-19T20-32-26-266Z` and
+  `boardroom-readiness-2026-12-19T20-32-28-882Z`. Record:
+  `docs/reviews/M0B-prep/005B.2-windows-s2-verification-evidence.md`.
+- A-020-02 resolved. Step S2 is technically verified, pending Eric's
+  final merge of PR #8.
+- Unchanged: ADR-005 and ADR-007 Proposed; M0A closed; M0B not
+  authorized; A-020-01 open before any `--init --apply` authorization;
+  RW-W29 withdrawn (simulated coverage only); no work-root location
+  approved; S3 not authorized. No code, test or dependency change;
+  source fingerprint unchanged.
+
+### Assignment 005B.2F — Windows run 2 R24 correction
+
+#### Recorded
+- Native run 2 of `e9b226f` (Architect-supplied evidence): readiness
+  280/273/2 failed/5 skipped; the only failure is R24 subtest 1 (and its
+  parent). R30 RW-W08/RW-W10 and R32 passed.
+- Root cause (A-020-02): R24 subtest 1 validated the work root without
+  probe evidence; on Windows that correctly inspects nothing (005B.2C
+  contract). Test defect, not a production defect. 005B.2E's attribution
+  of this subtest to fixture routing is corrected.
+
+#### Changed (tests and documentation only)
+- R24 subtest 1 supplies verified (emulated) probe evidence on the real
+  file system where the platform requires it; assertions unchanged and
+  extended to the assessment's own finding.
+- New R24 1b (every host) and 1c (native Windows): without probe
+  evidence nothing is listed or entered and the result is `UNCERTAIN`.
+- Windows guide: readiness 282/277/0/5 expected. Fingerprint
+  `9421aed0a523fcec`. A-020-01 tracked separately, unauthorized.
+
+### Assignment 005B.2E — Native Windows S2 run 1 failure investigation
+
+#### Recorded
+- Native run 1 of `5022389` (Eric; logs read by the Architect): M0A
+  161/148/0/13; readiness 260/203/53 failed/4 skipped. Record:
+  `docs/milestones/005B.2E-windows-run-1-investigation.md`.
+- Root cause 1 (confirmed): the test-only emulated probe decided between
+  the simulated drive and the host by path form; on Windows physical
+  fixture paths also have drive letters, so homes were looked up on the
+  simulated drive and became `UNVERIFIED`. Reproduced in the cloud (50
+  failures in the same groups). No production defect.
+- RW-W29: Node's `lstat` does not report a junction to a volume GUID
+  path as a link (libuv), and threw `EISDIR` in cleanup, which may have
+  hidden the test's own result. Recovery of the fixture left on Eric's
+  PC is a separate recommendation for review
+  (`docs/milestones/005B.2E-w29-fixture-recovery.md`), not carried out.
+- 262 versus 260 tests: a skipped test's subtests are not counted (R31 H).
+- Finding F-2E-1 for the Architect: `--init --apply` revalidation relies
+  on `lstat` only (not changed; initialization not authorized).
+
+#### Changed (tests and documentation only)
+- Explicit registry of physical fixture roots (`tempDir()`) and
+  `classifyFixturePath`; ambiguous fixture paths are refused; R26 RW-L09
+  no longer filters nodes by `C:`.
+- `removeFixtureSafely` / `withDisposableFixture`: fixture removal never
+  enters a link or reparse point (listing type or `lstat`), never removes
+  recursively, and never hides a test failure. RW-W29 (junction to a
+  real volume) is withdrawn from R30.
+- New R32 (fixture path classification with Windows-form physical paths,
+  safe removal, RW-W29 equivalent without a real volume).
+- Windows guide: readiness 280/275/0/5 expected; RW-W29 withdrawn;
+  cleanup warnings. Source fingerprint `b1ddd42843c3f7a9`; readiness
+  tool unchanged (0.3.1, `005B.2C`).
+
+### Assignment 005B.2C — S2 file-system inspection ordering corrections
+
+#### Recorded
+- Grok Review 019 approved native Windows verification of 005B.2B. The
+  Architect's independent findings A-019-01 (work-root inspection
+  order), A-019-02 (marker content without ownership evidence) and
+  A-019-03 (provider-home inspection order) are accepted and corrected
+  before any native run. F-S2-3 accepted as implemented; F-S2-2 (no
+  location approved) and F-S2-10 (PowerShell 5.1) await native evidence.
+
+#### Changed
+- The single readiness probe walks a tree root to leaf: each node names
+  its parent node and is inspected only when the parent is a plain
+  directory (`skipped-unverified-parent` otherwise; `not-found` for a
+  missing node); access lists only for plain directories that need one
+  (work-root chain, `attempts\`, homes). Request validation and output
+  parsing are strict for the new shape.
+- New `src/readiness/fs-guard.ts`: every Node check of the work root, the
+  providers root and the homes runs after the probe, component by
+  component, and nothing beneath an unverified component is touched.
+  Without a probe answer on Windows, components are unverified.
+- Work-root marker: presence only without trusted ownership evidence
+  (`present-not-read`); with synthetic test evidence a verified read
+  (same device and file ID before and after opening).
+- Providers root and homes: new `UNVERIFIED` status (missing
+  prerequisite; initialization skips it). Home markers and templates are
+  verified reads. `--init --apply` refreshes the report with a second
+  read-only probe run.
+- Isolation is `UNCERTAIN` when the walk stopped before every parent
+  folder was scanned.
+- Readiness tool 0.3.1, `READINESS_ASSIGNMENT_ID` 005B.2C, schema 3
+  (additive values). Source fingerprint `fa54cd9bfdc70d86`.
+
+#### Added
+- R31 inspection-order regression tests A to H with a file-system
+  operation recorder; R30 (Windows only) runs the real probe script on
+  fixture-rooted trees.
+- docs/milestones/005B.2C-inspection-ordering-corrections.md.
+
+### Assignment 005B.2B — Runtime work-root configuration and read-only validation (step S2)
+
+#### Recorded
+- PR #7 (Assignment 005B.2A, ADR-007 Proposed) merged by Eric on
+  2026-12-19 (merge commit `988f462`); Grok Review 018 approved it.
+- Eric's decisions, option (a), for S2 design only: E-10 (no default,
+  `NOT_CONFIGURED`), E-7 (extend the existing PowerShell 5.1 probe),
+  E-3 (current user, SYSTEM, Administrators), E-4 (mandatory
+  confidentiality). E-8 (a) settled by the PR #7 merge. All other
+  E-items pending. They authorize no permission change, folder creation
+  or provider execution.
+- Architect decisions I-1 (readiness mapping per work-root status), I-2
+  (elevated read-only runs: owner and access `UNCERTAIN`, never `OK`) and
+  I-3 (contract D `NOT_PRIVATE` home blocks that provider).
+
+#### Added
+- `--work-root <absolute path>` for the readiness tool: the only source
+  of the runtime work root (no default, no environment variable, no
+  configuration file). Read-only validation V1 to V12
+  (`src/readiness/work-root.ts`); strict SDDL parser, contracts A to D
+  and G9 (`src/readiness/sddl.ts`); a security section in the same
+  single PowerShell 5.1 probe process (attributes before access lists,
+  nothing read through a reparse point, strict input and output
+  validation). Existing folders are `EXISTS_NOT_OWNED` or `FOREIGN` and
+  never adopted (no work-root journal before S3).
+- Read-only contract D permission check of existing provider homes.
+- Report schema 3 (tool 0.3.0, `READINESS_ASSIGNMENT_ID` 005B.2B):
+  runtime work-root section, home permissions, `<work-root>` token, SIDs
+  reduced to principal classes, self-check refuses raw SIDs.
+- Tests R25 to R30 (RW-L01 to RW-L12, RW-L29 to RW-L34, probe parsing;
+  R30 native EC-3a fixtures RW-W08, RW-W10, RW-W29 on Windows only).
+- `docs/milestones/005B.2B-S2-implementation-record.md` and
+  `docs/milestones/005B.2B-windows-verification-guide.md` (prepared, not
+  run).
+
+#### Changed
+- The working directory is the configured work root; `workDirFor`,
+  `WORK_DIR_NAME`, the `<parent of root>\work` derivation and its
+  initialization step are removed (`--init` proposes 11 changes on a
+  fresh PC). Without `--work-root`, isolation is `UNAVAILABLE` and
+  providers are `PREREQUISITES_MISSING` (stage 3 `INCOMPLETE`), not
+  `BLOCKED`; the profile `CLAUDE.md` no longer drives the verdict.
+- Next actions name `--work-root` and keep the warning not to move
+  `--root`; R23 subtest 8 inverted for `--work-root` (RW-L26).
+- Tests R01, R06 to R09, R19 to R24 updated; fixture confinement now
+  uses a simulated drive inside each fixture (`workRootIo`).
+- Status notes in ADR-005 and ADR-007 (both stay **Proposed**), the 005A
+  proposal, the 005B.2A decision package and readiness note, the
+  readiness README and rollback guide, `PROJECT_STATUS.md`, `ROADMAP.md`,
+  `CLAUDE.md`.
+
+#### Not changed
+- `src/m0/`, `native/`, `tools/diagnostics/` (`ASSIGNMENT_ID` 004A.3),
+  `tools/test-all/`, `package.json`, dependencies. No folder is created,
+  no permission changed, no provider started. M0A remains closed; M0B
+  remains **not authorized**.
+
 ### Assignment 005B.2A — ADR-007, runtime work root and attempt isolation (documentation only)
 
 #### Recorded

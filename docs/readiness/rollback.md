@@ -32,9 +32,16 @@ adopted again automatically).
 
 ## 3. Dedicated provider homes and the working directory
 
-`%LOCALAPPDATA%\Boardroom` holds `providers\codex`, `providers\claude`,
-`providers\grok` and `work`. Removing the folder removes everything the
-readiness tool created. Before removing a provider's home, sign out of
+`%LOCALAPPDATA%\Boardroom` holds `providers\codex`, `providers\claude`
+and `providers\grok` (and `work` only if an initialization of the 004B
+to 005B.1 code created it). Removing the folder removes everything the
+readiness tool created.
+
+Since 005B.2B (step S2) the readiness tool creates no working directory:
+the runtime work root is given with `--work-root`, is only **read**, and
+is never created, changed or removed by the tool. Nothing needs rolling
+back for it. Its creation is a later, separately authorized step (S4)
+with its own rollback. Before removing a provider's home, sign out of
 that provider with its home set (category 4), because the home also
 holds Boardroom's sign-in for that provider.
 

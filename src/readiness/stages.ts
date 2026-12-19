@@ -12,11 +12,14 @@
  * verification (never done here).
  */
 import { listNames } from './names.ts';
-import type { BillingEnvironment, ExecutableAssessment, HomeAssessment, StageReport, WorkingDirectoryReport } from './types.ts';
+import type { BillingEnvironment, ExecutableAssessment, HomeAssessment, StageReport, WorkingDirectoryReport, WorkRootReport } from './types.ts';
+
+/** ADR-007 section 3.3, Architect decision I-1. */
+const WORK_ROOT_STAGE_BLOCKED = new Set(['INCOMPLETE', 'EXISTS_NOT_OWNED', 'FOREIGN', 'INVALID']);
 
 const DISCOVERY_BLOCKED = new Set(['LAUNCHER_ONLY', 'UNSUPPORTED', 'AMBIGUOUS', 'EXPLICIT_INVALID']);
 
-export function stageTable(exec: ExecutableAssessment, home: HomeAssessment, work: WorkingDirectoryReport, billing: BillingEnvironment): StageReport[] {
+export function stageTable(exec: ExecutableAssessment, home: HomeAssessment, work: WorkingDirectoryReport, billing: BillingEnvironment, workRoot: WorkRootReport): StageReport[] {
   const s1: StageReport =
     exec.status === 'NOT_FOUND'
       ? { number: 1, id: 'executable-discovery', name: 'Executable discovery', status: 'INCOMPLETE', checkedOffline: 'PATH, npm launcher targets and supported installation locations were searched.', remaining: 'No executable found. Installation needs Eric\'s approval (D2, D3); this tool never installs.' }
@@ -40,14 +43,27 @@ export function stageTable(exec: ExecutableAssessment, home: HomeAssessment, wor
   }
 
   const homeBlocked = home.status === 'FOREIGN' || home.status === 'INVALID' || home.status === 'UNAVAILABLE';
-  const workBlocked = work.status === 'INVALID' || work.status === 'UNAVAILABLE';
-  const s3Checked = `Dedicated home ${home.status}; working directory ${work.status}; parent-folder scan ${work.isolation} (${work.ancestorsInspected} folder(s), presence only).`;
+  const homeNotPrivate = home.privacy.privacy === 'NOT_PRIVATE';
+  const homePrivacyOpen = home.privacy.privacy === 'UNCERTAIN' || home.privacy.privacy === 'NOT_EVALUATED' || home.privacy.privacy === 'NOT_USABLE';
+  const workRootBlocked = WORK_ROOT_STAGE_BLOCKED.has(workRoot.status);
+  const s3Checked = `Dedicated home ${home.status} (permissions ${home.privacy.privacy}); runtime work root ${workRoot.status}; parent-folder scan ${work.isolation} (${work.ancestorsInspected} folder(s), presence only).`;
   const s3Pending = 'Empirical confirmation that the provider ignores personal configuration, cloud-synchronized skills, connectors and hooks needs a later, separately authorized step.';
   let s3: StageReport;
-  if (homeBlocked || workBlocked || work.isolation === 'CONTAMINATED') {
-    s3 = { number: 3, id: 'configuration-isolation', name: 'Dedicated configuration and isolation', status: 'BLOCKED', checkedOffline: s3Checked, remaining: `${homeBlocked ? `Home: ${home.reason} ` : ''}${workBlocked || work.isolation === 'CONTAMINATED' ? `Working directory: ${work.isolationReason} ` : ''}${s3Pending}` };
-  } else if (home.status !== 'INITIALIZED' || work.status !== 'EMPTY' || work.isolation !== 'NO_CONTAMINATION_FOUND') {
-    const items = [home.status !== 'INITIALIZED' ? `initialize the dedicated home (now ${home.status})` : null, work.status !== 'EMPTY' ? `create the empty working directory (now ${work.status})` : null, work.isolation === 'UNCERTAIN' ? `resolve or accept uncertain isolation: ${work.isolationReason}` : null].filter((x) => x !== null);
+  if (homeBlocked || homeNotPrivate || workRootBlocked || work.isolation === 'CONTAMINATED') {
+    const parts = [
+      homeBlocked ? `Home: ${home.reason}` : null,
+      homeNotPrivate ? `Home permissions NOT_PRIVATE (contract D): ${home.privacy.reason}` : null,
+      workRootBlocked ? `Runtime work root ${workRoot.status}: ${workRoot.reason}` : null,
+      work.isolation === 'CONTAMINATED' ? `Working directory: ${work.isolationReason}` : null,
+    ].filter((x) => x !== null);
+    s3 = { number: 3, id: 'configuration-isolation', name: 'Dedicated configuration and isolation', status: 'BLOCKED', checkedOffline: s3Checked, remaining: `${parts.join(' ')} ${s3Pending}` };
+  } else if (home.status !== 'INITIALIZED' || homePrivacyOpen || workRoot.status !== 'OK' || work.isolation !== 'NO_CONTAMINATION_FOUND') {
+    const items = [
+      home.status === 'UNVERIFIED' ? 'verify the dedicated home (now UNVERIFIED)' : home.status !== 'INITIALIZED' ? `initialize the dedicated home (now ${home.status})` : null,
+      homePrivacyOpen ? `confirm the dedicated home's permissions (contract D now ${home.privacy.privacy})` : null,
+      workRoot.status === 'NOT_CONFIGURED' ? 'configure the runtime work root with --work-root (now NOT_CONFIGURED)' : workRoot.status === 'ABSENT' ? 'have Boardroom create the runtime work root in the separately authorized step S4 (now ABSENT)' : workRoot.status === 'UNCERTAIN' ? `verify the runtime work root (now UNCERTAIN: ${workRoot.reason})` : null,
+      work.isolation === 'UNCERTAIN' ? `resolve or accept uncertain isolation: ${work.isolationReason}` : null,
+    ].filter((x) => x !== null);
     s3 = { number: 3, id: 'configuration-isolation', name: 'Dedicated configuration and isolation', status: 'INCOMPLETE', checkedOffline: s3Checked, remaining: `${items.join('; ')}. ${s3Pending}` };
   } else {
     s3 = { number: 3, id: 'configuration-isolation', name: 'Dedicated configuration and isolation', status: 'COMPLETE_OFFLINE', checkedOffline: s3Checked, remaining: s3Pending };

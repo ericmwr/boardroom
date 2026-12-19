@@ -29,16 +29,32 @@ and M0B as **NOT AUTHORIZED**.
 |---|---|---|
 | `npm run readiness` | Read-only discovery. Sanitized Markdown and JSON reports | `diagnostics-output/boardroom-readiness-<time>.md/.json` (git-ignored) |
 | `npm run readiness -- --init` | **Preview** of every proposed file-system change | Nothing |
-| `npm run readiness -- --init --apply` | Creates absent Boardroom-owned provider homes, isolation files and the empty working directory, after revalidation. **Do not run until separately authorized** | Only the items listed by `--init` |
-| `npm run test:readiness` | Readiness regression suite R01 to R24 (synthetic fixtures only; parent-folder checks confined to each fixture, 004B.6) | Temporary folders only |
+| `npm run readiness -- --init --apply` | Creates absent Boardroom-owned provider homes and isolation files, after revalidation. Since 005B.2B it never plans or creates a working directory or the runtime work root. **Do not run until separately authorized** | Only the items listed by `--init` |
+| `npm run test:readiness` | Readiness regression suite R01 to R32 (synthetic fixtures only; work-root reads confined to a simulated drive inside each fixture, 004B.6 and 005B.2B; R30 runs native junction fixtures on Windows only; R31 checks the inspection order, 005B.2C; R32 fixture path classification and safe fixture removal, 005B.2E) | Temporary folders only |
 | `npm run test:all` | M0A suite (`npm test`) **and** readiness suite; both always run; fails if either fails | Temporary folders only |
 
 `node tools/readiness/run.ts` still works directly. Options:
 `--exe <codex|claude|grok>=<absolute path>` (choose a native executable
 explicitly), `--root <absolute path>` (providers root other than the
-default; the working directory follows it), `--out <absolute path>`
-(report folder), `--help`. Unknown or malformed options stop the tool
-with exit code 1.
+default; it holds the dedicated homes only and never decides where
+providers run), `--work-root <absolute path>` (the runtime work root to
+validate, read-only; 005B.2B, step S2), `--out <absolute path>` (report
+folder), `--help`. Unknown or malformed options stop the tool with exit
+code 1; `--work-root` needs a value and may be given once. A value that
+breaks the work-root rules (for example a relative path) is reported as
+`INVALID` and blocks every provider; it is never replaced by a default.
+
+**Runtime work root (005B.2B, ADR-007 Proposed).** Configured only with
+`--work-root`: there is no default, no environment variable and no
+configuration file. Without it the work root is `NOT_CONFIGURED`, the
+working-directory isolation is `UNAVAILABLE`, and no provider reaches the
+top readiness level (E-10). The tool only reads (rules V1 to V12,
+permission contracts A to D, G9 for parent folders, through the same
+single PowerShell 5.1 probe, E-7); it never creates, changes, adopts or
+repairs a folder. Until the creation step exists (S3, S4) an existing
+folder is reported `EXISTS_NOT_OWNED` or `FOREIGN` and blocks. Statuses
+and their readiness effect: [005B.2B implementation record](../milestones/005B.2B-S2-implementation-record.md);
+native steps: [005B.2B Windows verification guide](../milestones/005B.2B-windows-verification-guide.md).
 
 Exit codes: 0 done; 1 usage error or failure; 2 reports withheld because
 the self-check found possibly sensitive content.
@@ -241,7 +257,7 @@ other steps continued; it now stops the whole run.
 |---|---|---|---|---|
 | 1 | create directory | `%LOCALAPPDATA%\Boardroom` | | |
 | 2 | create directory | `%LOCALAPPDATA%\Boardroom\providers` | | |
-| 3 | create directory | `%LOCALAPPDATA%\Boardroom\work` (empty working directory, C8) | | |
+| 3 | ~~create directory~~ | ~~`%LOCALAPPDATA%\Boardroom\work`~~ (removed in 005B.2B: initialization no longer plans a working directory; 11 changes remain) | | |
 | 4 | create directory | `...\providers\codex` | | |
 | 5 | create file | `...\providers\codex\boardroom-home.json` | 498 | `ef7196e0b7a937ab` |
 | 6 | create file | `...\providers\codex\config.toml` | 411 | `eb07124aea9b0417` |
@@ -411,6 +427,15 @@ it is present. 003B D4 describes the per-window removal for M0B.
 | Anthropic profiles | Presence of `%APPDATA%\Anthropic` (profiles can outrank a claude.ai sign-in [003B A3]) | confirmed presence |
 
 ## 8. Native Windows verification (Eric): discovery only
+
+> **005B.2B note.** This section records readiness runs 1 and 2
+> (schema 2, historical). For the step S2 code use the
+> [005B.2B Windows verification guide](../milestones/005B.2B-windows-verification-guide.md).
+> Its expectations replace W-R4 (233 readiness tests), W-R7 (Claude
+> `PREREQUISITES_MISSING` / stage 3 `INCOMPLETE` without `--work-root`;
+> the profile `CLAUDE.md` no longer drives the verdict), W-R11 (work root
+> `NOT_CONFIGURED`, isolation `UNAVAILABLE`) and W-R12 (11 proposed
+> changes; no working directory).
 
 Corrected in 004B.3 (F-012) for a fresh ZIP extraction and extended in
 004B.6 for Windows readiness run 2: every command below also saves its
@@ -629,7 +654,18 @@ should keep the window minimal and re-check after the process exits.
 
 ## 13. Working-directory isolation (C8)
 
-- Designated working directory: `%LOCALAPPDATA%\Boardroom\work` (in
+> **005B.2B (step S2).** The working directory is now the runtime work
+> root given with `--work-root` (ADR-007, Proposed). `workDirFor`, the
+> `<parent of the providers root>\work` derivation and its initialization
+> step are removed. The parent-folder scan below is the scan of the
+> work root's parent folders, read through a test-confinable reader;
+> outside the profile every listed name is `contamination`. Without
+> `--work-root` the status is `NOT_CONFIGURED` and isolation
+> `UNAVAILABLE` (a missing prerequisite, not a block). The bullets below
+> describe the 004B design and stay as history where they mention the
+> derived folder.
+
+- Designated working directory (004B to 005B.1): `%LOCALAPPDATA%\Boardroom\work` (in
   general `<parent of the providers root>\work`). It must be empty and
   outside every repository and personal provider folder. Initialization
   creates it empty (no marker inside, so it stays empty). Boardroom never
@@ -672,8 +708,8 @@ should keep the window minimal and re-check after the process exits.
   allowed to be `UNCERTAIN` (never `CONTAMINATED`).
 - The other route out of `UNCERTAIN` is a separately configured runtime
   work root outside the user profile (Option B, ADR-005 section 1a),
-  which a separate, authorized assignment provides; it is **not
-  implemented** (005A step S2). Moving the providers root (`--root`) is
+  configured with `--work-root` (read-only validation implemented in
+  005B.2B, step S2; creation is S3 and S4). Moving the providers root (`--root`) is
   not a remedy: it holds the dedicated provider homes, which stay under
   `%LOCALAPPDATA%`. The next action says so (005B.1, TA-1; regression
   R23 subtest 8, RW-L26).
@@ -682,8 +718,9 @@ should keep the window minimal and re-check after the process exits.
   disabled; every report says so.
 - **Test isolation is not runtime isolation (004B.6).** The regression
   tests confine the parent-folder scan to each synthetic fixture
-  (`fixtureOnlyLstat` in `test/readiness/helpers.ts`, the default of
-  `fakeOpts`), because on Windows `%TEMP%` lies inside the real user
+  (since 005B.2B: `workRootIo: simulatedDrive(...)` in
+  `test/readiness/helpers.ts`, the default of `fakeOpts`; before that
+  `fixtureOnlyLstat`), because on Windows `%TEMP%` lies inside the real user
   profile. The production scan and the readiness command always inspect
   every real parent folder; R24 proves both and checks that no production
   path supplies the test hook. A `.git` folder or a junction above
