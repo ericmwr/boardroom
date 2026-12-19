@@ -21,8 +21,8 @@
  * is a no-op with a report. Everything else is refused with its
  * classification.
  */
-import { type ContractJEvidence, analyzeJournal } from './journal.ts';
-import { type AncestorIdentity, ancestorsEqual, common, type FileIdentity, identityEquals, type IntentRecord, MAX_JOURNAL_BYTES, MAX_RECORD_BYTES, type RecordBody, type RecordKind, serializeRecord, type VerifyFailedCheck } from './journal-schema.ts';
+import { type ContractJEvidence, analyzeJournal, crossRecordViolation, sequenceViolation } from './journal.ts';
+import { type AncestorIdentity, ancestorsEqual, common, type FileIdentity, identityEquals, type IntentRecord, type JournalRecord, MAX_JOURNAL_BYTES, MAX_RECORD_BYTES, type RecordBody, type RecordKind, parseLine, serializeRecord, type VerifyFailedCheck } from './journal-schema.ts';
 import { awaitExit, type HelperLauncher, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS } from './helper-protocol.ts';
 import { type Classification, classifyPath, type DiskObservation, type ProcessOracle, type RootHistory, selectPath, type WorkRootStatus } from './replay.ts';
 import { acquireBounded, type LockProvider } from './writer-lock.ts';
@@ -273,7 +273,8 @@ export type StopCause =
   | 'attempts-failed'
   | 'contract-b-failed'
   | 'journal-capacity'
-  | 'record-unencodable';
+  | 'record-unencodable'
+  | 'record-inconsistent';
 
 /**
  * What the writer itself observed for each record it tried to write
@@ -421,7 +422,9 @@ async function underLock(
 
   // T7: the operation. Each branch first re-establishes the current safety
   // conditions (A-022-03) and the journal capacity (A-022-04), then mutates.
-  const size = { bytes: bytes === null ? 0 : bytes.length };
+  // The cursor carries the authoritative history (T3 replay) that every
+  // candidate record is checked against before it is appended (A-022-06).
+  const size: JournalCursor = { bytes: bytes === null ? 0 : bytes.length, records: [...analysis.records] };
   if (classification.continuation === 'new-creation') {
     const c0 = await ports.observeC0();
     const e = evaluateC0(c0, ports.currentUserSidDigest);
@@ -463,12 +466,32 @@ async function underLock(
 }
 
 /**
- * Appends one record and flushes it; returns what the writer observed.
- * Before the append, the record must be encodable and the journal must
- * stay within MAX_JOURNAL_BYTES (A-022-04 defensive check; the reservation
- * made before the operation means this never triggers in a correct run).
+ * What the writer knows of the journal during T7: its size and the
+ * records it holds (the T3 replay, then each record this transaction has
+ * written). Used for the capacity check (A-022-04) and the consistency
+ * check (A-022-06).
  */
-async function appendRecord(ports: WorkRootPorts, result: TransactionResult, body: RecordBody, size: { bytes: number }): Promise<'ok' | 'append-failed' | 'flush-failed' | 'journal-capacity' | 'record-unencodable'> {
+interface JournalCursor {
+  bytes: number;
+  records: JournalRecord[];
+}
+
+/**
+ * Appends one record and flushes it; returns what the writer observed.
+ * Before the append (nothing is written when any check fails):
+ *   - the record must be encodable;
+ *   - the journal must stay within MAX_JOURNAL_BYTES (A-022-04 defensive
+ *     check; the reservation made before the operation means this never
+ *     triggers in a correct run);
+ *   - the history with the candidate appended must pass the reader's own
+ *     checks: the line parses with parseLine, and sequenceViolation and
+ *     crossRecordViolation accept it (A-022-06). A successful writer
+ *     result therefore never rests on a journal its reader would call
+ *     CORRUPT. A failure here means a port reported something that
+ *     contradicts the recorded history: the transaction stops with
+ *     `record-inconsistent` and keeps the last trustworthy journal state.
+ */
+async function appendRecord(ports: WorkRootPorts, result: TransactionResult, body: RecordBody, size: JournalCursor): Promise<'ok' | 'append-failed' | 'flush-failed' | 'journal-capacity' | 'record-unencodable' | 'record-inconsistent'> {
   let bytes: Uint8Array;
   try {
     bytes = serializeRecord(body);
@@ -480,6 +503,12 @@ async function appendRecord(ports: WorkRootPorts, result: TransactionResult, bod
     result.appended.push({ kind: body.kind, written: false, flushed: false });
     return 'journal-capacity';
   }
+  const parsed = parseLine(bytes.subarray(0, bytes.length - 1));
+  const candidate = parsed.ok ? [...size.records, parsed.record] : null;
+  if (candidate === null || sequenceViolation(candidate) !== null || crossRecordViolation(candidate) !== null) {
+    result.appended.push({ kind: body.kind, written: false, flushed: false });
+    return 'record-inconsistent';
+  }
   try {
     await ports.store.append(bytes);
   } catch (e) {
@@ -488,6 +517,7 @@ async function appendRecord(ports: WorkRootPorts, result: TransactionResult, bod
     return 'append-failed';
   }
   size.bytes += bytes.length;
+  size.records = candidate;
   try {
     await ports.store.flush();
   } catch (e) {
@@ -515,7 +545,7 @@ function stop(result: TransactionResult, cause: StopCause, afterRecord: RecordKi
   return result;
 }
 
-async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observation, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>, size: { bytes: number }): Promise<TransactionResult> {
+async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observation, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>, size: JournalCursor): Promise<TransactionResult> {
   const rootId = intent.rootId;
   result.rootIdPrefix = prefix(rootId);
   const base = () => common(rootId, ports.now());
@@ -586,7 +616,7 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
   return c5c6(ports, rootId, result, cp, true, size);
 }
 
-async function c5c6(ports: WorkRootPorts, rootId: string, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>, withC5: boolean, size: { bytes: number }): Promise<TransactionResult> {
+async function c5c6(ports: WorkRootPorts, rootId: string, result: TransactionResult, cp: (n: Checkpoint) => Promise<void>, withC5: boolean, size: JournalCursor): Promise<TransactionResult> {
   result.rootIdPrefix = prefix(rootId);
   const base = () => common(rootId, ports.now());
   if (withC5) {
