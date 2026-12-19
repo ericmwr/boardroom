@@ -8,6 +8,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3A.2 — Final S3 architecture simplification (documentation only)
+
+#### Recorded
+- Grok Review 021 (as relayed; full text not supplied): approval;
+  recommends deferring journal sealing (F-3A.1-1); its matrix and
+  decision-package review rested on references and summaries. Architect:
+  S3 direction accepted subject to A-021-01 to A-021-04.
+
+#### Changed (S3 proposal sections 21 to 27, matrix, decision package, review record)
+- A-021-01: journal sealing withdrawn; damaged tails preserved byte for
+  byte, `TAIL_UNRESOLVED`, all writes and creation refused, operator
+  review; line feed is framing only; failed-flush records read as
+  truthful with regression as the only effect; durability limits stated.
+- A-021-02: settle window withdrawn as proof; go-handshake with a
+  flushed `workroot-helper` record before `go`; termination established
+  by the writer's exit event or the probe's process query; otherwise
+  `creation-unresolved`, path blocked.
+- A-021-03: verification states passed, recorded failure, unknown;
+  re-verify, marker attestation, attempts recovery and abandonment
+  deferred; disagreement table kept as a diagnostic reference.
+- A-021-04: readiness journal generation check (G1 to G6), never `OK`
+  on errors or inconsistent views; pure function only in 005B.3B.
+- S3 scope reduced to S-1 to S-11 with three continuations; deferred
+  capabilities to reconsider before S4 listed; 005B.3B scope drafted.
+- Matrix: S3-L71, S3-L72, S3-W30 added; 20 rows updated; 1 withdrawn,
+  4 deferred; active 67 cloud, 30 native (27 required).
+- Unchanged: E-12 and E-2 (ii) not approved; S3 not authorized;
+  ADR-005 and ADR-007 Proposed; A-020-01 open; M0A accepted; S2
+  complete; M0B not authorized. No source, test, dependency, binary or
+  build change.
+
 ### Assignment 005B.3A.1 — Consolidated architecture corrections after Grok Review 020 (documentation only)
 
 #### Recorded

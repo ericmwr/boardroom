@@ -64,7 +64,9 @@ not authorized. **005B.3A.1:** the Architect accepted the S3
 architecture in principle and decided I-4 and A-3A-1 to A-3A-5; the
 proposal adds an exclusive writer transaction, torn-tail rules, durable
 verification before the marker, a disagreement table and path-level
-replay (A-020-03 to A-020-07). Still Proposed.
+replay (A-020-03 to A-020-07). **005B.3A.2:** S3 reduced to the
+smallest safe scope (no journal sealing, positive helper termination,
+recovery operations deferred; A-021-01 to A-021-04). Still Proposed.
 
 The detailed acceptance matrices (RW-L01 to RW-L48, RW-W01 to RW-W30),
 the creation-primitive evaluation, the location matrix and the read-only
@@ -646,4 +648,4 @@ the containment verdict logic. M0B stays unauthorized throughout.
 | Architect, 2026-12-19 | I-1, I-2, I-3 resolved (section 17) |
 | 005B.2B (S2) | Read-only validation implemented; awaiting Architect and Grok review |
 | 005B.2C to 005B.2H (S2) | Corrections and native run 3 accepted by the Architect; PR #8 merged by Eric 2026-12-19 (`5bf58d0`) |
-| 005B.3A (S3 plan) | Proposal, matrix and decision package drafted; Grok Review 020 approved as documentation; Architect accepted in principle with corrections A-020-03 to A-020-07 (005B.3A.1); status stays Proposed |
+| 005B.3A (S3 plan) | Proposal, matrix and decision package drafted; Grok Review 020 approved as documentation; Architect accepted in principle with corrections A-020-03 to A-020-07 (005B.3A.1); Grok Review 021 approved; Architect accepted the direction with A-021-01 to A-021-04 (005B.3A.2); status stays Proposed |
