@@ -7,16 +7,20 @@
  *   RW-W10  the real probe reports the ReparsePoint attribute of a junction
  *           and reads no access list for it; a plain folder's SDDL parses
  *   RW-W08  a junction as the work root or as an ancestor is refused by lstat
- *   RW-W29  a junction to a volume GUID path (only if creatable without
- *           elevation; otherwise reported as not testable, covered by RW-L29)
+ *   RW-W29  withdrawn from this suite (005B.2E): it created a junction to
+ *           the system drive's volume GUID path, which Node's lstat does
+ *           not report as a link, and its cleanup failed on Eric's PC. The
+ *           same refusal is now proven without any real volume in R32
+ *           (EC-2, simulated lstat behaviour) and by RW-L29 (R25).
  *
  * Every file-system read of the work-root walk is confined to the fixture:
  * folders above it (the real profile) are answered as plain, empty folders,
  * so nothing outside the fixture is listed. The probe is only ever given
- * fixture paths. Fixtures are removed afterwards; nothing else is changed.
+ * fixture paths. Fixtures are removed afterwards by removeFixtureSafely
+ * (005B.2E), which never enters a link or reparse point and never removes
+ * recursively; a test failure is never hidden by the cleanup.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,21 +30,12 @@ import { buildProbeTree, type ProbeNode } from '../../src/readiness/fs-guard.ts'
 import { ATTRIBUTE_REPARSE_POINT, buildProbeInvocation, defaultRunner, parseProbeOutput, type SecurityProbeResult } from '../../src/readiness/metadata-probe.ts';
 import { parseSddl } from '../../src/readiness/sddl.ts';
 import { NATIVE_WORK_ROOT_IO, prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOutcome } from '../../src/readiness/work-root.ts';
-import { IS_WINDOWS, REPO_ROOT, SDDL_DRIVE_ROOT } from './helpers.ts';
+import { IS_WINDOWS, REPO_ROOT, SDDL_DRIVE_ROOT, withDisposableFixture } from './helpers.ts';
 
 const SKIP = IS_WINDOWS ? false : 'Windows only (EC-3a native fixtures)';
 
 function fixture(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `br-s2-${prefix}-`));
-}
-
-/** Removes the fixture: junctions first, by removing the link itself (never its target), then the rest. */
-function removeFixture(root: string): void {
-  for (const name of fs.readdirSync(root)) {
-    const p = path.join(root, name);
-    if (fs.lstatSync(p).isSymbolicLink()) fs.rmdirSync(p);
-  }
-  fs.rmSync(root, { recursive: true, force: true });
 }
 
 /** Native reads inside the fixture; folders above it look like plain, empty folders (no real listing). */
@@ -102,8 +97,7 @@ async function validateNative(root: string, configured: string): Promise<WorkRoo
 }
 
 test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list; a plain folder SDDL parses', { skip: SKIP }, async () => {
-  const root = fixture('w10');
-  try {
+  await withDisposableFixture(fixture('w10'), async (root) => {
     const plain = path.join(root, 'plain');
     const link = path.join(root, 'junction');
     fs.mkdirSync(plain);
@@ -138,14 +132,11 @@ test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list;
     assert.equal(j!.sddl, null, 'no access list read through the junction');
     assert.equal(typeof out.security!.token?.elevated, 'boolean');
     assert.ok(out.security!.volume !== null);
-  } finally {
-    removeFixture(root);
-  }
+  });
 });
 
 test('R30 RW-W08 a junction as the work root or as an ancestor is refused (probe and lstat, native)', { skip: SKIP }, async () => {
-  const root = fixture('w08');
-  try {
+  await withDisposableFixture(fixture('w08'), async (root) => {
     const target = path.join(root, 'target');
     fs.mkdirSync(path.join(target, 'inner'), { recursive: true });
     const asRoot = path.join(root, 'runtime-junction');
@@ -159,44 +150,5 @@ test('R30 RW-W08 a junction as the work root or as an ancestor is refused (probe
       assert.equal(r.marker.state, 'not-inspected');
     }
     assert.ok(fs.existsSync(path.join(target, 'inner')), 'nothing changed through the junction');
-  } finally {
-    removeFixture(root);
-  }
-});
-
-test('R30 RW-W29 a junction to a volume GUID path as an ancestor (if creatable without elevation)', { skip: SKIP }, async (t) => {
-  const root = fixture('w29');
-  try {
-    let guid: string | null = null;
-    try {
-      const mountvol = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'mountvol.exe');
-      const text = execFileSync(mountvol, [`${root.slice(0, 2)}\\`, '/L'], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
-      guid = /\\\\\?\\Volume\{[0-9a-fA-F-]{36}\}\\/.exec(text)?.[0] ?? null;
-    } catch {
-      guid = null;
-    }
-    const link = path.join(root, 'volume-junction');
-    let created = false;
-    if (guid !== null) {
-      try {
-        fs.symlinkSync(guid, link, 'junction');
-        created = true;
-      } catch {
-        created = false;
-      }
-    }
-    if (!created) {
-      t.skip('not testable without elevation on this machine; covered by RW-L29 (R25)');
-      return;
-    }
-    const r = (await validateNative(root, path.join(link, 'BoardroomRuntime'))).report;
-    assert.equal(r.status, 'INVALID');
-    assert.match(r.reason, /^V7: /);
-    const sec = await runProbeScript([{ path: root, parent: -1, acl: false }, { path: link, parent: 0, acl: true }, { path: path.join(link, 'BoardroomRuntime'), parent: 1, acl: true }], null);
-    assert.equal(sec.paths[1]?.error, 'reparse-point');
-    assert.equal(sec.paths[1]?.sddl, null);
-    assert.equal(sec.paths[2]?.error, 'skipped-unverified-parent');
-  } finally {
-    removeFixture(root);
-  }
+  });
 });

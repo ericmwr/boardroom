@@ -8,6 +8,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.2E — Native Windows S2 run 1 failure investigation
+
+#### Recorded
+- Native run 1 of `5022389` (Eric; logs read by the Architect): M0A
+  161/148/0/13; readiness 260/203/53 failed/4 skipped. Record:
+  `docs/milestones/005B.2E-windows-run-1-investigation.md`.
+- Root cause 1 (confirmed): the test-only emulated probe decided between
+  the simulated drive and the host by path form; on Windows physical
+  fixture paths also have drive letters, so homes were looked up on the
+  simulated drive and became `UNVERIFIED`. Reproduced in the cloud (50
+  failures in the same groups). No production defect.
+- RW-W29: Node's `lstat` does not report a junction to a volume GUID
+  path as a link (libuv), and threw `EISDIR` in cleanup, which may have
+  hidden the test's own result. Recovery of the fixture left on Eric's
+  PC is a separate recommendation for review
+  (`docs/milestones/005B.2E-w29-fixture-recovery.md`), not carried out.
+- 262 versus 260 tests: a skipped test's subtests are not counted (R31 H).
+- Finding F-2E-1 for the Architect: `--init --apply` revalidation relies
+  on `lstat` only (not changed; initialization not authorized).
+
+#### Changed (tests and documentation only)
+- Explicit registry of physical fixture roots (`tempDir()`) and
+  `classifyFixturePath`; ambiguous fixture paths are refused; R26 RW-L09
+  no longer filters nodes by `C:`.
+- `removeFixtureSafely` / `withDisposableFixture`: fixture removal never
+  enters a link or reparse point (listing type or `lstat`), never removes
+  recursively, and never hides a test failure. RW-W29 (junction to a
+  real volume) is withdrawn from R30.
+- New R32 (fixture path classification with Windows-form physical paths,
+  safe removal, RW-W29 equivalent without a real volume).
+- Windows guide: readiness 280/275/0/5 expected; RW-W29 withdrawn;
+  cleanup warnings. Source fingerprint `b1ddd42843c3f7a9`; readiness
+  tool unchanged (0.3.1, `005B.2C`).
+
 ### Assignment 005B.2C — S2 file-system inspection ordering corrections
 
 #### Recorded

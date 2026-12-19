@@ -10,7 +10,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { assessReadiness } from '../../src/readiness/assess.ts';
 import { ANCESTOR_NAMES } from '../../src/readiness/isolation.ts';
-import { buildWorkRoot, driveOf, fakeOpts, fakeWindows, mockProbe, PERSONAL_SENTINEL, REPARSE, SDDL_DRIVE_ROOT, securityFixture, syntheticEvidence, writeFile, type SecurityFixtureOptions } from './helpers.ts';
+import { buildWorkRoot, classifyFixturePath, driveOf, fakeOpts, fakeWindows, mockProbe, PERSONAL_SENTINEL, physicalFixtureRoots, REPARSE, SDDL_DRIVE_ROOT, securityFixture, syntheticEvidence, writeFile, type SecurityFixtureOptions } from './helpers.ts';
 
 const WR = 'C:\\Parent\\BoardroomRuntime';
 
@@ -66,7 +66,9 @@ test('R26 injected ReparsePoint attribute on an ancestor that lstat reports as a
   // The probe was asked once (one tree, root to leaf) and inspected nothing below the reparse point.
   assert.equal(probe.securityCalls.length, 1);
   const req = probe.securityCalls[0]!;
-  assert.deepEqual(req.nodes.filter((n) => /^C:/.test(n.path)).map((n) => n.path), ['C:\\', 'C:\\Parent', WR, `${WR}\\attempts`, `${WR}\\boardroom-work-root.json`]);
+  // The simulated drive's nodes (005B.2E: told apart from the physical fixture's nodes by the registry; on Windows both have drive letters).
+  const simulated = req.nodes.filter((n) => n.path === 'C:\\' || classifyFixturePath(n.path, physicalFixtureRoots(), true).kind === 'simulated');
+  assert.deepEqual(simulated.map((n) => n.path), ['C:\\', 'C:\\Parent', WR, `${WR}\\attempts`, `${WR}\\boardroom-work-root.json`]);
   const answer = securityFixture({ workRootPath: WR, paths: { 'C:\\Parent': REPARSE } })(req, drive.hostOf)!;
   req.nodes.forEach((n, j) => {
     if (n.path.toLowerCase().startsWith('c:\\parent\\')) assert.equal(answer.paths[j]!.error, 'skipped-unverified-parent', n.path);

@@ -134,7 +134,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
 | `npm run test:all` | M0A suite (`npm test`) and readiness suite (`npm run test:readiness`); both always run; non-zero exit if either fails. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 3) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
-| `npm run test:readiness` | Readiness regression suite R01 to R31 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order) |
+| `npm run test:readiness` | Readiness regression suite R01 to R32 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
 On Windows, the harness starts the provider only through the pinned
@@ -154,6 +154,11 @@ fixtures through `fakeOpts`, which confines every work-root read to a
 simulated drive inside the fixture (`workRootIo`; 004B.6 and 005B.2B,
 R24), and production code must never supply that hook or ownership
 evidence;
+the emulated probe tells physical fixture paths from simulated-drive
+paths only through the registry of folders `tempDir()` created, never by
+path form (005B.2E); tests remove fixtures only with
+`removeFixtureSafely` (never a recursive delete, never through a link or
+junction) and never create a junction to a real volume;
 reports show SHA-256 prefixes
 only; Boardroom never writes outside its own marked homes, never follows
 links or junctions, never overwrites or deletes, and revalidates before
