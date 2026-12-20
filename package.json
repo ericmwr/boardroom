@@ -17,7 +17,8 @@
     "readiness": "node tools/readiness/run.ts",
     "test:readiness": "node --test --test-concurrency=1 \"test/readiness/*.test.ts\"",
     "test:s3": "node --test --test-concurrency=1 \"test/s3/*.test.ts\"",
-    "test:all": "node tools/test-all/run.ts"
+    "test:all": "node tools/test-all/run.ts",
+    "native:s3": "node tools/native-s3/run.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

@@ -8,6 +8,56 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3E — S3.4 native Windows fixture preparation and verification guide (new PR)
+
+#### Recorded
+- PR #12 (005B.3D, 005B.3D.1) merged by Eric on 2026-12-20 (merge
+  `63c2ac0`): S3.3 accepted as a cloud implementation (status documents
+  no longer say "stopped for Architect review").
+- Authorization (Eric, 2026-12-20): S3.4 test preparation, cloud
+  simulation and documentation only. E-12 stays approved; E-2 (ii) and
+  E-2 (i) not approved; E-1 undecided; no Windows execution and no
+  permission-setting fixture execution.
+
+#### Added
+- `test/native-s3/`: the S3 native suite for S3-W01 to S3-W30, prepared
+  and **not run**: fixture boundary S3-L39 (`support/boundary.ts`),
+  registry cleanup S3-L40 (`support/cleanup.ts`), authorization gate
+  (`support/gate.ts`), descriptor table, evidence and sanitization,
+  Windows ports, test-owned writer child, inventory with N1 to N15 and
+  J1 to J5, cases per guide stage A to E.
+- `tools/native-s3/run.ts` and the npm script `native:s3` (the only entry
+  point; refused under the test runner and every other npm script; stages
+  C and D bound to the running source fingerprint; D also needs
+  `--e2ii-approved` and a passed stage C; `--without-null-dacl` honours an
+  E-2 (ii) exclusion).
+- Cloud simulations `test/s3/s22` (fixture boundary), `s23` (cleanup:
+  EACCES, EPERM, EBUSY, ENOTEMPTY, identity change, unexpected reparse
+  point, interrupted run), `s24` (authorization separation, inventory
+  counts, descriptor verdicts), with `test/s3/support/native-fixture-ports.ts`.
+- `docs/milestones/005B.3E-S3.4-implementation-record.md` (design,
+  descriptors, cleanup guarantees, coverage, findings F-3E-1 to F-3E-9,
+  requirements outside the E-2 (ii) text) and
+  `docs/milestones/005B.3E-S3.4-windows-verification-guide.md` (Windows
+  PowerShell 5.1, stages A to E with STOP conditions).
+
+#### Changed
+- S3 matrix: S3-L39 and S3-L40 implemented; native rows reconciled
+  (section 3.2): 30 rows, 27 required, W17 optional, W08 simulation only,
+  W15 not testable within the fixture boundary; W01 read-only; W06, W07,
+  W16, W17 run under EC-3b.
+- S3 owner decision package: proposed updated E-2 (ii) text (fixture
+  boundary, seven descriptors, binaries, named pipe, test-owned process
+  termination and query, sibling junction, own renames, cleanup limits,
+  possible leftovers, `null-dacl` exclusion option). **Not approved.**
+- CLAUDE.md (native suite commands and rules), PROJECT_STATUS.md,
+  ROADMAP.md.
+
+#### Unchanged
+- No production source, native helper, launcher, readiness or
+  diagnostics tool change; no dependency. Nothing executed on Windows;
+  no Wine.
+
 ### Assignment 005B.3D.1 — S3.3 corrections after Review 024 (PR #12)
 
 #### Recorded

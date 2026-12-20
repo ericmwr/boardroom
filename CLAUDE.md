@@ -132,10 +132,12 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
-| `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails. Use before pushing any change |
+| `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R33 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1). Never executes a Windows binary |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24). Never executes a Windows binary and never runs the native suite |
+| `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
+| `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 005B.3E guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures without permission setting (`--confirm-native-run=<fingerprint>`); D permission-setting fixtures (also `--e2ii-approved=<fingerprint>` and a passed stage C); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; D also E-2 (ii)) |
 | `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
@@ -254,6 +256,24 @@ comes from the guarded observation, never from a direct call made after
 it (A-024-01 to A-024-03). The named-pipe lock is unverified on
 Windows (S3-W22 to S3-W27); never infer Windows guarantees from the
 Linux abstract-socket tests.
+
+S3 native suite rules (005B.3E, S3.4 prepared): `test/native-s3/` runs
+only through `tools/native-s3/run.ts` (`npm run native:s3`) after its
+gate (`support/gate.ts`): never under the Node test runner or another
+npm script, stages B to E on Windows only, C and D with confirmations
+bound to the running source fingerprint, D also with E-2 (ii) and a
+passed stage C. No file there is named `*.test.ts`, nothing runs on
+import, no other source imports it, and no npm hook exists (s24 checks
+all of this). Every fixture lives in a fresh, registered, verified base
+`%TEMP%\br-s3-<24 random>`; every object is created through
+`FixtureBase` after its runtime check and registered with its identity;
+junctions only to a registered sibling; weakened descriptors only under
+a private base and `%TEMP%`; cleanup only through `cleanupBase`
+(registry only, both detections, identity check, one `rmdir`/`unlink`,
+never listing, recursion, wildcards, permission or attribute changes).
+Only processes the run started may be terminated or queried. Fixture
+anchors stand in for the profile in integrated rows, so the native rows
+never prove real-location separation (S4).
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update
