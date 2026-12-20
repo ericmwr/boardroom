@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { lexicalCheck, MAX_WORK_ROOT_LENGTH } from '../../src/readiness/work-root.ts';
 import { buildHelperSpawn, fixtureDescriptorOk, fixtureLocalOk, fixtureTargetShape, PRODUCTION_HELPER, TEST_VARIANT_HELPER, verifyHelperBinary } from '../../src/workroot/helper-native.ts';
 import { authorizationFrame, HELPER_LINE_MAX_BYTES, HELPER_PROTOCOL, parseAuthorizationFrame, parseReady, parseResult } from '../../src/workroot/helper-protocol.ts';
+import { readSourceText } from './support/source-text.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DRIVER = path.join(REPO, 'test', 'native', 'workroot-helper-pure-driver.c');
@@ -386,7 +387,8 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
     assert.deepEqual(all(true, [cl(leaf100), cl(leaf101)].map((c) => `cmd ${u16(c)}`)).map((x) => x.startsWith('ok ')), [true, false], 'the test variant accepts a 100-unit design R target and refuses 101');
     assert.deepEqual(all(true, [`fix ${u16(local33)} ${u16(leaf100)}`, `fix ${u16(local34)} ${u16(leaf101)}`]), ['3', '3'], 'the shape rule itself does not shorten the limit');
     assert.equal(MAX_WORK_ROOT_LENGTH, 100, 'the approved work-root limit is unchanged');
-    assert.match(fs.readFileSync(path.join(REPO, 'native', 'win-workroot-helper', 'helper-pure.h'), 'utf8'), /#define HP_MAX_PATH 100u\n/, 'HP_MAX_PATH is unchanged');
+    // 005B.3F.3G: LF-normalized (a CRLF checkout must not decide this check).
+    assert.match(readSourceText(path.join(REPO, 'native', 'win-workroot-helper', 'helper-pure.h')), /#define HP_MAX_PATH 100u\n/, 'HP_MAX_PATH is unchanged');
   });
 
   await t.test('SDDL alphabet and length', () => {

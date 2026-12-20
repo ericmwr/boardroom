@@ -25,16 +25,23 @@ import { selfCheck } from '../diagnostics/report.ts';
 
 export const READINESS_SCHEMA_VERSION = 4;
 export const READINESS_TOOL_NAME = 'boardroom-provider-readiness';
-export const READINESS_TOOL_VERSION = '0.4.1';
-export const READINESS_ASSIGNMENT_ID = '005B.3D.1';
+export const READINESS_TOOL_VERSION = '0.4.2';
+export const READINESS_ASSIGNMENT_ID = '005B.3F.3G';
 
 /**
  * Fields never written to a report: full SHA-256 values (reports carry the
  * 16-character sha256Prefix; a 64-hex run would also trip the secret scan)
  * and the plan's internal directory preconditions (file identities and
  * entry names used only for revalidation before writes).
+ *
+ * 'canonical' (005B.3F.3G, A-032-01): a candidate's de-duplication key is
+ * its real path (lower-cased on Windows). A real path is resolved by the
+ * file system (8.3 short names expanded, links and junctions followed), so
+ * it need not begin with any environment root the tokenizer knows and can
+ * carry a user or folder name outside every token. It is internal only;
+ * the report shows each candidate's lexical path, which is tokenized.
  */
-export const OMITTED_REPORT_KEYS: ReadonlySet<string> = new Set(['sha256', 'preconditions']);
+export const OMITTED_REPORT_KEYS: ReadonlySet<string> = new Set(['sha256', 'preconditions', 'canonical']);
 
 export interface ReadinessReport {
   schemaVersion: number;

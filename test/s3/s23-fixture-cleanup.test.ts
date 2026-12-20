@@ -18,6 +18,7 @@ import { type Call, errno, fakeTemp, faults, posixPorts, removeTemp } from './su
 import { exclusiveWrite } from '../native-s3/support/exclusive-file.ts';
 import { OwnedTree } from './support/owned-tree.ts';
 import { sfs, simCreator } from './support/sim-namespace.ts';
+import { readSourceText } from './support/source-text.ts';
 
 /** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
 const path = nodePath.posix;
@@ -311,11 +312,12 @@ test('S3-L40 interrupted run: the next run reports the earlier base from the led
 test('S3-L40 source rules: the cleanup and boundary modules hold no recursive, wildcard, listing, permission or attribute operation', () => {
   const dir = nodePath.join(import.meta.dirname, '..', 'native-s3', 'support');
   for (const f of ['cleanup.ts', 'boundary.ts']) {
-    const code = hostFs.readFileSync(nodePath.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    // 005B.3F.3G (A-032-03): LF-normalized, so a CRLF checkout is inspected exactly like an LF one.
+    const code = readSourceText(nodePath.join(dir, f)).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     for (const re of [/recursive/, /\brmSync\b/, /\breaddir/, /\bopendir/, /\bchmod/, /\bchown/, /\butimes/, /\battrib\b/, /\bicacls\b/, /\btakeown\b/, /\bglob\b/, /\*\.\*/, /\bremoveFixtureSafely\b/]) assert.doesNotMatch(code, re, `${f}: ${re}`);
   }
   // The native removal ports: rmdir and unlink only, never with options.
-  const env = hostFs.readFileSync(nodePath.join(dir, 'native-env.ts'), 'utf8');
+  const env = readSourceText(nodePath.join(dir, 'native-env.ts'));
   const m = /export function windowsRemovePorts[\s\S]*?\n}\n/.exec(env);
   assert.ok(m !== null);
   assert.doesNotMatch(m[0], /recursive|rmSync|readdir|chmod|chown|\battrib\b|force/);

@@ -7,7 +7,6 @@
  * simulated; nothing here is Windows or NTFS evidence.
  */
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import hostFs from 'node:fs';
 import nodePath from 'node:path';
 import test from 'node:test';
@@ -16,6 +15,7 @@ import { CONTAINER_UNITS, CASE_BASE_UNITS, layoutLengths, LONGEST_CASE_TARGET, M
 import { evaluateCreationRights } from '../native-s3/support/g10.ts';
 import { type Call, containerSim, fakeTemp, faults, OTHER, posixContainerPorts, PRIVATE_SDDL, removeTemp, TOKEN, USER } from './support/native-fixture-ports.ts';
 import { sfs } from './support/sim-namespace.ts';
+import { sourceSha256 } from './support/source-text.ts';
 
 /** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
 const path = nodePath.posix;
@@ -191,9 +191,11 @@ test('path budget: container L+31, base L+58, longest target L+67 within 100 uni
 });
 
 test('T-12 production contract J, G9, the journal location and the readiness classifications are unchanged by design R', () => {
-  // Byte identity of the production modules as merged in PR #14 (05f637c): design R adds G10 for fixtures only.
+  // Content identity of the production modules as merged in PR #14 (05f637c): design R adds G10 for fixtures only.
+  // 005B.3F.3G (A-032-04): hashed with LF line endings (the source fingerprint's convention), so a CRLF
+  // checkout of unchanged source matches; any other byte change still fails. The pins are unchanged.
   for (const [f, want] of Object.entries(JOURNAL_PINS)) {
-    const got = crypto.createHash('sha256').update(hostFs.readFileSync(nodePath.join(REPO, f))).digest('hex');
+    const got = sourceSha256(nodePath.join(REPO, f));
     assert.equal(got, want, `${f} changed`);
   }
   for (const dir of ['src', 'tools/readiness']) {
@@ -205,7 +207,7 @@ test('T-12 production contract J, G9, the journal location and the readiness cla
   }
 });
 
-/** SHA-256 of the production contract J modules at 05f637c (PR #14 merged). */
+/** SHA-256 of the production contract J modules at 05f637c (PR #14 merged), with LF line endings as committed. */
 const JOURNAL_PINS: Record<string, string> = {
   'src/workroot/journal-location.ts': '075bca54d14ae0719c14f74a33f8e1491201132cac2e10b9283fee52f18e8112',
   'src/readiness/journal-evidence.ts': '4ac38f1ed06b4e908d1f333c032d087a81328ce247e4f57d8971a028428e82ae',
