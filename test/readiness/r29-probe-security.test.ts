@@ -10,10 +10,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assessReadiness } from '../../src/readiness/assess.ts';
 import { buildProbeInvocation, createWindowsProbe, isProbeSafePath, parseProbeOutput, parseSecuritySection, PROBE_INPUT_VARIABLE, PROBE_SCRIPT, validateSecurityRequest, type ProcessRunResult, type SecurityProbeRequest } from '../../src/readiness/metadata-probe.ts';
+import { viewOf } from './descriptor-view.ts';
 import { buildWorkRoot, driveOf, fakeOpts, fakeWindows, SDDL_A, SID, syntheticEvidence, WORK_ROOT } from './helpers.ts';
 
 const REQ: SecurityProbeRequest = { nodes: [{ path: 'C:\\', parent: -1, acl: true }, { path: 'C:\\BoardroomRuntime', parent: 0, acl: true }], volumeRoot: 'C:\\' };
-const goodPath = { attributes: 16, sddl: SDDL_A, error: null };
+/** As the probe prints it (since 005B.3F.3H with the numeric view of the same descriptor), and as it is parsed. */
+const goodPath = { attributes: 16, sddl: SDDL_A, descriptor: viewOf(SDDL_A), error: null };
+const goodParsed = { attributes: 16, sddl: SDDL_A, error: null };
 const goodToken = { userSid: SID.user, groupSids: [SID.users], elevated: false };
 const goodSection = { token: goodToken, volume: { driveType: 'Fixed', driveFormat: 'NTFS' }, paths: [goodPath, goodPath] };
 
@@ -47,7 +50,7 @@ test('R29 probe script and invocation (E-7)', async (t) => {
     assert.match(PROBE_SCRIPT, /\[void\]\$okDir\.Add\(\$isDir\)/);
     assert.doesNotMatch(PROBE_SCRIPT, /chainLength|taint/, 'the chain-and-taint form of 005B.2B is gone');
     // Access lists only where a node asks for one (the work-root chain and the homes, not the folders above the homes).
-    assert.match(PROBE_SCRIPT, /if \(\$n\.acl -eq \$true\) \{ try \{ \$r\.sddl = /);
+    assert.match(PROBE_SCRIPT, /if \(\$n\.acl -eq \$true\) \{ try \{ \$acl = Microsoft\.PowerShell\.Security\\Get-Acl /);
   });
 
   await t.test('the script is fixed: paths are data, cmdlets are module-qualified, nothing is changed or elevated', () => {
@@ -96,14 +99,14 @@ test('R29 strict output parsing', async (t) => {
   await t.test('a well-formed section parses; PowerShell one-element unwrapping is tolerated', () => {
     const s = parseSecuritySection(goodSection, 2);
     assert.equal(s?.error, null);
-    assert.deepEqual(s?.paths, [goodPath, goodPath]);
-    const file = { attributes: 0x20, sddl: null, error: null };
-    const absent = { attributes: null, sddl: null, error: 'not-found' };
-    const skipped = { attributes: null, sddl: null, error: 'skipped-unverified-parent' };
+    assert.deepEqual(s?.paths, [goodParsed, goodParsed]);
+    const file = { attributes: 0x20, sddl: null, descriptor: null, error: null };
+    const absent = { attributes: null, sddl: null, descriptor: null, error: 'not-found' };
+    const skipped = { attributes: null, sddl: null, descriptor: null, error: 'skipped-unverified-parent' };
     const tree = parseSecuritySection({ ...goodSection, paths: [goodPath, file, absent, skipped] }, 4);
     assert.equal(tree?.error, null, 'files carry no access list; absent and skipped nodes carry nothing');
     // A directory whose access list was not requested carries none; one that was requested must.
-    const noAcl = { attributes: 16, sddl: null, error: null };
+    const noAcl = { attributes: 16, sddl: null, descriptor: null, error: null };
     assert.equal(parseSecuritySection({ ...goodSection, paths: [goodPath, noAcl] }, 2, [true, false])?.error, null);
     assert.match(parseSecuritySection({ ...goodSection, paths: [goodPath, noAcl] }, 2, [true, true])?.error ?? '', /malformed/);
     assert.match(parseSecuritySection({ ...goodSection, paths: [goodPath, goodPath] }, 2, [true, false])?.error ?? '', /malformed/, 'an access list that was not requested is refused');
@@ -126,16 +129,16 @@ test('R29 strict output parsing', async (t) => {
       [{ ...goodSection, paths: [goodPath, { ...goodPath, extra: 1 }] }, /malformed/],
       [{ ...goodSection, paths: [goodPath, { ...goodPath, sddl: 'O:BA "x"' }] }, /malformed/],
       [{ ...goodSection, paths: [goodPath, { ...goodPath, error: 'other' }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: 0x410, sddl: SDDL_A, error: 'reparse-point' }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: 0x410, sddl: null, error: null }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: 16, sddl: null, error: 'reparse-point' }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: null, sddl: SDDL_A, error: 'skipped-unverified-parent' }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: null, sddl: null, error: 'skipped-below-reparse-point' }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: 0x20, sddl: SDDL_A, error: null }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: 0x20, sddl: null, error: 'acl-unavailable' }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: 16, sddl: null, error: 'not-found' }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: 16, sddl: null, error: null }] }, /malformed/],
-      [{ ...goodSection, paths: [goodPath, { attributes: -1, sddl: SDDL_A, error: null }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: 0x410, sddl: SDDL_A, descriptor: viewOf(SDDL_A), error: 'reparse-point' }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: 0x410, sddl: null, descriptor: null, error: null }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: 16, sddl: null, descriptor: null, error: 'reparse-point' }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: null, sddl: SDDL_A, descriptor: viewOf(SDDL_A), error: 'skipped-unverified-parent' }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: null, sddl: null, descriptor: null, error: 'skipped-below-reparse-point' }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: 0x20, sddl: SDDL_A, descriptor: viewOf(SDDL_A), error: null }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: 0x20, sddl: null, descriptor: null, error: 'acl-unavailable' }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: 16, sddl: null, descriptor: null, error: 'not-found' }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: 16, sddl: null, descriptor: null, error: null }] }, /malformed/],
+      [{ ...goodSection, paths: [goodPath, { attributes: -1, sddl: SDDL_A, descriptor: viewOf(SDDL_A), error: null }] }, /malformed/],
     ];
     for (const [raw, re] of cases) {
       const s = parseSecuritySection(raw, 2);
