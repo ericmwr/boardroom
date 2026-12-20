@@ -21,6 +21,7 @@ import type { C0Observation, C4Observation, JournalStore, MarkerWrite, AttemptsC
 import type { ContractJEvidence } from '../../../src/workroot/journal.ts';
 import { type AncestorIdentity, type FileIdentity, pathDigestOf, sha256Hex } from '../../../src/workroot/journal-schema.ts';
 import type { HelperLauncher, HelperSession, ReadLine, WaitExit } from '../../../src/workroot/helper-protocol.ts';
+import { createdLine, readyLine, refusedLine } from './protocol-lines.ts';
 import type { DiskObservation, MarkerObservation, AttemptsObservation } from '../../../src/workroot/replay.ts';
 import type { LockProvider } from '../../../src/workroot/writer-lock.ts';
 
@@ -94,6 +95,7 @@ let fakePid = 0;
 class MkdirHelperSession implements HelperSession {
   private go = false;
   private result: string | null = null;
+  private delivered = 0;
   private readonly target: string;
   private readonly ancestors: AncestorIdentity[];
   private readonly pid: number;
@@ -102,18 +104,23 @@ class MkdirHelperSession implements HelperSession {
     this.ancestors = ancestors;
     this.pid = 1_000_000 + process.pid * 100 + ++fakePid;
   }
+  get spawnedPid(): number {
+    return this.pid;
+  }
   async readLine(): Promise<ReadLine> {
-    if (!this.go) return { kind: 'line', text: JSON.stringify({ phase: 'ready', pid: this.pid, creationTime: '1' }) };
-    return this.result === null ? { kind: 'timeout' } : { kind: 'line', text: this.result };
+    if (!this.go) return { kind: 'line', text: readyLine({ pid: this.pid, creationTime: '1' }) };
+    if (this.result === null) return { kind: 'timeout' };
+    // The result once, then the end of output (005B.3C trailing-output rule).
+    return this.delivered++ === 0 ? { kind: 'line', text: this.result } : { kind: 'eof' };
   }
   async sendGo(): Promise<void> {
     if (this.go) return;
     this.go = true;
     try {
       fs.mkdirSync(this.target); // exclusive, non-recursive
-      this.result = JSON.stringify({ phase: 'result', outcome: 'created', identity: identityOf(this.target), sddlDigest: sha256Hex('simulated'), ancestorIdentities: this.ancestors, verify: 'ok' });
+      this.result = createdLine({ identity: identityOf(this.target), ancestors: this.ancestors });
     } catch (e) {
-      this.result = JSON.stringify({ phase: 'result', outcome: 'refused', reason: (e as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'access-denied' });
+      this.result = refusedLine((e as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'access-denied');
     }
   }
   async closeInput(): Promise<void> {}

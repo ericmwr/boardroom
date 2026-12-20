@@ -11,7 +11,8 @@
  * claims that a record whose flush failed is durable (A-022-01).
  *
  * In 005B.3B every port is injected: the journal store, contract J, the
- * C0 observations, the helper (simulated, H1 to H5), the C4 observations,
+ * C0 observations, the helper (H1 to H5; simulated in tests, or the native
+ * helper through helper-native.ts since 005B.3C), the C4 observations,
  * the marker writer, the attempts creator, the disk observer and the
  * process oracle. There is no production file journal, no real helper, no
  * real work root and no command-line entry point here (S3.2 to S4).
@@ -23,7 +24,7 @@
  */
 import { type ContractJEvidence, analyzeJournal, crossRecordViolation, sequenceViolation } from './journal.ts';
 import { type AncestorIdentity, ancestorsEqual, common, type FileIdentity, identityEquals, type IntentRecord, type JournalRecord, MAX_JOURNAL_BYTES, MAX_RECORD_BYTES, type RecordBody, type RecordKind, parseLine, serializeRecord, type VerifyFailedCheck } from './journal-schema.ts';
-import { awaitExit, type HelperLauncher, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS } from './helper-protocol.ts';
+import { awaitExit, createdContradiction, type HelperLauncher, type HelperSession, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS, TRAILING_WAIT_MS } from './helper-protocol.ts';
 import { type Classification, classifyPath, type DiskObservation, type ProcessOracle, type RootHistory, selectPath, type WorkRootStatus } from './replay.ts';
 import { acquireBounded, type LockProvider } from './writer-lock.ts';
 
@@ -235,7 +236,8 @@ export interface WorkRootPorts {
   observeDisk(): Promise<DiskObservation>;
   oracle: ProcessOracle;
   helper: HelperLauncher;
-  verify(input: { helperIdentity: FileIdentity }): Promise<C4Observation>;
+  /** C4. helperSddl is the descriptor the helper read through its own handle (005B.3C); contractAHelper is its contract A verdict for the real current user. */
+  verify(input: { helperIdentity: FileIdentity; helperSddl: string }): Promise<C4Observation>;
   writeMarker(rootId: string): Promise<MarkerWrite>;
   createAttempts(): Promise<AttemptsCreate>;
   checkpoint?(name: Checkpoint): void | Promise<void>;
@@ -267,6 +269,7 @@ export type StopCause =
   | 'helper-exit-unobserved'
   | 'helper-refused'
   | 'created-verify-failed'
+  | 'created-unverifiable'
   | 'verification-failed'
   | 'verification-unknown'
   | 'marker-failed'
@@ -538,6 +541,14 @@ export class SimulatedCrash extends Error {
 }
 const isCrash = (e: unknown): boolean => e instanceof SimulatedCrash;
 
+/** After the result line and the exit: only the end of output may follow. Returns a violation detail, or null. */
+async function trailingOutput(session: HelperSession): Promise<string | null> {
+  const t = await session.readLine(TRAILING_WAIT_MS);
+  if (t.kind === 'eof') return null;
+  if (t.kind === 'violation') return `after result: ${t.detail}`;
+  return t.kind === 'line' ? 'after result: unexpected line' : 'after result: output did not end';
+}
+
 function stop(result: TransactionResult, cause: StopCause, afterRecord: RecordKind | null, detail: string | null = null, status: WorkRootStatus | null = null): TransactionResult {
   result.outcome = 'stopped';
   result.stop = { cause, afterRecord, detail };
@@ -560,10 +571,12 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
   await cp('after-spawn');
   const readyLine = await session.readLine(READY_TIMEOUT_MS); // H2
   const ready = readyLine.kind === 'line' ? parseReady(readyLine.text) : null;
-  if (ready === null) {
+  // The ready line must name the process actually started (005B.3C): a different ID is a protocol violation.
+  const pidProblem = ready === null ? null : session.spawnedPid === null ? 'no process ID' : ready.pid !== session.spawnedPid ? 'pid mismatch' : null;
+  if (ready === null || pidProblem !== null) {
     await session.closeInput(); // never sent go: the helper exits without creating
     const code = await awaitExit(session);
-    return stop(result, code === null ? 'helper-exit-unobserved' : 'helper-protocol', 'workroot-intent', 'ready line');
+    return stop(result, code === null ? 'helper-exit-unobserved' : 'helper-protocol', 'workroot-intent', pidProblem ?? (readyLine.kind === 'violation' ? `ready line: ${readyLine.detail}` : 'ready line'));
   }
   await cp('after-ready-line');
   const a2 = await appendRecord(ports, result, { ...base(), kind: 'workroot-helper', pid: ready.pid, creationTime: ready.creationTime }, size); // H3
@@ -576,16 +589,28 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
   await session.sendGo(); // H4
   await cp('after-go');
   const resultLine = await session.readLine(RESULT_TIMEOUT_MS);
-  const outcome = resultLine.kind === 'line' ? parseResult(resultLine.text) : null;
+  const parsed = resultLine.kind === 'line' ? parseResult(resultLine.text) : null;
   await cp('after-result');
   const exitCode = await awaitExit(session); // H6
   if (exitCode === null) return stop(result, 'helper-exit-unobserved', 'workroot-helper');
-  if (outcome === null || exitCode !== 0) return stop(result, 'helper-protocol', 'workroot-helper', outcome === null ? 'result line' : `exit ${exitCode}`);
+  if (parsed === null) return stop(result, 'helper-protocol', 'workroot-helper', resultLine.kind === 'violation' ? `result line: ${resultLine.detail}` : `result line: ${resultLine.kind}`);
+  if (exitCode !== 0) return stop(result, 'helper-protocol', 'workroot-helper', `exit ${exitCode}`);
+  // Nothing may follow the result line (005B.3C): further output, standard-error output or an unterminated line is a violation.
+  const trailing = await trailingOutput(session);
+  if (trailing !== null) return stop(result, 'helper-protocol', 'workroot-helper', trailing);
+  const contradiction = parsed.outcome === 'created' ? createdContradiction(ready, parsed) : null;
+  if (contradiction !== null) return stop(result, 'helper-protocol', 'workroot-helper', `contradictory evidence: ${contradiction}`);
+  const outcome = parsed;
 
   if (outcome.outcome === 'refused') {
     const a = await appendRecord(ports, result, { ...base(), kind: 'workroot-refused', reason: outcome.reason }, size);
     if (a !== 'ok') return stop(result, a, 'workroot-refused');
     return stop(result, 'helper-refused', 'workroot-refused', outcome.reason, outcome.reason === 'exists' ? 'EXISTS_NOT_OWNED' : 'ABSENT');
+  }
+  if (outcome.outcome === 'created-unverifiable') {
+    // Created, but the helper could not open it: no identity can be bound, so no workroot-created record
+    // (it would not be truthful). The folder is never removed; replay classifies it R2 (unknown provenance).
+    return stop(result, 'created-unverifiable', 'workroot-helper', `win32 ${outcome.win32}`, 'EXISTS_NOT_OWNED');
   }
 
   // C3: created, truthful (the helper reported creation), durable before C4.
@@ -595,7 +620,7 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
   if (outcome.verify !== 'ok') return stop(result, 'created-verify-failed', 'workroot-created', outcome.verify, 'INVALID');
 
   // C4: verify, then record the outcome (passed or failed); unknown records nothing.
-  const obs = await ports.verify({ helperIdentity: outcome.identity });
+  const obs = await ports.verify({ helperIdentity: outcome.identity, helperSddl: outcome.sddl });
   await cp('after-c4');
   let failed: VerifyFailedCheck | null = null;
   if (!ancestorsEqual(outcome.ancestorIdentities, c0.ancestorIdentities)) failed = 'helper-ancestor-differs';

@@ -45,21 +45,49 @@ export const RECORD_KINDS = [
 ] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 
-/** Helper refusal codes (simulated helper protocol; the native list is fixed in 005B.3C). */
+/**
+ * Helper refusal codes (protocol 1, final in 005B.3C; PROTOCOL.md section 6).
+ * 005B.3C added ancestor-not-directory, token-integrity, token-appcontainer,
+ * token-impersonating, token-uncertain, os-error and fixture-boundary (test
+ * variant only); existing journals stay readable (only additions).
+ */
 export const REFUSAL_REASONS = [
   'exists',
   'parent-missing',
   'ancestor-reparse',
+  'ancestor-not-directory',
   'path-not-canonical',
   'unsupported-volume',
   'token-elevated',
+  'token-integrity',
+  'token-appcontainer',
+  'token-impersonating',
+  'token-uncertain',
   'deadline-exceeded',
   'access-denied',
+  'os-error',
+  'fixture-boundary',
 ] as const;
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 /** The helper's read-back verdict at creation (`verify` of workroot-created). */
-export const CREATED_VERIFY = ['ok', 'not-protected', 'extra-entry', 'missing-entry', 'wrong-owner', 'inherit-flags', 'identity-mismatch'] as const;
+export const CREATED_VERIFY = [
+  'ok',
+  'not-protected',
+  'extra-entry',
+  'missing-entry',
+  'wrong-owner',
+  'inherit-flags',
+  'identity-mismatch',
+  // 005B.3C (native helper checks; additions only)
+  'access-mask',
+  'entry-type',
+  'null-dacl',
+  'not-directory',
+  'not-empty',
+  'creation-time',
+  'unreadable',
+] as const;
 export type CreatedVerify = (typeof CREATED_VERIFY)[number];
 
 /** The failing C4 check recorded by workroot-verified with result failed. */
