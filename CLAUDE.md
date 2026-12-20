@@ -299,6 +299,13 @@ when observed (`support/w24-evidence.ts`, A-025-08); termination is never
 inferred from elapsed time or an absent folder. Fixture
 anchors stand in for the profile in integrated rows, so the native rows
 never prove real-location separation (S4).
+S3.5 status (005B.3F.1): stages A and B passed on `79c62a1`; stages C and
+D are paused because `%TEMP%` on Eric's PC fails G9 and is not private
+(Codex sandbox grants). Never treat `CodexSandboxUsers`, unresolved SIDs
+or capability principals as trusted, and never change existing access
+lists; the proposed corrections (AM-1 to AM-6 in
+`docs/milestones/005B.3F.1-proposed-architecture-amendments.md`) are not
+approved.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update

@@ -8,6 +8,56 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.1 — Windows environment compatibility and trust-boundary investigation (documentation only)
+
+#### Recorded
+- PR #13 (005B.3E to 005B.3E.2) merged by Eric on 2026-12-20 (merge
+  commit `79c62a1`): S3.4 accepted.
+- S3.5 partially underway: stage A (`A-20261220T041122Z`) and stage B
+  (`B-20261220T041451Z`) of `79c62a1` (fingerprint `140ee8464f622fcb`)
+  passed on Eric's PC; stages C and D paused. Drive-root owner
+  TrustedInstaller confirmed (A-3A-1). `%TEMP%` fails G9; the profile is
+  owned by SYSTEM; profile, `AppData`, `Local` and `%TEMP%` are not
+  private. The Architect's separate read-only access-list observations
+  (`CodexSandboxUsers`, two unresolved identities, a capability
+  principal) are recorded as a distinct source.
+
+#### Added
+- `docs/milestones/005B.3F.1-windows-environment-investigation.md`:
+  root cause per area (fixture bases, stages C and D, contract J,
+  contract D, G9, S4, S5, Codex compatibility), the SYSTEM-owned profile
+  question, the confidentiality versus integrity split, Codex Windows
+  sandbox compatibility from official OpenAI and Microsoft documentation
+  and the published Codex source (labelled separately), the stage C
+  decision, the recommended path and implementation sequence with
+  gates, and decisions D-1 to D-6.
+- `docs/milestones/005B.3F.1-options-and-decision-matrix.md`: options A
+  to E with security properties, permission changes, Codex and home
+  compatibility, bootstrap trust, ancestor protection, complexity,
+  evidence, rollback, decisions and ADR impact; decision matrix.
+- `docs/milestones/005B.3F.1-proposed-architecture-amendments.md`:
+  AM-1 (contract J integrity role for the profile chain), AM-2
+  (Boardroom-owned folders private at creation), AM-3 (S3 fixtures leave
+  `%TEMP%`), AM-4 (creation-rights rule "G10"), AM-5 (per-attempt
+  `TEMP`), AM-6 (Codex attempt folders, open). None approved; no ADR
+  edited.
+- `docs/milestones/005B.3F.1-read-only-evidence-plan.md`: facts F-1 to
+  F-7, first from the existing stage B report, then a review-only,
+  read-only PowerShell 5.1 diagnostic (block 1; optional block 2).
+  **Not executed.**
+- `docs/reviews/M0B-prep/005B.3F-S3.5-native-evidence-record.md`.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `CLAUDE.md` (S3 native suite note),
+  `docs/reviews/M0B-prep/README.md`: current state, S3.5 status, new
+  blocker and decisions.
+
+#### Not changed
+- No source, test, dependency, binary, permission or configuration
+  change; nothing run natively; no requirement of the approved
+  specification changed. E-12 approved; E-2 (ii), E-2 (i), E-1
+  undecided; stages C and D, S4, S5 and M0B not authorized.
+
 ### Assignment 005B.3E.2 — Final native fixture evidence and completion semantics (PR #13)
 
 #### Recorded
