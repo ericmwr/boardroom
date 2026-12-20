@@ -60,7 +60,15 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   const text = sources.find((s) => s.f === 'helper-native.ts')!.text;
   const imports = [...text.matchAll(/from '([^']+)'/g)].map((m) => m[1]!).sort();
   assert.deepEqual(imports, ['../readiness/work-root.ts', './helper-protocol.ts', 'node:child_process', 'node:crypto', 'node:fs', 'node:path', 'node:url']);
-  assert.doesNotMatch(text, /shell:\s*true|execSync|execFile|\bexec\(|spawnSync|LOCALAPPDATA|process\.env|writeFile|mkdir|rmSync|unlink|rename|chmod/);
+  assert.doesNotMatch(text, /shell:\s*true|execSync|execFile|\bexec\(|spawnSync|process\.env|writeFile|mkdir|rmSync|unlink|rename|chmod/);
+  // 005B.3F.2 (design R): LOCALAPPDATA is read only from the environment record the caller supplies, and only
+  // in the test-variant branch of buildHelperSpawn; the production branch passes SystemRoot alone.
+  const spawn = text.slice(text.indexOf('export function buildHelperSpawn('), text.indexOf('const argv0 ='));
+  const prodBranch = spawn.slice(spawn.indexOf("if (helper.variant === 'production') {"), spawn.indexOf('} else {'));
+  assert.ok(prodBranch.length > 0 && !/LOCALAPPDATA|localOf|childEnv\./.test(prodBranch), 'the production branch adds nothing to the environment');
+  assert.equal((text.match(/childEnv\.LOCALAPPDATA/g) ?? []).length, 1);
+  assert.ok(spawn.indexOf('childEnv.LOCALAPPDATA') > spawn.indexOf('} else {'), 'LOCALAPPDATA reaches only the test variant');
+  for (const line of text.split('\n').filter((l) => l.includes('LOCALAPPDATA'))) assert.match(line, /^\s*(\*|\/\/|\/\*\*)|x\.toUpperCase\(\) === 'LOCALAPPDATA'|childEnv\.LOCALAPPDATA = local;/, line);
   assert.equal((text.match(/fs\.\w+/g) ?? []).sort().join(','), 'fs.Stats,fs.lstatSync,fs.readFileSync', 'reads only');
   for (const dir of ['src', 'tools']) {
     for (const f of fs.readdirSync(path.join(REPO, dir), { recursive: true }) as string[]) {

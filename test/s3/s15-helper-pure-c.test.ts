@@ -28,8 +28,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { lexicalCheck } from '../../src/readiness/work-root.ts';
-import { buildHelperSpawn, fixtureTargetOk, PRODUCTION_HELPER, TEST_VARIANT_HELPER, verifyHelperBinary } from '../../src/workroot/helper-native.ts';
+import { lexicalCheck, MAX_WORK_ROOT_LENGTH } from '../../src/readiness/work-root.ts';
+import { buildHelperSpawn, fixtureDescriptorOk, fixtureLocalOk, fixtureTargetShape, PRODUCTION_HELPER, TEST_VARIANT_HELPER, verifyHelperBinary } from '../../src/workroot/helper-native.ts';
 import { authorizationFrame, HELPER_LINE_MAX_BYTES, HELPER_PROTOCOL, parseAuthorizationFrame, parseReady, parseResult } from '../../src/workroot/helper-protocol.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -221,11 +221,12 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
     const pa = all(false, prod.map((x) => `cmd ${u16(x.cl)}`));
     prod.forEach((x, i) => assert.equal(pa[i], `ok ${u16(x.tg)} 0 0`));
     // The production tokenizer refuses a test-variant command line; the test variant refuses a production one.
-    const root = 'C:\\Users\\u\\AppData\\Local\\Temp';
-    const ts = buildHelperSpawn(testHelper.helper, `${root}\\br-s3-Ab12\\r1`, {}, { descriptor: 'empty-dacl', fault: 'pause-after-pin', tempRoot: root });
+    const root = 'C:\\Users\\u\\AppData\\Local';
+    const tgt = `${root}\\br-s3-${'A'.repeat(24)}\\b-${'b'.repeat(24)}\\r1`;
+    const ts = buildHelperSpawn(testHelper.helper, tgt, { LOCALAPPDATA: root }, { descriptor: 'empty-dacl', fault: 'pause-after-pin' });
     assert.ok(ts.ok);
     assert.deepEqual(all(false, [`cmd ${u16(ts.spec.commandLine)}`]), ['usage']);
-    assert.deepEqual(all(true, [`cmd ${u16(ts.spec.commandLine)}`]), [`ok ${u16(`${root}\\br-s3-Ab12\\r1`)} 4 2`]);
+    assert.deepEqual(all(true, [`cmd ${u16(ts.spec.commandLine)}`]), [`ok ${u16(tgt)} 4 2`]);
     assert.deepEqual(all(true, [`cmd ${u16(prod[0]!.cl)}`]), ['usage']);
   });
 
@@ -328,18 +329,64 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
     }
   });
 
-  await t.test('fixture boundary (test variant only; absent from the production build)', () => {
-    const temp = 'C:\\Users\\caf\u00e9\\AppData\\Local\\Temp\\';
+  await t.test('design R fixture boundary (test variant only; absent from the production build; 005B.3F.2)', () => {
+    const local = 'C:\\Users\\caf\u00e9\\AppData\\Local';
+    const R = 'Ab-_09'.padEnd(24, 'x');
+    const C = `${local}\\br-s3-${R}`;
+    const B = `${C}\\b-${R}`;
     const targets = [
-      `${temp}br-s3-Ab12\\r1`, `${temp}br-s3-Ab12\\r-1_x`, `${temp.toLowerCase()}br-s3-Ab12\\r1`, `${temp.replace('caf\u00e9', 'CAF\u00c9')}br-s3-Ab12\\r1`,
-      `${temp}br-s3-\\r1`, `${temp}br-s3-Ab12`, `${temp}br-s3-Ab12\\`, `${temp}br-s3-Ab12\\a\\b`, `${temp}BR-S3-Ab12\\r1`, `${temp}br-s3-Ab.12\\r1`, `${temp}br-s3-Ab12\\r.1`,
-      `${temp}br-s3-${'a'.repeat(32)}\\r1`, `${temp}br-s3-${'a'.repeat(33)}\\r1`, `${temp}br-s3-Ab12\\${'r'.repeat(32)}`, `${temp}br-s3-Ab12\\${'r'.repeat(33)}`,
-      'C:\\BoardroomRuntime', `${temp}other\\r1`, temp, `${temp}br-s3-Ab12\\r1\u00e9`,
+      C, B, `${B}\\r1`, `${B}\\r-1_x`, `${B}\\${'r'.repeat(32)}`, `${C.toLowerCase()}`, `${B.replace('Users', 'USERS')}\\r1`, `${local.replace('AppData', 'aPPdATA')}\\br-s3-${R}\\b-${R}\\r1`, `${B.replace('caf\u00e9', 'CAF\u00c9')}\\r1`,
+      // malformed names, wrong depth, alternate roots
+      `${local}\\br-s3-${R.slice(1)}`, `${local}\\br-s3-${R}x`, `${local}\\BR-S3-${R}`, `${local}\\br-s3-${R.slice(1)}.`, `${local}\\br-s3-${R}\\`, `${C}\\b-${R.slice(1)}`, `${C}\\B-${R}`, `${C}\\b-${R}x`, `${C}\\r1`,
+      `${B}\\`, `${B}\\${'r'.repeat(33)}`, `${B}\\r.1`, `${B}\\a\\b`, `${B}\\r1\u00e9`, `${local}\\Temp\\br-s3-${R}`, `${local}\\BoardroomTest\\b-${R}`, `${local}`, `${local}\\`, 'C:\\BoardroomRuntime', `${local}x\\br-s3-${R}`, `D:\\Users\\caf\u00e9\\AppData\\Local\\br-s3-${R}`,
     ];
-    const ans = all(true, targets.map((p) => `fix ${u16(temp)} ${u16(p)}`));
-    targets.forEach((p, i) => assert.equal(ans[i], fixtureTargetOk(temp.slice(0, -1), p) ? '1' : '0', JSON.stringify(p)));
-    assert.deepEqual(all(true, [`fix ${u16('C:\\T')} ${u16('C:\\T\\br-s3-a\\b')}`]), ['0'], 'the temporary folder must end in a backslash');
-    assert.deepEqual(all(false, [`fix ${u16(temp)} ${u16(targets[0]!)}`]), ['na']);
+    const shapeNo = (x: string | null): string => (x === null ? '0' : x === 'container' ? '1' : x === 'base' ? '2' : '3');
+    const ans = all(true, targets.map((p) => `fix ${u16(local)} ${u16(p)}`));
+    targets.forEach((p, i) => assert.equal(ans[i], shapeNo(fixtureTargetShape(local, p)), JSON.stringify(p)));
+    assert.deepEqual(ans.slice(0, 8), ['1', '2', '3', '3', '3', '1', '3', '3'], 'the three shapes are recognized');
+    assert.ok(ans.slice(8).every((a) => a === '0'), 'everything else is refused');
+    // <local> itself: no trailing separator, plain components (native and Node agree).
+    const locals = [local, `${local}\\`, 'C:\\', 'C:', 'C:\\a\\..\\b', 'C:\\a\\.\\b', 'C:\\a\\\\b', 'C:/x', 'C:\\a"b', 'C:\\a:b', 'C:\\a\u0001', '1:\\x', 'C:\\x'];
+    const la = all(true, locals.map((l) => `localagree ${u16(l)} ${u16(l)}`));
+    locals.forEach((l, i) => assert.equal(la[i], `${fixtureLocalOk(l) ? 1 : 0} 1`, JSON.stringify(l)));
+    // The two sources must name the same folder (ASCII letters folded, nothing else).
+    assert.deepEqual(all(true, [`localagree ${u16(local)} ${u16(local.toUpperCase().replace('CAF\u00c9', 'CAF\u00e9'))}`, `localagree ${u16(local)} ${u16(local.replace('caf\u00e9', 'CAF\u00c9'))}`, `localagree ${u16(local)} ${u16(`${local}\\Temp`)}`, `localagree ${u16(local)} ${u16('D:\\Users\\caf\u00e9\\AppData\\Local')}`]), ['1 1', '1 0', '1 0', '1 0']);
+    // Descriptor per shape: container (1) and base (2) private only; leaf (3) the test variants; null DACL never; outside (0) never.
+    const names = ['private', 'extra-users-read', 'not-protected', 'null-dacl', 'empty-dacl', 'deny-user-ea', 'owner-rights', 'no-user-entry'];
+    for (const shape of [0, 1, 2, 3] as const) {
+      const got = all(true, names.map((n) => `fixdesc ${shape} ${n}`));
+      names.forEach((n, i) => {
+        const node = shape === 0 ? false : fixtureDescriptorOk(shape === 1 ? 'container' : shape === 2 ? 'base' : 'leaf', n);
+        assert.equal(got[i], node ? '1' : '0', `shape ${shape} ${n}`);
+      });
+    }
+    assert.deepEqual(all(true, ['fixdesc 1 private', 'fixdesc 2 private', 'fixdesc 1 empty-dacl', 'fixdesc 2 not-protected', 'fixdesc 3 null-dacl', 'fixdesc 3 empty-dacl', 'fixdesc 1 bogus']), ['1', '1', '0', '0', '0', '1', '0']);
+    assert.deepEqual(all(false, [`fix ${u16(local)} ${u16(C)}`, 'fixdesc 1 private', `localagree ${u16(local)} ${u16(local)}`]), ['na', 'na', 'na']);
+  });
+
+  await t.test('design R path budget: exactly 100 UTF-16 units accepted, 101 refused (V3), native and Node agree; limits unchanged (005B.3F.2)', () => {
+    // A representative Local of 33 units (the largest the layout serves; no personal path): C:\\Users\\<10 letters>\\AppData\\Local.
+    const local33 = 'C:\\Users\\abcdefghij\\AppData\\Local';
+    assert.equal(local33.length, 33);
+    const R = 'Q'.repeat(24);
+    const base = (l: string) => `${l}\\br-s3-${R}\\b-${R}`;
+    const at100 = `${base(local33)}\\w06m\\w06`; // the longest helper target any stage C or D case uses (8 units below its base)
+    const leaf100 = `${base(local33)}\\abcdefgh`; // a test-variant leaf of the same length
+    const local34 = 'C:\\Users\\abcdefghijk\\AppData\\Local';
+    const at101 = `${base(local34)}\\w06m\\w06`;
+    const leaf101 = `${base(local34)}\\abcdefgh`;
+    assert.deepEqual([at100.length, leaf100.length, at101.length, leaf101.length], [100, 100, 101, 101]);
+    for (const testing of [false, true]) {
+      const lex = all(testing, [at100, leaf100, at101, leaf101].map((p) => `lex ${u16(p)}`));
+      assert.deepEqual(lex, [at100, leaf100, at101, leaf101].map((p) => String(modelLex(p))), 'native lexical rules equal Node lexicalCheck');
+      assert.deepEqual(lex.map((x) => x === '0'), [true, true, false, false], 'exactly 100 accepted, 101 refused');
+      assert.equal(Number(lex[2]), 3, 'refused by V3, the 100-unit limit');
+    }
+    const cl = (p: string) => `"C:\\h.exe" create "${p}" private none`;
+    assert.deepEqual(all(true, [cl(leaf100), cl(leaf101)].map((c) => `cmd ${u16(c)}`)).map((x) => x.startsWith('ok ')), [true, false], 'the test variant accepts a 100-unit design R target and refuses 101');
+    assert.deepEqual(all(true, [`fix ${u16(local33)} ${u16(leaf100)}`, `fix ${u16(local34)} ${u16(leaf101)}`]), ['3', '3'], 'the shape rule itself does not shorten the limit');
+    assert.equal(MAX_WORK_ROOT_LENGTH, 100, 'the approved work-root limit is unchanged');
+    assert.match(fs.readFileSync(path.join(REPO, 'native', 'win-workroot-helper', 'helper-pure.h'), 'utf8'), /#define HP_MAX_PATH 100u\n/, 'HP_MAX_PATH is unchanged');
   });
 
   await t.test('SDDL alphabet and length', () => {

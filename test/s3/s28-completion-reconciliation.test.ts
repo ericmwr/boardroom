@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { markDeclared } from '../../tools/native-s3/run.ts';
-import { classifyLeftovers, fixtureInventory } from '../native-s3/cases/stage-e.ts';
+import { classifyLeftovers, localFixtureInventory } from '../native-s3/cases/stage-e.ts';
+import { type FakeWinNode, fakeWinInventory, winChain } from './support/native-fixture-ports.ts';
 import { type BaseAccount, conditionalBlockers, decideCompletion, type InventoryResult, reconcileInventory } from '../native-s3/support/completion.ts';
 import { type CaseRecord, emptyAccounting, type LeftItem, type NativeReport, renderMarkdown, sanitizeContext, sanitizeValue } from '../native-s3/support/evidence.ts';
 import { fakeTemp, removeTemp } from './support/native-fixture-ports.ts';
@@ -76,7 +77,7 @@ test('A-025-07 regression 4: a declared preserved base unexpectedly missing -> e
   assert.deepEqual([d.exitCode, d.completion], [3, 'FAIL']);
 });
 
-test('A-025-07 regression 5: inventory unavailable -> HARNESS_ERROR, exit 1 (never "nothing left")', () => {
+test('A-025-07 regression 5: inventory unavailable -> HARNESS_ERROR, exit 1 (never "nothing left")', async () => {
   for (const inv of [{ after: { status: 'unavailable', reason: 'EACCES' } as InventoryResult }, { before: { status: 'unavailable', reason: 'EIO' } as InventoryResult, after: collected() }, { after: { status: 'not-applicable' } as InventoryResult }]) {
     for (const cases of [[cleanCase()], [preservingCase()]]) {
       const d = decide(cases, inv);
@@ -85,11 +86,11 @@ test('A-025-07 regression 5: inventory unavailable -> HARNESS_ERROR, exit 1 (nev
     }
   }
   // The runner's own listing: a failing listing is "unavailable", not an empty list.
-  const r = fixtureInventory('X', () => {
-    throw Object.assign(new Error('denied'), { code: 'EACCES' });
-  });
-  assert.deepEqual(r, { status: 'unavailable', reason: 'EACCES' });
-  assert.deepEqual(fixtureInventory('X', () => ['br-s3-b', 'other', 'br-s3-a']), { status: 'collected', names: ['br-s3-a', 'br-s3-b'] });
+  const L = 'C:\\Users\\u\\AppData\\Local';
+  const T = 'C:\\Windows\\Temp';
+  const ports = (local: FakeWinNode) => fakeWinInventory({ ...winChain(L, local), ...winChain(T) }, { env: L, known: L, temp: T });
+  assert.deepEqual(await localFixtureInventory(ports({ readdirError: 'EACCES' })), { status: 'unavailable', reason: 'the Local folder: listing failed (EACCES)' });
+  assert.deepEqual(await localFixtureInventory(ports({ entries: ['br-s3-b', 'other', 'br-s3-a'] })), { status: 'collected', names: ['br-s3-a', 'br-s3-b'] });
   // Before the run (stages C and D): refused, nothing run.
   const pre = decideCompletion({ cases: [], preStop: { kind: 'inventory-unavailable', detail: 'x' }, reconciliation: reconcileInventory({ createsFixtures: true, before: { status: 'unavailable', reason: 'x' }, after: collected(), bases: [], left: [], vanished: 0 }), unresolvedProcesses: [] });
   assert.deepEqual([pre.exitCode, pre.completion], [1, 'HARNESS_ERROR']);

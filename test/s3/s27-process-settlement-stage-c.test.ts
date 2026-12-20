@@ -265,7 +265,7 @@ function passingReport(started: string, over: Partial<NativeReport> = {}): Nativ
     binaries: binaryFacts(),
     cases,
     totals: { PASS: cases.length, FAIL: 0, SKIP: 0, NOT_TESTABLE: 0, BLOCKED: 0, HARNESS_ERROR: 0 },
-    fixtures: emptyAccounting(),
+    fixtures: { ...emptyAccounting(), container: { name: 'br-s3-x', status: 'removed', reason: null } },
     leftovers: { before: [], after: [] },
     inventory: { before: 'collected', after: 'collected' },
     reconciliation: { ok: true, problems: [], inventoryUnavailable: false, historical: [], preserved: [] },
@@ -281,10 +281,11 @@ function passingReport(started: string, over: Partial<NativeReport> = {}): Nativ
   };
 }
 
-function writeRun(root: string, name: string, o: { report?: NativeReport | string | null; complete?: boolean; gateFp?: string } = {}): void {
+function writeRun(root: string, name: string, o: { report?: NativeReport | string | null; complete?: boolean; gateFp?: string; auth?: object | null } = {}): void {
   const dir = path.join(root, name);
   fs.mkdirSync(dir);
-  fs.writeFileSync(path.join(dir, 'gate.json'), `${JSON.stringify({ stage: 'C', fingerprint: o.gateFp ?? FP, token: 'x', at: name })}\n`);
+  // 005B.3F.2: a design R stage C run records its private-creation authorization in gate.json.
+  fs.writeFileSync(path.join(dir, 'gate.json'), `${JSON.stringify({ stage: 'C', fingerprint: o.gateFp ?? FP, token: 'x', at: name, ...(o.auth === null ? {} : { stageCPrivateCreation: o.auth ?? { fingerprint: o.gateFp ?? FP, testHelperSha256Prefix: binaryFacts().testVariantHelper } }) })}\n`);
   fs.writeFileSync(path.join(dir, 'ledger.jsonl'), `${JSON.stringify({ event: 'base-intent', base: 'br-s3-x' })}\n${o.complete === false ? '' : `${JSON.stringify({ event: 'run-complete' })}\n`}`);
   const r = o.report === undefined ? passingReport(name) : o.report;
   if (r === null) return;
@@ -325,6 +326,15 @@ test('A-025-05 stage C evidence: only the latest run counts, and only a complete
     ['conditional completion (exit 6) is never a stage C pass (005B.3E.2)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { exitCode: 6 }) }), /exit code 6/],
     ['completion not PASS although exit 0 (005B.3E.2)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { completion: 'CONDITIONAL_COMPLETION_REVIEW_REQUIRED' }) }), /completion CONDITIONAL_COMPLETION_REVIEW_REQUIRED/],
     ['unreconciled inventory (A-025-07)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { reconciliation: { ok: false, problems: ['x'], inventoryUnavailable: false, historical: [], preserved: [] } }) }), /did not reconcile/],
+    // T-11 (005B.3F.2): a stale or unauthorized stage C pass never satisfies stage D.
+    ['no stage C private-creation authorization recorded (T-11)', (root) => writeRun(root, NEW, { auth: null }), /no stage C private-creation authorization recorded/],
+    ['the authorization names another test-variant helper (T-11)', (root) => writeRun(root, NEW, { auth: { fingerprint: FP, testHelperSha256Prefix: '0000000000000000' } }), /another fingerprint or another test-variant helper/],
+    ['the authorization names another fingerprint (T-11)', (root) => writeRun(root, NEW, { auth: { fingerprint: 'fedcba9876543210', testHelperSha256Prefix: binaryFacts().testVariantHelper } }), /another fingerprint or another test-variant helper/],
+    ['a pre-design-R (%TEMP%) layout (T-11)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { fixtures: { ...emptyAccounting(), layout: 'legacy', container: { name: 'br-s3-x', status: 'removed', reason: null } } }) }), /not a design R run/],
+    ['no run container recorded (T-11)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { fixtures: { ...emptyAccounting(), container: null } }) }), /run container was not removed/],
+    ['the run container was left (T-11)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { fixtures: { ...emptyAccounting(), container: { name: 'br-s3-x', status: 'left', reason: 'r' } } }) }), /run container was not removed \(left\)/],
+    ['an unproven run-level object was left (T-11)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { fixtures: { ...emptyAccounting(), container: { name: 'br-s3-x', status: 'removed', reason: null }, runLeft: [{ base: 'br-s3-y', container: 'br-s3-y', rel: '', reason: 'interrupted' }] } }) }), /run container or an unproven object was left/],
+    ['a run-level problem (T-11)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { runProblem: { kind: 'blocked', detail: 'x' } }) }), /could not prepare its fixture parent/],
     ['inventory not collected (A-025-07)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { inventory: { before: 'collected', after: 'unavailable: EACCES' } }) }), /inventory was not collected/],
     ['a case settlement unresolved', (root) => {
       const r = passingReport(NEW);

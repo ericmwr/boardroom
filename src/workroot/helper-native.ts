@@ -42,7 +42,7 @@ import { AUTH_SEND_TIMEOUT_MS, EXIT_NOT_STARTED, EXIT_SIGNALLED, HELPER_LINE_MAX
 /** SHA-256 of native/win-workroot-helper/bin/boardroom-workroot.exe (production). */
 export const PINNED_WORKROOT_HELPER_SHA256 = '9cf14beee3a2f4ba24f0b167bccf2a484c3b447371ab30df1fce701f07ffdc76';
 /** SHA-256 of test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe (test only). */
-export const PINNED_WORKROOT_TESTVARIANT_SHA256 = 'e5b0e7fff8e79d6ff05796e5fcf7fd38cc6469220237aa12f6edd676c38e0d76';
+export const PINNED_WORKROOT_TESTVARIANT_SHA256 = '7c2778fb97b23969b454d6a88fcfeb58ad70d6262b34327fc87a2ee767f9f4a3';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PRODUCTION_HELPER_PATH = path.join(REPO_ROOT, 'native', 'win-workroot-helper', 'bin', 'boardroom-workroot.exe');
@@ -144,26 +144,66 @@ export function c0HelperObservation(v: HelperVerification): { helper: 'pinned' |
 
 export const TEST_DESCRIPTORS = ['private', 'extra-users-read', 'not-protected', 'null-dacl', 'empty-dacl', 'deny-user-ea', 'owner-rights', 'no-user-entry'] as const;
 export const TEST_FAULTS = ['none', 'exit-after-create', 'pause-after-pin', 'bad-output'] as const;
+/**
+ * Test-variant arguments: a descriptor and a fault from the fixed lists,
+ * and nothing else. 005B.3F.2 (design R): there is deliberately no field
+ * that names a fixture root. The root is the Local application data folder
+ * of the environment the wrapper is given (LOCALAPPDATA), and the helper
+ * natively requires that value to equal the known-folder API's answer, so
+ * a caller can neither pick an arbitrary anchor here nor through the
+ * helper's environment. An object with any other key is refused.
+ */
 export interface TestVariantOptions {
   descriptor: (typeof TEST_DESCRIPTORS)[number];
   fault: (typeof TEST_FAULTS)[number];
-  /** The temporary folder the fixture bases live in (os.tmpdir() of the test); passed to the helper as TMP and TEMP. */
-  tempRoot: string;
+}
+const TEST_OPTION_KEYS = ['descriptor', 'fault'] as const;
+
+/** The three design R target shapes (005B.3F.2; plan 005B.3F.1A section 1.4). */
+export type FixtureTargetShape = 'container' | 'base' | 'leaf';
+/** Container and case-base random parts: exactly 24 of [A-Za-z0-9_-] (144 bits). */
+export const FIXTURE_RANDOM = /^[A-Za-z0-9_-]{24}$/;
+export const FIXTURE_CONTAINER_PREFIX = 'br-s3-';
+export const FIXTURE_BASE_PREFIX = 'b-';
+const FIXTURE_LEAF = /^[A-Za-z0-9_-]{1,32}$/;
+
+/** <local> as the native rule accepts it: X:\..., no trailing separator, no empty, "." or ".." component, no / " : or control character after the drive. */
+export function fixtureLocalOk(local: string): boolean {
+  if (local.length < 4 || local.length > 259 || !/^[A-Za-z]:\\/.test(local) || local.endsWith('\\')) return false;
+  const rest = local.slice(3);
+  if (/[\u0000-\u001f/":]/.test(rest)) return false;
+  return rest.split('\\').every((c) => c !== '' && c !== '.' && c !== '..');
 }
 
-const FIXTURE_NAME = /^[A-Za-z0-9_-]{1,32}$/;
-
 /**
- * Node side of the fixture boundary (the helper enforces the same rule
- * natively, from GetTempPathW): the target is <tempRoot>\br-s3-<base>\<name>.
+ * Node mirror of the test variant's native boundary (hp_fixture_shape):
+ * the shape of a target under <local>, or null. ASCII letters of <local>
+ * compare case-insensitively, everything else exactly.
  */
-export function fixtureTargetOk(tempRoot: string, target: string): boolean {
-  const root = tempRoot.endsWith('\\') ? tempRoot : `${tempRoot}\\`;
-  // ASCII letters compare case-insensitively, everything else exactly (as the native rule does).
+export function fixtureTargetShape(local: string, target: string): FixtureTargetShape | null {
+  if (!fixtureLocalOk(local) || target.length <= local.length + 1) return null;
   const fold = (x: string): string => x.replace(/[a-z]/g, (c) => c.toUpperCase());
-  if (target.length <= root.length || fold(target.slice(0, root.length)) !== fold(root)) return false;
-  const rest = target.slice(root.length).split('\\');
-  return rest.length === 2 && rest[0]!.startsWith('br-s3-') && FIXTURE_NAME.test(rest[0]!.slice(6)) && FIXTURE_NAME.test(rest[1]!);
+  if (fold(target.slice(0, local.length)) !== fold(local) || target[local.length] !== '\\') return null;
+  const parts = target.slice(local.length + 1).split('\\');
+  const c = parts[0]!;
+  if (!c.startsWith(FIXTURE_CONTAINER_PREFIX) || !FIXTURE_RANDOM.test(c.slice(FIXTURE_CONTAINER_PREFIX.length))) return null;
+  if (parts.length === 1) return 'container';
+  const b = parts[1]!;
+  if (!b.startsWith(FIXTURE_BASE_PREFIX) || !FIXTURE_RANDOM.test(b.slice(FIXTURE_BASE_PREFIX.length))) return null;
+  if (parts.length === 2) return 'base';
+  return parts.length === 3 && FIXTURE_LEAF.test(parts[2]!) ? 'leaf' : null;
+}
+
+/** Node mirror of hp_fixture_descriptor_ok: container and base private only; never the null DACL. */
+export function fixtureDescriptorOk(shape: FixtureTargetShape, descriptor: string): boolean {
+  if (!(TEST_DESCRIPTORS as readonly string[]).includes(descriptor) || descriptor === 'null-dacl') return false;
+  return shape === 'leaf' || descriptor === 'private';
+}
+
+/** LOCALAPPDATA of an environment record (names compare case-insensitively, as on Windows). */
+function localOf(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const k = Object.keys(env).find((x) => x.toUpperCase() === 'LOCALAPPDATA');
+  return k === undefined ? undefined : env[k];
 }
 
 // ---------------------------------------------------------------- command line and spawn options
@@ -175,7 +215,9 @@ export interface HelperSpawnSpec {
   /** The full command line the helper receives (libuv joins argv0 and args with one space when windowsVerbatimArguments is set). */
   commandLine: string;
 }
-export type SpawnSpecResult = { ok: true; spec: HelperSpawnSpec } | { ok: false; reason: 'target-not-lexically-valid' | 'test-options-for-production' | 'test-options-missing' | 'test-option-unknown' | 'target-outside-fixture-base' };
+export type SpawnSpecResult =
+  | { ok: true; spec: HelperSpawnSpec }
+  | { ok: false; reason: 'target-not-lexically-valid' | 'test-options-for-production' | 'test-options-missing' | 'test-option-unknown' | 'target-outside-fixture-base' | 'fixture-local-unavailable' | 'fixture-descriptor-not-allowed' };
 
 /**
  * The exact process start for one target. No shell, no PATH lookup (the
@@ -192,12 +234,17 @@ export function buildHelperSpawn(helper: VerifiedHelper, target: string, env: Re
     if (test !== undefined) return { ok: false, reason: 'test-options-for-production' };
   } else {
     if (test === undefined) return { ok: false, reason: 'test-options-missing' };
+    if (Object.keys(test).some((k) => !(TEST_OPTION_KEYS as readonly string[]).includes(k))) return { ok: false, reason: 'test-option-unknown' };
     if (!(TEST_DESCRIPTORS as readonly string[]).includes(test.descriptor) || !(TEST_FAULTS as readonly string[]).includes(test.fault)) return { ok: false, reason: 'test-option-unknown' };
-    if (!fixtureTargetOk(test.tempRoot, target)) return { ok: false, reason: 'target-outside-fixture-base' };
+    // 005B.3F.2 (design R): the root is this environment's LOCALAPPDATA, never a caller-chosen folder; the helper
+    // natively requires it to equal the known-folder API's answer.
+    const local = localOf(env);
+    if (local === undefined || !fixtureLocalOk(local)) return { ok: false, reason: 'fixture-local-unavailable' };
+    const shape = fixtureTargetShape(local, target);
+    if (shape === null) return { ok: false, reason: 'target-outside-fixture-base' };
+    if (!fixtureDescriptorOk(shape, test.descriptor)) return { ok: false, reason: 'fixture-descriptor-not-allowed' };
     args.push(test.descriptor, test.fault);
-    // GetTempPathW reads TMP first, os.tmpdir() reads TEMP first: both are set to the same folder.
-    childEnv.TMP = test.tempRoot;
-    childEnv.TEMP = test.tempRoot;
+    childEnv.LOCALAPPDATA = local;
   }
   const argv0 = `"${helper.path}"`;
   return {
@@ -500,7 +547,7 @@ export function createProductionHelperLauncher(target: string, env: Readonly<Rec
   return { ok: true, launcher: new NativeHelperLauncher(v.helper, s.spec, deps), c0, commandLine: s.spec.commandLine };
 }
 
-/** Tests only (S3.4 and later native fixture runs): the separately pinned test variant, fixture targets only. */
+/** Tests only (S3.4 and later native fixture runs): the separately pinned test variant, design R fixture targets only (005B.3F.2; root: `env`'s LOCALAPPDATA). */
 export function createTestVariantHelperLauncher(target: string, test: TestVariantOptions, env: Readonly<Record<string, string | undefined>>, deps: LauncherDeps = {}): LauncherResult {
   const v = verifyHelperBinary(TEST_VARIANT_HELPER, deps.io);
   const c0 = c0HelperObservation(v);

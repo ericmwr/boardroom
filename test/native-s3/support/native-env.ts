@@ -45,6 +45,8 @@ import { type FileIdentity, identityEquals, type JournalRecord, parseLine } from
 import { type AttributeFact, type BoundaryPorts, componentsOf, type CreationEvidence, type FixtureBase, type Identity, identityFromFileIdentity, parseIdentityText, type SecurityFact, type StatFact } from './boundary.ts';
 import type { LinkFact, RemovePorts } from './cleanup.ts';
 import { NATIVE_DESCRIPTORS } from './descriptors.ts';
+import { ancestorIdentitiesOf, type ContainerCleanup, type ContainerPorts, type ContainerRemovePorts, type InventoryPorts, listOwnContainer, type PrivateCreation, type RunContainer } from './container.ts';
+import { guardDescriptor } from './descriptor-guard.ts';
 import { exclusiveCreate, identityOfStats, writeAll } from './exclusive-file.ts';
 import { childProcessTracked, currentLedger, helperSessionTracked, oracleTracked, trackedLauncher, type TrackedProcess } from './processes.ts';
 
@@ -157,7 +159,8 @@ export function windowsRemovePorts(b: BoundaryPorts = windowsBoundaryPorts()): R
 
 /** The token of the current process as the probe reports it (user SID kept in memory only). */
 export async function currentToken(): Promise<SecurityProbeResult['token']> {
-  const t = os.tmpdir();
+  // 005B.3F.2: the probe reads the token while looking at the repository folder (read-only; never %TEMP%).
+  const t = REPO_ROOT;
   const sec = await runProbe(buildProbeTree([{ path: t, api: path.win32, caseInsensitive: true, acl: 'none' }]), `${t.slice(0, 2)}\\`);
   return sec?.token ?? null;
 }
@@ -277,9 +280,68 @@ export function productionLauncher(target: string): HelperLauncher {
 export function testVariantLauncher(target: string, descriptor: TestVariantOptions['descriptor'], fault: TestVariantOptions['fault']): HelperLauncher {
   // A-025-03: the null-DACL variant is excluded from native execution; there is no option that enables it.
   if (!(NATIVE_DESCRIPTORS as readonly string[]).includes(descriptor)) throw new Error(`the ${descriptor} variant is excluded from native execution (A-025-03); it stays simulation-only`);
-  const l = createTestVariantHelperLauncher(target, { descriptor, fault, tempRoot: os.tmpdir() }, process.env);
+  // 005B.3F.2: the active stage's descriptor policy (stage C: private only), before any process starts.
+  guardDescriptor(descriptor);
+  // Design R: the fixture root is this process's LOCALAPPDATA; the helper natively requires it to equal the known folder.
+  const l = createTestVariantHelperLauncher(target, { descriptor, fault }, process.env);
   if (!l.ok) throw new Error(`test-variant helper not usable: ${l.reason}`);
   return l.launcher;
+}
+
+// ---------------------------------------------------------------- design R: the run container and case bases (005B.3F.2)
+
+/**
+ * The Local folder from the known-folder API (Windows PowerShell's
+ * [Environment]::GetFolderPath('LocalApplicationData'), which asks the
+ * shell's known-folder store, not the LOCALAPPDATA variable). Read-only;
+ * null when it cannot be read.
+ */
+export async function knownLocalFolder(): Promise<string | null> {
+  const script = "[Environment]::GetFolderPath('LocalApplicationData')";
+  const r = await defaultRunner(windowsPowerShellPathFor(systemRoot()), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { SystemRoot: systemRoot() }, 60_000);
+  const v = r.stdout.replace(/\r?\n$/, '');
+  return r.code === 0 && v.length > 3 && !v.includes('\n') ? v : null;
+}
+
+/** Ancestor identities (volume serial, file ID) of a chain of Node identities, root first. */
+export function ancestorIdentities(chain: readonly Identity[]): AncestorIdentity[] {
+  return ancestorIdentitiesOf(chain);
+}
+
+/**
+ * The real Windows ports of design R: the boundary ports, the known-folder
+ * source, and private creation by the pinned test-variant helper (the
+ * descriptor is fixed to 'private'; the active stage's policy and the
+ * helper's native rule are checked again on every start). The raw exchange
+ * is returned; container.ts judges it (validatePrivateCreation, A-027-03).
+ */
+export function windowsContainerPorts(): ContainerPorts {
+  return {
+    ...windowsBoundaryPorts(),
+    knownLocal: knownLocalFolder,
+    createPrivate: async (target, chain): Promise<PrivateCreation> => {
+      const run = await runHelperDirect(testVariantLauncher(target, 'private', 'none'), [...chain]);
+      return { started: run.started, blocked: run.blocked, pid: run.pid, ready: run.ready, result: run.result, violation: run.violation, exitCode: run.exitCode, completion: run.completion };
+    },
+  };
+}
+
+/** Removal ports of the run container (one non-recursive rmdir; never a listing). */
+export function windowsContainerRemovePorts(): ContainerRemovePorts {
+  const b = windowsBoundaryPorts();
+  return { lstat: b.lstat, attributes: b.attributes, rmdir: (p) => fs.rmdirSync(p) };
+}
+
+/** Read-only ports of the guarded fixture inventory (A-027-02): one probe run, lstat, realpath, then one listing per folder. */
+export function windowsInventoryPorts(): InventoryPorts {
+  const b = windowsBoundaryPorts();
+  return { platform: b.platform, env: b.env, tmpdir: b.tmpdir, realpath: b.realpath, lstat: b.lstat, attributes: b.attributes, knownLocal: knownLocalFolder, readdir: (p) => fs.readdirSync(p) };
+}
+
+/** The names inside this run's own container (case-base reconciliation; guarded, A-027-02). */
+export function ownContainerListing(c: RunContainer, cleanup: ContainerCleanup | null): ReturnType<typeof listOwnContainer> {
+  const b = windowsBoundaryPorts();
+  return listOwnContainer(c, { lstat: b.lstat, attributes: b.attributes, readdir: (p) => fs.readdirSync(p) }, cleanup);
 }
 
 // ---------------------------------------------------------------- fixture world for the integrated routine

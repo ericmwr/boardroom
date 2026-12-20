@@ -36,9 +36,12 @@ import { TOKEN, USER } from './support/native-fixture-ports.ts';
 const REPO = path.resolve(import.meta.dirname, '..', '..');
 const FP = '0123456789abcdef';
 const OTHER_FP = 'fedcba9876543210';
+/** 005B.3F.2: the test-variant helper identity the gate sees (16-character prefix) and the stage C private-creation approval for it. */
+const HP = '1111222233334444';
+const C_OK = `--stage-c-private-creation-approved=${FP}:${HP}`;
 
 function gate(argv: string[], over: Partial<GateInput> = {}) {
-  return evaluateGate({ platform: 'win32', argv, env: { npm_lifecycle_event: 'native:s3' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), ...over });
+  return evaluateGate({ platform: 'win32', argv, env: { npm_lifecycle_event: 'native:s3' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), testHelper: { sha256Prefix: HP, pinMatches: true }, ...over });
 }
 function refused(argv: string[], re: RegExp, over: Partial<GateInput> = {}): void {
   const g = gate(argv, over);
@@ -70,6 +73,17 @@ test('gate: stage selection, options, platform and confirmations', () => {
   refused(['--stage', 'C', '--confirm-native-run'], /needs --confirm-native-run/);
   refused(['--stage', 'C', '--confirm-native-run=yes'], /needs --confirm-native-run/);
   refused(['--stage', 'C', `--confirm-native-run=${OTHER_FP}`], /not the fingerprint of the code that is running/);
+  // 005B.3F.2: stage C also needs its separate private-creation approval, bound to the fingerprint and the pinned test helper.
+  refused(['--stage', 'C', `--confirm-native-run=${FP}`], /needs --stage-c-private-creation-approved/);
+  refused(['--stage', 'C', `--confirm-native-run=${FP}`, '--stage-c-private-creation-approved'], /needs --stage-c-private-creation-approved/);
+  refused(['--stage', 'C', `--confirm-native-run=${FP}`, `--stage-c-private-creation-approved=${FP}`], /needs --stage-c-private-creation-approved/);
+  refused(['--stage', 'C', `--confirm-native-run=${FP}`, `--stage-c-private-creation-approved=${OTHER_FP}:${HP}`], /approval names another fingerprint/);
+  refused(['--stage', 'C', `--confirm-native-run=${FP}`, `--stage-c-private-creation-approved=${FP}:${'2'.repeat(16)}`], /approval names another test-variant helper/);
+  refused(['--stage', 'C', `--confirm-native-run=${FP}`, C_OK], /does not equal its pinned identity/, { testHelper: { sha256Prefix: HP, pinMatches: false } });
+  refused(['--stage', 'C', `--confirm-native-run=${FP}`, C_OK], /does not equal its pinned identity/, { testHelper: undefined });
+  refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], /does not equal its pinned identity/, { testHelper: { sha256Prefix: HP, pinMatches: false } });
+  refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`, C_OK], /--stage-c-private-creation-approved does not apply to stage D/);
+  for (const s of ['A', 'B', 'E']) refused(['--stage', s, ...(s === 'B' ? ['--confirm-read-only'] : []), C_OK], new RegExp(`--stage-c-private-creation-approved does not apply to stage ${s}`));
   refused(['--stage', 'D', `--confirm-native-run=${FP}`], /needs --e2ii-approved/);
   refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${OTHER_FP}`], /names another fingerprint/);
   refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], /latest stage C run to be a complete pass.*newer failure/, { stageCPassed: () => ({ ok: false, reason: 'newer failure' }) });
@@ -88,7 +102,12 @@ test('gate: the accepted forms and their tiers', () => {
   };
   ok(['--stage', 'A'], 'read-only', { platform: 'linux', env: {} });
   ok(['--stage', 'B', '--confirm-read-only'], 'ec1');
-  ok(['--stage', 'C', `--confirm-native-run=${FP}`], 'ec3a');
+  ok(['--stage', 'C', `--confirm-native-run=${FP}`, C_OK], 'ec3a');
+  const cg = gate(['--stage', 'C', `--confirm-native-run=${FP}`, C_OK]);
+  assert.ok(cg.ok && !cg.list);
+  assert.deepEqual({ ...cg.auth.stageCPrivateCreation }, { fingerprint: FP, testHelperSha256Prefix: HP }, 'the stage C approval is recorded on the issued authorization (gate.json)');
+  const dg = gate(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`]);
+  assert.ok(dg.ok && !dg.list && dg.auth.stageCPrivateCreation === undefined, 'stage D carries no stage C approval of its own');
   ok(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`, '--keep-going'], 'ec3b');
   const d = gate(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`]);
   assert.ok(d.ok && !d.list);
@@ -104,7 +123,7 @@ test('case bodies refuse an authorization the gate did not issue, and one of ano
   const forged = Object.freeze({ stage: 'D', tier: 'ec3b', fingerprint: FP }) as unknown as NativeAuthorization;
   assert.throws(() => requireTier(forged, 'ec3b'), /without an authorization issued by the gate/);
   assert.throws(() => requireTier(undefined, 'ec3b'), /without an authorization issued by the gate/);
-  const c = gate(['--stage', 'C', `--confirm-native-run=${FP}`]);
+  const c = gate(['--stage', 'C', `--confirm-native-run=${FP}`, C_OK]);
   assert.ok(c.ok && !c.list);
   assert.throws(() => requireTier(c.auth, 'ec3b'), /tier ec3b called under ec3a/, 'an EC-3a authorization never runs an EC-3b body');
   assert.throws(() => requireTier({ ...c.auth } as NativeAuthorization, 'ec3a'), /without an authorization issued/, 'a copy is not the issued object');

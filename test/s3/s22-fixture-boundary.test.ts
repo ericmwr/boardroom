@@ -95,22 +95,19 @@ test('S3-L39 temporary folder refusals: resolution, links, either detection, own
       s.done();
     }
   });
-  await t.test('Windows: TEMP, TMP and os.tmpdir() must agree and lie inside the profile (checked before any file-system call)', async () => {
+  await t.test('Windows: design R (005B.3F.2) never places a native fixture in %TEMP%: verifyTemp and createFixtureBase refuse on Windows before any file-system call', async () => {
     const s = await setup();
     try {
-      const win = { ...posixPorts('C:\\Users\\tester\\AppData\\Local\\Temp', s.f), platform: 'win32' as const };
-      const env = (e: Record<string, string | undefined>) => ({ ...win, env: (n: string) => e[n] });
       const T = 'C:\\Users\\tester\\AppData\\Local\\Temp';
-      const P = 'C:\\Users\\tester';
-      const r1 = await verifyTemp(env({ TEMP: T, USERPROFILE: P }));
-      assert.match((r1 as { reason: string }).reason, /TEMP and TMP must both be set/);
-      const r2 = await verifyTemp(env({ TEMP: T, TMP: 'D:\\Temp', USERPROFILE: P }));
-      assert.match((r2 as { reason: string }).reason, /differ/);
-      const r3 = await verifyTemp(env({ TEMP: T, TMP: T, USERPROFILE: 'C:\\Users\\other' }));
-      assert.match((r3 as { reason: string }).reason, /not inside the user profile/);
-      const r4 = await verifyTemp({ ...env({ TEMP: 'C:\\Users\\tester\\TEMP~1', TMP: 'C:\\Users\\tester\\TEMP~1', USERPROFILE: P }), tmpdir: () => 'C:\\Users\\tester\\TEMP~1', realpath: () => 'C:\\Users\\tester\\Temporary Files' });
-      assert.match((r4 as { reason: string }).reason, /reached through a link, junction, subst drive or short name/);
-      assert.ok(!s.calls.some((c) => c.op === 'lstat' && c.path.startsWith('C:')), 'no file-system inspection of a refused Windows temporary folder');
+      const win = { ...posixPorts(T, s.f), platform: 'win32' as const, env: (n: string) => ({ TEMP: T, TMP: T, USERPROFILE: 'C:\\Users\\tester' })[n] };
+      const r1 = await verifyTemp(win);
+      assert.equal(r1.ok, false);
+      assert.match((r1 as { reason: string }).reason, /never live in %TEMP%/);
+      const fake = { path: T, identity: { dev: 1n, ino: 2n, birth: 3n }, chain: [], privacy: 'private' as const };
+      const r2 = await createFixtureBase(win, fake);
+      assert.equal(r2.ok, false);
+      assert.match((r2 as { reason: string }).reason, /never live in %TEMP%/);
+      assert.ok(!s.calls.some((c) => c.path.startsWith('C:')), 'no file-system call on a Windows temporary folder');
     } finally {
       s.done();
     }
@@ -270,7 +267,7 @@ test('S3-L39 runtime check before every mutation: names, registered parents, ide
   await t.test('base or temporary-folder identity change, or an uninspectable ancestor, stops every mutation', () =>
     withBase(async (b, s) => {
       s.f.lstatError.set(path.dirname(s.temp), 'EACCES');
-      assert.match(b.checkBeforeMutation('x') ?? '', /temporary-folder ancestor cannot be inspected/);
+      assert.match(b.checkBeforeMutation('x') ?? '', /fixture-parent ancestor \(temporary-folder or Local chain\) cannot be inspected/);
       s.f.lstatError.clear();
       s.f.lstatError.set(b.path, 'EPERM');
       assert.match(b.mkdir('x').ok ? '' : 'refused', /refused/);

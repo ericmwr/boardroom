@@ -166,17 +166,17 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       requireTier(ctx.auth, 'ec3b');
       const b = base!;
       // Target below a parent that does not exist: the production binary (the test variant accepts only direct children of the base).
-      const why = b.checkBeforeMutation('w06missing');
+      const why = b.checkBeforeMutation('w06m');
       if (why !== null) throw new Error(why);
-      expect(!exists(b.abs('w06missing')), 'the missing parent exists');
-      const target = b.abs('w06missing\\w06');
+      expect(!exists(b.abs('w06m')), 'the missing parent exists');
+      const target = b.abs('w06m\\w06');
       const l = createProductionHelperLauncher(target, process.env);
       if (!l.ok) throw new Error(l.reason);
       const run = await runHelperDirect(l.launcher, chainIdentities(b.path));
       blockedIfNotStarted(run);
       ctx.note(`helper: ${describe(run)} (C0 cannot name a missing parent, so protocol 2 refuses before pinning or at pinning)`);
       expect(run.result?.outcome === 'refused' && (run.result.reason === 'parent-missing' || run.result.reason === 'ancestor-identity-mismatch'), 'not refused');
-      expect(!exists(b.abs('w06missing')) && !exists(target), 'something was created');
+      expect(!exists(b.abs('w06m')) && !exists(target), 'something was created');
       return { outcome: 'PASS' };
     },
   },
@@ -187,20 +187,20 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
     body: async (ctx, base) => {
       requireTier(ctx.auth, 'ec3b');
       const b = base!;
-      const s = b.mkdir('w07sib');
+      const s = b.mkdir('w07s');
       if (!s.ok) throw new Error(s.reason);
-      const j = b.junction('w07jn', 'w07sib', (target, link) => fs.symlinkSync(target, link, 'junction'));
+      const j = b.junction('w07j', 'w07s', (target, link) => fs.symlinkSync(target, link, 'junction'));
       if (!j.ok) throw new Error(j.reason);
-      const target = b.abs('w07jn\\w07');
+      const target = b.abs('w07j\\w07');
       const l = createProductionHelperLauncher(target, process.env);
       if (!l.ok) throw new Error(l.reason);
       // The chain names the junction's own identity as the parent (what an unguarded C0 would have seen).
-      const chain = [...chainIdentities(b.path), ...chainIdentities(b.abs('w07jn')).slice(-1)];
+      const chain = [...chainIdentities(b.path), ...chainIdentities(b.abs('w07j')).slice(-1)];
       const run = await runHelperDirect(l.launcher, chain);
       blockedIfNotStarted(run);
-      ctx.note(`helper: ${describe(run)}; sibling entries ${fs.readdirSync(b.abs('w07sib')).length}`);
+      ctx.note(`helper: ${describe(run)}; sibling entries ${fs.readdirSync(b.abs('w07s')).length}`);
       expect(run.result?.outcome === 'refused' && run.result.reason === 'ancestor-reparse', 'the junction ancestor was not refused as ancestor-reparse');
-      expect(fs.readdirSync(b.abs('w07sib')).length === 0, 'something was created through the junction');
+      expect(fs.readdirSync(b.abs('w07s')).length === 0, 'something was created through the junction');
       return { outcome: 'PASS' };
     },
   },
@@ -214,7 +214,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const b = base!;
       const token = await currentToken();
       if (token === null) throw new Blocked('the probe did not report the token');
-      for (const [name, d] of [['w09users', 'extra-users-read'], ['w09unprot', 'not-protected']] as const) {
+      for (const [name, d] of [['w09u', 'extra-users-read'], ['w09p', 'not-protected']] as const) {
         const run = await createVariant(b, name, d);
         await evaluateVariant(ctx, b, name, d, run, token);
         const at = b.mkdir(`${name}\\attempts`);
@@ -241,8 +241,8 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       if (token === null) throw new Blocked('the probe did not report the token');
       // A-025-03: only the empty DACL is created natively. The null-DACL assertion is excluded from native
       // execution (never created; no option enables it) and stays simulation-only (S3-L25, s24).
-      const run = await createVariant(b, 'w10empty', 'empty-dacl');
-      await evaluateVariant(ctx, b, 'w10empty', 'empty-dacl', run, token);
+      const run = await createVariant(b, 'w10e', 'empty-dacl');
+      await evaluateVariant(ctx, b, 'w10e', 'empty-dacl', run, token);
       ctx.excluded('null-DACL read-back (NO_ACCESS_CONTROL): excluded from native execution by A-025-03; simulation-only (S3-L25)');
       ctx.note('removal: by the registry cleanup after this body, non-recursively, through the base\'s delete-child right (reported in the fixture accounting)');
       return { outcome: 'PASS' };
@@ -258,7 +258,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const b = base!;
       const token = await currentToken();
       if (token === null) throw new Blocked('the probe did not report the token');
-      for (const [name, d] of [['w11deny', 'deny-user-ea'], ['w11owner', 'owner-rights'], ['w11nouser', 'no-user-entry']] as const) {
+      for (const [name, d] of [['w11d', 'deny-user-ea'], ['w11o', 'owner-rights'], ['w11n', 'no-user-entry']] as const) {
         const run = await createVariant(b, name, d);
         await evaluateVariant(ctx, b, name, d, run, token);
       }
@@ -302,12 +302,12 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       ctx.note(`rename of the pinned parent: ${renameResult}; helper ${describe(run)}`);
       expect(!renamed, 'a pinned ancestor could be renamed (N7)');
       // (2) N14: an authorization naming another identity for an ancestor is refused before creation.
-      const s = b.mkdir('w16other');
+      const s = b.mkdir('w16o');
       if (!s.ok) throw new Error(s.reason);
       const t2 = b.helperTarget('w16b');
       if (!t2.ok) throw new Error(t2.reason);
       const chain = chainIdentities(b.path);
-      chain[chain.length - 1] = chainIdentities(b.abs('w16other')).at(-1)!; // as if the base had been swapped after C0
+      chain[chain.length - 1] = chainIdentities(b.abs('w16o')).at(-1)!; // as if the base had been swapped after C0
       const run2 = await runHelperDirect(testVariantLauncher(t2.target, 'private', 'none'), chain);
       b.registerHelperResult('w16b', 'private', run2.result);
       blockedIfNotStarted(run2);

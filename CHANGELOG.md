@@ -8,6 +8,97 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.2A — Design R, Architect Review 027 corrections (PR #15, cloud only)
+
+#### Recorded
+- Grok Review 027 (summary): implementation merge APPROVE; fresh read-only
+  stages A and B APPROVE; stage C conditional on D-7; stage D conditional
+  on D-8 and a clean stage C; no material findings. Direct inspection of
+  the design R plan, `container.ts`, the `helper.c` design R restrictions,
+  `cleanup.ts` and the implementation record; the rest by reference. Not a
+  merge or native-run authorization.
+- Architect findings A-027-01 to A-027-04, each verified against
+  `42d8437` before correction; Architect dispositions of F-3F2-1 to
+  F-3F2-9 ([Review 027 record](docs/reviews/M0B-prep/005B.3F.2-review-027-record.md)).
+
+#### Fixed
+- A-027-01: parent-first inspection (`establishChains`: one probe run,
+  then lstat root to leaf; `realpath` and listings only after the
+  component passed) in `verifyLocalParent`, creation (`observeTarget`:
+  the target is inspected only beneath a re-established parent),
+  `cleanupContainer` and the `cleanupBase` boundary.
+- A-027-02: guarded, read-only inventory (`guardedInventory`,
+  `localFixtureInventory(ports, priorLocal)`; the unguarded
+  `fixtureInventory` removed) and container listing
+  (`listOwnContainer(c, ports, cleanup)`: never after a boundary failure);
+  counting needs no G9; unavailable stays unavailable.
+- A-027-03: `validatePrivateCreation` (shared `readyContradiction`,
+  `createdContradiction`, `ancestorsEqual`, clean exchange, exit 0)
+  before a container or case base counts as created; `PrivateCreation`
+  is now the raw exchange.
+- A-027-04: `settleLedger`, `processesUnsettled`, `finishContainer`:
+  every case ledger is unsettled until positively settled; the container
+  removal waits for every run-level and case-level process.
+
+#### Added
+- `test/s3/s33-review-027.test.ts` (53 tests); simulation ports emulate
+  the probe tree and record results; `parentFirstViolations` trace check;
+  `fakeWinInventory`. S3 suite 760 → 813. Native suite tool 0.4.1
+  (schema 4 unchanged). Source fingerprint `067ee1787ab90270` (205 files).
+  No binary changed (both `build.sh --check` byte-identical).
+
+### Assignment 005B.3F.2 — S3 native fixture relocation, design R implementation (new PR, cloud only)
+
+#### Recorded
+- PR #14 (005B.3F.1, 005B.3F.1A) merged by Eric on 2026-12-20
+  (`05f637c`). Eric approved **D-2 (design R)** for cloud implementation
+  only; D-3, D-7, D-8 (E-2 (ii)), E-1 and E-2 (i) stay undecided.
+
+#### Added
+- `test/native-s3/support/container.ts`: design R run container
+  `%LOCALAPPDATA%\br-s3-<24>` and private case bases `b-<24>`; Local from
+  two agreeing sources; real-chain verification (both detections, owner
+  set, G9, G10, token); intent-first, helper-result registration;
+  identity re-observation; container removed last and only when empty;
+  layout budget (`layoutLengths`, Local up to 33 units).
+- `support/g10.ts` (fixture-only G10: no foreign creation right on
+  Local), `support/descriptor-guard.ts` (stage C private only; D the
+  E-2 (ii) variants; A, B, E nothing).
+- Gate option `--stage-c-private-creation-approved=<fp>:<helper prefix>`
+  (stage C only), test-variant pin check for C and D, recorded in
+  `gate.json`; stage D's stage C evidence must carry it.
+- Two-level inventory reconciliation (container and case base), run-level
+  left items and run problems; report schema 4 / tool 0.4.0.
+- Stage B read-only design R preflight; stage E inventory of
+  `%LOCALAPPDATA%\br-s3-*` plus legacy `%TEMP%\br-s3-*`.
+- Tests: `test/s3/s30` (7), `s31` (11), `s32` (4); s15 path budget; s27
+  stale stage C evidence (T-11). S3 suite 729 → 760.
+- [Implementation record](docs/milestones/005B.3F.2-fixture-relocation-implementation-record.md),
+  D-7 and D-8 drafts in the S3 owner decision package.
+
+#### Changed
+- Test-variant helper (test-only code): exactly three design R target
+  shapes, Local from `SHGetFolderPathW` agreeing with `LOCALAPPDATA`,
+  private-only container and base, null DACL refused in every shape and
+  removed from the descriptor builder; links shell32. Rebuilt: 19,968
+  bytes, `7c2778fb…f9f4a3`; pin updated. **Production helper and
+  launcher byte-identical.**
+- `src/workroot/helper-native.ts` (test-only paths): `TestVariantOptions`
+  has no root field; `fixtureTargetOk` replaced by
+  `fixtureTargetShape`/`fixtureDescriptorOk`; the child gets
+  `LOCALAPPDATA` instead of `TMP`/`TEMP`.
+- Native runner and cases: no `%TEMP%` fixtures (`verifyTemp` and
+  `createFixtureBase` refuse on Windows); fixed leaf names shortened
+  (`w06m`, `w07j`, …) for the 100-unit limit.
+- Guide (fresh stages A and B required on the new fingerprint, stage C
+  command, `%LOCALAPPDATA%` manual removal), matrix section 3.3, Review
+  026 record, CLAUDE.md, PROJECT_STATUS.md, ROADMAP.md.
+
+#### Not changed
+- Production contract J, G9, journal location, readiness, the production
+  helper, the launcher, `MAX_WORK_ROOT_LENGTH` and `HP_MAX_PATH` (100).
+  No Windows program executed. Fingerprint `876e91db2bf5de39` (204 files).
+
 ### Assignment 005B.3F.1A — Windows compatibility: Architect Review 026 corrections (PR #14, documentation only)
 
 #### Recorded

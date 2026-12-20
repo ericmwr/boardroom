@@ -25,6 +25,7 @@ import { Blocked, type CaseContext, expect, HarnessError, type NativeCase } from
 import { currentLedger } from '../support/processes.ts';
 import { runW24Scenario } from '../support/w24-evidence.ts';
 import { requireTier } from '../support/gate.ts';
+import { guardDescriptor } from '../support/descriptor-guard.ts';
 import { adoptWorldObjects, childWorld, registerJournaledRoot, endOwnChild, type FixtureWorld, fixtureReadiness, journalBytes, journalHelperRecords, prepareWorld, queryRecordedHelper, sibling, sleep, startOwnChild, worldPorts } from '../support/native-env.ts';
 import { childArgs, childLine } from './stage-c.ts';
 
@@ -33,7 +34,7 @@ type Variant = { variant: 'production' } | { variant: 'test'; descriptor: 'priva
 /** One writer transaction in this process; registers whatever it created. */
 async function transaction(w: FixtureWorld, v: Variant = { variant: 'production' }): Promise<TransactionResult> {
   const name = path.win32.basename(w.workRoot);
-  const l = v.variant === 'production' ? createProductionHelperLauncher(w.workRoot, process.env) : createTestVariantHelperLauncher(w.workRoot, { descriptor: v.descriptor, fault: v.fault, tempRoot: os.tmpdir() }, process.env);
+  const l = v.variant === 'production' ? createProductionHelperLauncher(w.workRoot, process.env) : (guardDescriptor(v.descriptor), createTestVariantHelperLauncher(w.workRoot, { descriptor: v.descriptor, fault: v.fault }, process.env));
   if (!l.ok) throw new Error(`helper not usable: ${l.reason}`);
   const ports = worldPorts(w, l.launcher, l.c0, {
     checkpoint: (n) => {
@@ -325,10 +326,10 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       requireTier(ctx.auth, 'ec3b');
       const w = await prepareWorld(base!);
       await readyWorld(ctx, w);
-      const c = startOwnChild(childArgs(ctx, base!, { mode: 'torn', world: childWorld(sibling(w, 'w28torn')) }));
+      const c = startOwnChild(childArgs(ctx, base!, { mode: 'torn', world: childWorld(sibling(w, 'w28t')) }));
       const o = childLine(await c.firstLine);
       ctx.process('writer that tears its append', await c.exited.then(() => true));
-      adoptWorldObjects(sibling(w, 'w28torn'), ['w28torn'], [c]);
+      adoptWorldObjects(sibling(w, 'w28t'), ['w28t'], [c]);
       expect(o.crashed === 'torn-append', 'the writer did not tear an append');
       const h0 = sha(journalBytes(w));
       for (let i = 1; i <= 3; i++) {

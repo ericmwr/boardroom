@@ -29,12 +29,13 @@ import path from 'node:path';
 import { identifyingUserName, redact, scanForSecrets } from '../../../src/m0/redact.ts';
 import type { Stage, Tier } from './gate.ts';
 import type { LedgerEvent } from './boundary.ts';
-import { type BaseAccount, decideCompletion, type InventoryResult, type Reconciliation, type RunCompletion } from './completion.ts';
+import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, type Reconciliation, type RunCompletion } from './completion.ts';
 
 export const NATIVE_SUITE_TOOL = 'boardroom-s3-native-suite';
-export const NATIVE_SUITE_VERSION = '0.3.0';
-export const NATIVE_SUITE_ASSIGNMENT = '005B.3E.2';
-export const NATIVE_SUITE_SCHEMA = 3;
+export const NATIVE_SUITE_VERSION = '0.4.1';
+export const NATIVE_SUITE_ASSIGNMENT = '005B.3F.2A';
+/** Schema 4 (005B.3F.2, design R): run container and two-level reconciliation; gate.json records the stage C private-creation authorization. */
+export const NATIVE_SUITE_SCHEMA = 4;
 
 export type CaseOutcome = 'PASS' | 'FAIL' | 'SKIP' | 'NOT_TESTABLE' | 'BLOCKED' | 'HARNESS_ERROR';
 
@@ -49,6 +50,8 @@ export interface LeftItem {
   /** 005B.3E.2: the case that left it and its exact local path (local-detail.json; reduced to %TEMP%\... when shared). */
   caseId?: string;
   path?: string;
+  /** 005B.3F.2: the run container this object lies in (for the container's own record: its name, with base = the same name and rel ''). */
+  container?: string;
 }
 
 /**
@@ -71,6 +74,12 @@ export interface FixtureAccounting {
   vanished: number;
   /** A-025-07: each base this run created and how its cleanup account ended. */
   bases: BaseAccount[];
+  /** 005B.3F.2: 'design-r' for native runs (run container under %LOCALAPPDATA%); 'legacy' only in simulations. */
+  layout?: 'design-r' | 'legacy';
+  /** 005B.3F.2: this run's container and how its account ended (null: none created). */
+  container?: ContainerAccount | null;
+  /** 005B.3F.2: run-level left records (the container, an unproven container or base), outside every case. */
+  runLeft?: LeftItem[];
 }
 
 export interface CaseRecord {
@@ -114,7 +123,7 @@ export interface NativeReport {
   cases: CaseRecord[];
   totals: Record<CaseOutcome, number>;
   fixtures: FixtureAccounting;
-  /** %TEMP%\br-s3-* names present before and after the run (names are random; counts matter). */
+  /** %LOCALAPPDATA%\br-s3-* names present before and after the run (005B.3F.2; names are random; counts matter). */
   leftovers: { before: string[]; after: string[] };
   /** A-025-07: whether each physical inventory was collected, and the reconciliation with the registered accounting. */
   inventory: { before: InventoryResult['status'] | string; after: InventoryResult['status'] | string };
@@ -130,10 +139,16 @@ export interface NativeReport {
   exitCode: number;
   sanitization: { status: 'PASS' | 'FAIL'; findings: string[] };
   notice: string[];
+  /** 005B.3F.2: the authorization the gate recorded (stage C private creation), or null. */
+  authorization?: { stageCPrivateCreation: { fingerprint: string; testHelperSha256Prefix: string } | null };
+  /** 005B.3F.2: the design R parent-chain facts of this run (component labels, owner classes, G9, G10; never a path or SID), or null. */
+  /** 005B.3F.2: why the run could not prepare its fixture parent or container, or null. */
+  runProblem?: { kind: 'blocked' | 'harness'; detail: string } | null;
+  parent?: { local: string; facts: { component: string; owner: string; g9: string; g10?: string }[]; layout: { local: number; container: number; base: number; longestTarget: number; maxLocal: number } } | null;
 }
 
 export function emptyAccounting(): FixtureAccounting {
-  return { basesCreated: 0, objectsCreated: 0, removed: 0, left: [], vanished: 0, bases: [] };
+  return { basesCreated: 0, objectsCreated: 0, removed: 0, left: [], vanished: 0, bases: [], layout: 'design-r', container: null, runLeft: [] };
 }
 
 export function totalsOf(cases: readonly CaseRecord[]): Record<CaseOutcome, number> {
@@ -153,8 +168,8 @@ export function totalsOf(cases: readonly CaseRecord[]): Record<CaseOutcome, numb
  * CONDITIONAL_COMPLETION_REVIEW_REQUIRED (declared helper output preserved;
  * stop for Architect review).
  */
-export function exitCodeOf(r: Pick<NativeReport, 'cases' | 'unresolvedProcesses' | 'reconciliation'>): number {
-  return decideCompletion({ cases: r.cases, preStop: null, reconciliation: r.reconciliation, unresolvedProcesses: r.unresolvedProcesses }).exitCode;
+export function exitCodeOf(r: Pick<NativeReport, 'cases' | 'unresolvedProcesses' | 'reconciliation'> & { fixtures?: Pick<FixtureAccounting, 'runLeft'>; runProblem?: NativeReport['runProblem'] }): number {
+  return decideCompletion({ cases: r.cases, preStop: null, reconciliation: r.reconciliation, unresolvedProcesses: r.unresolvedProcesses, runLeft: r.fixtures?.runLeft ?? [], runProblem: r.runProblem ?? null }).exitCode;
 }
 
 // ---------------------------------------------------------------- sanitization
@@ -285,6 +300,10 @@ export function unfinishedBasesFromLedgers(outputRoot: string, exceptFolder: str
       }
       if (e.event === 'base-intent' && typeof e.base === 'string') open.add(e.base);
       if (e.event === 'cleanup' && typeof e.base === 'string' && e.left === 0) open.delete(e.base);
+      // 005B.3F.2: run containers (the names the %LOCALAPPDATA%\br-s3-* inventory shows).
+      const c = e as { container?: string; removed?: boolean };
+      if (e.event === 'container-intent' && typeof c.container === 'string') open.add(c.container);
+      if (e.event === 'container-cleanup' && typeof c.container === 'string' && c.removed === true) open.delete(c.container);
     }
   }
   return [...open].sort();
@@ -306,7 +325,10 @@ export function renderMarkdown(r: NativeReport): string {
   lines.push(`| Completion reasons | ${r.completionReasons.length === 0 ? 'none' : r.completionReasons.join('; ').replace(/\|/g, '\\|')} |`);
   lines.push(`| Totals (case outcomes) | ${Object.entries(r.totals).map(([k, v]) => `${k} ${v}`).join(', ')} |`);
   lines.push(`| Fixtures | bases ${r.fixtures.basesCreated}, objects ${r.fixtures.objectsCreated}, removed ${r.fixtures.removed}, left ${r.fixtures.left.length}, vanished ${r.fixtures.vanished} |`);
-  lines.push(`| %TEMP%\\br-s3-* before / after | ${r.leftovers.before.length} / ${r.leftovers.after.length} (inventory ${r.inventory.before} / ${r.inventory.after}) |`);
+  lines.push(`| %LOCALAPPDATA%\\br-s3-* before / after | ${r.leftovers.before.length} / ${r.leftovers.after.length} (inventory ${r.inventory.before} / ${r.inventory.after}) |`);
+  lines.push(`| Run container (design R) | ${r.fixtures.container === undefined || r.fixtures.container === null ? 'none created' : `${r.fixtures.container.status}${r.fixtures.container.reason !== null ? ` (${r.fixtures.container.reason.replace(/\|/g, '\\|')})` : ''}`} |`);
+  lines.push(`| Stage C private-creation authorization | ${r.authorization?.stageCPrivateCreation ? `fingerprint ${r.authorization.stageCPrivateCreation.fingerprint}, test-variant helper ${r.authorization.stageCPrivateCreation.testHelperSha256Prefix}` : 'not applicable'} |`);
+  lines.push(`| Fixture parent (Local chain) | ${r.parent === undefined || r.parent === null ? 'not evaluated' : `${r.parent.local}; ${r.parent.facts.map((f) => `${f.component}: owner ${f.owner}, G9 ${f.g9}${f.g10 !== undefined ? `, G10 ${f.g10}` : ''}`).join('; ')}; lengths Local ${r.parent.layout.local}, container ${r.parent.layout.container}, base ${r.parent.layout.base}, longest target ${r.parent.layout.longestTarget} (limit 100; Local at most ${r.parent.layout.maxLocal})`} |`);
   lines.push(`| Inventory reconciliation | ${r.reconciliation.ok ? 'reconciled' : `MISMATCH: ${r.reconciliation.problems.join('; ').replace(/\|/g, '\\|')}`}; earlier runs' bases ${r.reconciliation.historical.length} (not this run's; never adopted or removed); this run's preserved ${r.reconciliation.preserved.length} |`);
   lines.push(`| Unresolved processes | ${r.unresolvedProcesses.length === 0 ? 'none' : r.unresolvedProcesses.join('; ')} |`);
   lines.push(`| Excluded from native execution | ${r.excludedAssertions.length === 0 ? 'none' : r.excludedAssertions.join('; ').replace(/\|/g, '\\|')} |`);
@@ -319,8 +341,10 @@ export function renderMarkdown(r: NativeReport): string {
     const partial = c.outcome === 'PASS' && (c.excluded.length > 0 || c.assertions.some((a) => a.status === 'excluded')) ? ' (native assertions only; excluded assertion NOT observed)' : '';
     lines.push(`| ${c.id} | ${c.evidence} | ${c.outcome}${partial} | ${c.expected.replace(/\|/g, '\\|')} | ${obs} |`);
   }
-  if (r.fixtures.left.length > 0) {
+  const runLeft = r.fixtures.runLeft ?? [];
+  if (r.fixtures.left.length > 0 || runLeft.length > 0) {
     lines.push('', '## Left in place (do not remove anything before the Architect has reviewed this report; see the guide, stage E)', '');
+    for (const l of runLeft) lines.push(`- run container ${l.path ?? l.base}${l.provenance !== undefined ? ` (provenance ${l.provenance})` : ''}${l.declared === true ? ' [holds only declared preserved helper output]' : ' [NOT declared]'}: ${l.reason}`);
     for (const l of r.fixtures.left) lines.push(`- ${l.caseId !== undefined ? `${l.caseId}: ` : ''}${l.path ?? `${l.base}${l.rel === '' ? '' : `\\${l.rel}`}`}${l.descriptor !== undefined ? ` (descriptor ${l.descriptor})` : ''}${l.provenance !== undefined ? ` (provenance ${l.provenance})` : ''}${l.declared === true ? ' [declared by the case: preserved helper output]' : ' [NOT declared]'}: ${l.reason}`);
   }
   lines.push('', '## Notice', '', ...r.notice.map((n) => `- ${n}`), '');

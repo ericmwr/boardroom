@@ -41,6 +41,9 @@ CFLAGS="-std=c11 -O2 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
 LDFLAGS="-nostdlib -s -Wl,--subsystem,console -Wl,--no-insert-timestamp \
   -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va -Wl,--entry=helper_entry"
 LIBS="-ladvapi32 -lkernel32 -lgcc"
+# Test variant only (005B.3F.2, design R): shell32 for SHGetFolderPathW (the known Local folder).
+# The production helper's command line and libraries are unchanged.
+TEST_LIBS="-lshell32 $LIBS"
 
 export LC_ALL=C
 export SOURCE_DATE_EPOCH=0
@@ -60,7 +63,7 @@ echo "compiler: $($CC --version | head -n 1)"
 echo "binutils: $(x86_64-w64-mingw32-ld --version | head -n 1)"
 
 $CC $CFLAGS -o "$OUT_BIN/boardroom-workroot.exe" helper.c $LDFLAGS $LIBS
-$CC $CFLAGS -DBOARDROOM_WORKROOT_TESTING -o "$OUT_FIX/boardroom-workroot-testvariant.exe" helper.c $LDFLAGS $LIBS
+$CC $CFLAGS -DBOARDROOM_WORKROOT_TESTING -o "$OUT_FIX/boardroom-workroot-testvariant.exe" helper.c $LDFLAGS $TEST_LIBS
 
 if [ "$MODE" = check ]; then
   status=0

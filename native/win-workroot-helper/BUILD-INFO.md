@@ -2,7 +2,9 @@
 
 Assignment 005B.3C (step S3.2, E-12 option A approved by Eric on
 2026-12-19); rebuilt in **005B.3C.1** for protocol 2 (Review 023
-corrections A-023-01 and A-023-03). Everything needed to rebuild the work-root creation helper
+corrections A-023-01 and A-023-03); test variant rebuilt in **005B.3F.2**
+(design R fixture boundary; the production helper is unchanged and
+byte-identical). Everything needed to rebuild the work-root creation helper
 from the reviewed source and compare it byte for byte. This build is
 independent of the containment launcher: `build.sh` here never reads,
 runs or changes `native/win-job-launcher/`.
@@ -12,7 +14,10 @@ runs or changes `native/win-job-launcher/`.
 | Output | Purpose | Size | SHA-256 |
 |---|---|---|---|
 | `native/win-workroot-helper/bin/boardroom-workroot.exe` | Production helper (`variant: production`). Pinned in `src/workroot/helper-native.ts` (`PINNED_WORKROOT_HELPER_SHA256`) | 17,408 bytes | `9cf14beee3a2f4ba24f0b167bccf2a484c3b447371ab30df1fce701f07ffdc76` |
-| `test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe` | Test-only variant of the same source with `-DBOARDROOM_WORKROOT_TESTING` (`variant: test`; fixed descriptor variants, four bounded faults, native `%TEMP%\br-s3-*` boundary). Pinned separately (`PINNED_WORKROOT_TESTVARIANT_SHA256`). Never selectable by production code | 19,456 bytes | `e5b0e7fff8e79d6ff05796e5fcf7fd38cc6469220237aa12f6edd676c38e0d76` |
+| `test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe` | Test-only variant of the same source with `-DBOARDROOM_WORKROOT_TESTING` (`variant: test`; fixed descriptor variants, four bounded faults, native design R boundary under the known-folder Local, 005B.3F.2; links `-lshell32` in addition). Pinned separately (`PINNED_WORKROOT_TESTVARIANT_SHA256`). Never selectable by production code | 19,968 bytes | `7c2778fb97b23969b454d6a88fcfeb58ad70d6262b34327fc87a2ee767f9f4a3` |
+
+Superseded 005B.3C.1 test variant (`%TEMP%` boundary), for reference
+only: `e5b0e7ff…6c38e0d76` (19,456 bytes).
 
 Superseded 005B.3C (protocol 1) hashes, for reference only (no longer
 committed): production `4c338400…3abc0b` (16,896 bytes), test variant
@@ -49,6 +54,7 @@ LDFLAGS = -nostdlib -s -Wl,--subsystem,console -Wl,--no-insert-timestamp
           -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va
           -Wl,--entry=helper_entry
 LIBS    = -ladvapi32 -lkernel32 -lgcc
+          (test variant, since 005B.3F.2: -lshell32 -ladvapi32 -lkernel32 -lgcc)
 env     = LC_ALL=C SOURCE_DATE_EPOCH=0, compiled from the source directory with relative paths
 ```
 
@@ -64,7 +70,7 @@ subsystem, DllCharacteristics `0x0160` (ASLR, high-entropy ASLR, DEP).
 |---|---|---|
 | `ADVAPI32.dll` | Windows system DLL | 26 functions: `AddAccessAllowedAceEx`, `CheckTokenMembership`, `ConvertSecurityDescriptorToStringSecurityDescriptorW`, `CopySid`, `CreateWellKnownSid`, `EqualSid`, `GetAce`, `GetAclInformation`, `GetKernelObjectSecurity`, `GetLengthSid`, `GetSecurityDescriptorControl`, `GetSecurityDescriptorDacl`, `GetSecurityDescriptorOwner`, `GetSidSubAuthority`, `GetSidSubAuthorityCount`, `GetTokenInformation`, `InitializeAcl`, `InitializeSecurityDescriptor`, `IsValidAcl`, `IsValidSecurityDescriptor`, `IsValidSid`, `OpenProcessToken`, `OpenThreadToken`, `SetSecurityDescriptorControl`, `SetSecurityDescriptorDacl`, `SetSecurityDescriptorOwner` |
 | `KERNEL32.dll` | Windows system DLL | 26 functions: `CloseHandle`, `CompareStringOrdinal`, `CreateDirectoryW`, `CreateFileW`, `ExitProcess`, `GetCommandLineW`, `GetCurrentProcess`, `GetCurrentProcessId`, `GetCurrentThread`, `GetDriveTypeW`, `GetFileInformationByHandle`, `GetFileInformationByHandleEx`, `GetFileType`, `GetFinalPathNameByHandleW`, `GetFullPathNameW`, `GetLastError`, `GetProcessTimes`, `GetStdHandle`, `GetSystemTimeAsFileTime`, `GetTickCount64`, `GetVolumeInformationByHandleW`, `LocalFree`, `PeekNamedPipe`, `ReadFile`, `Sleep`, `WriteFile` |
-| Test variant only | — | additionally `AddAccessDeniedAceEx` (`deny-user-ea`) and `GetTempPathW` (fixture boundary) |
+| Test variant only | — | additionally `AddAccessDeniedAceEx` (`deny-user-ea`) and, since 005B.3F.2 (design R fixture boundary), `KERNEL32.dll!GetEnvironmentVariableW` and `SHELL32.dll!SHGetFolderPathW`; `GetTempPathW` is no longer imported. The production helper imports none of these (s16) |
 | `libgcc.a` | Static, build time only | — |
 | Node.js packages | None added | — |
 

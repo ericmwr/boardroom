@@ -49,11 +49,16 @@
  *
  * The test-only variant (-DBOARDROOM_WORKROOT_TESTING) adds a fixed list of
  * fixture descriptors and three fault points, and independently refuses any
- * target that is not a direct child of %TEMP%\br-s3-<base>. None of that
- * code exists in the production binary.
+ * target that is not one of the three design R fixture shapes under the
+ * user's Local application data folder (005B.3F.2), with only the private
+ * descriptor for the run container and the case base and never a null DACL.
+ * None of that code exists in the production binary.
  */
 #include <windows.h>
 #include <sddl.h>
+#ifdef BOARDROOM_WORKROOT_TESTING
+#include <shlobj.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 
@@ -393,9 +398,10 @@ static BOOL build_descriptor(SECURITY_DESCRIPTOR *sd, int variant) {
     ok = allow(acl, oici, FILE_ALL_ACCESS, g_user_sid) && allow(acl, oici, FILE_ALL_ACCESS, g_system_sid) && allow(acl, oici, FILE_ALL_ACCESS, g_admins_sid);
     control = 0;
     break;
-  case HP_DESC_NULL_DACL:
-    dacl_present = FALSE; /* SetSecurityDescriptorDacl(present, NULL): NO_ACCESS_CONTROL */
-    break;
+  /* HP_DESC_NULL_DACL: no case (005B.3F.2). The name stays in the fixed list so the command-line
+   * shape is unchanged, but hp_fixture_descriptor_ok refuses it in every shape before any
+   * file-system operation, and it would reach the default (no descriptor) even if that check
+   * were bypassed. A null DACL is never created natively (A-025-03). */
   case HP_DESC_EMPTY_DACL:
     break; /* protected, no entries */
   case HP_DESC_DENY_USER_EA:
@@ -601,13 +607,33 @@ static DWORD run(void) {
   }
 #ifdef BOARDROOM_WORKROOT_TESTING
   {
-    /* Second, native fixture boundary: only %TEMP%\br-s3-<base>\<name>. */
-    WCHAR temp[MAX_PATH + 1];
-    DWORD tn = GetTempPathW(MAX_PATH + 1, temp);
-    if (tn == 0 || tn > MAX_PATH) return finish_refused("fixture-boundary", 0);
-    uint16_t t16[MAX_PATH + 1];
-    for (DWORD k = 0; k < tn; k++) t16[k] = (uint16_t)temp[k];
-    if (!hp_fixture_target(t16, tn, g_args.path, g_args.path_len)) return finish_refused("fixture-boundary", 0);
+    /*
+     * Second, native fixture boundary, design R (005B.3F.2): the target must
+     * be one of the three shapes of hp_fixture_shape under the current
+     * user's Local application data folder, and the descriptor must be
+     * allowed for that shape. The helper establishes <local> itself, from
+     * the known-folder API (SHGetFolderPathW, CSIDL_LOCAL_APPDATA, the
+     * current value), and requires the LOCALAPPDATA value the wrapper passes
+     * to name exactly the same folder: a caller can neither choose another
+     * root nor make the two sources disagree. Any doubt refuses before the
+     * ancestors are opened and before CreateDirectoryW.
+     */
+    WCHAR known[MAX_PATH + 1];
+    WCHAR envl[MAX_PATH + 2];
+    memset(known, 0, sizeof known);
+    if (SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, SHGFP_TYPE_CURRENT, known) != S_OK) return finish_refused("fixture-boundary", 0);
+    size_t kn = 0;
+    while (kn < MAX_PATH && known[kn] != L'\0') kn++;
+    if (kn == 0 || kn >= MAX_PATH) return finish_refused("fixture-boundary", 0);
+    DWORD en = GetEnvironmentVariableW(L"LOCALAPPDATA", envl, MAX_PATH + 2);
+    if (en == 0 || en > MAX_PATH) return finish_refused("fixture-boundary", 0);
+    uint16_t k16[MAX_PATH + 1];
+    uint16_t e16[MAX_PATH + 2];
+    for (size_t k = 0; k < kn; k++) k16[k] = (uint16_t)known[k];
+    for (DWORD k = 0; k < en; k++) e16[k] = (uint16_t)envl[k];
+    if (!hp_fixture_local_ok(k16, kn) || !hp_fixture_local_agree(k16, kn, e16, en)) return finish_refused("fixture-boundary", 0);
+    int shape = hp_fixture_shape(k16, kn, g_args.path, g_args.path_len);
+    if (shape == HP_FIXTURE_NONE || !hp_fixture_descriptor_ok(shape, g_args.descriptor)) return finish_refused("fixture-boundary", 0);
   }
 #endif
 
