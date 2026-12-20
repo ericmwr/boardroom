@@ -8,6 +8,76 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3E.1 — Windows CI, Architect Review 031 corrections (same PR #19)
+
+Recorded: Grok Review 031 (approved; no material findings; its numbered
+disposition table did not match the F-3F3E subjects; did not review these
+corrections), Eric's decision A-031-01 (repository public during
+development, private on completion) and the Architect's dispositions of
+F-3F3E-1 to F-3F3E-9 (`docs/reviews/M0B-prep/005B.3F.3E-review-031-record.md`).
+
+Changed:
+- A-031-02: `run-name` is `Windows offline regression ${{ github.sha }}`;
+  the manual input no longer appears in run metadata. The policy enforces
+  the exact workflow, job and run names, refuses input references and
+  other expressions in the run name, and accepts `${{ }}` only at the job
+  and postcondition conditions, step `env` values and checkout `ref`. New
+  test CI-11s; the previous policy accepted every refused variant.
+- A-031-03: run guide part F: six identities (reviewed head, merge
+  commit, fingerprint, workflow SHA-256, dispatched and checked-out
+  revisions), Git blob SHA-256 convention, comparison before a run is
+  authorized. Fingerprint algorithm unchanged. Final workflow SHA-256
+  `758a425cbdcce1e6da87cb88459d896c0c8af1df3039d95cbe73231876db0d74`.
+- PROJECT_STATUS.md, CLAUDE.md, ROADMAP.md, the implementation record and
+  the run guide record A-031-01.
+
+Validation (cloud, Node.js 24.24.0): typecheck clean; CI 14/14; M0A
+196/196/0/0; readiness 300/294/0/6; S3 872/872; `test:all` exit 0; both
+`build.sh --check` byte-identical; source fingerprint `a821d09f1f6eb038`
+(216 files). No workflow run.
+
+### Assignment 005B.3F.3E — Manual Windows offline regression CI (new PR)
+
+Recorded first: PR #18 (005B.3F.3D and 3F.3D.1) merged by Eric on
+2026-12-20 (`1864187`); accepted.
+
+Added:
+- `.github/workflows/windows-offline-regression.yml`: `workflow_dispatch`
+  only, required `reviewed_sha` that must equal the dispatched tip of
+  `main`, job condition for Eric's account (initial actor ID and login,
+  re-run login), this repository and `main`; `contents: read`; one
+  `windows-2025` job, 30-minute timeout, constant repository-wide
+  concurrency without cancelling a running job; `actions/checkout` v7.0.1
+  and `actions/setup-node` v7.2.0 pinned by verified full SHA,
+  `persist-credentials: false`, Node.js 24.24.0, no cache; sanitized
+  preflight (versions, file systems, refusal if a provider program is on
+  `PATH`); `npm.cmd ci --ignore-scripts --no-audit --no-fund`, `npm.cmd
+  run typecheck`, `npm.cmd run test:all`; postconditions after every
+  outcome that remove nothing. Not run.
+- `test/ci/` and `npm run test:ci`: strict dependency-free YAML subset
+  reader and static workflow policy (CI-00 to CI-10s, 13 tests, over 120
+  refused mutations).
+- `docs/milestones/005B.3F.3E-windows-ci-implementation.md` (record,
+  findings F-3F3E-1 to F-3F3E-9) and
+  `docs/milestones/005B.3F.3E-windows-ci-run-guide.md` (A-029-03 owner
+  pre-execution checklist and manual run guide; prepared for future use,
+  not an authorization).
+
+Changed:
+- `test:all` runs the CI static suite as a fourth suite; R21 and s24 pin
+  the exact four-suite list (not relaxed); s24 also checks that `test/ci`
+  never imports the native suite.
+- CLAUDE.md, PROJECT_STATUS.md, ROADMAP.md, the Review 029 record and the
+  review index updated; status records no longer say 005B.3F.3D.1 is in
+  review; repository visibility observed public (F-3F3E-1).
+
+Validation (cloud, Node.js 24.24.0): typecheck clean; M0A 196/196/0/0;
+readiness 300/294/0/6; S3 872/872/0/0; CI 13/13/0/0; `test:all` exit 0;
+both `build.sh --check` byte-identical; source fingerprint
+`25c039ca2d14130c` (216 files; `.github/` not covered). No workflow run,
+no billing or setting change, no provider, native suite, production or
+binary change.
+
 ### Assignment 005B.3F.3D.1 — Legacy classification, Architect Review 030 corrections (same PR #18)
 
 Recorded: Grok Review 030 (approved; no material findings; did not

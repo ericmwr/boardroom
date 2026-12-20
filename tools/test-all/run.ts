@@ -4,7 +4,9 @@
  * Runs the M0A regression suite (the same command as `npm test`), the
  * provider-readiness regression suite (the same command as
  * `npm run test:readiness`) and, since Assignment 005B.3B, the S3 work-root
- * suite (the same command as `npm run test:s3`). Every suite always runs,
+ * suite (the same command as `npm run test:s3`) and, since Assignment
+ * 005B.3F.3E, the static policy tests of the manual Windows CI workflow
+ * (the same command as `npm run test:ci`). Every suite always runs,
  * even when an earlier one fails, and the command exits non-zero when any
  * suite fails or cannot be started. Only Node.js's own test runner is
  * started; no provider and no shell.
@@ -23,6 +25,7 @@ export const SUITES: readonly Suite[] = [
   { name: 'M0A regression suite (npm test)', args: ['--test', '--test-concurrency=1', 'test/m0a/*.test.ts'] },
   { name: 'Provider-readiness regression suite (npm run test:readiness)', args: ['--test', '--test-concurrency=1', 'test/readiness/*.test.ts'] },
   { name: 'S3 work-root journal and creation suite (npm run test:s3)', args: ['--test', '--test-concurrency=1', 'test/s3/*.test.ts'] },
+  { name: 'CI workflow static policy suite (npm run test:ci)', args: ['--test', '--test-concurrency=1', 'test/ci/*.test.ts'] },
 ];
 
 /** Runs a suite and returns its exit status (null when it could not be started or was killed). */
