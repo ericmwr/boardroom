@@ -8,6 +8,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3E — Manual Windows offline regression CI (new PR)
+
+Recorded first: PR #18 (005B.3F.3D and 3F.3D.1) merged by Eric on
+2026-12-20 (`1864187`); accepted.
+
+Added:
+- `.github/workflows/windows-offline-regression.yml`: `workflow_dispatch`
+  only, required `reviewed_sha` that must equal the dispatched tip of
+  `main`, job condition for Eric's account (initial actor ID and login,
+  re-run login), this repository and `main`; `contents: read`; one
+  `windows-2025` job, 30-minute timeout, constant repository-wide
+  concurrency without cancelling a running job; `actions/checkout` v7.0.1
+  and `actions/setup-node` v7.2.0 pinned by verified full SHA,
+  `persist-credentials: false`, Node.js 24.24.0, no cache; sanitized
+  preflight (versions, file systems, refusal if a provider program is on
+  `PATH`); `npm.cmd ci --ignore-scripts --no-audit --no-fund`, `npm.cmd
+  run typecheck`, `npm.cmd run test:all`; postconditions after every
+  outcome that remove nothing. Not run.
+- `test/ci/` and `npm run test:ci`: strict dependency-free YAML subset
+  reader and static workflow policy (CI-00 to CI-10s, 13 tests, over 120
+  refused mutations).
+- `docs/milestones/005B.3F.3E-windows-ci-implementation.md` (record,
+  findings F-3F3E-1 to F-3F3E-9) and
+  `docs/milestones/005B.3F.3E-windows-ci-run-guide.md` (A-029-03 owner
+  pre-execution checklist and manual run guide; prepared for future use,
+  not an authorization).
+
+Changed:
+- `test:all` runs the CI static suite as a fourth suite; R21 and s24 pin
+  the exact four-suite list (not relaxed); s24 also checks that `test/ci`
+  never imports the native suite.
+- CLAUDE.md, PROJECT_STATUS.md, ROADMAP.md, the Review 029 record and the
+  review index updated; status records no longer say 005B.3F.3D.1 is in
+  review; repository visibility observed public (F-3F3E-1).
+
+Validation (cloud, Node.js 24.24.0): typecheck clean; M0A 196/196/0/0;
+readiness 300/294/0/6; S3 872/872/0/0; CI 13/13/0/0; `test:all` exit 0;
+both `build.sh --check` byte-identical; source fingerprint
+`25c039ca2d14130c` (216 files; `.github/` not covered). No workflow run,
+no billing or setting change, no provider, native suite, production or
+binary change.
+
 ### Assignment 005B.3F.3D.1 — Legacy classification, Architect Review 030 corrections (same PR #18)
 
 Recorded: Grok Review 030 (approved; no material findings; did not

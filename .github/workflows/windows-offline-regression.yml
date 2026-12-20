@@ -1,0 +1,189 @@
+# Boardroom: manual Windows offline regression (Assignment 005B.3F.3E).
+#
+# Started by hand only (workflow_dispatch). Each run needs the product
+# owner's separate authorization; adding or merging this file starts
+# nothing. It runs the ordinary offline regression suites on one standard
+# GitHub-hosted windows-2025 runner: npm ci (no install scripts),
+# typecheck and test:all. It never runs the S3 native suite, a work-root
+# helper, a provider program, live readiness discovery, the Windows
+# verification command or any diagnostic report tool directly.
+#
+# Results are "Windows CI (GitHub-hosted, elevated)" regression evidence
+# only, never native acceptance evidence.
+#
+# Guide: docs/milestones/005B.3F.3E-windows-ci-run-guide.md
+# Design: docs/milestones/005B.3F.3E-windows-ci-implementation.md
+#
+# Static policy tests: test/ci/ (npm run test:ci). Any change to this file
+# must keep them passing and needs review.
+
+name: windows-offline-regression
+run-name: Windows offline regression of reviewed revision ${{ inputs.reviewed_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full 40-character commit SHA of the reviewed revision (must equal the current tip of main)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boardroom-windows-offline-regression
+  cancel-in-progress: false
+
+jobs:
+  offline-regression:
+    name: Offline regression (windows-2025)
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository_id == '1502086593' && github.ref == 'refs/heads/main' && github.actor_id == '120926145' && github.actor == 'ericmwr' && github.triggering_actor == 'ericmwr' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Confirm the reviewed revision before any repository code
+        id: confirm
+        shell: pwsh
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+          DISPATCH_REF: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          Set-StrictMode -Version 3.0
+          if ($env:EVENT_NAME -cne 'workflow_dispatch') { throw 'This workflow runs only when started manually.' }
+          if ($env:DISPATCH_REF -cne 'refs/heads/main') { throw 'Start this workflow from the main branch only.' }
+          if ($env:REVIEWED_SHA -cnotmatch '^[0-9a-f]{40}\z') { throw 'reviewed_sha must be a full 40-character lowercase commit SHA.' }
+          if ($env:DISPATCH_SHA -cnotmatch '^[0-9a-f]{40}\z') { throw 'The revision selected for this run is not a full commit SHA.' }
+          if ($env:REVIEWED_SHA -cne $env:DISPATCH_SHA) { throw 'reviewed_sha differs from the revision selected for this run (the tip of main when the run was started). Nothing was run.' }
+          Write-Output "Reviewed revision confirmed: $env:REVIEWED_SHA on refs/heads/main"
+
+      - name: Check out the confirmed revision (no stored credentials)
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.reviewed_sha }}
+          persist-credentials: false
+
+      - name: Verify the checked-out revision
+        id: verify_head
+        shell: pwsh
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          Set-StrictMode -Version 3.0
+          $head = git rev-parse --verify HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($head -cne $env:REVIEWED_SHA) { throw 'The checked-out revision differs from reviewed_sha.' }
+          $tracked = git status --porcelain --untracked-files=no
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($tracked) { throw 'The fresh checkout already has tracked modifications.' }
+          Write-Output "Checked-out HEAD verified: $head"
+
+      - name: Node.js 24.24.0 (exact version, no package cache)
+        id: setup_node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - name: Preflight (platform, versions, file systems, no provider programs)
+        id: preflight
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version 3.0
+          if (-not $IsWindows) { throw 'This job must run on Windows.' }
+          $nodeVersion = node --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($nodeVersion -cne 'v24.24.0') { throw "Unexpected Node.js version $nodeVersion (expected v24.24.0)." }
+          $npmVersion = npm.cmd --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $head = git rev-parse --verify HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "Windows version: $([System.Environment]::OSVersion.Version)"
+          Write-Output "Node.js: $nodeVersion"
+          Write-Output "npm: $npmVersion"
+          Write-Output "PowerShell: $($PSVersionTable.PSVersion)"
+          Write-Output "Tested commit: $head"
+          $places = @(
+            @{ Label = 'Workspace'; Path = $env:GITHUB_WORKSPACE },
+            @{ Label = 'Temporary folder'; Path = [System.IO.Path]::GetTempPath() },
+            @{ Label = 'Local application data'; Path = $env:LOCALAPPDATA }
+          )
+          foreach ($place in $places) {
+            $full = [System.IO.Path]::GetFullPath($place.Path)
+            $root = [System.IO.Path]::GetPathRoot($full)
+            $format = ([System.IO.DriveInfo]::new($root)).DriveFormat
+            $shortForm = if ($full -match '~[0-9]') { 'yes' } else { 'no' }
+            Write-Output "$($place.Label): drive $($root.Substring(0, 1)), file system $format, path length $($full.Length), 8.3 short-name component $shortForm"
+          }
+          $providerNames = @('codex', 'claude', 'grok')
+          $found = @()
+          foreach ($name in $providerNames) {
+            $hits = @(Get-Command -Name $name -CommandType Application, ExternalScript -All -ErrorAction SilentlyContinue)
+            if ($hits.Count -gt 0) { $found += $name }
+          }
+          if ($found.Count -gt 0) { throw "Provider program names found on PATH: $($found -join ', '). Nothing was run; the ordinary regression assumes none is present." }
+          Write-Output 'Provider program names on PATH: none (nothing was executed to check this)'
+
+      - name: Install the pinned development dependencies (no install scripts)
+        id: install
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version 3.0
+          npm.cmd ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Typecheck
+        id: typecheck
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version 3.0
+          npm.cmd run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Offline regression suites (test:all; never the native suite)
+        id: regression
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version 3.0
+          npm.cmd run test:all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Postconditions (no native-suite output, no native fixtures, no tracked changes)
+        id: postconditions
+        if: ${{ always() && steps.verify_head.outcome == 'success' }}
+        shell: pwsh
+        env:
+          PREFLIGHT_OUTCOME: ${{ steps.preflight.outcome }}
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          TYPECHECK_OUTCOME: ${{ steps.typecheck.outcome }}
+          REGRESSION_OUTCOME: ${{ steps.regression.outcome }}
+        run: |
+          Set-StrictMode -Version 3.0
+          Write-Output "Earlier results (this check never changes them): preflight $env:PREFLIGHT_OUTCOME, install $env:INSTALL_OUTCOME, typecheck $env:TYPECHECK_OUTCOME, regression $env:REGRESSION_OUTCOME"
+          $problems = @()
+          if (Test-Path -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'diagnostics-output\native-s3')) { $problems += 'a native-suite report folder exists (diagnostics-output\native-s3)' }
+          $places = @(
+            @{ Label = 'Local application data'; Path = $env:LOCALAPPDATA },
+            @{ Label = 'Temporary folder'; Path = [System.IO.Path]::GetTempPath() }
+          )
+          foreach ($place in $places) {
+            $entries = @(Get-ChildItem -LiteralPath $place.Path -Force -Name -Filter 'br-s3-*' -ErrorAction Stop)
+            Write-Output "$($place.Label): $($entries.Count) top-level entries named br-s3-* (native suite prefix)"
+            if ($entries.Count -gt 0) { $problems += "$($place.Label) holds $($entries.Count) entries with the native suite prefix br-s3-" }
+          }
+          $tracked = @(git status --porcelain --untracked-files=no)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "Tracked repository files changed: $($tracked.Count)"
+          if ($tracked.Count -gt 0) { $problems += "$($tracked.Count) tracked repository files were changed" }
+          $untracked = @(git status --porcelain --untracked-files=all | Where-Object { $_.StartsWith('??') })
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "Untracked files outside .gitignore (information only): $($untracked.Count)"
+          if ($problems.Count -gt 0) {
+            foreach ($p in $problems) { Write-Output "POSTCONDITION FAILED: $p" }
+            Write-Output 'Nothing was removed. Report these to the Architect.'
+            exit 1
+          }
+          Write-Output 'Postconditions held. Nothing was removed.'

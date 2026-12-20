@@ -200,8 +200,8 @@ test('npm scripts and suites: nothing but native:s3 reaches test/native-s3; no i
   }
   assert.deepEqual(
     SUITES.map((x) => x.args.at(-1)),
-    ['test/m0a/*.test.ts', 'test/readiness/*.test.ts', 'test/s3/*.test.ts'],
-    'test:all runs exactly the three *.test.ts globs',
+    ['test/m0a/*.test.ts', 'test/readiness/*.test.ts', 'test/s3/*.test.ts', 'test/ci/*.test.ts'],
+    'test:all runs exactly the four *.test.ts globs (005B.3F.3E added the CI workflow static suite)',
   );
   for (const x of SUITES) assert.doesNotMatch(x.args.join(' '), /native/, x.name);
   // Every test glob is a *.test.ts glob of its own folder; test/native-s3 holds no *.test.ts file.
@@ -213,6 +213,8 @@ test('npm scripts and suites: nothing but native:s3 reaches test/native-s3; no i
   for (const dir of ['src', 'tools/diagnostics', 'tools/readiness', 'tools/test-all', 'test/m0a', 'test/readiness']) {
     for (const f of walk(path.join(REPO, dir)).filter((x) => x.endsWith('.ts'))) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /native-s3/, path.relative(REPO, f));
   }
+  // 005B.3F.3E: the CI static suite names the native suite only as forbidden text in its policy; it never imports it.
+  for (const f of walk(path.join(REPO, 'test', 'ci')).filter((x) => x.endsWith('.ts'))) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /(?:from|import)\s*\(?\s*['"][^'"]*native-s3/, path.relative(REPO, f));
 });
 
 function baseNames(): Set<string> {

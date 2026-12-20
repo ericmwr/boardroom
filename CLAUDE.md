@@ -132,10 +132,11 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
-| `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
+| `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`), S3 suite (`npm run test:s3`, since 005B.3B) and CI workflow static suite (`npm run test:ci`, since 005B.3F.3E); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R33 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D) |
 | `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07); since 005B.3F.3D the legacy name classification and location separation (s36, L-01 to L-14, A-029-01); since 005B.3F.3D.1 the Review 030 regressions (s37, A-030-01, A-030-02). Never executes a Windows binary and never runs the native suite |
+| `npm run test:ci` | Static policy tests of the manual Windows CI workflow (005B.3F.3E, CI-00 to CI-10s): strict dependency-free YAML subset reader plus mutation tests; reads files only, never runs the workflow |
 | `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
 | `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 005B.3E guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures with private run container and case bases only (`--confirm-native-run=<fingerprint>` and `--stage-c-private-creation-approved=<fingerprint>:<test-variant helper SHA-256 prefix>`, 005B.3F.2); D permission-setting fixtures in its own new run container (also `--e2ii-approved=<fingerprint>` and the latest stage C run passed completely with that stage C authorization; never a null DACL); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; C also D-7; D also D-8, E-2 (ii)) |
 | `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
@@ -393,11 +394,29 @@ leftovers, fixtures, "this run's" or "historical bases", never described as
 removed, verified, safe, owned or cleaned; the set must be unchanged across
 a run (O-L3). The 20 entries stay untouched (O-L6); retiring the legacy
 inventory waits for an accepted design R stage C (O-L5).
-Windows CI (Group B approved for a separate assignment; A-029-02 manual
-runs of a reviewed revision only, A-029-03 spending controls first): never
-add a `.github/workflows` file, start a workflow or change billing settings
-without that assignment and Eric's authorization, never run `native:s3` or a
-provider in CI, and never report a CI result as native evidence.
+Windows CI (005B.3F.3E; Group B, A-029-02, A-029-03): the only workflow is
+`.github/workflows/windows-offline-regression.yml`, `workflow_dispatch`
+only, `contents: read`, one standard `windows-2025` job, 30-minute
+timeout, constant repository-wide concurrency without cancelling a running
+job, `actions/checkout` v7.0.1 and `actions/setup-node` v7.2.0 pinned by
+full SHA, `persist-credentials: false`, Node.js 24.24.0 exact, no cache,
+no secrets, artifacts, environments or notifications; it runs only
+`npm.cmd ci --ignore-scripts --no-audit --no-fund`, `npm.cmd run
+typecheck` and `npm.cmd run test:all`, only for a `reviewed_sha` equal to
+the tip of `main` at dispatch, only for Eric's account (initial actor ID
+and login, re-run login) in this repository. Inputs reach scripts only
+through `env:`, never `${{ }}` inside a script. Every change to the file
+must keep `npm run test:ci` passing and needs review; the static policy
+(`test/ci/support/workflow-policy.ts`) holds the reviewed pins. These
+checks are not access control (collaborators with write access can edit
+them). **Never dispatch, re-run or cancel a workflow, add another workflow
+or trigger, or read for change or change billing, budget, permission or
+repository settings without Eric's explicit authorization for that run or
+change; workflow execution and spending are not authorized.** Never run
+`native:s3`, `verify:windows`, `diagnostics`, `readiness`, a build script
+or a provider in CI, and label CI results "Windows CI (GitHub-hosted,
+elevated)", never native evidence. The source fingerprint does not cover
+`.github/` (F-3F3E-3).
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update
