@@ -321,7 +321,8 @@ test('inventory: %LOCALAPPDATA%\\br-s3-* plus legacy %TEMP%\\br-s3-* names; sour
   const T = `${L}\\Temp`;
   const world = (o: { local?: FakeWinNode; temp?: FakeWinNode } = {}) => ({ ...winChain(L, { entries: ['br-s3-a', 'Boardroom', 'other'], ...o.local }), [T]: { entries: ['br-s3-old', 'x'], ...o.temp } });
   const inv = (nodes: Record<string, FakeWinNode>, env: string | undefined = L, known: string | null = L, temp = T) => localFixtureInventory(fakeWinInventory(nodes, { env, known, temp }));
-  assert.deepEqual(await inv(world()), { status: 'collected', names: ['br-s3-a', `${LEGACY_TEMP_MARK}br-s3-old`] });
+  const r0 = await inv(world()); // 005B.3F.3D: blocking names only (the classification fields are covered by s36)
+  assert.deepEqual(r0.status === 'collected' ? { status: r0.status, names: r0.names } : r0, { status: 'collected', names: ['br-s3-a', `${LEGACY_TEMP_MARK}br-s3-old`] });
   assert.deepEqual(await inv(world(), L, 'C:\\Users\\other\\AppData\\Local'), { status: 'unavailable', reason: 'Local folder: the two sources of the Local folder disagree (LOCALAPPDATA versus the known-folder API); nothing is created' });
   assert.equal((await inv(world(), '')).status, 'unavailable', 'LOCALAPPDATA not set');
   assert.equal((await inv(world(), L, null)).status, 'unavailable');

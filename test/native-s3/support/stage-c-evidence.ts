@@ -30,7 +30,9 @@
  *                     not stopped early, every required case present,
  *                     native and PASS and no other outcome, no body or
  *                     cleanup error, no skipped cleanup, no unresolved
- *                     process, nothing left, no %TEMP%\br-s3-* after,
+ *                     process, nothing left, no blocking %TEMP%\br-s3-*
+ *                     after (005B.3F.3D: acknowledged historical names
+ *                     only as an unchanged subset of the frozen set),
  *                     completion PASS (never 6), both inventories
  *                     collected and reconciled (005B.3E.2, A-025-07);
  *   report.json       present and agreeing (stage, fingerprint, exit 0).
@@ -39,6 +41,7 @@
 import path from 'node:path';
 import type { NativeReport } from './evidence.ts';
 import { NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL } from './evidence.ts';
+import { validateAcknowledgedRecord } from './legacy-names.ts';
 
 export const STAGE_C_FOLDER = /^C-\d{8}T\d{6}Z$/;
 
@@ -140,6 +143,13 @@ export function latestStageCEvidence(i: StageCEvidenceInput): StageCEvidence {
   const auth = obj(gate.stageCPrivateCreation);
   if (auth === null) return fail('no stage C private-creation authorization recorded (a pre-design-R run, or not authorized)');
   if (auth.fingerprint !== i.fingerprint || auth.testHelperSha256Prefix !== i.binaries.testVariantHelper) return fail('the recorded stage C private-creation authorization names another fingerprint or another test-variant helper');
+
+  // 005B.3F.3D (proposal 6.3; checked after every earlier reason so their wording is kept): acknowledged historical names after the run only as a subset of the frozen set, unchanged across the run; every other %TEMP% name is a blocking leftover above.
+  const ah = local.acknowledgedHistorical;
+  if (obj(ah) === null) return fail('the acknowledged historical account is missing');
+  // A-030-02 (005B.3F.3D.1): both lists validated independently (strings, frozen names, no duplicates or case-fold duplicates), then exactly equal membership.
+  const v = validateAcknowledgedRecord((ah as Record<string, unknown>).before, (ah as Record<string, unknown>).after);
+  if (!v.ok) return fail(v.reason);
 
   return { ok: true, run };
 }

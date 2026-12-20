@@ -135,7 +135,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R33 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07). Never executes a Windows binary and never runs the native suite |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07); since 005B.3F.3D the legacy name classification and location separation (s36, L-01 to L-14, A-029-01); since 005B.3F.3D.1 the Review 030 regressions (s37, A-030-01, A-030-02). Never executes a Windows binary and never runs the native suite |
 | `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
 | `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 005B.3E guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures with private run container and case bases only (`--confirm-native-run=<fingerprint>` and `--stage-c-private-creation-approved=<fingerprint>:<test-variant helper SHA-256 prefix>`, 005B.3F.2); D permission-setting fixtures in its own new run container (also `--e2ii-approved=<fingerprint>` and the latest stage C run passed completely with that stage C authorization; never a null DACL); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; C also D-7; D also D-8, E-2 (ii)) |
 | `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
@@ -372,12 +372,32 @@ M0A/readiness fixtures are not removed (separate maintenance issue).
 Production contract J, G9, the journal location and readiness are
 unchanged by design R; the contract J amendment (D-3) is separate.
 D-7 (stage C) and D-8 (E-2 (ii), stage D) are not approved.
-Legacy `%TEMP%` entries and Windows CI (005B.3F.3C, proposals only): never
-acknowledge, inspect or remove a legacy entry by prefix; any change to the
-native inventory classification needs its own authorized assignment; never
+Legacy `%TEMP%` classification (005B.3F.3D; O-L1 to O-L6 approved,
+A-029-01): only `support/legacy-names.ts` decides, by name only, from the
+names a guarded listing returned. A name is acknowledged only in the legacy
+`%TEMP%` listing, only when it is exactly (case-sensitive) one of the 20
+frozen names of `E-20261220T113732Z` AND matches
+`^br-s3-s2[01]-[A-Za-z0-9]{6}$`, and only when `locationSeparation` shows
+`%TEMP%` and Local to be independently validated, distinct folders.
+Since 005B.3F.3D.1 (A-030-01) `guardedInventory` lists nothing before
+that is decided: `lexicallyProhibited` before any operation, separation
+from the established chain identities before any `realpath`, listings
+last; a refused separation is an unavailable inventory, never listed.
+Acknowledged records are validated exactly with `validateAcknowledgedRecord`
+(A-030-02). Everything else blocks. Never extend the list, add a prefix or `s20`/`s21`
+rule, use ownership, content, type or an entry's identity, open, resolve,
+inspect, modify or remove an acknowledged entry, or apply the exception to
+`%LOCALAPPDATA%`, cleanup or creation. Candidate selection is
+case-insensitive (can only block more). Acknowledged names are never
+leftovers, fixtures, "this run's" or "historical bases", never described as
+removed, verified, safe, owned or cleaned; the set must be unchanged across
+a run (O-L3). The 20 entries stay untouched (O-L6); retiring the legacy
+inventory waits for an accepted design R stage C (O-L5).
+Windows CI (Group B approved for a separate assignment; A-029-02 manual
+runs of a reviewed revision only, A-029-03 spending controls first): never
 add a `.github/workflows` file, start a workflow or change billing settings
-without Eric's authorization, never run `native:s3` or a provider in CI, and
-never report a CI result as native evidence.
+without that assignment and Eric's authorization, never run `native:s3` or a
+provider in CI, and never report a CI result as native evidence.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update

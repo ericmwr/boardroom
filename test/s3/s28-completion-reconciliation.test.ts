@@ -76,6 +76,9 @@ test('A-025-07 regression 4: a declared preserved base unexpectedly missing -> e
   assert.deepEqual([d.exitCode, d.completion], [3, 'FAIL']);
 });
 
+/** 005B.3F.3D: the inventory also carries the classification; these assertions concern the blocking names only. */
+const namesOf = (r: InventoryResult) => (r.status === 'collected' ? { status: r.status, names: r.names } : r);
+
 test('A-025-07 regression 5: inventory unavailable -> HARNESS_ERROR, exit 1 (never "nothing left")', async () => {
   for (const inv of [{ after: { status: 'unavailable', reason: 'EACCES' } as InventoryResult }, { before: { status: 'unavailable', reason: 'EIO' } as InventoryResult, after: collected() }, { after: { status: 'not-applicable' } as InventoryResult }]) {
     for (const cases of [[cleanCase()], [preservingCase()]]) {
@@ -89,7 +92,7 @@ test('A-025-07 regression 5: inventory unavailable -> HARNESS_ERROR, exit 1 (nev
   const T = 'C:\\Windows\\Temp';
   const ports = (local: FakeWinNode) => fakeWinInventory({ ...winChain(L, local), ...winChain(T) }, { env: L, known: L, temp: T });
   assert.deepEqual(await localFixtureInventory(ports({ readdirError: 'EACCES' })), { status: 'unavailable', reason: 'the Local folder: listing failed (EACCES)' });
-  assert.deepEqual(await localFixtureInventory(ports({ entries: ['br-s3-b', 'other', 'br-s3-a'] })), { status: 'collected', names: ['br-s3-a', 'br-s3-b'] });
+  assert.deepEqual(namesOf(await localFixtureInventory(ports({ entries: ['br-s3-b', 'other', 'br-s3-a'] }))), { status: 'collected', names: ['br-s3-a', 'br-s3-b'] });
   // Before the run (stages C and D): refused, nothing run.
   const pre = decideCompletion({ cases: [], preStop: { kind: 'inventory-unavailable', detail: 'x' }, reconciliation: reconcileInventory({ createsFixtures: true, before: { status: 'unavailable', reason: 'x' }, after: collected(), bases: [], left: [], vanished: 0 }), unresolvedProcesses: [] });
   assert.deepEqual([pre.exitCode, pre.completion], [1, 'HARNESS_ERROR']);

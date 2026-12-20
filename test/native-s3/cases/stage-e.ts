@@ -11,6 +11,7 @@ import { OUTPUT_ROOT_NAME, sanitizationFindings, sanitizeContext, unfinishedBase
 import { requireTier } from '../support/gate.ts';
 import type { InventoryResult } from '../support/completion.ts';
 import { guardedInventory, type InventoryPorts } from '../support/container.ts';
+import { ACKNOWLEDGED_WORDING, classifyInventory, classReason, type NameClass } from '../support/legacy-names.ts';
 import { REPO_ROOT, windowsInventoryPorts } from '../support/native-env.ts';
 
 /** Marks a name found by the legacy listing of %TEMP% (005B.3E layout; never created by design R). */
@@ -27,11 +28,27 @@ export const LEGACY_TEMP_MARK = '%TEMP%\\';
  * makes the inventory unavailable, never "none". Read-only: no stage creates
  * anything through this path, and listing %TEMP% needs no G9 (the known
  * %TEMP% G9 failure never blocks it by itself).
+ *
+ * 005B.3F.3D (O-L1, A-029-01): every name is classified by name only
+ * (support/legacy-names.ts). `names` keeps exactly the blocking names (as
+ * before); acknowledged historical regression names of the legacy %TEMP%
+ * listing are returned separately in `acknowledged` and never block; no
+ * acknowledged entry is ever opened, resolved, inspected or removed.
  */
 export async function localFixtureInventory(ports: InventoryPorts = windowsInventoryPorts(), priorLocal: readonly Identity[] | null = null): Promise<InventoryResult> {
   const r = await guardedInventory(ports, priorLocal);
   if (r.status !== 'collected') return r;
-  return { status: 'collected', names: [...r.local, ...r.legacy.map((n) => `${LEGACY_TEMP_MARK}${n}`)] };
+  const c = classifyInventory(r.local, r.legacy, r.separation);
+  const names = c.blocking.map((b) => (b.listing === 'legacy-temp' ? `${LEGACY_TEMP_MARK}${b.name}` : b.name));
+  return { status: 'collected', names, acknowledged: c.acknowledged, blocking: c.blocking, separation: r.separation };
+}
+
+/** 005B.3F.3D: plain-words description of the blocking names of an inventory (stop text and stage E). */
+export function describeBlocking(inv: InventoryResult): string {
+  if (inv.status !== 'collected') return '';
+  const by = new Map<NameClass, number>();
+  for (const b of inv.blocking ?? []) by.set(b.cls, (by.get(b.cls) ?? 0) + 1);
+  return [...by.entries()].map(([cls, n]) => `${n} x ${cls}: ${classReason(cls)}`).join('; ');
 }
 
 /**
@@ -110,11 +127,16 @@ export const STAGE_E_CASES: readonly NativeCase[] = [
       expect(inv.status === 'collected', `the fixture inventory could not be collected (${inv.status === 'unavailable' ? inv.reason : inv.status}): nothing can be concluded`);
       const left = inv.names;
       const ledgered = unfinishedBasesFromLedgers(OUTPUT_ROOT, path.basename(ctx.runDir));
-      ctx.note(`%LOCALAPPDATA%\\br-s3-* and legacy %TEMP%\\br-s3-* entries: ${left.length}${left.length > 0 ? ` (${left.join(', ')})` : ''}`);
+      const ack = inv.status === 'collected' ? (inv.acknowledged ?? []) : [];
+      // 005B.3F.3D: three separate accounts; stage E creates nothing, so no entry is ever this run's.
+      ctx.note(`blocking %LOCALAPPDATA%\\br-s3-* and legacy %TEMP%\\br-s3-* entries: ${left.length}${left.length > 0 ? ` (${left.join(', ')}; ${describeBlocking(inv)})` : ''}`);
+      if (inv.status === 'collected' && inv.separation !== undefined && !inv.separation.separated) ctx.note(`legacy %TEMP% location: ${inv.separation.reason}`);
+      ctx.note(`acknowledged historical regression names (legacy %TEMP% listing, not blocking): ${ack.length}${ack.length > 0 ? ` (${ack.join(', ')}): ${ACKNOWLEDGED_WORDING}` : ''}`);
+      ctx.note('current-run objects: none (stage E creates nothing)');
       // Earlier runs' objects: reported, never claimed by this run, never adopted or removed.
       for (const c of classifyLeftovers(left, OUTPUT_ROOT, path.basename(ctx.runDir))) ctx.note(`${c.name}: ${c.account === 'declared' ? `recorded by earlier run ${c.run} as declared preserved helper output (exit 6): keep it until the Architect has reviewed that run` : c.account === 'left' ? `recorded by earlier run ${c.run} as left in place` : 'not recorded by any run in this output folder (unrelated or unknown origin; never touched)'}`);
       ctx.note(`bases recorded by earlier runs without a complete cleanup: ${ledgered.length}${ledgered.length > 0 ? ` (${ledgered.join(', ')})` : ''}`);
-      expect(left.length === 0, 'fixture folders are present under %LOCALAPPDATA% or %TEMP% (listed above; none belongs to this stage E run): do not remove anything before the Architect has reviewed the run that left it; then follow the guide, stage E, "Manual removal"');
+      expect(left.length === 0, 'blocking fixture folders are present under %LOCALAPPDATA% or %TEMP% (listed above; none belongs to this stage E run): do not remove anything before the Architect has reviewed the run that left it; then follow the guide, stage E, "Manual removal"');
       return { outcome: 'PASS' };
     },
   },
