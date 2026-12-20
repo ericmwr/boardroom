@@ -39,8 +39,11 @@ export const CONTROL = { DACL_PRESENT: 0x0004, DACL_AUTO_INHERIT_REQ: 0x0100, DA
 
 /**
  * Machine-relative and domain-relative SDDL aliases (Microsoft "SID
- * strings"): each names the relative identifier its SID must end in, below
- * a domain or machine SID S-1-5-21-a-b-c. The alias alone never says which
+ * strings": the aliases whose RID is a DOMAIN_USER_RID_* or
+ * DOMAIN_GROUP_RID_* value; RID numbers from winnt.h): each names the
+ * relative identifier its SID must end in, below a domain or machine SID
+ * S-1-5-21-a-b-c. Built-in aliases (DOMAIN_ALIAS_RID_*, S-1-5-32-x) are not
+ * relative and never resolved here. The alias alone never says which
  * machine or domain; that part comes only from the descriptor's own numeric
  * SID at the same position, and the RID is a consistency check of that SID
  * against the alias's definition, never a source of identity.
@@ -57,12 +60,11 @@ export const RELATIVE_SID_ALIASES: Readonly<Record<string, number>> = {
   SA: 518,
   EA: 519,
   PA: 520,
-  RO: 521,
+  RO: 498,
   CN: 522,
   AP: 525,
   KA: 526,
   EK: 527,
-  RS: 553,
 };
 
 const DOMAIN_RELATIVE_SID = /^S-1-5-21-(\d{1,10})-(\d{1,10})-(\d{1,10})-(\d{1,10})$/;

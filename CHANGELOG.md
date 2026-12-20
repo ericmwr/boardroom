@@ -8,6 +8,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3H — Windows CI Run 2: evidence and the R30 numeric SID correction (new PR from `9d5b95f`)
+
+Recorded: PR #20 merged by Eric (2026-12-20, `9d5b95f`); 005B.3F.3G
+accepted. Windows CI Run 2 (run `50692216350`, GitHub-hosted, elevated,
+revision `9d5b95f`): M0A 161/148/0/13, readiness 304/298/1/5, S3
+859/852/0/7, CI 14/14, postconditions passed. A-032-01, A-032-03 and
+A-032-04 resolved; A-032-02 cause confirmed (R30: alias `LA` in allow
+entry 3 of 3; elevated RID-500 token user) and still open pending hosted
+evidence of the correction. Records:
+`docs/milestones/005B.3F.3H-windows-ci-run-2-correction.md`,
+`docs/reviews/M0B-prep/005B.3F.3H-windows-ci-evidence-record.md`.
+
+Fixed (A-033-01):
+- The readiness probe's access-list read now reports, from the same
+  `Get-Acl` object, the SDDL text and the descriptor's numeric view
+  (`RawSecurityDescriptor` of its binary form: control flags, owner,
+  group, every DACL entry with type, flags, mask and numeric SID; no
+  translation, lookup or dropped entry); failure leaves neither part
+  (`acl-unavailable`). JSON depth 10.
+- New `src/readiness/sddl-resolution.ts`: relative aliases (LA, LG, DA,
+  DU, DG, DC, DD, CA, SA, EA, PA, RO, CN, AP, KA, EK; RIDs from
+  `winnt.h`) are replaced only by the numeric SID at the same position
+  with that RID; the whole parsed descriptor is cross-checked against
+  the view; any disagreement or incomplete view makes the probe entry
+  malformed (UNCERTAIN); text the strict parser refuses is kept
+  unchanged. `src/readiness/sddl.ts` byte-identical.
+- Readiness tool 0.4.3, assignment 005B.3F.3H, schema 4 unchanged.
+
+Tests: new R35 (9 tests) and `test/readiness/descriptor-view.ts`; R29
+wire fixtures carry the view; R30 prints one more sanitized line, its
+assertions unchanged; R28 and s07 version pins. Cloud (Node 24.24.0):
+M0A 196/196, readiness 315/309/0/6, S3 878/878, CI 14/14, `test:all`
+exit 0, both `build.sh --check` byte-identical; source fingerprint
+`96ca91d79ff9c4fd` (223 files).
+
+Not changed: the workflow, the native helper, the launcher, binaries,
+permissions. No workflow dispatch or re-run, no Windows execution, no
+provider command.
+
 ### Assignment 005B.3F.3G — Windows CI Run 1: investigation and corrections (new PR from `6fc51e2`)
 
 Recorded: PR #19 merged by Eric (2026-12-20, `6fc51e2`); the manual

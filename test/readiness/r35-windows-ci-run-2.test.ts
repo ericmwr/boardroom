@@ -82,6 +82,11 @@ test('R35 A-033-01 identity is never inferred: elevation, token user and RID do 
 });
 
 test('R35 A-033-01 every relative alias: resolved only from a matching numeric SID at its own position', () => {
+  // Exactly the documented aliases whose RID is a DOMAIN_USER_RID_* or DOMAIN_GROUP_RID_* value (numbers from winnt.h).
+  // Built-in aliases such as RS (DOMAIN_ALIAS_RID_RAS_SERVERS, S-1-5-32-553) are not relative and are never resolved here.
+  assert.deepEqual(RELATIVE_SID_ALIASES, { LA: 500, LG: 501, DA: 512, DU: 513, DG: 514, DC: 515, DD: 516, CA: 517, SA: 518, EA: 519, PA: 520, RO: 498, CN: 522, AP: 525, KA: 526, EK: 527 });
+  const rs = 'O:BAG:SYD:(A;;FA;;;RS)';
+  assert.equal(resolveDescriptorSids(rs, { control: CONTROL.DACL_PRESENT, owner: 'S-1-5-32-544', group: 'S-1-5-18', aces: [{ type: 0, flags: 0, mask: 0x1f01ff, sid: 'S-1-5-32-553' }] }).status, 'unparseable', 'RS stays refused');
   // The two alias tables never overlap, and the strict parser still refuses every relative alias on its own.
   for (const alias of Object.keys(RELATIVE_SID_ALIASES)) {
     assert.equal(parseSddl(`O:${alias}`).ok, false, `${alias} stays unresolved by the parser`);

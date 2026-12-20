@@ -134,7 +134,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`), S3 suite (`npm run test:s3`, since 005B.3B) and CI workflow static suite (`npm run test:ci`, since 005B.3F.3E); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
-| `npm run test:readiness` | Readiness regression suite R01 to R34 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D; R34 the Windows CI Run 1 regressions, 005B.3F.3G) |
+| `npm run test:readiness` | Readiness regression suite R01 to R35 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D; R34 the Windows CI Run 1 regressions, 005B.3F.3G; R35 the CI Run 2 numeric SID regressions, 005B.3F.3H) |
 | `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07); since 005B.3F.3D the legacy name classification and location separation (s36, L-01 to L-14, A-029-01); since 005B.3F.3D.1 the Review 030 regressions (s37, A-030-01, A-030-02); since 005B.3F.3G line-ending independence of source checks (s38, A-032-03, A-032-04). Never executes a Windows binary and never runs the native suite |
 | `npm run test:ci` | Static policy tests of the manual Windows CI workflow (005B.3F.3E, CI-00 to CI-10s): strict dependency-free YAML subset reader plus mutation tests; reads files only, never runs the workflow |
 | `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
@@ -432,10 +432,19 @@ text-source hash of a repository file goes through
 `test/s3/support/source-text.ts` (CRLF to LF only, the fingerprint's
 convention; binary content refused); never normalize executables, native
 pins or the workflow blob identity. The hosted runner's `TEMP` may be an
-8.3 short-name form (inferred), so fixture real paths can differ from
-their environment form. R30 RW-W10 refuses the hosted runner's inherited
-descriptor (A-032-02, category pending a hosted observation); never
-widen the strict SDDL parser or skip the test for it.
+8.3 short-name form (observed in CI Run 2), so fixture real paths can
+differ from their environment form. R30 RW-W10 on the hosted runner met
+the machine-relative alias `LA` (A-032-02, confirmed in CI Run 2).
+Numeric SID rules (005B.3F.3H, A-033-01): the probe's one `Get-Acl` read
+reports the SDDL text and, from the same object's binary form, the
+numeric view (control, owner, group, every DACL entry; never translated,
+looked up or dropped); only `src/readiness/sddl-resolution.ts` replaces a
+relative alias (`RELATIVE_SID_ALIASES`, `winnt.h` RIDs), only by the
+numeric SID at the same position with that RID, then cross-checks the
+whole descriptor; any disagreement or incomplete view is a malformed
+probe entry (UNCERTAIN); never resolve an alias from the token,
+elevation, a RID suffix or a machine name, never widen the strict parser
+(`sddl.ts` stays pinned by T-12) and never skip R30 for the runner.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update
