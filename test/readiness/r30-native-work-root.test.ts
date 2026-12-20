@@ -31,6 +31,7 @@ import { ATTRIBUTE_REPARSE_POINT, buildProbeInvocation, defaultRunner, parseProb
 import { parseSddl } from '../../src/readiness/sddl.ts';
 import { NATIVE_WORK_ROOT_IO, prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOutcome } from '../../src/readiness/work-root.ts';
 import { IS_WINDOWS, REPO_ROOT, SDDL_DRIVE_ROOT, withDisposableFixture } from './helpers.ts';
+import { classifySddlRejection, describeAcceptedSddl, isRid500Account, principalTokens } from './sddl-diagnostic.ts';
 
 const SKIP = IS_WINDOWS ? false : 'Windows only (EC-3a native fixtures)';
 
@@ -96,7 +97,7 @@ async function validateNative(root: string, configured: string): Promise<WorkRoo
   return prepared.finish(answer);
 }
 
-test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list; a plain folder SDDL parses', { skip: SKIP }, async () => {
+test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list; a plain folder SDDL parses', { skip: SKIP }, async (t) => {
   await withDisposableFixture(fixture('w10'), async (root) => {
     const plain = path.join(root, 'plain');
     const link = path.join(root, 'junction');
@@ -125,7 +126,12 @@ test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list;
     assert.deepEqual(missing, { attributes: null, sddl: null, error: 'not-found' });
     assert.ok(file !== null && file !== undefined && file.sddl === null && file.error === null && (file.attributes! & 0x10) === 0, 'a file: attributes only, no access list');
     assert.ok(p !== null && p !== undefined && p.sddl !== null && p.error === null, 'plain folder access list read');
-    assert.ok(parseSddl(p!.sddl!).ok, 'the strict parser accepts real NTFS SDDL');
+    // 005B.3F.3G (A-032-02): diagnostic instrumentation only. The assertion is unchanged and still
+    // fails on a rejection; it now names the sanitized rejection category (never the raw SDDL, a SID,
+    // a user name or a path) and records the token's elevation, for the next hosted observation.
+    const verdict = classifySddlRejection(p!.sddl!);
+    t.diagnostic(`005B.3F.3G R30 plain folder descriptor: ${verdict === 'accepted' ? describeAcceptedSddl(p!.sddl!, sec.token?.userSid ?? null) : `rejected: ${verdict}; principals ${principalTokens(p!.sddl!, sec.token?.userSid ?? null)}`}; token elevated ${String(sec.token?.elevated)}; token user is a RID-500 account ${String(isRid500Account(sec.token?.userSid))}`);
+    assert.ok(parseSddl(p!.sddl!).ok, `the strict parser accepts real NTFS SDDL (${verdict}; token elevated ${String(sec.token?.elevated)})`);
     assert.ok(j !== null && j !== undefined);
     assert.notEqual(j!.attributes! & ATTRIBUTE_REPARSE_POINT, 0);
     assert.equal(j!.error, 'reparse-point');

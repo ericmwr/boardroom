@@ -258,8 +258,8 @@ test('R28 schema 4 report: work-root and journal sections, consistent JSON and M
   const jsonText = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.json'))!), 'utf8');
   const json = JSON.parse(jsonText) as { schemaVersion: number; toolVersion: string; assignment: string; selfCheck: { status: string }; summary: { workRoot: string; homePermissions: string }[]; assessment: { environment: { workRoot: { status: string; path: string }; workRootJournal: { evaluation: string; trust: string; location: string } } } };
   assert.equal(json.schemaVersion, 4);
-  assert.equal(json.toolVersion, '0.4.1');
-  assert.equal(json.assignment, '005B.3D.1');
+  assert.equal(json.toolVersion, '0.4.2');
+  assert.equal(json.assignment, '005B.3F.3G');
   assert.equal(json.assessment.environment.workRootJournal.evaluation, 'evaluated');
   assert.equal(json.assessment.environment.workRootJournal.trust, 'ABSENT', 'no journal: S2 behaviour');
   assert.equal(json.assessment.environment.workRootJournal.location, '%LOCALAPPDATA%\\Boardroom\\state\\work-root.jsonl');
