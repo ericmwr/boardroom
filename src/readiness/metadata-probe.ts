@@ -36,6 +36,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { isDenylistedName } from '../m0/billing-guard.ts';
+import { isValidNumericSid, resolveDescriptorSids, type DescriptorView } from './sddl-resolution.ts';
 
 export interface FileProbeResult {
   signatureStatus: string | null;
@@ -86,7 +87,15 @@ export type SecurityPathError = (typeof SECURITY_PATH_ERRORS)[number];
 export interface SecurityPathResult {
   /** FileAttributes as a number (ReparsePoint = 0x400, Directory = 0x10), or null when not read. */
   attributes: number | null;
-  /** SDDL text of a plain directory; null when not read (always null for a reparse point or a file). */
+  /**
+   * SDDL text of a plain directory (or of a fileAcl file); null when not
+   * read (always null for a reparse point). Since 005B.3F.3H (A-033-01) a
+   * relative alias (for example LA) is already replaced by the numeric SID
+   * the same descriptor holds at that position, and the text has been
+   * checked against the descriptor's numeric view (resolveDescriptorSids);
+   * a text the strict parser refuses is passed on unchanged so that its
+   * refusal stands. The numeric view itself never leaves this module.
+   */
   sddl: string | null;
   error: SecurityPathError | null;
 }
@@ -208,6 +217,30 @@ export const defaultRunner: ProcessRunner = (executable, args, env, timeoutMs) =
 
 export const PROBE_INPUT_VARIABLE = 'BOARDROOM_READINESS_PROBE_INPUT';
 
+/**
+ * One access-list read (005B.3F.3H, A-033-01), used for a plain directory
+ * that asks for its access list and for a plain file that sets fileAcl.
+ * Get-Acl is called once; the SDDL text and the numeric view both come from
+ * that one object: Sddl, and a RawSecurityDescriptor built from the same
+ * object's binary form (control flags, owner, group and every DACL entry in
+ * order, with numeric SIDs exactly as the descriptor holds them; an entry
+ * without a plain mask and SID is listed with nulls, never dropped). No SID
+ * is translated or looked up. Any failure leaves neither part and reports
+ * acl-unavailable.
+ */
+const ACL_READ = [
+  'try {',
+  '$acl = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ([string]$n.path);',
+  '$t = [string]$acl.Sddl;',
+  '$sd = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0);',
+  '$d = [ordered]@{ control = [int]$sd.ControlFlags; owner = $null; group = $null; aces = $null };',
+  'if ($null -ne $sd.Owner) { $d.owner = [string]$sd.Owner.Value };',
+  'if ($null -ne $sd.Group) { $d.group = [string]$sd.Group.Value };',
+  'if ($null -ne $sd.DiscretionaryAcl) { $l = New-Object System.Collections.ArrayList; foreach ($e in $sd.DiscretionaryAcl) { $x = [ordered]@{ type = [int]$e.AceType; flags = [int]$e.AceFlags; mask = $null; sid = $null }; if ($e -is [System.Security.AccessControl.KnownAce]) { $x.mask = [int]$e.AccessMask; $x.sid = [string]$e.SecurityIdentifier.Value }; [void]$l.Add($x) }; $d.aces = $l.ToArray() };',
+  '$r.sddl = $t; $r.descriptor = $d',
+  "} catch { $r.sddl = $null; $r.descriptor = $null; $r.error = 'acl-unavailable' }",
+].join(' ');
+
 /** Fixed probe script. Inputs arrive only through PROBE_INPUT_VARIABLE as JSON. */
 export const PROBE_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
@@ -240,7 +273,7 @@ export const PROBE_SCRIPT = [
   '  if ($in.security.volumeRoot) { try { $d = New-Object System.IO.DriveInfo -ArgumentList ([string]$in.security.volumeRoot); $vo = [ordered]@{ driveType = [string]$d.DriveType; driveFormat = $null }; try { $vo.driveFormat = [string]$d.DriveFormat } catch {}; $sec.volume = $vo } catch {} }',
   '  $okDir = New-Object System.Collections.ArrayList',
   '  foreach ($n in @($in.security.nodes)) {',
-  '    $r = [ordered]@{ attributes = $null; sddl = $null; error = $null }',
+  '    $r = [ordered]@{ attributes = $null; sddl = $null; descriptor = $null; error = $null }',
   '    $isDir = $false',
   '    $par = [int]$n.parent',
   "    if ($par -ge 0 -and -not $okDir[$par]) { $r.error = 'skipped-unverified-parent' }",
@@ -253,9 +286,9 @@ export const PROBE_SCRIPT = [
   "        if (($a -band 1024) -ne 0) { $r.error = 'reparse-point' }",
   '        elseif (($a -band 16) -ne 0) {',
   '          $isDir = $true',
-  "          if ($n.acl -eq $true) { try { $r.sddl = [string](Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ([string]$n.path)).Sddl } catch { $r.error = 'acl-unavailable' } }",
+  `          if ($n.acl -eq $true) { ${ACL_READ} }`,
   '        }',
-  "        elseif ($n.fileAcl -eq $true) { try { $r.sddl = [string](Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ([string]$n.path)).Sddl } catch { $r.error = 'acl-unavailable' } }",
+  `        elseif ($n.fileAcl -eq $true) { ${ACL_READ} }`,
   '      }',
   '    }',
   '    [void]$sec.paths.Add($r); [void]$okDir.Add($isDir)',
@@ -263,7 +296,7 @@ export const PROBE_SCRIPT = [
   '  $sec.paths = $sec.paths.ToArray()',
   '}',
   '$out = [ordered]@{ files = $files.ToArray(); system = $sys; security = $sec }',
-  'Microsoft.PowerShell.Utility\\ConvertTo-Json -InputObject $out -Depth 6 -Compress',
+  'Microsoft.PowerShell.Utility\\ConvertTo-Json -InputObject $out -Depth 10 -Compress',
 ].join('\n');
 
 /** Environment names passed to the probe (values copied from the parent; none is a secret). */
@@ -320,9 +353,43 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+const MAX_VIEW_ACES = 256;
+
+/** Strict reading of the probe's numeric descriptor view (005B.3F.3H); null when anything is off. */
+export function parseDescriptorView(v: unknown): DescriptorView | null {
+  if (!isPlainObject(v) || !exactKeys(v, ['control', 'owner', 'group', 'aces'])) return null;
+  const { control, owner, group } = v;
+  if (typeof control !== 'number' || !Number.isInteger(control) || control < 0 || control > 0xffff) return null;
+  // A-033-03: numeric SIDs of the view are structurally valid (32-bit values, canonical decimal); the token's own reading is unchanged.
+  for (const s of [owner, group]) if (s !== null && !isValidNumericSid(s)) return null;
+  let list: unknown = v.aces;
+  if (isPlainObject(list)) list = [list]; // PowerShell 5.1 one-element unwrapping, as tolerated elsewhere
+  let aces: DescriptorView['aces'] = null;
+  if (list !== null) {
+    if (!Array.isArray(list) || list.length > MAX_VIEW_ACES) return null;
+    aces = [];
+    for (const a of list) {
+      if (!isPlainObject(a) || !exactKeys(a, ['type', 'flags', 'mask', 'sid'])) return null;
+      const { type, flags, mask, sid } = a;
+      if (typeof type !== 'number' || !Number.isInteger(type) || type < 0 || type > 0xff) return null;
+      if (typeof flags !== 'number' || !Number.isInteger(flags) || flags < 0 || flags > 0xff) return null;
+      // AccessMask is a signed 32-bit integer in .NET; either form is accepted and read as unsigned.
+      if (mask !== null && (typeof mask !== 'number' || !Number.isInteger(mask) || mask < -0x80000000 || mask > 0xffffffff)) return null;
+      if (sid !== null && !isValidNumericSid(sid)) return null;
+      if ((mask === null) !== (sid === null)) return null;
+      aces.push({ type, flags, mask: mask === null ? null : (mask as number) >>> 0, sid: sid as string | null });
+    }
+  }
+  return { control, owner: owner as string | null, group: group as string | null, aces };
+}
+
 function parseSecurityPath(v: unknown, aclWanted: boolean, fileAclWanted = false): SecurityPathResult | null {
-  if (!isPlainObject(v) || !exactKeys(v, ['attributes', 'sddl', 'error'])) return null;
+  if (!isPlainObject(v) || !exactKeys(v, ['attributes', 'sddl', 'descriptor', 'error'])) return null;
   const { attributes, sddl, error } = v;
+  // 005B.3F.3H: the numeric view travels with the SDDL text, and only with it.
+  if ((sddl === null) !== (v.descriptor === null)) return null;
+  const view = v.descriptor === null ? null : parseDescriptorView(v.descriptor);
+  if (v.descriptor !== null && view === null) return null;
   if (attributes !== null && (typeof attributes !== 'number' || !Number.isInteger(attributes) || attributes < 0 || attributes > 0xffffffff)) return null;
   if (sddl !== null && (typeof sddl !== 'string' || !SDDL_TEXT.test(sddl))) return null;
   if (error !== null && (typeof error !== 'string' || !(SECURITY_PATH_ERRORS as readonly string[]).includes(error))) return null;
@@ -336,7 +403,14 @@ function parseSecurityPath(v: unknown, aclWanted: boolean, fileAclWanted = false
   const wanted = dir ? aclWanted : fileAclWanted;
   if (error === 'acl-unavailable' && (attributes === null || sddl !== null || !wanted)) return null;
   if (error === null && (attributes === null || (wanted ? sddl === null : sddl !== null))) return null;
-  return { attributes: attributes as number | null, sddl: sddl as string | null, error: error as SecurityPathError | null };
+  let text = sddl as string | null;
+  if (text !== null && view !== null) {
+    // A-033-01: relative aliases from the same descriptor's numeric SIDs, then the whole descriptor cross-checked.
+    const r = resolveDescriptorSids(text, view);
+    if (r.status === 'inconsistent') return null;
+    text = r.sddl;
+  }
+  return { attributes: attributes as number | null, sddl: text, error: error as SecurityPathError | null };
 }
 
 /**

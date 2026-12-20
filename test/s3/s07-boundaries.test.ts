@@ -78,12 +78,12 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   }
 });
 
-test('S3.1 boundaries (updated 005B.3F.3G): no new dependency; readiness tool 0.4.2, schema 4; only readiness modules use the S3 modules', () => {
+test('S3.1 boundaries (updated 005B.3F.3H.1): no new dependency; readiness tool 0.4.4, schema 4; only readiness modules use the S3 modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
-  assert.equal(READINESS_TOOL_VERSION, '0.4.2');
-  assert.equal(READINESS_ASSIGNMENT_ID, '005B.3F.3G');
+  assert.equal(READINESS_TOOL_VERSION, '0.4.4');
+  assert.equal(READINESS_ASSIGNMENT_ID, '005B.3F.3H.1');
   assert.equal(READINESS_SCHEMA_VERSION, 4);
   const users = new Map<string, string[]>();
   for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {

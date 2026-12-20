@@ -27,8 +27,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { buildProbeTree, type ProbeNode } from '../../src/readiness/fs-guard.ts';
-import { ATTRIBUTE_REPARSE_POINT, buildProbeInvocation, defaultRunner, parseProbeOutput, type SecurityProbeResult } from '../../src/readiness/metadata-probe.ts';
+import { ATTRIBUTE_REPARSE_POINT, buildProbeInvocation, defaultRunner, parseDescriptorView, parseProbeOutput, type SecurityProbeResult } from '../../src/readiness/metadata-probe.ts';
 import { parseSddl } from '../../src/readiness/sddl.ts';
+import { resolveDescriptorSids } from '../../src/readiness/sddl-resolution.ts';
 import { NATIVE_WORK_ROOT_IO, prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOutcome } from '../../src/readiness/work-root.ts';
 import { IS_WINDOWS, REPO_ROOT, SDDL_DRIVE_ROOT, withDisposableFixture } from './helpers.ts';
 import { classifySddlRejection, describeAcceptedSddl, isRid500Account, principalTokens } from './sddl-diagnostic.ts';
@@ -77,7 +78,20 @@ async function runProbeScript(nodes: ProbeNode[], volumeRoot: string | null): Pr
   const out = parseProbeOutput(r.stdout, 0, nodes.length, nodes.map((n) => n.acl));
   assert.ok(out.security !== null && out.security !== undefined, out.error ?? 'no security section');
   assert.equal(out.security!.error, null, out.security!.error ?? '');
+  // 005B.3F.3H: the raw wire entries, kept only for the sanitized diagnostic below (never printed).
+  lastRawPaths = ((JSON.parse(r.stdout) as { security?: { paths?: unknown } }).security?.paths ?? []) as unknown[];
   return out.security!;
+}
+
+let lastRawPaths: unknown[] = [];
+
+/** Sanitized: the raw text's parser verdict category and how many relative aliases the descriptor's numeric view resolved. */
+function rawDiagnostic(i: number): string {
+  const raw = lastRawPaths[i] as { sddl?: unknown; descriptor?: unknown } | undefined;
+  if (raw === undefined || typeof raw.sddl !== 'string') return 'raw entry unavailable';
+  const view = parseDescriptorView(raw.descriptor);
+  const r = view === null ? null : resolveDescriptorSids(raw.sddl, view);
+  return `raw text ${classifySddlRejection(raw.sddl)}; numeric view ${view === null ? 'malformed' : r!.status}${r !== null && r.status === 'consistent' ? `; relative aliases resolved ${r.resolved}` : ''}`;
 }
 
 /**
@@ -131,6 +145,8 @@ test('R30 RW-W10 real probe: a junction reports ReparsePoint and no access list;
     // a user name or a path) and records the token's elevation, for the next hosted observation.
     const verdict = classifySddlRejection(p!.sddl!);
     t.diagnostic(`005B.3F.3G R30 plain folder descriptor: ${verdict === 'accepted' ? describeAcceptedSddl(p!.sddl!, sec.token?.userSid ?? null) : `rejected: ${verdict}; principals ${principalTokens(p!.sddl!, sec.token?.userSid ?? null)}`}; token elevated ${String(sec.token?.elevated)}; token user is a RID-500 account ${String(isRid500Account(sec.token?.userSid))}`);
+    // 005B.3F.3H (A-033-01): the raw Get-Acl text and the resolution from the same descriptor (sanitized).
+    t.diagnostic(`005B.3F.3H R30 plain folder: ${rawDiagnostic(1)}`);
     assert.ok(parseSddl(p!.sddl!).ok, `the strict parser accepts real NTFS SDDL (${verdict}; token elevated ${String(sec.token?.elevated)})`);
     assert.ok(j !== null && j !== undefined);
     assert.notEqual(j!.attributes! & ATTRIBUTE_REPARSE_POINT, 0);
