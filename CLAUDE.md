@@ -405,7 +405,15 @@ no secrets, artifacts, environments or notifications; it runs only
 typecheck` and `npm.cmd run test:all`, only for a `reviewed_sha` equal to
 the tip of `main` at dispatch, only for Eric's account (initial actor ID
 and login, re-run login) in this repository. Inputs reach scripts only
-through `env:`, never `${{ }}` inside a script. Every change to the file
+through `env:`, never `${{ }}` inside a script; the run name is exactly
+`Windows offline regression ${{ github.sha }}` and expressions appear only
+at the job and postcondition conditions, step `env` values and checkout
+`ref` (A-031-02). The workflow's identity is the SHA-256 of its Git blob
+bytes at the commit to be run, compared with the reviewed value before a
+run is authorized (A-031-03). The repository is public during development
+by Eric's decision (A-031-01); reassess billing if that changes, and never
+publish credentials, personal paths, local evidence reports, provider
+session material or private configuration. Every change to the file
 must keep `npm run test:ci` passing and needs review; the static policy
 (`test/ci/support/workflow-policy.ts`) holds the reviewed pins. These
 checks are not access control (collaborators with write access can edit

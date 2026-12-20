@@ -12,8 +12,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SUITES } from '../../tools/test-all/run.ts';
 import {
-  ALLOWED_PROGRAM_LINES, checkWorkflowText, CONCURRENCY_GROUP, JOB_IF, NODE_VERSION, OWNER_ACCOUNT_ID, OWNER_LOGIN,
-  PINNED_ACTIONS, REPOSITORY_ID, RUNNER_LABEL, STEP_IDS, WORKFLOW_PATH,
+  ALLOWED_PROGRAM_LINES, checkWorkflowText, CONCURRENCY_GROUP, JOB_IF, JOB_NAME, NODE_VERSION, OWNER_ACCOUNT_ID, OWNER_LOGIN,
+  PINNED_ACTIONS, REPOSITORY_ID, RUN_NAME, RUNNER_LABEL, STEP_IDS, WORKFLOW_NAME, WORKFLOW_PATH,
 } from './support/workflow-policy.ts';
 import { isMap, parseYamlSubset, YamlSubsetError } from './support/yaml-subset.ts';
 
@@ -238,6 +238,44 @@ test('CI-10s repository guards: no lifecycle scripts, test:all never includes th
   assert.deepEqual(globs, ['test/m0a/*.test.ts', 'test/readiness/*.test.ts', 'test/s3/*.test.ts', 'test/ci/*.test.ts']);
   for (const s of SUITES) assert.ok(!s.args.some((a) => /native/.test(a)), `${s.name} never selects the native suite`);
   assert.equal(fs.readdirSync(path.join(REPO_ROOT, 'test', 'native-s3'), { recursive: true }).filter((f) => String(f).endsWith('.test.ts')).length, 0);
+});
+
+test('CI-11s A-031-02 visible metadata: fixed run name from GitHub commit context only; no dynamic text elsewhere', () => {
+  const doc = parseYamlSubset(TEXT);
+  assert.equal(doc['run-name'], RUN_NAME);
+  assert.equal(RUN_NAME, 'Windows offline regression ${{ github.sha }}');
+  assert.equal(doc['name'], WORKFLOW_NAME);
+  const runLine = `run-name: ${RUN_NAME}\n`;
+  const variants: [string, RegExp][] = [
+    ['Windows offline regression of reviewed revision ${{ inputs.reviewed_sha }}', /manually supplied input/],
+    ['Windows offline regression ${{ github.event.inputs.reviewed_sha }}', /manually supplied input/],
+    ['Windows offline regression ${{ inputs.other }}', /manually supplied input/],
+    ['Windows offline regression ${{ github.sha }} ${{ inputs.reviewed_sha }}', /manually supplied input/],
+    ['Windows offline regression ${{ github.head_ref }}', /only use the expression github\.sha/],
+    ['Windows offline regression ${{ github.event.head_commit.message }}', /only use the expression github\.sha/],
+    ['Windows offline regression ${{ github.actor }}', /only use the expression github\.sha/],
+    ['Windows offline regression ${{ format(\'{0}\', github.sha) }}', /only use the expression github\.sha/],
+    ['Windows offline regression ${{ vars.LABEL }}', /only use the expression github\.sha/],
+    ['Windows offline regression ${{ github.sha', /only use the expression github\.sha|exactly/],
+    ['Windows offline regression', /run-name must be exactly/],
+    ['Windows regression ${{ github.sha }}', /run-name must be exactly/],
+    ['Windows offline regression ${{ github.sha }} (approved)', /run-name must be exactly/],
+  ];
+  for (const [v, re] of variants) expectProblem(mutate(runLine, `run-name: ${v}\n`), re, `run-name ${v}`);
+  expectProblem(mutate(runLine, ''), /top-level keys|run-name must be a string/, 'run-name removed');
+  // Other visible metadata cannot carry dynamic text either.
+  expectProblem(mutate(`name: ${WORKFLOW_NAME}\n`, 'name: windows-offline-regression ${{ inputs.reviewed_sha }}\n'), /name must be exactly|not an approved place/, 'workflow name');
+  expectProblem(mutate(`    name: ${JOB_NAME}\n`, '    name: Offline regression ${{ inputs.reviewed_sha }}\n'), /job name must be exactly|not an approved place/, 'job name');
+  expectProblem(mutate('      - name: Typecheck\n', '      - name: Typecheck ${{ inputs.reviewed_sha }}\n'), /not an approved place/, 'step name');
+  expectProblem(mutate('        description: Full 40-character', '        description: ${{ github.actor }} Full 40-character'), /not an approved place/, 'input description');
+  expectProblem(mutate('    runs-on: windows-2025\n', '    runs-on: ${{ inputs.reviewed_sha }}\n'), /not an approved place|runs-on/, 'runner label');
+  expectProblem(mutate('    timeout-minutes: 30\n', '    timeout-minutes: ${{ inputs.reviewed_sha }}\n'), /not an approved place|timeout/, 'timeout');
+  expectProblem(mutate('          node-version: 24.24.0\n', '          node-version: ${{ inputs.reviewed_sha }}\n'), /not an approved place|node-version/, 'setup-node input');
+  // The required input, its validation before checkout and the HEAD verification stay.
+  assert.ok(TEXT.includes('      reviewed_sha:\n'));
+  assert.ok(TEXT.includes("if ($env:REVIEWED_SHA -cne $env:DISPATCH_SHA)"));
+  assert.ok(TEXT.includes("if ($head -cne $env:REVIEWED_SHA)"));
+  assert.ok(TEXT.includes('          ref: ${{ inputs.reviewed_sha }}\n'));
 });
 
 /** Tiny local helper so the clause list above reads as one assertion. */

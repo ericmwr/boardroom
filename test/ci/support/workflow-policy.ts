@@ -25,6 +25,14 @@ export const OWNER_LOGIN = 'ericmwr';
 export const OWNER_ACCOUNT_ID = '120926145';
 export const REPOSITORY_ID = '1502086593';
 export const JOB_ID = 'offline-regression';
+export const WORKFLOW_NAME = 'windows-offline-regression';
+export const JOB_NAME = 'Offline regression (windows-2025)';
+/**
+ * A-031-02: the visible run name uses only GitHub's own commit context,
+ * never a manually supplied input (inputs are shown nowhere before they are
+ * validated).
+ */
+export const RUN_NAME = 'Windows offline regression ${{ github.sha }}';
 
 export const JOB_IF = "${{ github.event_name == 'workflow_dispatch' && github.repository_id == '" + REPOSITORY_ID
   + "' && github.ref == 'refs/heads/main' && github.actor_id == '" + OWNER_ACCOUNT_ID
@@ -214,8 +222,17 @@ export function checkWorkflow(doc: YamlMap): string[] {
     if (conc['cancel-in-progress'] !== 'false') add('cancel-in-progress must be false (a new run waits; it never cancels a running regression)');
   }
 
+  // A-031-02: root and job metadata are fixed; dynamic text only where approved.
+  if (doc['name'] !== WORKFLOW_NAME) add(`name must be exactly ${WORKFLOW_NAME}`);
   const runName = doc['run-name'];
-  if (typeof runName !== 'string' || /secrets|github\.token/i.test(runName)) add('run-name must be a plain string');
+  if (typeof runName !== 'string') add('run-name must be a string');
+  else {
+    if (/\binputs\.|github\.event\.inputs/i.test(runName)) add('run-name must not contain a manually supplied input');
+    const exprs = [...runName.matchAll(/\$\{\{([^}]*)\}\}/g)].map((m) => m[1]!.trim());
+    if (exprs.some((e) => e !== 'github.sha') || (runName.includes('${{') && exprs.length === 0)) add('run-name may only use the expression github.sha');
+    if (runName !== RUN_NAME) add(`run-name must be exactly "${RUN_NAME}"`);
+  }
+  checkExpressionPlacement(doc, add);
 
   // CI-05 and the job.
   const jobs = doc['jobs'];
@@ -224,6 +241,7 @@ export function checkWorkflow(doc: YamlMap): string[] {
   if (!isMap(job)) { add('the job must be a mapping'); return problems; }
   const jobKeys = ['name', 'if', 'runs-on', 'timeout-minutes', 'steps'];
   if (!sameKeys(job, jobKeys)) add(`job keys must be exactly ${jobKeys.join(', ')} (found ${keysOf(job).join(', ')})`);
+  if (job['name'] !== JOB_NAME) add(`the job name must be exactly ${JOB_NAME}`);
   const jobIf = job['if'];
   if (typeof jobIf !== 'string') add('the job must have an owner and revision condition (if)');
   else {
@@ -317,4 +335,33 @@ function checkScript(id: string, run: string, add: (p: string) => void): void {
       else if (lines[i + 1] !== EXIT_CHECK) add(`step ${id}: the exit status of "${line}" is not checked on the next line`);
     }
   });
+}
+
+/**
+ * A-031-02: a workflow expression (`${{ }}`) may appear only at these
+ * reviewed places; anywhere else (names, descriptions, scripts, labels,
+ * other inputs) it is refused, so no metadata can carry unapproved
+ * dynamic text.
+ */
+function approvedExpressionPlace(p: readonly (string | number)[]): boolean {
+  const k = p.join('/');
+  if (k === 'run-name') return true;
+  if (k === `jobs/${JOB_ID}/if`) return true;
+  if (p.length === 5 && p[0] === 'jobs' && p[1] === JOB_ID && p[2] === 'steps' && typeof p[3] === 'number' && p[4] === 'if') return true;
+  if (p.length === 6 && p[0] === 'jobs' && p[1] === JOB_ID && p[2] === 'steps' && typeof p[3] === 'number' && p[4] === 'env') return true;
+  if (p.length === 6 && p[0] === 'jobs' && p[1] === JOB_ID && p[2] === 'steps' && typeof p[3] === 'number' && p[4] === 'with' && p[5] === 'ref') return true;
+  return false;
+}
+
+function checkExpressionPlacement(doc: YamlMap, add: (p: string) => void): void {
+  const visit = (v: YamlValue, p: (string | number)[]): void => {
+    if (typeof v === 'string') {
+      if (v.includes('${{') && !approvedExpressionPlace(p)) add(`a workflow expression at ${p.join('.')} is not an approved place for dynamic text`);
+    } else if (Array.isArray(v)) v.forEach((x, i) => visit(x, [...p, i]));
+    else if (isMap(v)) for (const k of Object.keys(v)) {
+      if (k.includes('${{')) add(`a workflow expression in the key ${k}`);
+      visit(v[k]!, [...p, k]);
+    }
+  };
+  visit(doc, []);
 }
