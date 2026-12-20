@@ -32,8 +32,8 @@ import type { LedgerEvent } from './boundary.ts';
 import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, type Reconciliation, type RunCompletion } from './completion.ts';
 
 export const NATIVE_SUITE_TOOL = 'boardroom-s3-native-suite';
-export const NATIVE_SUITE_VERSION = '0.4.0';
-export const NATIVE_SUITE_ASSIGNMENT = '005B.3F.2';
+export const NATIVE_SUITE_VERSION = '0.4.1';
+export const NATIVE_SUITE_ASSIGNMENT = '005B.3F.2A';
 /** Schema 4 (005B.3F.2, design R): run container and two-level reconciliation; gate.json records the stage C private-creation authorization. */
 export const NATIVE_SUITE_SCHEMA = 4;
 

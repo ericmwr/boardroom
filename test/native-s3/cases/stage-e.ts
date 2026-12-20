@@ -4,48 +4,34 @@
  * nothing: leftovers are listed by name with the guide's manual steps.
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { BASE_PREFIX } from '../support/boundary.ts';
+import type { Identity } from '../support/boundary.ts';
 import { expect, type NativeCase } from '../support/case.ts';
 import { OUTPUT_ROOT_NAME, sanitizationFindings, sanitizeContext, unfinishedBasesFromLedgers } from '../support/evidence.ts';
 import { requireTier } from '../support/gate.ts';
 import type { InventoryResult } from '../support/completion.ts';
-import { resolveLocal } from '../support/container.ts';
-import { knownLocalFolder, REPO_ROOT } from '../support/native-env.ts';
-
-/**
- * One physical listing: names of `<folder>\br-s3-*` entries (the names are
- * random; nothing else of the folder is kept or reported). A-025-07: a
- * listing that fails is reported as unavailable, never as "none".
- */
-export function fixtureInventory(temp: string = os.tmpdir(), readdir: (p: string) => string[] = (p) => fs.readdirSync(p)): InventoryResult {
-  try {
-    return { status: 'collected', names: readdir(temp).filter((n) => n.startsWith(BASE_PREFIX)).sort() };
-  } catch (e) {
-    return { status: 'unavailable', reason: (e as NodeJS.ErrnoException | null)?.code ?? 'listing failed' };
-  }
-}
+import { guardedInventory, type InventoryPorts } from '../support/container.ts';
+import { REPO_ROOT, windowsInventoryPorts } from '../support/native-env.ts';
 
 /** Marks a name found by the legacy listing of %TEMP% (005B.3E layout; never created by design R). */
 export const LEGACY_TEMP_MARK = '%TEMP%\\';
 
 /**
- * 005B.3F.2 (design R): the inventory of %LOCALAPPDATA%\br-s3-* (the run
- * containers), plus the legacy %TEMP%\br-s3-* names of the 005B.3E layout
- * marked with LEGACY_TEMP_MARK, so an old fixture still blocks stages C and
- * D. Local comes from both sources, which must agree; if they do not, or a
- * listing fails, the inventory is unavailable (never "none"). Read-only:
- * stages A, B and E never create anything here.
+ * 005B.3F.2 (design R), guarded since 005B.3F.2A (A-027-02): the read-only
+ * inventory of %LOCALAPPDATA%\br-s3-* (the run containers), plus the legacy
+ * %TEMP%\br-s3-* names of the 005B.3E layout marked with LEGACY_TEMP_MARK,
+ * so an old fixture still blocks stages C and D. Local comes from both
+ * sources, which must agree; both chains pass both detections parent first
+ * before anything is listed (container.ts guardedInventory); `priorLocal`
+ * adds identity continuity for the final inventory of a run. Any failure
+ * makes the inventory unavailable, never "none". Read-only: no stage creates
+ * anything through this path, and listing %TEMP% needs no G9 (the known
+ * %TEMP% G9 failure never blocks it by itself).
  */
-export async function localFixtureInventory(o: { env?: string | undefined; known?: () => Promise<string | null>; temp?: string; readdir?: (p: string) => string[] } = {}): Promise<InventoryResult> {
-  const r = resolveLocal('env' in o ? o.env : process.env.LOCALAPPDATA, await (o.known ?? knownLocalFolder)(), process.platform === 'win32' || o.known !== undefined ? 'win32' : 'posix');
-  if (!r.ok) return { status: 'unavailable', reason: `Local folder: ${r.reason}` };
-  const local = fixtureInventory(r.local, o.readdir);
-  if (local.status !== 'collected') return local;
-  const legacy = fixtureInventory(o.temp ?? os.tmpdir(), o.readdir);
-  if (legacy.status !== 'collected') return { status: 'unavailable', reason: `legacy %TEMP% listing: ${legacy.status === 'unavailable' ? legacy.reason : legacy.status}` };
-  return { status: 'collected', names: [...local.names, ...legacy.names.map((n) => `${LEGACY_TEMP_MARK}${n}`)] };
+export async function localFixtureInventory(ports: InventoryPorts = windowsInventoryPorts(), priorLocal: readonly Identity[] | null = null): Promise<InventoryResult> {
+  const r = await guardedInventory(ports, priorLocal);
+  if (r.status !== 'collected') return r;
+  return { status: 'collected', names: [...r.local, ...r.legacy.map((n) => `${LEGACY_TEMP_MARK}${n}`)] };
 }
 
 /**

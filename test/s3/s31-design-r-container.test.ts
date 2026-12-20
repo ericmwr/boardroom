@@ -18,7 +18,7 @@ import { cleanupBase } from '../native-s3/support/cleanup.ts';
 import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, reconcileInventory } from '../native-s3/support/completion.ts';
 import { cleanupContainer, containerNameOk, caseBaseNameOk, createCaseBase, createRunContainer, listOwnContainer, type RunContainer, verifyLocalParent } from '../native-s3/support/container.ts';
 import { type CaseRecord, emptyAccounting, type LeftItem } from '../native-s3/support/evidence.ts';
-import { type Call, containerSim, fakeTemp, faults, posixContainerPorts, removeTemp } from './support/native-fixture-ports.ts';
+import { type Call, containerSim, fakeTemp, type FakeWinNode, fakeWinInventory, faults, posixContainerPorts, removeTemp, winChain } from './support/native-fixture-ports.ts';
 
 async function setup(mod: (s: { f: ReturnType<typeof faults>; sim: ReturnType<typeof containerSim>; local: string }) => void = () => undefined) {
   const root = fakeTemp();
@@ -51,6 +51,9 @@ async function setup(mod: (s: { f: ReturnType<typeof faults>; sim: ReturnType<ty
 }
 
 const removePorts = (s: Awaited<ReturnType<typeof setup>>) => ({ lstat: s.ports.lstat, attributes: s.ports.attributes, rmdir: s.ports.rmdir });
+const listPorts = (s: Awaited<ReturnType<typeof setup>>) => ({ lstat: s.ports.lstat, attributes: s.ports.attributes, readdir: (p: string) => fs.readdirSync(p) });
+/** A-027-04: every process confirmed ended, every base removed. */
+const SETTLED = { processesUnsettled: null, everyBaseRemoved: true } as const;
 
 test('run container: intent first, one private creation authorized with the whole chain, registered only from the helper result', async () => {
   const s = await setup();
@@ -65,8 +68,8 @@ test('run container: intent first, one private creation authorized with the whol
     assert.deepEqual(s.sim.requests, [{ target: c.path, chain: s.local.split('/').length }], 'the helper is authorized with every component down to Local');
     assert.ok(!s.calls.some((x) => x.op === 'mkdir'), 'Node never creates the container: only the helper does');
     // T-14: removed last, only empty, only with the registered identity.
-    const cl = await cleanupContainer(c, removePorts(s), true, s.ledger);
-    assert.deepEqual(cl, { container: c.name, removed: true, reason: null });
+    const cl = await cleanupContainer(c, removePorts(s), SETTLED, s.ledger);
+    assert.deepEqual(cl, { container: c.name, removed: true, reason: null, boundaryFailed: false });
     assert.equal(fs.existsSync(c.path), false);
     assert.equal(s.events.at(-1)!.event, 'container-cleanup');
   } finally {
@@ -99,11 +102,11 @@ test('T-06 an existing container name is never used, adopted or removed; T-07 an
       // Nothing removes it: the cleanup refuses a container without created provenance.
       if (no.unproven !== null) {
         const fake: RunContainer = { ...s.parent, chain: [...s.parent.chain, { path: s.parent.path, identity: s.parent.identity }], path: no.unproven.path, identity: s.parent.identity, name: no.unproven.name, provenance: no.unproven.provenance, basis: 'test' };
-        const cl = await cleanupContainer(fake, removePorts(s), true);
+        const cl = await cleanupContainer(fake, removePorts(s), SETTLED);
         assert.equal(cl.removed, false);
         assert.match(cl.reason ?? '', /not proven created by this run/);
         assert.equal(fs.existsSync(no.unproven.path), true, `${label}: left in place`);
-        assert.equal(listOwnContainer(fake, { lstat: s.ports.lstat, readdir: (p) => fs.readdirSync(p) }).status, 'unavailable', 'never listed either');
+        assert.equal((await listOwnContainer(fake, listPorts(s))).status, 'unavailable', 'never listed either');
       }
     } finally {
       s.done();
@@ -132,7 +135,7 @@ test('verification after creation fails: the empty container this run created is
     const no = r as Extract<typeof r, { ok: false }>;
     assert.match(no.reason, /verification failed \(extra-entry\)/);
     assert.ok(no.created !== null && no.created.provenance === 'created');
-    const cl = await cleanupContainer(no.created!, removePorts(s), true, s.ledger);
+    const cl = await cleanupContainer(no.created!, removePorts(s), SETTLED, s.ledger);
     assert.equal(cl.removed, true);
   } finally {
     s.done();
@@ -155,7 +158,7 @@ test('case bases: private, inside this run container only; container identity re
     assert.equal(base.mkdir('w02').ok, true);
     const out = await cleanupBase(base, s.ports);
     assert.equal(out.complete, true, JSON.stringify(out.left));
-    assert.equal((await cleanupContainer(c, removePorts(s), true)).removed, true);
+    assert.equal((await cleanupContainer(c, removePorts(s), SETTLED)).removed, true);
     // Identity replacement of the container before the next base.
     const r2 = await createRunContainer(s.ports, s.parent, s.ledger);
     const c2 = (r2 as { container: RunContainer }).container;
@@ -167,9 +170,9 @@ test('case bases: private, inside this run container only; container identity re
     assert.match((b2 as { reason: string }).reason, /case base not created: the run container or its chain identity changed/);
     assert.equal(s.sim.requests.length, before, 'no helper started');
     assert.deepEqual(fs.readdirSync(c2.path), [], 'nothing created in the replaced container');
-    const cl = await cleanupContainer(c2, removePorts(s), true);
+    const cl = await cleanupContainer(c2, removePorts(s), SETTLED);
     assert.equal(cl.removed, false, 'T-09: no removal at an identity mismatch');
-    assert.match(cl.reason ?? '', /not the object the helper created/);
+    assert.match(cl.reason ?? '', /the run container is not the object established before \(identity changed\)/);
     // A container without created provenance never receives a base.
     const b3 = await createCaseBase(s.ports, { ...c2, provenance: 'observed' }, s.ledger);
     assert.match((b3 as { reason: string }).reason, /not proven created by this run/);
@@ -182,17 +185,17 @@ test('T-14 the run container is removed last, only empty, only when every base w
   const s = await setup();
   try {
     const c = ((await createRunContainer(s.ports, s.parent, s.ledger)) as { container: RunContainer }).container;
-    const kept = await cleanupContainer(c, removePorts(s), false, s.ledger);
-    assert.deepEqual(kept, { container: c.name, removed: false, reason: 'contains objects that were left in place; not removed' });
+    const kept = await cleanupContainer(c, removePorts(s), { ...SETTLED, everyBaseRemoved: false }, s.ledger);
+    assert.deepEqual(kept, { container: c.name, removed: false, reason: 'contains objects that were left in place; not removed', boundaryFailed: false });
     fs.mkdirSync(path.join(c.path, 'unknown'));
     const calls0 = s.calls.length;
-    const r = await cleanupContainer(c, removePorts(s), true, s.ledger);
+    const r = await cleanupContainer(c, removePorts(s), SETTLED, s.ledger);
     assert.equal(r.removed, false);
     assert.match(r.reason ?? '', /not empty: it holds an entry this run did not create/);
     assert.ok(fs.existsSync(path.join(c.path, 'unknown')), 'the unknown child is untouched');
     assert.deepEqual(s.calls.slice(calls0).filter((x) => x.op === 'rmdir').map((x) => x.path), [c.path], 'one non-recursive rmdir of the container itself');
     // The case-base level listing of the reconciliation then sees it.
-    const listing = listOwnContainer(c, { lstat: s.ports.lstat, readdir: (p) => fs.readdirSync(p) });
+    const listing = await listOwnContainer(c, listPorts(s), r);
     assert.deepEqual(listing, { status: 'collected', names: ['unknown'] });
     const rec = reconcileInventory({ createsFixtures: true, before: { status: 'collected', names: [] }, after: { status: 'collected', names: [c.name] }, bases: [], left: [{ base: c.name, container: c.name, rel: '', reason: r.reason! }], vanished: 0, container: { name: c.name, status: 'left', reason: r.reason }, containerChildren: listing });
     assert.equal(rec.ok, false);
@@ -200,14 +203,15 @@ test('T-14 the run container is removed last, only empty, only when every base w
     // Parent-first: an uninspectable Local chain keeps the container.
     fs.rmdirSync(path.join(c.path, 'unknown'));
     s.f.lstatError.set(s.local, 'EACCES');
-    const r2 = await cleanupContainer(c, removePorts(s), true);
-    assert.match(r2.reason ?? '', /the Local chain cannot be inspected/);
+    const r2 = await cleanupContainer(c, removePorts(s), SETTLED);
+    assert.match(r2.reason ?? '', /Local chain cannot be inspected/);
+    assert.equal(r2.boundaryFailed, true);
     s.f.lstatError.clear();
     s.f.reparse.add(c.path);
-    const r3 = await cleanupContainer(c, removePorts(s), true);
+    const r3 = await cleanupContainer(c, removePorts(s), SETTLED);
     assert.match(r3.reason ?? '', /probe did not confirm/);
     s.f.reparse.clear();
-    assert.equal((await cleanupContainer(c, removePorts(s), true)).removed, true);
+    assert.equal((await cleanupContainer(c, removePorts(s), SETTLED)).removed, true);
   } finally {
     s.done();
   }
@@ -238,7 +242,7 @@ test('stage D creates its own new container: every run asks for a fresh random n
     assert.equal((run.match(/createRunContainer\(/g) ?? []).length, 1);
     assert.doesNotMatch(run, /verifyTemp|createFixtureBase|os\.tmpdir|restoreFixtureBase/, 'no %TEMP% fixture path and no adoption of an earlier base or container');
     assert.match(run, /createsFixtures && before\.length > 0\) preStop = \{ kind: 'earlier-fixtures'/, 'stages C and D refuse while any earlier container (stage C\'s included) remains');
-    for (const c of [first, second]) await cleanupContainer(c, removePorts(s), true);
+    for (const c of [first, second]) await cleanupContainer(c, removePorts(s), SETTLED);
   } finally {
     s.done();
   }
@@ -310,18 +314,14 @@ test('completion with a run container: exit 6 only for a container holding only 
 test('inventory: %LOCALAPPDATA%\\br-s3-* plus legacy %TEMP%\\br-s3-* names; source disagreement or a failed listing is unavailable, never "none"', async () => {
   const L = 'C:\\Users\\abcdefgh\\AppData\\Local';
   const T = `${L}\\Temp`;
-  const listing: Record<string, string[]> = { [L]: ['br-s3-a', 'Boardroom', 'other'], [T]: ['br-s3-old', 'x'] };
-  const readdir = (p: string) => {
-    const r = listing[p];
-    if (r === undefined) throw Object.assign(new Error('x'), { code: 'EACCES' });
-    return r;
-  };
-  assert.deepEqual(await localFixtureInventory({ env: L, known: async () => L, temp: T, readdir }), { status: 'collected', names: ['br-s3-a', `${LEGACY_TEMP_MARK}br-s3-old`] });
-  assert.deepEqual(await localFixtureInventory({ env: L, known: async () => 'C:\\Users\\other\\AppData\\Local', temp: T, readdir }), { status: 'unavailable', reason: 'Local folder: the two sources of the Local folder disagree (LOCALAPPDATA versus the known-folder API); nothing is created' });
-  assert.equal((await localFixtureInventory({ env: undefined, known: async () => L, temp: T, readdir })).status, 'unavailable');
-  assert.equal((await localFixtureInventory({ env: L, known: async () => null, temp: T, readdir })).status, 'unavailable');
-  assert.deepEqual(await localFixtureInventory({ env: L, known: async () => L, temp: 'C:\\nowhere', readdir }), { status: 'unavailable', reason: 'legacy %TEMP% listing: EACCES' });
-  assert.deepEqual(await localFixtureInventory({ env: L, known: async () => L, temp: T, readdir: (p) => (p === L ? readdir('none') : readdir(p)) }), { status: 'unavailable', reason: 'EACCES' });
+  const world = (o: { local?: FakeWinNode; temp?: FakeWinNode } = {}) => ({ ...winChain(L, { entries: ['br-s3-a', 'Boardroom', 'other'], ...o.local }), [T]: { entries: ['br-s3-old', 'x'], ...o.temp } });
+  const inv = (nodes: Record<string, FakeWinNode>, env: string | undefined = L, known: string | null = L, temp = T) => localFixtureInventory(fakeWinInventory(nodes, { env, known, temp }));
+  assert.deepEqual(await inv(world()), { status: 'collected', names: ['br-s3-a', `${LEGACY_TEMP_MARK}br-s3-old`] });
+  assert.deepEqual(await inv(world(), L, 'C:\\Users\\other\\AppData\\Local'), { status: 'unavailable', reason: 'Local folder: the two sources of the Local folder disagree (LOCALAPPDATA versus the known-folder API); nothing is created' });
+  assert.equal((await inv(world(), '')).status, 'unavailable', 'LOCALAPPDATA not set');
+  assert.equal((await inv(world(), L, null)).status, 'unavailable');
+  assert.deepEqual(await inv(world(), L, L, 'C:\\nowhere'), { status: 'unavailable', reason: 'legacy %TEMP% (historical accounting only): the probe did not confirm the legacy %TEMP% folder as a plain directory (second detection: no answer); nothing beneath it is inspected; never listed' });
+  assert.deepEqual(await inv(world({ local: { readdirError: 'EACCES' } })), { status: 'unavailable', reason: 'the Local folder: listing failed (EACCES)' });
 });
 
 test('stage E classification: earlier containers and their records are reported, never claimed, adopted or removed', () => {

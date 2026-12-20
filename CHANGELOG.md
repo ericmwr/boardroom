@@ -8,6 +8,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.2A — Design R, Architect Review 027 corrections (PR #15, cloud only)
+
+#### Recorded
+- Grok Review 027 (summary): implementation merge APPROVE; fresh read-only
+  stages A and B APPROVE; stage C conditional on D-7; stage D conditional
+  on D-8 and a clean stage C; no material findings. Direct inspection of
+  the design R plan, `container.ts`, the `helper.c` design R restrictions,
+  `cleanup.ts` and the implementation record; the rest by reference. Not a
+  merge or native-run authorization.
+- Architect findings A-027-01 to A-027-04, each verified against
+  `42d8437` before correction; Architect dispositions of F-3F2-1 to
+  F-3F2-9 ([Review 027 record](docs/reviews/M0B-prep/005B.3F.2-review-027-record.md)).
+
+#### Fixed
+- A-027-01: parent-first inspection (`establishChains`: one probe run,
+  then lstat root to leaf; `realpath` and listings only after the
+  component passed) in `verifyLocalParent`, creation (`observeTarget`:
+  the target is inspected only beneath a re-established parent),
+  `cleanupContainer` and the `cleanupBase` boundary.
+- A-027-02: guarded, read-only inventory (`guardedInventory`,
+  `localFixtureInventory(ports, priorLocal)`; the unguarded
+  `fixtureInventory` removed) and container listing
+  (`listOwnContainer(c, ports, cleanup)`: never after a boundary failure);
+  counting needs no G9; unavailable stays unavailable.
+- A-027-03: `validatePrivateCreation` (shared `readyContradiction`,
+  `createdContradiction`, `ancestorsEqual`, clean exchange, exit 0)
+  before a container or case base counts as created; `PrivateCreation`
+  is now the raw exchange.
+- A-027-04: `settleLedger`, `processesUnsettled`, `finishContainer`:
+  every case ledger is unsettled until positively settled; the container
+  removal waits for every run-level and case-level process.
+
+#### Added
+- `test/s3/s33-review-027.test.ts` (53 tests); simulation ports emulate
+  the probe tree and record results; `parentFirstViolations` trace check;
+  `fakeWinInventory`. S3 suite 760 → 813. Native suite tool 0.4.1
+  (schema 4 unchanged). Source fingerprint `067ee1787ab90270` (205 files).
+  No binary changed (both `build.sh --check` byte-identical).
+
 ### Assignment 005B.3F.2 — S3 native fixture relocation, design R implementation (new PR, cloud only)
 
 #### Recorded

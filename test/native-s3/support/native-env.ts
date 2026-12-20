@@ -45,7 +45,7 @@ import { type FileIdentity, identityEquals, type JournalRecord, parseLine } from
 import { type AttributeFact, type BoundaryPorts, componentsOf, type CreationEvidence, type FixtureBase, type Identity, identityFromFileIdentity, parseIdentityText, type SecurityFact, type StatFact } from './boundary.ts';
 import type { LinkFact, RemovePorts } from './cleanup.ts';
 import { NATIVE_DESCRIPTORS } from './descriptors.ts';
-import { type ContainerPorts, type ContainerRemovePorts, listOwnContainer, type PrivateCreation, type RunContainer } from './container.ts';
+import { ancestorIdentitiesOf, type ContainerCleanup, type ContainerPorts, type ContainerRemovePorts, type InventoryPorts, listOwnContainer, type PrivateCreation, type RunContainer } from './container.ts';
 import { guardDescriptor } from './descriptor-guard.ts';
 import { exclusiveCreate, identityOfStats, writeAll } from './exclusive-file.ts';
 import { childProcessTracked, currentLedger, helperSessionTracked, oracleTracked, trackedLauncher, type TrackedProcess } from './processes.ts';
@@ -305,24 +305,23 @@ export async function knownLocalFolder(): Promise<string | null> {
 
 /** Ancestor identities (volume serial, file ID) of a chain of Node identities, root first. */
 export function ancestorIdentities(chain: readonly Identity[]): AncestorIdentity[] {
-  return chain.map((i) => ({ volumeSerial: i.dev.toString(16), fileId: i.ino.toString(16) }));
+  return ancestorIdentitiesOf(chain);
 }
 
 /**
  * The real Windows ports of design R: the boundary ports, the known-folder
  * source, and private creation by the pinned test-variant helper (the
  * descriptor is fixed to 'private'; the active stage's policy and the
- * helper's native rule are checked again on every start).
+ * helper's native rule are checked again on every start). The raw exchange
+ * is returned; container.ts judges it (validatePrivateCreation, A-027-03).
  */
 export function windowsContainerPorts(): ContainerPorts {
   return {
     ...windowsBoundaryPorts(),
     knownLocal: knownLocalFolder,
     createPrivate: async (target, chain): Promise<PrivateCreation> => {
-      const run = await runHelperDirect(testVariantLauncher(target, 'private', 'none'), ancestorIdentities(chain));
-      if (!run.started) return { started: false, result: null, problem: run.blocked ?? 'not started' };
-      const problems = [run.violation, run.completion === 'clean' ? null : `streams ${run.completion}`, run.exitCode === 0 ? null : `exit ${String(run.exitCode)}`].filter((x): x is string => x !== null);
-      return { started: true, result: run.result, problem: problems.length === 0 ? null : problems.join('; ') };
+      const run = await runHelperDirect(testVariantLauncher(target, 'private', 'none'), [...chain]);
+      return { started: run.started, blocked: run.blocked, pid: run.pid, ready: run.ready, result: run.result, violation: run.violation, exitCode: run.exitCode, completion: run.completion };
     },
   };
 }
@@ -333,9 +332,16 @@ export function windowsContainerRemovePorts(): ContainerRemovePorts {
   return { lstat: b.lstat, attributes: b.attributes, rmdir: (p) => fs.rmdirSync(p) };
 }
 
-/** The names inside this run's own container (case-base reconciliation; identity checked first). */
-export function ownContainerListing(c: RunContainer): ReturnType<typeof listOwnContainer> {
-  return listOwnContainer(c, { lstat: windowsBoundaryPorts().lstat, readdir: (p) => fs.readdirSync(p) });
+/** Read-only ports of the guarded fixture inventory (A-027-02): one probe run, lstat, realpath, then one listing per folder. */
+export function windowsInventoryPorts(): InventoryPorts {
+  const b = windowsBoundaryPorts();
+  return { platform: b.platform, env: b.env, tmpdir: b.tmpdir, realpath: b.realpath, lstat: b.lstat, attributes: b.attributes, knownLocal: knownLocalFolder, readdir: (p) => fs.readdirSync(p) };
+}
+
+/** The names inside this run's own container (case-base reconciliation; guarded, A-027-02). */
+export function ownContainerListing(c: RunContainer, cleanup: ContainerCleanup | null): ReturnType<typeof listOwnContainer> {
+  const b = windowsBoundaryPorts();
+  return listOwnContainer(c, { lstat: b.lstat, attributes: b.attributes, readdir: (p) => fs.readdirSync(p) }, cleanup);
 }
 
 // ---------------------------------------------------------------- fixture world for the integrated routine

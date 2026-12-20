@@ -10,13 +10,14 @@
  * directory to discover what to remove, so an entry the run did not
  * register is never removed, whatever its name.
  *
- *   Phase 0, the boundary (A-025-01). Before anything below the base is
- *   looked at: every component of the temporary folder's chain, the
- *   temporary folder and the base must still be plain directories with the
- *   identities recorded when they were verified (lstat), and the probe must
- *   confirm each as a directory that is not a reparse point. If any of that
- *   fails, nothing below the base is inspected or removed; every registered
- *   object is reported as left.
+ *   Phase 0, the boundary (A-025-01; order A-027-01). Before anything below
+ *   the base is looked at: the probe must confirm every component of the
+ *   parent's chain, the parent and the base as directories that are not
+ *   reparse points (one request; the probe itself goes root to leaf), and
+ *   then, root to leaf, each must still be a plain directory with the
+ *   identity recorded when it was verified (lstat). If any of that fails,
+ *   nothing below the base is inspected or removed; every registered object
+ *   is reported as left.
  *
  *   Phase 1, inspection root to leaf. An object is inspected only when its
  *   parent (the base, or a registered folder) was itself verified in this
@@ -134,6 +135,7 @@ export async function cleanupBase(base: FixtureBase, io: RemovePorts): Promise<C
     { path: base.temp.path, identity: base.temp.identity, what: 'the fixture parent (temporary folder or run container)' },
     { path: base.path, identity: base.identity, what: 'the fixture base' },
   ];
+  /** Identity continuity of the boundary, root to leaf (stops at the first difference). */
   const boundaryByLstat = (): string | null => {
     for (const b of boundary) {
       let st: StatFact;
@@ -147,15 +149,20 @@ export async function cleanupBase(base: FixtureBase, io: RemovePorts): Promise<C
     }
     return null;
   };
-  let why = boundaryByLstat();
-  if (why === null) {
-    const attrs = await io.attributes(boundary.map((b) => b.path));
+  // A-027-01: both detections parent first. One probe request for the whole boundary (the probe never
+  // inspects a child of a node it could not establish as plain), then Node lstat root to leaf, each
+  // component only after its parent passed both; the first failure stops (nothing beneath it is touched).
+  // A probe that throws ends the cleanup with an exception (runWithBase: "cleanup could not run"), as before.
+  let why: string | null = null;
+  const attrs: (AttributeFact | null)[] = await io.attributes(boundary.map((b) => b.path));
+  {
     const bad = boundary.findIndex((_, i) => {
       const a = attrs[i];
       return a === null || a === undefined || !a.directory || a.reparsePoint;
     });
-    if (attrs.length !== boundary.length || bad !== -1) why = `the probe did not confirm ${bad === -1 ? 'the boundary' : boundary[bad]!.what} as a plain directory`;
+    if (!Array.isArray(attrs) || attrs.length !== boundary.length || bad !== -1) why = `the probe did not confirm ${bad === -1 ? 'the boundary' : boundary[bad]!.what} as a plain directory`;
   }
+  if (why === null) why = boundaryByLstat();
   if (why !== null) {
     for (const o of all) leave(o, `not inspected: the fixture boundary could not be re-established (${why})`);
     return leaveBase(`the fixture boundary could not be re-established (${why})`);

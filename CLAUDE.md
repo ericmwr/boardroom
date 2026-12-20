@@ -332,6 +332,18 @@ creates its own new container. Inventory and reconciliation cover
 `%LOCALAPPDATA%\br-s3-*` (plus legacy `%TEMP%\br-s3-*`) at container and
 case-base level. Fixed leaf names below a base are at most 8 units
 (`w06m\w06`); never lengthen them without recomputing the budget.
+Review 027 corrections (005B.3F.2A): nothing beneath a folder is
+inspected before it passed both detections (`establishChains`: one probe
+run first, then lstat root to leaf; `realpath` and listings only after
+the folder itself passed; continuity re-checks use the recorded
+identities); every inventory and container listing goes through the
+guarded paths (`guardedInventory`, `listOwnContainer` with the cleanup
+account; never after a boundary failure; unavailable is never empty;
+counting needs no G9 and creates nothing); a container or case-base
+creation counts only after `validatePrivateCreation` (shared protocol
+rules and the authorized ancestor chain); the container is removed only
+through `finishContainer` after every run-level and case-level process
+ledger was positively settled.
 Production contract J, G9, the journal location and readiness are
 unchanged by design R; the contract J amendment (D-3) is separate.
 D-7 (stage C) and D-8 (E-2 (ii), stage D) are not approved.

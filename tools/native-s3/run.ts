@@ -48,16 +48,16 @@ import { STAGE_D_HELPER_CASES } from '../../test/native-s3/cases/stage-d-helper.
 import { STAGE_D_ROUTINE_CASES } from '../../test/native-s3/cases/stage-d-routine.ts';
 import { localFixtureInventory, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
 import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, reconcileInventory } from '../../test/native-s3/support/completion.ts';
-import type { FixtureBase } from '../../test/native-s3/support/boundary.ts';
-import { cleanupContainer, createCaseBase, createRunContainer, layoutLengths, type RunContainer, verifyLocalParent } from '../../test/native-s3/support/container.ts';
+import type { FixtureBase, Identity, Ledger } from '../../test/native-s3/support/boundary.ts';
+import { type ContainerCleanup, type ContainerRemovePorts, cleanupContainer, createCaseBase, createRunContainer, layoutLengths, type RunContainer, verifyLocalParent } from '../../test/native-s3/support/container.ts';
 import { activateDescriptorPolicy, resetDescriptorPolicy } from '../../test/native-s3/support/descriptor-guard.ts';
 import { Blocked, type CaseContext, HarnessError, type NativeCase } from '../../test/native-s3/support/case.ts';
 import { runWithBase } from '../../test/native-s3/support/cleanup.ts';
-import { ProcessLedger, setProcessLedger } from '../../test/native-s3/support/processes.ts';
+import { ProcessLedger, type SettledProcess, setProcessLedger } from '../../test/native-s3/support/processes.ts';
 import { latestStageCEvidence, type StageCEvidence } from '../../test/native-s3/support/stage-c-evidence.ts';
 import { type CaseOutcome, type CaseRecord, type LeftItem, emptyAccounting, FileLedger, NATIVE_SUITE_ASSIGNMENT, NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL, NATIVE_SUITE_VERSION, type NativeReport, renderMarkdown, runFolderName, sanitizationFindings, sanitizeContext, sanitizeValue, totalsOf } from '../../test/native-s3/support/evidence.ts';
 import { evaluateGate, type NativeAuthorization, type RunOptions, type Stage } from '../../test/native-s3/support/gate.ts';
-import { ownContainerListing, powershellVersion, REPO_ROOT, windowsContainerPorts, windowsContainerRemovePorts, windowsRemovePorts } from '../../test/native-s3/support/native-env.ts';
+import { ownContainerListing, powershellVersion, REPO_ROOT, windowsContainerPorts, windowsContainerRemovePorts, windowsInventoryPorts, windowsRemovePorts } from '../../test/native-s3/support/native-env.ts';
 
 export const STAGE_CASES: Readonly<Record<Stage, readonly NativeCase[]>> = {
   A: STAGE_A_CASES,
@@ -107,6 +107,53 @@ export function stopReason(rec: CaseRecord, keepGoing: boolean): string | null {
   return null;
 }
 
+/** Why a ledger was not positively settled (null: every process it registered was observed to end). */
+export const NEVER_SETTLED = 'its process ledger was never settled';
+
+/**
+ * A-027-04: settles one process ledger. `state` is null only when every
+ * process it registered was positively observed to end (or ended through
+ * this run's own handle and then observed); an unresolved process or a
+ * settlement that threw (`error` set) is never settled.
+ */
+export async function settleLedger(plg: Pick<ProcessLedger, 'settle'>, bounds: { waitMs: number; terminateWaitMs: number } = { waitMs: SETTLE_WAIT_MS, terminateWaitMs: SETTLE_TERMINATE_WAIT_MS }): Promise<{ state: string | null; processes: SettledProcess[]; error: string | null }> {
+  try {
+    const st = await plg.settle(bounds);
+    return { state: st.unresolved.length === 0 ? null : `unresolved process: ${st.unresolved.map((u) => `${u.role} (${u.how})`).join('; ')}`, processes: st.processes, error: null };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { state: `process settlement failed: ${msg}`, processes: [], error: msg };
+  }
+}
+
+/**
+ * A-027-04: may the run container's removal begin? Only when the run-level
+ * ledger (the container creation) and every case's ledger were settled with
+ * every process positively observed to end. A case that started (entered
+ * in `cases` before it ran) and was never settled, a settlement that threw,
+ * an unresolved process, or a process a case itself reported as not ended
+ * all keep the container; an empty base accounting is never evidence of
+ * settlement and elapsed time never is either. Returns null when settled.
+ */
+export function processesUnsettled(i: { run: string | null; cases: ReadonlyMap<string, string | null>; reported?: readonly string[] }): string | null {
+  const why: string[] = [];
+  if (i.run !== null) why.push(`run container creation: ${i.run}`);
+  for (const [id, r] of i.cases) if (r !== null) why.push(`${id}: ${r}`);
+  for (const r of i.reported ?? []) why.push(r);
+  return why.length === 0 ? null : why.join('; ');
+}
+
+/**
+ * Design R step 5 as the runner performs it (A-027-04): the removal gate
+ * from the runner's own records (process settlement first, then every base
+ * removed and nothing left), then cleanupContainer, which re-establishes the
+ * boundary parent first before its single rmdir.
+ */
+export async function finishContainer(container: RunContainer, io: ContainerRemovePorts, i: { runSettlement: string | null; caseSettlement: ReadonlyMap<string, string | null>; reported: readonly string[]; bases: readonly BaseAccount[]; left: readonly LeftItem[] }, ledger: Ledger): Promise<ContainerCleanup> {
+  const unsettled = processesUnsettled({ run: i.runSettlement, cases: i.caseSettlement, reported: i.reported });
+  return cleanupContainer(container, io, { processesUnsettled: unsettled, everyBaseRemoved: i.bases.every((b) => b.status === 'removed') && i.left.length === 0 }, ledger);
+}
+
 export function listInventory(): string {
   const c = inventoryCounts();
   const lines = INVENTORY.map((r) => `${r.id}  stage ${r.stage}  ${r.cls.padEnd(9)}  ${r.requirement.padEnd(15)}  ${r.title}`);
@@ -128,7 +175,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   const ledger = new FileLedger(path.join(runDir, 'ledger.jsonl'));
   const createsFixtures = stage === 'C' || stage === 'D';
   // A-025-07 (005B.3F.2: %LOCALAPPDATA%\br-s3-*, and the legacy %TEMP%\br-s3-* names): the physical inventory, collected separately from the registered accounting.
-  const beforeInv: InventoryResult = process.platform === 'win32' ? await localFixtureInventory() : { status: 'not-applicable' };
+  const beforeInv: InventoryResult = process.platform === 'win32' ? await localFixtureInventory(windowsInventoryPorts()) : { status: 'not-applicable' };
   const before = beforeInv.status === 'collected' ? beforeInv.names : [];
   const cases: CaseRecord[] = [];
   const accounting = emptyAccounting();
@@ -144,6 +191,11 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   const runLeft: LeftItem[] = [];
   let parent: NativeReport['parent'] = null;
   const runSettlement: CaseRecord['settlement'] = [];
+  /** A-027-04: run-level ledger state (null: settled, every process observed to end). */
+  let runSettled: string | null = null;
+  /** A-027-04: per case that started, its ledger state (null only after a settlement with every process observed to end). */
+  const caseSettlement = new Map<string, string | null>();
+  let priorLocal: Identity[] | null = null;
   let stop: string | null = null;
   let preStop: { kind: 'earlier-fixtures' | 'inventory-unavailable'; detail: string } | null = null;
   if (createsFixtures && beforeInv.status !== 'collected') preStop = { kind: 'inventory-unavailable', detail: `the fixture inventory could not be collected before the run (${beforeInv.status === 'unavailable' ? beforeInv.reason : beforeInv.status}); nothing was run` };
@@ -160,12 +212,20 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     } else {
       const lengths = layoutLengths(v.v.local.path.length);
       parent = { local: 'LOCALAPPDATA and the known-folder API agree', facts: v.v.facts, layout: { local: lengths.local, container: lengths.container, base: lengths.base, longestTarget: lengths.longestTarget, maxLocal: lengths.maxLocal } };
+      priorLocal = [...v.v.local.chain.map((c) => c.identity), v.v.local.identity];
       // Step 3: the run container, with its own process ledger settled before anything else happens.
       const plg = new ProcessLedger();
       setProcessLedger(plg);
-      const cr = await createRunContainer(cports!, v.v.local, ledger);
-      const st = await plg.settle({ waitMs: SETTLE_WAIT_MS, terminateWaitMs: SETTLE_TERMINATE_WAIT_MS });
+      runSettled = NEVER_SETTLED;
+      let cr: Awaited<ReturnType<typeof createRunContainer>>;
+      try {
+        cr = await createRunContainer(cports!, v.v.local, ledger);
+      } catch (e) {
+        cr = { ok: false, reason: `the run container creation failed with an exception (${e instanceof Error ? e.message : String(e)})`, created: null, unproven: null, harness: true };
+      }
+      const st = await settleLedger(plg);
       runSettlement.push(...st.processes);
+      runSettled = st.state;
       if (cr.ok) container = cr.container;
       else {
         container = cr.created; // proven created but failed verification: cleaned up (empty) at the end
@@ -176,8 +236,8 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
           containerAccount = { name: cr.unproven.name, status: 'left', reason: cr.unproven.reason };
         }
       }
-      if (st.unresolved.length > 0) {
-        stop = `a helper process of the run container creation was not observed to end (${st.unresolved.map((u) => u.how).join('; ')}); nothing further was run`;
+      if (runSettled !== null) {
+        stop = `a helper process of the run container creation was not confirmed ended (${runSettled}); nothing further was run`;
         runProblem = runProblem ?? { kind: 'harness', detail: stop };
       }
     }
@@ -201,10 +261,13 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     // A-025-06: a fresh process ledger for this case; every process it starts is registered at its start.
     const plg = new ProcessLedger();
     setProcessLedger(plg);
+    caseSettlement.set(c.id, NEVER_SETTLED); // A-027-04: unsettled until a settlement positively observes every process end
     const settle = async (): Promise<string | null> => {
-      const st = await plg.settle({ waitMs: SETTLE_WAIT_MS, terminateWaitMs: SETTLE_TERMINATE_WAIT_MS });
+      const st = await settleLedger(plg);
       rec.settlement = st.processes;
-      return st.unresolved.length === 0 ? null : `unresolved process: ${st.unresolved.map((u) => `${u.role} (${u.how})`).join('; ')}`;
+      caseSettlement.set(c.id, st.state);
+      if (st.error !== null) throw new Error(st.error); // reported by the caller as "process settlement failed"
+      return st.state;
     };
     const runBody = async (b: FixtureBase | null): Promise<CaseOutcome> => {
       try {
@@ -235,7 +298,12 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
       }
     } else {
       // Design R step 4: this case's own private base inside the run container (its helper process is in the case ledger).
-      const created = await createCaseBase(cports!, container!, ledger);
+      let created: Awaited<ReturnType<typeof createCaseBase>>;
+      try {
+        created = await createCaseBase(cports!, container!, ledger);
+      } catch (e) {
+        created = { ok: false, reason: `case base creation failed with an exception (${e instanceof Error ? e.message : String(e)})`, created: null, unproven: null, harness: true };
+      }
       const base = created.ok ? created.base : created.created;
       if (!created.ok) rec.detail.push(`case base not prepared: ${created.reason}`);
       if (base === null) {
@@ -296,19 +364,21 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   // Design R step 5: the run container last, only when every case base was removed and nothing unproven was recorded inside it.
   let containerChildren: InventoryResult = { status: 'not-applicable' };
   if (container !== null) {
-    const everyBaseRemoved = runSettlement.every((p) => p.outcome !== 'unresolved') && accounting.bases.every((b) => b.status === 'removed') && accounting.left.length === 0;
-    const cc = await cleanupContainer(container, windowsContainerRemovePorts(), everyBaseRemoved, ledger);
+    // A-027-04: never before every run-level and case-level process is positively confirmed ended.
+    const reported = cases.flatMap((c) => c.processes.filter((p) => !p.ended).map((p) => `${c.id}: ${p.role} (not observed to end by the case)`));
+    const cc = await finishContainer(container, windowsContainerRemovePorts(), { runSettlement: runSettled, caseSettlement, reported, bases: accounting.bases, left: accounting.left }, ledger);
     containerAccount = { name: container.name, status: cc.removed ? 'removed' : 'left', reason: cc.reason };
     if (!cc.removed) {
       const declared = /^contains objects that were left in place/.test(cc.reason ?? '') && accounting.left.length > 0 && accounting.left.every((l) => l.declared === true);
       runLeft.push({ base: container.name, container: container.name, rel: '', reason: cc.reason ?? 'not removed', provenance: container.provenance, path: container.path, declared });
     }
-    containerChildren = ownContainerListing(container);
+    // A-027-02: listed only through the guarded path (never after a boundary failure at cleanup; unavailable stays unavailable).
+    containerChildren = await ownContainerListing(container, cc);
   }
   resetDescriptorPolicy();
   accounting.container = containerAccount;
   accounting.runLeft = runLeft;
-  const afterInv: InventoryResult = process.platform === 'win32' ? await localFixtureInventory() : { status: 'not-applicable' };
+  const afterInv: InventoryResult = process.platform === 'win32' ? await localFixtureInventory(windowsInventoryPorts(), priorLocal) : { status: 'not-applicable' };
   const after = afterInv.status === 'collected' ? afterInv.names : [];
   const reconciliation = reconcileInventory({ createsFixtures, before: beforeInv, after: afterInv, bases: accounting.bases, left: [...accounting.left, ...runLeft], vanished: accounting.vanished, ...(createsFixtures ? { container: containerAccount, containerChildren } : {}) });
   const unresolved = [...runSettlement.filter((p) => p.outcome === 'unresolved').map((p) => `run container: ${p.role}`), ...cases.flatMap((c) => [...c.settlement.filter((p) => p.outcome === 'unresolved').map((p) => `${c.id}: ${p.role}`), ...c.processes.filter((p) => !p.ended).map((p) => `${c.id}: ${p.role} (not observed to end by the case)`)])];

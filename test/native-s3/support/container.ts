@@ -17,29 +17,44 @@
  *      known-folder API, never one of them alone); they must name the same
  *      folder (source disagreement refuses).
  *   2. verifyLocalParent: the whole real chain from the drive root down to
- *      Local by facts: lexically plain, real path equal to the lexical path,
- *      every component a plain directory by both detections (lstat and the
- *      probe), a normal non-elevated token, G9 on every component, every
- *      owner in the accepted set (current user, SYSTEM, Administrators,
+ *      Local by facts, parent first (A-027-01, the A-019-01 invariant):
+ *      one probe run for every component (the probe never inspects below a
+ *      component it could not establish as a plain directory), then Node
+ *      lstat root to leaf (each component only after its parent passed
+ *      both detections; the first failure stops), then the real path of
+ *      Local (only after every component passed), then a normal
+ *      non-elevated token, G9 on every component, every owner in the
+ *      accepted set (current user, SYSTEM, Administrators,
  *      TrustedInstaller; A-3A-1), G10 on Local (g10.ts), and every identity
  *      unchanged after the probe (contradictory evidence refuses).
  *   3. createRunContainer: intent recorded first; one exclusive creation by
  *      the pinned test-variant helper with the PRIVATE descriptor (the only
- *      descriptor this module can ask for: there is no parameter); only the
- *      helper's own complete `created` result with a verified contract A and
- *      an identity equal to the object re-observed at the path registers the
- *      container with provenance `created`; then real path, both detections,
- *      owner and contract A are verified again before anything is created
- *      inside. A name collision, an interrupted creation, an unverifiable or
- *      contradictory result, or a replaced identity registers nothing as
- *      created and authorizes no removal.
+ *      descriptor this module can ask for: there is no parameter); the raw
+ *      exchange is judged with the shared protocol rules
+ *      (validatePrivateCreation, A-027-03: ready line of the started
+ *      process, clean exchange, exit 0, createdContradiction, the
+ *      authorized ancestor chain); only then, beneath a re-established
+ *      parent, is the target observed, and only an identity equal to the
+ *      helper's registers the container with provenance `created`; then
+ *      both detections, real path, owner and contract A are verified before
+ *      anything is created inside. A name collision, an interrupted
+ *      creation, an unverifiable, unclean or contradictory result, or a
+ *      replaced identity registers nothing as created and authorizes no
+ *      removal; whatever is present is preserved and reported.
  *   4. createCaseBase: the same for each case base inside the container,
  *      after the container and its chain are re-observed unchanged
  *      (identity replacement before base creation refuses).
- *   5. cleanupContainer: last, only when every base in it was removed, the
- *      chain and Local re-verified (both detections, identities), the
- *      container's identity equal to the helper's recorded identity, by
- *      exactly one non-recursive rmdir; an unknown child keeps it (ENOTEMPTY).
+ *   5. cleanupContainer: last, only when every process of the run was
+ *      positively confirmed ended (A-027-04, decided by the runner) and
+ *      every base in it was removed, the chain and the container
+ *      re-established parent first (one probe, then lstat with the
+ *      recorded identities), by exactly one non-recursive rmdir; an unknown
+ *      child keeps it (ENOTEMPTY).
+ *   6. Read-only listings (A-027-02): the fixture inventory
+ *      (guardedInventory) and this run's own container (listOwnContainer)
+ *      are listed only after the same parent-first establishment, never
+ *      after a boundary failure, and an unavailable listing stays
+ *      unavailable (never an empty list).
  *
  * Nothing here adopts, reuses or removes a pre-existing container, lists a
  * folder to decide what to remove, changes a permission or attribute, or
@@ -48,21 +63,78 @@
  * logic; only the native runner supplies Windows ports (native-env.ts).
  */
 import { ancestorOwnerClass, evaluateAncestorRights, evaluateContractA, evaluateContractD, ownerClassAllowed } from '../../../src/readiness/sddl.ts';
-import type { HelperResult } from '../../../src/workroot/helper-protocol.ts';
+import { createdContradiction, type HelperReady, type HelperResult, readyContradiction } from '../../../src/workroot/helper-protocol.ts';
 import { fixtureLocalOk } from '../../../src/workroot/helper-native.ts';
-import { api, BASE_PREFIX, BASE_SUFFIX, type BoundaryPorts, CASE_BASE_PREFIX, codeOf, componentsOf, FixtureBase, fold, type Identity, identityFromFileIdentity, identityText, lexicallyPlain, type Ledger, NO_LEDGER, type Provenance, type Refusal, sameIdentity, type SecurityFact, type StatFact, type VerifiedParent } from './boundary.ts';
+import { type AncestorIdentity, ancestorsEqual } from '../../../src/workroot/journal-schema.ts';
+import { api, type AttributeFact, BASE_PREFIX, BASE_SUFFIX, type BoundaryPorts, CASE_BASE_PREFIX, codeOf, componentsOf, FixtureBase, fold, type Identity, identityFromFileIdentity, identityText, lexicallyPlain, type Ledger, NO_LEDGER, type Provenance, type Refusal, sameIdentity, type SecurityFact, type StatFact, type VerifiedParent } from './boundary.ts';
 import { evaluateCreationRights } from './g10.ts';
 
 // ---------------------------------------------------------------- ports
 
-/** What one private creation by the test-variant helper reported (container.ts never chooses the descriptor). */
+/**
+ * What one private creation by the test-variant helper reported: the raw
+ * exchange of one direct helper run (native-env.ts runHelperDirect), never a
+ * pre-digested verdict. container.ts never chooses the descriptor, and
+ * judges the exchange itself with the shared protocol rules
+ * (`validatePrivateCreation`, A-027-03) before anything counts as creation
+ * evidence.
+ */
 export interface PrivateCreation {
   /** The helper process was started (false: blocked or missing; nothing can have been created by it). */
   started: boolean;
+  /** Why it was not started (application control, antivirus, missing). */
+  blocked: string | null;
+  /** The process ID of the process the wrapper started (null when none). */
+  pid: number | null;
+  /** The parsed ready line (the wrapper session already applied readyContradiction with its spawn window). */
+  ready: HelperReady | null;
   /** The helper's complete, well-formed result line; null when no complete result was observed. */
   result: HelperResult | null;
-  /** Protocol trouble or a start refusal, in words (null when the exchange was clean). */
-  problem: string | null;
+  /** Raw protocol trouble (no line, malformed line, timeout, go not delivered). */
+  violation: string | null;
+  /** The observed exit code; null when the exit was never observed. */
+  exitCode: number | null;
+  /** 'clean' when both output streams ended cleanly after the exit, else the trouble. */
+  completion: string;
+}
+
+/**
+ * A-027-03: the shared protocol consistency rules applied to one fixture
+ * creation (container or case base) before its result may serve as
+ * creation evidence: a ready line from the process the wrapper started
+ * (readyContradiction: variant, version, process ID; the spawn window is
+ * enforced inside the wrapper session), a complete and clean exchange
+ * (no violation, exit 0 observed, both streams ended cleanly), and for a
+ * `created` result the helper's own evidence (createdContradiction: one
+ * volume, no duplicated ancestor, no child equal to an ancestor, a folder
+ * not older than the helper, contract A of the reported descriptor when
+ * it says ok) plus the ancestor chain exactly as authorized (count, order,
+ * identities; ancestorsEqual). Fixture setup always runs the helper
+ * without a fault; fault-injected helper rows (stage C/D cases) judge
+ * their own runs and never go through this path. `problem` non-null means
+ * the result is not creation evidence: nothing is registered as created,
+ * and whatever is present is preserved and reported.
+ */
+export function validatePrivateCreation(run: PrivateCreation, authorized: readonly AncestorIdentity[]): { result: HelperResult | null; problem: string | null } {
+  if (!run.started) return { result: null, problem: run.blocked ?? 'not started' };
+  const problems: string[] = [];
+  if (run.ready === null) problems.push('no valid ready line');
+  else {
+    const rc = readyContradiction(run.ready, { variant: 'test', spawnedPid: run.pid, spawnCalledMs: Number.NEGATIVE_INFINITY, readyReceivedMs: Number.POSITIVE_INFINITY });
+    if (rc !== null) problems.push(`ready: ${rc}`);
+  }
+  if (run.violation !== null) problems.push(run.violation);
+  if (run.exitCode !== 0) problems.push(run.exitCode === null ? 'exit not observed' : `exit ${String(run.exitCode)}`);
+  if (run.completion !== 'clean') problems.push(`streams ${run.completion}`);
+  const r = run.result;
+  if (r !== null && r.outcome === 'created') {
+    if (run.ready !== null) {
+      const cc = createdContradiction(run.ready, r);
+      if (cc !== null) problems.push(`contradictory evidence: ${cc}`);
+    }
+    if (!ancestorsEqual(r.ancestorIdentities, authorized)) problems.push('contradictory evidence: the reported ancestor chain is not the authorized chain (count, order or identity)');
+  }
+  return { result: r, problem: problems.length === 0 ? null : problems.join('; ') };
 }
 
 export interface ContainerPorts extends BoundaryPorts {
@@ -75,9 +147,10 @@ export interface ContainerPorts extends BoundaryPorts {
   /**
    * One exclusive creation of `target` by the pinned test-variant helper
    * with the private descriptor, authorized with `chain` (the identities of
-   * every component from the drive root down to the target's parent).
+   * every component from the drive root down to the target's parent, in
+   * the protocol's form, ancestorIdentities). Reports the raw exchange.
    */
-  createPrivate(target: string, chain: readonly Identity[]): Promise<PrivateCreation>;
+  createPrivate(target: string, chain: readonly AncestorIdentity[]): Promise<PrivateCreation>;
 }
 
 // ---------------------------------------------------------------- 1. the Local folder
@@ -114,12 +187,93 @@ export interface LocalVerification {
   facts: { component: string; owner: string; g9: string; g10?: string }[];
 }
 
-/** Step 2: the real parent chain, by facts. */
+/** The protocol form (volume serial, file ID) of Node identities, root first (the helper's authorization frame). */
+export function ancestorIdentitiesOf(chain: readonly Identity[]): AncestorIdentity[] {
+  return chain.map((i) => ({ volumeSerial: i.dev.toString(16), fileId: i.ino.toString(16) }));
+}
+
+const plainDir = (a: AttributeFact | null | undefined): boolean => a !== null && a !== undefined && a.directory && !a.reparsePoint;
+
+/** One chain to establish: its components root first, and (optionally) the identities recorded for them earlier. */
+export interface ChainRequest {
+  comps: readonly string[];
+  /** Identity continuity: the identity each component had when it was last established (null entries: none recorded). */
+  prior?: readonly (Identity | null)[];
+  /** Words for a component in a refusal (root first). */
+  label?: (i: number, n: number) => string;
+}
+
+export type ChainOutcome = { ok: true; stats: StatFact[] } | (Refusal & { at: number });
+
+/**
+ * A-027-01 (the A-019-01 invariant, fs-guard.ts design): nothing beneath a
+ * component is inspected until that component has passed both detections.
+ *   1. One probe run for every requested chain together (the probe itself
+ *      reads attributes root to leaf and never inspects a child of a node it
+ *      could not establish as a plain directory; one PowerShell process,
+ *      however many chains). Every component must be reported as a plain
+ *      directory (no reparse point of any type); a missing, malformed or
+ *      short answer refuses, and Node then inspects nothing in that chain.
+ *   2. Node lstat root to leaf, each component only after its parent passed
+ *      both detections; the first failure stops the chain (nothing beneath
+ *      it is touched). Kind must be a directory, and the identity must equal
+ *      the prior one where one was recorded (replacement refuses).
+ * Nothing is resolved (realpath), listed or opened here; callers do that
+ * only after the component itself passed.
+ */
+export async function establishChains(ports: Pick<BoundaryPorts, 'lstat' | 'attributes'>, reqs: readonly ChainRequest[]): Promise<ChainOutcome[]> {
+  const all = reqs.flatMap((r) => r.comps);
+  let attrs: (AttributeFact | null)[];
+  try {
+    attrs = all.length === 0 ? [] : await ports.attributes(all);
+  } catch (e) {
+    const why = `the probe failed (${e instanceof Error ? e.message : String(e)})`;
+    return reqs.map(() => ({ ok: false, reason: why, at: 0 }));
+  }
+  if (!Array.isArray(attrs) || attrs.length !== all.length) return reqs.map(() => ({ ok: false, reason: 'the probe answer is incomplete or malformed (second detection missing)', at: 0 }));
+  let offset = 0;
+  return reqs.map((r): ChainOutcome => {
+    const mine = attrs.slice(offset, offset + r.comps.length);
+    offset += r.comps.length;
+    const label = r.label ?? ((i: number, n: number) => (i === n - 1 ? 'the folder' : i === 0 ? 'the drive root' : `ancestor ${i}`));
+    for (let i = 0; i < r.comps.length; i++) {
+      if (!plainDir(mine[i])) return { ok: false, reason: `the probe did not confirm ${label(i, r.comps.length)} as a plain directory (second detection${mine[i] === null || mine[i] === undefined ? ': no answer' : mine[i]!.reparsePoint ? ': reparse point' : ': not a directory'}); nothing beneath it is inspected`, at: i };
+    }
+    const stats: StatFact[] = [];
+    for (let i = 0; i < r.comps.length; i++) {
+      let st: StatFact;
+      try {
+        st = ports.lstat(r.comps[i]!);
+      } catch (e) {
+        return { ok: false, reason: `${label(i, r.comps.length)} cannot be inspected (${codeOf(e)}); nothing beneath it is inspected`, at: i };
+      }
+      if (st.kind !== 'dir') return { ok: false, reason: `${label(i, r.comps.length)} is not a plain directory by lstat (${st.kind}); nothing beneath it is inspected`, at: i };
+      const want = r.prior?.[i] ?? null;
+      if (r.prior !== undefined && (want === null || !sameIdentity(st.identity, want))) return { ok: false, reason: `${label(i, r.comps.length)} is not the object established before (identity changed); nothing beneath it is inspected`, at: i };
+      stats.push(st);
+    }
+    return { ok: true, stats };
+  });
+}
+
+const localLabel = (i: number, n: number): string => (i === n - 1 ? 'Local' : i === 0 ? 'the drive root' : `ancestor ${i}`);
+
+/**
+ * Step 2: the real parent chain, by facts. Order (A-027-01): both sources
+ * of Local (no file system), then both detections parent first
+ * (establishChains), then the real path of Local (only after every
+ * component passed), then the owner and access list of every component,
+ * then identity continuity.
+ */
 export async function verifyLocalParent(ports: ContainerPorts): Promise<{ ok: true; v: LocalVerification } | Refusal> {
   const r = resolveLocal(ports.env('LOCALAPPDATA'), await ports.knownLocal(), ports.platform);
   if (!r.ok) return r;
   const local = r.local;
   if (!lexicallyPlain(local, ports) || local === api(ports).parse(local).root) return { ok: false, reason: 'the Local folder is not a plain absolute path' };
+  const comps = componentsOf(local, ports.platform);
+  const [est] = await establishChains(ports, [{ comps, label: localLabel }]);
+  if (!est!.ok) return { ok: false, reason: `the Local chain: ${est!.reason}` };
+  const first = est!.stats;
   let real: string;
   try {
     real = ports.realpath(local);
@@ -127,21 +281,12 @@ export async function verifyLocalParent(ports: ContainerPorts): Promise<{ ok: tr
     return { ok: false, reason: `the Local folder cannot be resolved (${codeOf(e)})` };
   }
   if (fold(ports, real) !== fold(ports, local)) return { ok: false, reason: 'the Local folder is reached through a link, junction, subst drive or short name' };
-  const comps = componentsOf(local, ports.platform);
-  const first: StatFact[] = [];
-  for (const c of comps) {
-    let st: StatFact;
-    try {
-      st = ports.lstat(c);
-    } catch (e) {
-      return { ok: false, reason: `a component of the Local chain cannot be inspected (${codeOf(e)})` };
-    }
-    if (st.kind !== 'dir') return { ok: false, reason: `a component of the Local chain is not a plain directory (${st.kind})` };
-    first.push(st);
+  let secs: (SecurityFact | null)[];
+  try {
+    secs = await ports.security(comps);
+  } catch (e) {
+    return { ok: false, reason: `the probe of the owners and access lists failed (${e instanceof Error ? e.message : String(e)})` };
   }
-  const attrs = await ports.attributes(comps);
-  if (attrs.length !== comps.length || attrs.some((a) => a === null || !a.directory || a.reparsePoint)) return { ok: false, reason: 'the probe did not confirm every component of the Local chain as a plain directory (second detection)' };
-  const secs = await ports.security(comps);
   if (secs.length !== comps.length) return { ok: false, reason: 'the probe did not report the owner and access list of every component of the Local chain' };
   const facts: LocalVerification['facts'] = [];
   for (let i = 0; i < comps.length; i++) {
@@ -164,7 +309,7 @@ export async function verifyLocalParent(ports: ContainerPorts): Promise<{ ok: tr
     }
     facts.push(f);
   }
-  // Contradictory evidence: every identity must still be the one observed before the probe.
+  // Contradictory evidence: every identity must still be the one observed before the probe (root to leaf, stops at the first change).
   for (let i = 0; i < comps.length; i++) {
     let again: StatFact;
     try {
@@ -237,17 +382,14 @@ export type ContainerCreation =
   /** `created`: a container this run did create (provenance created, empty) that then failed verification; clean it up. `unproven`: something at the name without proof. */
   | (Refusal & { created: RunContainer | null; unproven: Unproven | null; harness: boolean });
 
-function present(ports: BoundaryPorts, p: string): boolean {
-  try {
-    ports.lstat(p);
-    return true;
-  } catch (e) {
-    return codeOf(e) !== 'ENOENT';
-  }
-}
-
-/** Re-observes a parent and its chain by lstat (identities unchanged, plain directories). Null when unchanged. */
-export function parentChanged(ports: BoundaryPorts, parent: VerifiedParent, what: string): string | null {
+/**
+ * Re-observes a parent and its chain by lstat, root to leaf, stopping at the
+ * first difference (identities unchanged, plain directories). This is
+ * identity continuity only: every component was established by both
+ * detections when it was first verified (A-027-01), and a replacement shows
+ * as a changed identity or a link. Null when unchanged.
+ */
+export function parentChanged(ports: Pick<BoundaryPorts, 'lstat'>, parent: VerifiedParent, what: string): string | null {
   for (const c of [...parent.chain, { path: parent.path, identity: parent.identity }]) {
     let st: StatFact;
     try {
@@ -261,65 +403,103 @@ export function parentChanged(ports: BoundaryPorts, parent: VerifiedParent, what
   return null;
 }
 
+/** What is at a creation target, observed only beneath a re-established parent (A-027-01). */
+type TargetLook =
+  /** The parent (or its chain) could not be re-established by both detections: the target was not inspected at all. */
+  | { kind: 'parent-unverified'; reason: string }
+  | { kind: 'absent' }
+  /** Something is there; `st` null when lstat failed with `code`. */
+  | { kind: 'present'; st: StatFact | null; code: string | null; attr: AttributeFact | null };
+
+/**
+ * After a helper run: the chain and the parent again (identity continuity by
+ * lstat, then both detections in one probe request for the chain, the
+ * parent and the target), and only then the target's own lstat.
+ */
+async function observeTarget(ports: Pick<BoundaryPorts, 'lstat' | 'attributes'>, parent: VerifiedParent, target: string): Promise<TargetLook> {
+  const changed = parentChanged(ports, parent, 'the parent or its chain');
+  if (changed !== null) return { kind: 'parent-unverified', reason: changed };
+  const upper = [...parent.chain.map((c) => c.path), parent.path];
+  let attrs: (AttributeFact | null)[];
+  try {
+    attrs = await ports.attributes([...upper, target]);
+  } catch (e) {
+    return { kind: 'parent-unverified', reason: `the probe failed (${e instanceof Error ? e.message : String(e)})` };
+  }
+  if (!Array.isArray(attrs) || attrs.length !== upper.length + 1) return { kind: 'parent-unverified', reason: 'the probe answer is incomplete or malformed' };
+  if (!upper.every((_, i) => plainDir(attrs[i]))) return { kind: 'parent-unverified', reason: 'the probe did not confirm the parent and its chain as plain directories' };
+  try {
+    return { kind: 'present', st: ports.lstat(target), code: null, attr: attrs[upper.length] ?? null };
+  } catch (e) {
+    const code = codeOf(e);
+    return code === 'ENOENT' ? { kind: 'absent' } : { kind: 'present', st: null, code, attr: attrs[upper.length] ?? null };
+  }
+}
+
 /**
  * One private creation of `name` under `parent`, registered only from the
- * helper's own complete result (shared by the container and the bases).
+ * helper's own complete, consistent result (A-027-03) and the target
+ * re-observed beneath a re-established parent (A-027-01); shared by the
+ * container and the bases.
  */
 async function createPrivateChild(ports: ContainerPorts, parent: VerifiedParent, name: string, what: 'run container' | 'case base'): Promise<{ ok: true; path: string; identity: Identity } | (Refusal & { created: { path: string; identity: Identity } | null; unproven: Unproven | null; harness: boolean })> {
   const P = api(ports);
   const target = P.join(parent.path, name);
   const changed = parentChanged(ports, parent, what === 'run container' ? 'the Local chain' : 'the run container or its chain');
   if (changed !== null) return { ok: false, reason: `${what} not created: ${changed}`, created: null, unproven: null, harness: false };
-  const chain = [...parent.chain.map((c) => c.identity), parent.identity];
-  let r: PrivateCreation;
+  const authorized = ancestorIdentitiesOf([...parent.chain.map((c) => c.identity), parent.identity]);
+  let run: PrivateCreation;
   try {
-    r = await ports.createPrivate(target, chain);
+    run = await ports.createPrivate(target, authorized);
   } catch (e) {
-    r = { started: true, result: null, problem: `the helper exchange failed (${e instanceof Error ? e.message : String(e)})` };
+    run = { started: true, blocked: null, pid: null, ready: null, result: null, violation: `the helper exchange failed (${e instanceof Error ? e.message : String(e)})`, exitCode: null, completion: 'unknown' };
   }
-  const unproven = (why: string, provenance: Exclude<Provenance, 'created'> = 'observed'): Unproven | null => (present(ports, target) ? { name, path: target, provenance, reason: why } : null);
-  if (!r.started) return { ok: false, reason: `${what} not created: the helper could not be started (${r.problem ?? 'unknown'})`, created: null, unproven: unproven('present although the helper never started; not created by this run'), harness: true };
-  if (r.result === null) {
-    // Interrupted before a complete result: provenance unknown; whatever is there is never removed.
-    return { ok: false, reason: `${what} creation interrupted: no complete helper result (${r.problem ?? 'no result'}); provenance unknown`, created: null, unproven: unproven('interrupted creation: no complete helper result; provenance unknown, never removed', 'unknown'), harness: false };
-  }
-  if (r.result.outcome === 'refused') {
-    return { ok: false, reason: r.result.reason === 'exists' ? `${what} name collision (exists): a pre-existing folder is never used; nothing registered` : `${what} refused by the helper (${r.result.reason})`, created: null, unproven: unproven(`the helper refused (${r.result.reason}); not created by this run`), harness: false };
-  }
-  if (r.result.outcome === 'created-unverifiable') return { ok: false, reason: `${what} created-unverifiable: no identity; never removed`, created: null, unproven: unproven('the helper reported created-unverifiable (no identity)'), harness: false };
-  if (r.problem !== null) return { ok: false, reason: `${what}: the helper exchange was not clean (${r.problem}); provenance not proven`, created: null, unproven: unproven(`helper exchange not clean (${r.problem})`, 'unknown'), harness: false };
-  const id = identityFromFileIdentity(r.result.identity);
-  if (id === null) return { ok: false, reason: `${what}: the helper reported a non-canonical identity`, created: null, unproven: unproven('non-canonical helper identity'), harness: false };
-  let st: StatFact;
-  try {
-    st = ports.lstat(target);
-  } catch (e) {
-    return { ok: false, reason: `${what} cannot be inspected after creation (${codeOf(e)})`, created: null, unproven: unproven('cannot be inspected after creation', 'unknown'), harness: false };
-  }
-  if (st.kind !== 'dir' || !sameIdentity(st.identity, id)) return { ok: false, reason: `${what} identity replacement: the object at the path is not the one the helper created`, created: null, unproven: unproven('identity differs from the helper result (replacement)'), harness: false };
-  if (parentChanged(ports, parent, 'the parent') !== null) return { ok: false, reason: `${what}: the parent changed around the creation`, created: null, unproven: unproven('the parent changed around the creation'), harness: false };
+  const { result, problem } = validatePrivateCreation(run, authorized);
+  const look = await observeTarget(ports, parent, target);
+  // Whatever is (or may be) at the target without proof: preserved and reported, never removed.
+  const unproven = (why: string, provenance: Exclude<Provenance, 'created'> = 'observed'): Unproven | null => {
+    if (look.kind === 'parent-unverified') return { name, path: target, provenance: 'unknown', reason: `${why}; not inspected: ${look.reason}` };
+    if (look.kind === 'absent') return null;
+    return { name, path: target, provenance: look.st === null ? 'unknown' : provenance, reason: why };
+  };
+  const no = (reason: string, u: Unproven | null, harness = false) => ({ ok: false as const, reason, created: null, unproven: u, harness });
+  if (!run.started) return no(`${what} not created: the helper could not be started (${problem ?? 'unknown'})`, unproven('present although the helper never started; not created by this run'), true);
+  if (result === null) return no(`${what} creation interrupted: no complete helper result (${problem ?? 'no result'}); provenance unknown`, unproven('interrupted creation: no complete helper result; provenance unknown, never removed', 'unknown'));
+  if (result.outcome === 'refused') return no(result.reason === 'exists' ? `${what} name collision (exists): a pre-existing folder is never used; nothing registered` : `${what} refused by the helper (${result.reason})`, unproven(`the helper refused (${result.reason}); not created by this run`));
+  if (result.outcome === 'created-unverifiable') return no(`${what} created-unverifiable: no identity; never removed`, unproven('the helper reported created-unverifiable (no identity)'));
+  if (problem !== null) return no(`${what}: the helper exchange was not clean or not consistent (${problem}); not creation evidence`, unproven(`helper result not trusted (${problem})`, 'unknown'));
+  const id = identityFromFileIdentity(result.identity);
+  if (id === null) return no(`${what}: the helper reported a non-canonical identity`, unproven('non-canonical helper identity'));
+  if (look.kind === 'parent-unverified') return no(`${what}: the parent could not be re-established after the creation (${look.reason})`, unproven('the parent changed around the creation'));
+  if (look.kind === 'absent' || look.st === null) return no(`${what} cannot be inspected after creation (${look.kind === 'absent' ? 'ENOENT' : look.code})`, unproven('cannot be inspected after creation', 'unknown'));
+  if (look.st.kind !== 'dir' || !sameIdentity(look.st.identity, id)) return no(`${what} identity replacement: the object at the path is not the one the helper created`, unproven('identity differs from the helper result (replacement)'));
   const created = { path: target, identity: id };
-  if (r.result.verify !== 'ok') return { ok: false, reason: `${what}: the helper's verification failed (${r.result.verify})`, created, unproven: null, harness: false };
-  // Full re-verification before anything is created inside: real path, both detections, owner, contract A.
+  const kept = (reason: string) => ({ ok: false as const, reason, created, unproven: null, harness: false });
+  if (result.verify !== 'ok') return kept(`${what}: the helper's verification failed (${result.verify})`);
+  // Both detections on the target itself before it is resolved, its owner read, or anything created inside.
+  if (!plainDir(look.attr)) return kept(`the probe did not confirm the ${what} as a plain directory`);
   let real: string;
   try {
     real = ports.realpath(target);
   } catch (e) {
-    return { ok: false, reason: `${what} cannot be resolved (${codeOf(e)})`, created, unproven: null, harness: false };
+    return kept(`${what} cannot be resolved (${codeOf(e)})`);
   }
-  if (fold(ports, real) !== fold(ports, target)) return { ok: false, reason: `${what} resolves elsewhere`, created, unproven: null, harness: false };
-  const [attr] = await ports.attributes([target]);
-  if (attr === null || attr === undefined || !attr.directory || attr.reparsePoint) return { ok: false, reason: `the probe did not confirm the ${what} as a plain directory`, created, unproven: null, harness: false };
-  const [sec] = await ports.security([target]);
-  if (sec === null || sec === undefined || sec.token === null) return { ok: false, reason: `the owner of the ${what} could not be read`, created, unproven: null, harness: false };
+  if (fold(ports, real) !== fold(ports, target)) return kept(`${what} resolves elsewhere`);
+  let sec: SecurityFact | null | undefined;
+  try {
+    [sec] = await ports.security([target]);
+  } catch {
+    sec = null;
+  }
+  if (sec === null || sec === undefined || sec.token === null) return kept(`the owner of the ${what} could not be read`);
   const a = evaluateContractA(sec.sddl, { token: sec.token });
-  if (a.owner !== 'CURRENT_USER') return { ok: false, reason: `the ${what} is not owned by the current user`, created, unproven: null, harness: false };
-  if (a.outcome !== 'MET') return { ok: false, reason: `the ${what} does not have the private descriptor (contract A ${a.outcome})`, created, unproven: null, harness: false };
+  if (a.owner !== 'CURRENT_USER') return kept(`the ${what} is not owned by the current user`);
+  if (a.outcome !== 'MET') return kept(`the ${what} does not have the private descriptor (contract A ${a.outcome})`);
   try {
     const again = ports.lstat(target);
-    if (again.kind !== 'dir' || !sameIdentity(again.identity, id)) return { ok: false, reason: `the ${what} changed while it was verified`, created: null, unproven: unproven('changed while it was verified'), harness: false };
+    if (again.kind !== 'dir' || !sameIdentity(again.identity, id)) return no(`the ${what} changed while it was verified`, { name, path: target, provenance: 'observed', reason: 'changed while it was verified' });
   } catch (e) {
-    return { ok: false, reason: `the ${what} vanished while it was verified (${codeOf(e)})`, created: null, unproven: null, harness: false };
+    return no(`the ${what} vanished while it was verified (${codeOf(e)})`, null);
   }
   return { ok: true, path: target, identity: id };
 }
@@ -379,32 +559,42 @@ export interface ContainerCleanup {
   removed: boolean;
   /** Why it was left (null when removed). */
   reason: string | null;
+  /** True when it was left because the Local chain or the container itself could not be re-established (nothing may be listed after that). */
+  boundaryFailed: boolean;
+}
+
+/** The two preconditions of the container removal, decided by the runner from its own records. */
+export interface ContainerRemovalGate {
+  /**
+   * A-027-04: every process of the run, at run level and in every case,
+   * positively confirmed ended (never an empty account, never elapsed time);
+   * null when settled, else why not.
+   */
+  processesUnsettled: string | null;
+  /** Every case base it holds was removed by cleanupBase, and no unproven object was recorded inside it. */
+  everyBaseRemoved: boolean;
 }
 
 /**
- * Step 5: the run container, last. `everyBaseRemoved` is the cleanup's own
- * account (every case base it holds was removed by cleanupBase, and no
- * unproven object was recorded inside it); anything else keeps it.
+ * Step 5: the run container, last. Refuses (keeps it) unless it is proven
+ * created by this run, every process was confirmed ended (A-027-04), every
+ * base was removed, and the Local chain and the container are
+ * re-established parent first with their recorded identities (A-027-01:
+ * one probe for the chain and the container, then lstat root to leaf);
+ * then exactly one non-recursive rmdir; an unknown child keeps it
+ * (ENOTEMPTY).
  */
-export async function cleanupContainer(c: RunContainer, io: ContainerRemovePorts, everyBaseRemoved: boolean, ledger: Ledger = NO_LEDGER): Promise<ContainerCleanup> {
-  const done = (removed: boolean, reason: string | null): ContainerCleanup => {
+export async function cleanupContainer(c: RunContainer, io: ContainerRemovePorts, gate: ContainerRemovalGate, ledger: Ledger = NO_LEDGER): Promise<ContainerCleanup> {
+  const done = (removed: boolean, reason: string | null, boundaryFailed = false): ContainerCleanup => {
     ledger.append({ event: 'container-cleanup', container: c.name, removed, reason: reason ?? 'removed' });
-    return { container: c.name, removed, reason };
+    return { container: c.name, removed, reason, boundaryFailed };
   };
   if (c.provenance !== 'created') return done(false, `not removed: not proven created by this run (${c.provenance}: ${c.basis})`);
-  if (!everyBaseRemoved) return done(false, 'contains objects that were left in place; not removed');
+  if (gate.processesUnsettled !== null) return done(false, `not removed: a process of this run was not confirmed ended (${gate.processesUnsettled}); the container is preserved`);
+  if (!gate.everyBaseRemoved) return done(false, 'contains objects that were left in place; not removed');
   const all = [...c.chain, { path: c.path, identity: c.identity }];
-  for (const [i, x] of all.entries()) {
-    let st: StatFact;
-    try {
-      st = io.lstat(x.path);
-    } catch (e) {
-      return done(false, `${i === all.length - 1 ? 'the run container' : 'the Local chain'} cannot be inspected (${codeOf(e)}); not removed`);
-    }
-    if (st.kind !== 'dir' || !sameIdentity(st.identity, x.identity)) return done(false, `${i === all.length - 1 ? 'the run container is not the object the helper created' : 'the Local chain changed'} (identity or type); not removed`);
-  }
-  const attrs = await io.attributes(all.map((x) => x.path));
-  if (attrs.length !== all.length || attrs.some((a) => a === null || !a.directory || a.reparsePoint)) return done(false, 'the probe did not confirm the Local chain and the run container as plain directories; not removed');
+  const [est] = await establishChains(io, [{ comps: all.map((x) => x.path), prior: all.map((x) => x.identity), label: (i, n) => (i === n - 1 ? 'the run container' : 'a component of the Local chain') }]);
+  if (!est!.ok) return done(false, `${est!.reason}; not removed`, true);
   try {
     io.rmdir(c.path);
   } catch (e) {
@@ -414,23 +604,105 @@ export async function cleanupContainer(c: RunContainer, io: ContainerRemovePorts
   return done(true, null);
 }
 
+/** Ports of a read-only, guarded listing (A-027-02). */
+export interface ListingPorts {
+  lstat: BoundaryPorts['lstat'];
+  attributes: BoundaryPorts['attributes'];
+  readdir(p: string): string[];
+}
+
 /**
- * Reconciliation input at the case-base level (A-025-07 extended): names
- * inside this run's own container, read only after its identity is
- * re-observed. Never for a container this run did not create.
+ * Reconciliation input at the case-base level (A-025-07 extended; A-027-02):
+ * names inside this run's own container, listed only when the container is
+ * proven created by this run, was not removed, its cleanup did not find the
+ * boundary changed, and the Local chain and the container are re-established
+ * parent first with their recorded identities (one probe, then lstat root to
+ * leaf) immediately before the listing. Otherwise unavailable (never an
+ * empty list); never for a container this run did not create.
  */
-export function listOwnContainer(c: RunContainer, ports: { lstat: BoundaryPorts['lstat']; readdir(p: string): string[] }): { status: 'collected'; names: string[] } | { status: 'unavailable'; reason: string } | { status: 'not-applicable' } {
+export async function listOwnContainer(c: RunContainer, ports: ListingPorts, cleanup: ContainerCleanup | null = null): Promise<{ status: 'collected'; names: string[] } | { status: 'unavailable'; reason: string } | { status: 'not-applicable' }> {
   if (c.provenance !== 'created') return { status: 'unavailable', reason: 'the run container is not proven created by this run; it is never listed' };
-  let st: StatFact;
-  try {
-    st = ports.lstat(c.path);
-  } catch (e) {
-    return codeOf(e) === 'ENOENT' ? { status: 'not-applicable' } : { status: 'unavailable', reason: `the run container cannot be inspected (${codeOf(e)})` };
-  }
-  if (st.kind !== 'dir' || !sameIdentity(st.identity, c.identity)) return { status: 'unavailable', reason: 'the object at the run container path is not the container this run created; never listed' };
+  if (cleanup !== null && cleanup.removed) return { status: 'not-applicable' };
+  if (cleanup !== null && cleanup.boundaryFailed) return { status: 'unavailable', reason: `the run container's boundary could not be re-established at cleanup (${cleanup.reason ?? 'unknown'}); it is never listed` };
+  const all = [...c.chain, { path: c.path, identity: c.identity }];
+  const [est] = await establishChains(ports, [{ comps: all.map((x) => x.path), prior: all.map((x) => x.identity), label: (i, n) => (i === n - 1 ? 'the run container' : 'a component of the Local chain') }]);
+  if (!est!.ok) return { status: 'unavailable', reason: `${est!.reason}; never listed` };
   try {
     return { status: 'collected', names: ports.readdir(c.path).sort() };
   } catch (e) {
     return { status: 'unavailable', reason: `listing failed (${codeOf(e)})` };
   }
+}
+
+// ---------------------------------------------------------------- read-only fixture inventory (A-027-02)
+
+/** Ports of the read-only inventory of %LOCALAPPDATA%\br-s3-* and the legacy %TEMP%\br-s3-*. */
+export interface InventoryPorts extends ListingPorts {
+  platform: BoundaryPorts['platform'];
+  env: BoundaryPorts['env'];
+  tmpdir: BoundaryPorts['tmpdir'];
+  realpath: BoundaryPorts['realpath'];
+  knownLocal(): Promise<string | null>;
+}
+
+export type FolderListing = { status: 'collected'; names: string[] } | { status: 'unavailable'; reason: string };
+
+/**
+ * One guarded, read-only listing of `<folder>\br-s3-*` after `folder` and
+ * its whole chain passed both detections parent first (already in `est`),
+ * its real path equals its lexical path, and (when recorded) every identity
+ * is unchanged. Only names starting with the fixture prefix are kept.
+ * Listing is not permission to create or remove: G9, owner and privacy are
+ * not required here (they gate creation, not accounting), so the known
+ * %TEMP% G9 failure never blocks the legacy accounting by itself.
+ */
+function listFolder(ports: InventoryPorts, folder: string, est: ChainOutcome, what: string): FolderListing {
+  if (!est.ok) return { status: 'unavailable', reason: `${what}: ${est.reason}; never listed` };
+  let real: string;
+  try {
+    real = ports.realpath(folder);
+  } catch (e) {
+    return { status: 'unavailable', reason: `${what} cannot be resolved (${codeOf(e)}); never listed` };
+  }
+  if (fold(ports, real) !== fold(ports, folder)) return { status: 'unavailable', reason: `${what} is reached through a link, junction, subst drive or short name; never listed` };
+  try {
+    return { status: 'collected', names: ports.readdir(folder).filter((n) => n.startsWith(BASE_PREFIX)).sort() };
+  } catch (e) {
+    return { status: 'unavailable', reason: `${what}: listing failed (${codeOf(e)})` };
+  }
+}
+
+/**
+ * The read-only fixture inventory: %LOCALAPPDATA%\br-s3-* (Local from both
+ * sources, which must agree) and, as historical accounting, the legacy
+ * %TEMP%\br-s3-* names. Both chains are established together (one probe
+ * run). `priorLocal` (root first, Local last), when the run verified Local
+ * earlier, adds identity continuity for the final inventory. Any failure
+ * makes the whole inventory unavailable, never empty.
+ */
+export async function guardedInventory(ports: InventoryPorts, priorLocal: readonly Identity[] | null = null): Promise<{ status: 'collected'; local: string[]; legacy: string[] } | { status: 'unavailable'; reason: string }> {
+  let known: string | null;
+  try {
+    known = await ports.knownLocal();
+  } catch {
+    known = null;
+  }
+  const r = resolveLocal(ports.env('LOCALAPPDATA'), known, ports.platform);
+  if (!r.ok) return { status: 'unavailable', reason: `Local folder: ${r.reason}` };
+  const temp = ports.tmpdir();
+  const P = api(ports);
+  if (!lexicallyPlain(r.local, ports) || r.local === P.parse(r.local).root) return { status: 'unavailable', reason: 'Local folder: not a plain absolute path' };
+  if (!lexicallyPlain(temp, ports) || temp === P.parse(temp).root) return { status: 'unavailable', reason: 'legacy %TEMP%: not a plain absolute path' };
+  const localComps = componentsOf(r.local, ports.platform);
+  if (priorLocal !== null && priorLocal.length !== localComps.length) return { status: 'unavailable', reason: 'Local folder: the chain differs from the one verified earlier in this run' };
+  const tempComps = componentsOf(temp, ports.platform);
+  const [le, te] = await establishChains(ports, [
+    { comps: localComps, ...(priorLocal !== null ? { prior: priorLocal } : {}), label: localLabel },
+    { comps: tempComps, label: (i, n) => (i === n - 1 ? 'the legacy %TEMP% folder' : i === 0 ? 'the drive root' : `a %TEMP% ancestor ${i}`) },
+  ]);
+  const local = listFolder(ports, r.local, le!, 'the Local folder');
+  if (local.status !== 'collected') return local;
+  const legacy = listFolder(ports, temp, te!, 'legacy %TEMP% (historical accounting only)');
+  if (legacy.status !== 'collected') return legacy;
+  return { status: 'collected', local: local.names, legacy: legacy.names };
 }
