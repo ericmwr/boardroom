@@ -12,7 +12,10 @@
  * `npm test`, `npm run test:all` or any other script, has no install hook,
  * and its case files are not named *.test.ts, so test discovery never runs
  * them (and they run nothing on import). Every stage passes the gate first
- * (test/native-s3/support/gate.ts). Prepared in 005B.3E; running stages B
+ * (test/native-s3/support/gate.ts). Since 005B.3F.3A (A-028-03) every
+ * stage needs npm's evidence of `npm run native:s3` (npm_lifecycle_event
+ * and npm_lifecycle_script); starting this file with node directly runs
+ * only `--list`. Prepared in 005B.3E; running stages B
  * to E needs the native-run authorization, stage D also E-2 (ii).
  *
  * Exit codes (005B.3E.2; decided by support/completion.ts after the final

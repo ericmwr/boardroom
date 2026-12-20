@@ -11,8 +11,8 @@
  * evidence.
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import hostFs from 'node:fs';
+import nodePath from 'node:path';
 import test from 'node:test';
 import { finishContainer, NEVER_SETTLED, processesUnsettled, settleLedger, stopReason } from '../../tools/native-s3/run.ts';
 import { localFixtureInventory } from '../native-s3/cases/stage-e.ts';
@@ -23,6 +23,10 @@ import { cleanupContainer, createCaseBase, createRunContainer, guardedInventory,
 import { type CaseRecord, emptyAccounting, type LeftItem } from '../native-s3/support/evidence.ts';
 import { ProcessLedger, type TrackedProcess } from '../native-s3/support/processes.ts';
 import { type Call, containerSim, fakeTemp, type FakeWinNode, fakeWinInventory, faults, helperIdentityOf, parentFirstViolations, posixContainerPorts, removeTemp, SHARED_SDDL, simReady, winChain } from './support/native-fixture-ports.ts';
+import { sfs } from './support/sim-namespace.ts';
+
+/** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
+const path = nodePath.posix;
 
 const FAST = { waitMs: 100, terminateWaitMs: 200 };
 const SETTLED = { processesUnsettled: null, everyBaseRemoved: true } as const;
@@ -33,14 +37,14 @@ async function world(o: { viaLink?: boolean } = {}) {
   let local: string;
   let lnk: string | null = null;
   if (o.viaLink === true) {
-    fs.mkdirSync(path.join(root, 'real'));
-    fs.mkdirSync(path.join(root, 'real', 'L'));
+    sfs.mkdirSync(path.join(root, 'real'));
+    sfs.mkdirSync(path.join(root, 'real', 'L'));
     lnk = path.join(root, 'lnk');
-    fs.symlinkSync(path.join(root, 'real'), lnk, 'dir');
+    sfs.symlinkSync(path.join(root, 'real'), lnk, 'dir');
     local = path.join(lnk, 'L');
   } else {
     local = path.join(root, 'L');
-    fs.mkdirSync(local);
+    sfs.mkdirSync(local);
   }
   const f = faults();
   const sim = containerSim();
@@ -50,24 +54,24 @@ async function world(o: { viaLink?: boolean } = {}) {
   const ledger = { append: (e: LedgerEvent) => events.push(e) };
   /** Test teardown only (never recursive): containers, bases and one level of leaves under every folder given. */
   const clear = (folder: string) => {
-    if (!fs.existsSync(folder)) return;
-    for (const c of fs.readdirSync(folder)) {
+    if (!sfs.existsSync(folder)) return;
+    for (const c of sfs.readdirSync(folder)) {
       const p = path.join(folder, c);
-      for (const b of fs.readdirSync(p)) {
-        for (const x of fs.readdirSync(path.join(p, b))) fs.rmdirSync(path.join(p, b, x));
-        fs.rmdirSync(path.join(p, b));
+      for (const b of sfs.readdirSync(p)) {
+        for (const x of sfs.readdirSync(path.join(p, b))) sfs.rmdirSync(path.join(p, b, x));
+        sfs.rmdirSync(path.join(p, b));
       }
-      fs.rmdirSync(p);
+      sfs.rmdirSync(p);
     }
-    fs.rmdirSync(folder);
+    sfs.rmdirSync(folder);
   };
   const extra: string[] = [];
   const done = () => {
     for (const e of extra) clear(e);
     if (lnk !== null) {
       clear(path.join(root, 'real', 'L'));
-      fs.unlinkSync(lnk);
-      fs.rmdirSync(path.join(root, 'real'));
+      sfs.unlinkSync(lnk);
+      sfs.rmdirSync(path.join(root, 'real'));
     } else clear(local);
     removeTemp(root);
   };
@@ -86,7 +90,7 @@ async function container(w: World): Promise<RunContainer> {
   return (r as { container: RunContainer }).container;
 }
 const removePorts = (w: World) => ({ lstat: w.ports.lstat, attributes: w.ports.attributes, rmdir: w.ports.rmdir });
-const listPorts = (w: World) => ({ lstat: w.ports.lstat, attributes: w.ports.attributes, readdir: (p: string) => fs.readdirSync(p) });
+const listPorts = (w: World) => ({ lstat: w.ports.lstat, attributes: w.ports.attributes, readdir: (p: string) => sfs.readdirSync(p) });
 const below = (p: string) => (c: Call) => c.path.startsWith(`${p}/`);
 const idx = (calls: readonly Call[], op: string, p: string, from = 0) => calls.findIndex((c, i) => i >= from && c.op === op && c.path === p);
 const lastIdx = (calls: readonly Call[], op: string, p: string) => calls.map((c, i) => (c.op === op && c.path === p ? i : -1)).reduce((m, i) => Math.max(m, i), -1);
@@ -157,8 +161,8 @@ test('A-027-01 identity replacement during verification: contradictory evidence 
       security: async (ps: readonly string[]) => {
         if (!swapped) {
           swapped = true;
-          fs.renameSync(w.local, moved);
-          fs.mkdirSync(w.local);
+          sfs.renameSync(w.local, moved);
+          sfs.mkdirSync(w.local);
         }
         return w.ports.security(ps);
       },
@@ -167,9 +171,9 @@ test('A-027-01 identity replacement during verification: contradictory evidence 
     assert.equal(v.ok, false);
     assert.match((v as { reason: string }).reason, /changed during verification \(contradictory evidence\)/);
   } finally {
-    if (fs.existsSync(moved)) {
-      fs.rmdirSync(w.local);
-      fs.renameSync(moved, w.local);
+    if (sfs.existsSync(moved)) {
+      sfs.rmdirSync(w.local);
+      sfs.renameSync(moved, w.local);
     }
     w.done();
   }
@@ -211,8 +215,8 @@ test('A-027-01 a parent replaced around the creation: the target is never inspec
   try {
     const parent = await verified(w);
     w.sim.tamper = (run) => {
-      fs.renameSync(w.local, moved);
-      fs.mkdirSync(w.local);
+      sfs.renameSync(w.local, moved);
+      sfs.mkdirSync(w.local);
       return run;
     };
     const mark = w.calls.length;
@@ -335,18 +339,18 @@ test('A-027-02 the run container listing: only this run\'s registered container,
     assert.ok(!w.calls.slice(m2).some((x) => x.op === 'readdir'));
     w.f.reparse.clear();
     // A replaced container: identity continuity refuses the listing.
-    fs.rmdirSync(c.path);
-    fs.mkdirSync(c.path);
+    sfs.rmdirSync(c.path);
+    sfs.mkdirSync(c.path);
     const m3 = w.calls.length;
     const l3 = await listOwnContainer(c, listPorts(w));
     assert.match((l3 as { reason: string }).reason, /identity changed/);
     assert.ok(!w.calls.slice(m3).some((x) => x.op === 'readdir'));
     // Removed: nothing to list, nothing inspected.
-    fs.rmdirSync(c.path);
+    sfs.rmdirSync(c.path);
     const m4 = w.calls.length;
     assert.deepEqual(await listOwnContainer(c, listPorts(w), { container: c.name, removed: true, reason: null, boundaryFailed: false }), { status: 'not-applicable' });
     assert.equal(w.calls.length, m4);
-    fs.mkdirSync(c.path); // teardown expects the folder layout
+    sfs.mkdirSync(c.path); // teardown expects the folder layout
   } finally {
     w.done();
   }
@@ -412,7 +416,7 @@ test('A-027-03 every contradictory helper result is refused as creation evidence
         assert.match(no.reason, re, label);
         assert.equal(no.created, null, 'never registered as created (no cleanup eligibility)');
         assert.equal(no.unproven?.provenance, 'unknown', 'preserved and reported as unknown provenance');
-        assert.ok(fs.existsSync(target), 'what is present is preserved');
+        assert.ok(sfs.existsSync(target), 'what is present is preserved');
         assert.ok(!w.events.some((e) => e.event === 'container-registered'));
         assert.match(no.reason, /not creation evidence/);
       } finally {
@@ -506,7 +510,7 @@ test('A-027-04 the run container is never removed while a case process is not po
         assert.equal(r.cc.removed, false);
         assert.match(r.cc.reason ?? '', re);
         assert.deepEqual(r.rmdirs, [], 'rmdir was never invoked');
-        assert.ok(fs.existsSync(r.c.path), 'the container is preserved');
+        assert.ok(sfs.existsSync(r.c.path), 'the container is preserved');
         if (o.mode === 'interrupted') assert.deepEqual([r.bases, r.left], [[], []], 'empty base accounting: never evidence of settlement');
       } finally {
         r.w.done();
@@ -561,7 +565,7 @@ test('A-027-04 the run container is never removed while a case process is not po
 });
 
 test('A-027-04 the runner source: the container removal goes through finishContainer with every ledger state; no rmdir path bypasses it', () => {
-  const run = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'tools', 'native-s3', 'run.ts'), 'utf8');
+  const run = hostFs.readFileSync(nodePath.resolve(import.meta.dirname, '..', '..', 'tools', 'native-s3', 'run.ts'), 'utf8');
   assert.equal((run.match(/cleanupContainer\(/g) ?? []).length, 1, 'only inside finishContainer');
   assert.match(run, /await finishContainer\(container, windowsContainerRemovePorts\(\), \{ runSettlement: runSettled, caseSettlement, reported/);
   assert.match(run, /caseSettlement\.set\(c\.id, NEVER_SETTLED\)/, 'every case is unsettled until positively settled');

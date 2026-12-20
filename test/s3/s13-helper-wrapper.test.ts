@@ -13,6 +13,8 @@
  */
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +40,7 @@ import {
   TEST_VARIANT_HELPER_PATH,
   verifyHelperBinary,
 } from '../../src/workroot/helper-native.ts';
-import { HELPER_EXIT } from '../../src/workroot/helper-protocol.ts';
+import { EXIT_SIGNALLED, HELPER_EXIT } from '../../src/workroot/helper-protocol.ts';
 import { PATH_A, simPorts, SimStore, SimWorld } from './support/sim.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -372,7 +374,39 @@ test('S3.2 protocol: created but unverifiable: never journaled as created, never
   assert.deepEqual(kinds, ['intent', 'helper']);
 });
 
-test('S3.2 session: unconfirmed termination stays unconfirmed (elapsed time proves nothing)', async () => {
+/**
+ * A child-process stand-in whose exit is never observed unless the test
+ * emits it (005B.3F.3A, A-028-02): the deterministic observation of an
+ * unresolved termination on every host. Its kill() only records the request.
+ */
+class UnobservedChild extends EventEmitter {
+  readonly pid = 4747;
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly kills: string[] = [];
+  kill(signal?: NodeJS.Signals | number): boolean {
+    this.kills.push(String(signal ?? 'SIGTERM'));
+    return true;
+  }
+}
+
+test('S3.2 session: unconfirmed termination stays unconfirmed (elapsed time proves nothing); injected observation, every host', async () => {
+  const child = new UnobservedChild();
+  const s = new NativeHelperSession(child as unknown as ChildProcess, { variant: 'production', spawnCalledMs: Date.now() }, Date.now);
+  assert.equal(s.spawnedPid, 4747);
+  assert.deepEqual(await s.waitExit(50), { kind: 'timeout' });
+  await s.terminate();
+  assert.deepEqual(child.kills, ['SIGTERM'], 'one termination request, through the process handle only');
+  assert.deepEqual(await s.waitExit(300), { kind: 'timeout' }, 'a termination request is not an observed exit');
+  assert.deepEqual(await s.completion(50), { kind: 'unresolved', detail: 'exit-not-observed' }, 'the caller must treat the helper as unresolved');
+  await s.terminate();
+  assert.deepEqual(await s.waitExit(300), { kind: 'timeout' }, 'more elapsed time and a second request prove nothing either');
+  child.emit('exit', null, 'SIGTERM');
+  assert.deepEqual(await s.waitExit(50), { kind: 'exited', code: EXIT_SIGNALLED }, 'only the observed exit ends it');
+});
+
+test('S3.2 session: real-process termination is reported only from the observed exit (POSIX: SIGTERM ignored stays unresolved; Windows: TerminateProcess, then the exit is observed)', async () => {
   const { launcher, state } = fakeLauncher('never-exit');
   const s = (await launcher.spawn()) as NativeHelperSession;
   try {
@@ -380,13 +414,23 @@ test('S3.2 session: unconfirmed termination stays unconfirmed (elapsed time prov
     assert.equal(ready.kind, 'line');
     assert.deepEqual(await s.sendGo(FRAME), { kind: 'sent' });
     assert.equal((await s.readLine(3000)).kind, 'line');
-    assert.deepEqual(await s.waitExit(200), { kind: 'timeout' });
-    await s.terminate(); // SIGTERM is ignored by this fake
-    assert.deepEqual(await s.waitExit(300), { kind: 'timeout' }, 'no exit observed: the caller must treat the helper as unresolved');
+    assert.deepEqual(await s.waitExit(200), { kind: 'timeout' }, 'a helper that does not exit is never reported as exited');
+    await s.terminate();
+    if (process.platform === 'win32') {
+      // Node's kill() is TerminateProcess on Windows: a signal handler cannot ignore it. The session still reports the
+      // exit only once the child's own exit event arrived (Windows evidence pending: Native Windows Regression Run 2).
+      const after = await s.waitExit(10_000);
+      assert.deepEqual(after, { kind: 'exited', code: EXIT_SIGNALLED });
+      assert.ok(exitedChild(state.child), 'the exit came from the process itself');
+    } else {
+      // POSIX: the fake ignores SIGTERM, so no exit is observed and the helper stays unresolved.
+      assert.deepEqual(await s.waitExit(300), { kind: 'timeout' }, 'no exit observed: the caller must treat the helper as unresolved');
+      assert.equal(exitedChild(state.child), false);
+    }
   } finally {
     state.child?.kill('SIGKILL');
   }
-  assert.equal((await s.waitExit(3000)).kind, 'exited', 'only an observed exit ends it');
+  assert.equal((await s.waitExit(10_000)).kind, 'exited', 'only an observed exit ends it');
 });
 
 test('S3.2 session: a process that never started reports no process ID and a not-started exit', async () => {

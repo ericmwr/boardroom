@@ -8,14 +8,19 @@
  * link here points to a sibling inside the simulation folder.
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import hostFs from 'node:fs';
+import nodePath from 'node:path';
 import test from 'node:test';
 import { createFixtureBase, type FixtureBase, NO_LEDGER, verifyTemp } from '../native-s3/support/boundary.ts';
 import { cleanupBase, type RemovePorts, runWithBase } from '../native-s3/support/cleanup.ts';
 import { FileLedger, unfinishedBasesFromLedgers } from '../native-s3/support/evidence.ts';
 import { type Call, errno, fakeTemp, faults, posixPorts, removeTemp } from './support/native-fixture-ports.ts';
 import { exclusiveWrite } from '../native-s3/support/exclusive-file.ts';
+import { OwnedTree } from './support/owned-tree.ts';
+import { sfs, simCreator } from './support/sim-namespace.ts';
+
+/** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
+const path = nodePath.posix;
 
 const ALLOWED_CLEANUP_OPS = new Set(['lstat', 'attributes', 'linkFacts', 'rmdir', 'unlink']);
 
@@ -36,10 +41,10 @@ function populate(b: FixtureBase): void {
   const mk = (rel: string) => assert.equal(b.mkdir(rel).ok, true, rel);
   mk('wr');
   mk('wr/attempts');
-  assert.equal(b.createFile('wr/attempts/a.txt', exclusiveWrite('a')).ok, true);
+  assert.equal(b.createFile('wr/attempts/a.txt', simCreator(exclusiveWrite('a'))).ok, true);
   mk('sib');
-  assert.equal(b.createFile('sib/keep.txt', exclusiveWrite('k')).ok, true);
-  assert.equal(b.junction('j', 'sib', (t, l) => fs.symlinkSync(t, l, 'dir')).ok, true);
+  assert.equal(b.createFile('sib/keep.txt', simCreator(exclusiveWrite('k'))).ok, true);
+  assert.equal(b.junction('j', 'sib', (t, l) => sfs.symlinkSync(t, l, 'dir')).ok, true);
 }
 
 function cleanupOps(calls: Call[], from: number): Call[] {
@@ -62,7 +67,7 @@ test('S3-L40 complete cleanup: registry only, deepest then newest first, one non
     assert.ok(ops.every((c) => ALLOWED_CLEANUP_OPS.has(c.op)), `only lstat, probe attributes, link facts, rmdir and unlink: ${[...new Set(ops.map((c) => c.op))].join(',')}`);
     assert.equal(ops.at(-1)!.op, 'rmdir');
     assert.equal(ops.at(-1)!.path, w.b.path, 'the base is removed last');
-    assert.equal(fs.existsSync(w.b.path), false);
+    assert.equal(sfs.existsSync(w.b.path), false);
   } finally {
     w.done();
   }
@@ -78,7 +83,7 @@ test('S3-L40 a junction is removed as an entry: its target and the target\'s con
     const r = await cleanupBase(w.b, w.io);
     assert.equal(r.complete, false);
     assert.ok(r.removed.some((x) => x.rel === 'j' && x.op === 'rmdir'));
-    assert.equal(fs.readFileSync(keep, 'utf8'), 'k', 'removing the junction never touched the target content');
+    assert.equal(sfs.readFileSync(keep, 'utf8'), 'k', 'removing the junction never touched the target content');
     assert.deepEqual(r.left.map((l) => l.rel).sort(), ['', 'sib', 'sib/keep.txt']);
     assert.match(r.left.find((l) => l.rel === 'sib/keep.txt')!.reason, /cannot be inspected \(EACCES\); not entered, not listed, not changed/);
     assert.match(r.left.find((l) => l.rel === 'sib')!.reason, /contains an object that was left/);
@@ -92,16 +97,16 @@ test('S3-L40 unregistered entries are never removed, whatever their name; ENOTEM
   const w = await world();
   try {
     populate(w.b);
-    fs.writeFileSync(w.b.abs('wr/attempts/br-s3-looks-like-ours'), 'x'); // prefix match proves nothing
-    fs.mkdirSync(w.b.abs('stranger'));
+    sfs.writeFileSync(w.b.abs('wr/attempts/br-s3-looks-like-ours'), 'x'); // prefix match proves nothing
+    sfs.mkdirSync(w.b.abs('stranger'));
     const r = await cleanupBase(w.b, w.io);
     assert.equal(r.complete, false);
     const left = new Map(r.left.map((l) => [l.rel, l.reason]));
     assert.match(left.get('wr/attempts')!, /not empty: it holds entries this run did not create/);
     assert.match(left.get('wr')!, /contains an object that was left/);
     assert.match(left.get('')!, /contains objects that were left/);
-    assert.ok(fs.existsSync(w.b.abs('wr/attempts/br-s3-looks-like-ours')));
-    assert.ok(fs.existsSync(w.b.abs('stranger')), 'an unregistered folder is not touched');
+    assert.ok(sfs.existsSync(w.b.abs('wr/attempts/br-s3-looks-like-ours')));
+    assert.ok(sfs.existsSync(w.b.abs('stranger')), 'an unregistered folder is not touched');
     assert.ok(r.removed.some((x) => x.rel === 'sib'), 'independent registered siblings are still removed');
     assert.ok(!w.calls.some((c) => c.path === w.b.abs('stranger')), 'an unregistered entry is not even inspected');
   } finally {
@@ -121,7 +126,7 @@ test('S3-L40 EACCES / EPERM on removal: reported, never retried, permissions and
       const l = r.left.find((x) => x.rel === 'wr/attempts/a.txt')!;
       assert.match(l.reason, code === 'EBUSY' ? /removal failed \(EBUSY\)/ : new RegExp(`removal refused \\(${code}\\); permissions and attributes are never changed`));
       assert.equal(w.calls.filter((c) => c.op === 'unlink' && c.path === target).length, 1, 'one attempt, no retry');
-      assert.ok(fs.existsSync(target));
+      assert.ok(sfs.existsSync(target));
     } finally {
       w.done();
     }
@@ -132,11 +137,11 @@ test('S3-L40 identity change: an object replaced since creation is left in place
   const w = await world();
   try {
     populate(w.b);
-    fs.unlinkSync(w.b.abs('wr/attempts/a.txt'));
-    fs.writeFileSync(w.b.abs('wr/attempts/a.txt'), 'replacement'); // same name, new object
+    sfs.unlinkSync(w.b.abs('wr/attempts/a.txt'));
+    sfs.writeFileSync(w.b.abs('wr/attempts/a.txt'), 'replacement'); // same name, new object
     const r = await cleanupBase(w.b, w.io);
     assert.match(r.left.find((l) => l.rel === 'wr/attempts/a.txt')!.reason, /identity changed since creation/);
-    assert.equal(fs.readFileSync(w.b.abs('wr/attempts/a.txt'), 'utf8'), 'replacement');
+    assert.equal(sfs.readFileSync(w.b.abs('wr/attempts/a.txt'), 'utf8'), 'replacement');
     assert.equal(r.complete, false);
   } finally {
     w.done();
@@ -149,22 +154,22 @@ test('S3-L40 unexpected reparse points: never followed, entered or removed (eith
     try {
       populate(w.b);
       const outside = path.join(w.temp, 'outside');
-      fs.mkdirSync(outside);
-      fs.writeFileSync(path.join(outside, 'canary'), 'c');
-      fs.rmSync(w.b.abs('wr/attempts/a.txt'));
-      fs.rmdirSync(w.b.abs('wr/attempts'));
-      fs.symlinkSync(outside, w.b.abs('wr/attempts'), 'dir');
+      sfs.mkdirSync(outside);
+      sfs.writeFileSync(path.join(outside, 'canary'), 'c');
+      sfs.rmSync(w.b.abs('wr/attempts/a.txt'));
+      sfs.rmdirSync(w.b.abs('wr/attempts'));
+      sfs.symlinkSync(outside, w.b.abs('wr/attempts'), 'dir');
       const mark = w.calls.length;
       const r = await cleanupBase(w.b, w.io);
       assert.match(r.left.find((l) => l.rel === 'wr/attempts')!.reason, /unexpected link or reparse point; never followed or entered/);
       // A-025-01: nothing registered beneath an unverified parent is inspected (not even lstat through the link).
       assert.match(r.left.find((l) => l.rel === 'wr/attempts/a.txt')!.reason, /not inspected: its parent was not verified/);
       assert.ok(!w.calls.slice(mark).some((c) => c.path === w.b.abs('wr/attempts/a.txt')), 'the registered child is not looked for through the link');
-      assert.equal(fs.readFileSync(path.join(outside, 'canary'), 'utf8'), 'c');
+      assert.equal(sfs.readFileSync(path.join(outside, 'canary'), 'utf8'), 'c');
       assert.ok(!w.calls.some((c) => c.path.startsWith(outside)), 'nothing beyond the link is touched');
-      fs.unlinkSync(w.b.abs('wr/attempts'));
-      fs.unlinkSync(path.join(outside, 'canary'));
-      fs.rmdirSync(outside);
+      sfs.unlinkSync(w.b.abs('wr/attempts'));
+      sfs.unlinkSync(path.join(outside, 'canary'));
+      sfs.rmdirSync(outside);
     } finally {
       w.done();
     }
@@ -176,7 +181,7 @@ test('S3-L40 unexpected reparse points: never followed, entered or removed (eith
       w.f.reparse.add(w.b.abs('wr'));
       const r = await cleanupBase(w.b, w.io);
       assert.match(r.left.find((l) => l.rel === 'wr')!.reason, /unexpected reparse point/);
-      assert.ok(fs.existsSync(w.b.abs('wr')));
+      assert.ok(sfs.existsSync(w.b.abs('wr')));
     } finally {
       w.done();
     }
@@ -185,8 +190,8 @@ test('S3-L40 unexpected reparse points: never followed, entered or removed (eith
     const w = await world();
     try {
       populate(w.b);
-      fs.unlinkSync(w.b.abs('j'));
-      fs.mkdirSync(w.b.abs('j'));
+      sfs.unlinkSync(w.b.abs('j'));
+      sfs.mkdirSync(w.b.abs('j'));
       const r = await cleanupBase(w.b, w.io);
       assert.match(r.left.find((l) => l.rel === 'j')!.reason, /a junction must be a link by lstat/);
     } finally {
@@ -210,11 +215,11 @@ test('S3-L40 an object without a recorded identity is never removed; a vanished 
   const w = await world();
   try {
     populate(w.b);
-    fs.mkdirSync(w.b.abs('noid'));
+    sfs.mkdirSync(w.b.abs('noid'));
     w.f.lstatError.set(w.b.abs('noid'), 'EACCES');
     w.b.registerHelperResult('noid', 'empty-dacl', null); // cannot be inspected: registered without identity
     w.f.lstatError.clear();
-    fs.unlinkSync(w.b.abs('sib/keep.txt'));
+    sfs.unlinkSync(w.b.abs('sib/keep.txt'));
     const r = await cleanupBase(w.b, w.io);
     const noid = r.left.find((l) => l.rel === 'noid')!;
     assert.match(noid.reason, /no identity was recorded/);
@@ -246,7 +251,7 @@ test('S3-L40 runWithBase keeps the test failure and the cleanup failure apart', 
     try {
       const r = await runWithBase(w.b, w.io, async (b) => {
         assert.equal(b.mkdir('wr').ok, true);
-        fs.writeFileSync(b.abs('wr/unregistered'), 'x');
+        sfs.writeFileSync(b.abs('wr/unregistered'), 'x');
         throw new Error('case failed');
       });
       assert.equal(r.bodyError, 'case failed');
@@ -272,17 +277,21 @@ test('S3-L40 runWithBase keeps the test failure and the cleanup failure apart', 
 
 test('S3-L40 interrupted run: the next run reports the earlier base from the ledger and removes nothing', async () => {
   const w = await world();
-  const out = path.join(w.temp, 'out');
+  // The run folders are host evidence read by the runner's own file code: a host scratch tree (A-028-01), not the simulated namespace.
+  const ev = OwnedTree.create('br-s3ev-');
+  const out = ev.root;
   try {
-    fs.mkdirSync(out);
-    fs.mkdirSync(path.join(out, 'C-1'));
-    fs.mkdirSync(path.join(out, 'C-2'));
-    const l1 = new FileLedger(path.join(out, 'C-1', 'ledger.jsonl'));
+    ev.mkdir(nodePath.join(out, 'C-1'));
+    ev.mkdir(nodePath.join(out, 'C-2'));
+    // The ledger files are created exclusively by the test (creation evidence); the ledger only appends to them.
+    ev.createFile(nodePath.join(out, 'C-1', 'ledger.jsonl'));
+    const l1 = new FileLedger(nodePath.join(out, 'C-1', 'ledger.jsonl'));
     l1.append({ event: 'base-intent', base: w.b.name });
     l1.append({ event: 'base-registered', base: w.b.name, identity: 'x' });
-    fs.appendFileSync(l1.file, '{"event":"object-int'); // torn last line: the run was killed mid-write
+    ev.appendOwned(l1.file, '{"event":"object-int'); // torn last line: the run was killed mid-write
     assert.equal(w.b.mkdir('wr').ok, true);
-    const l2 = new FileLedger(path.join(out, 'C-2', 'ledger.jsonl'));
+    ev.createFile(nodePath.join(out, 'C-2', 'ledger.jsonl'));
+    const l2 = new FileLedger(nodePath.join(out, 'C-2', 'ledger.jsonl'));
     l2.append({ event: 'base-intent', base: 'br-s3-cleanedupcleanedupclean' });
     l2.append({ event: 'cleanup', base: 'br-s3-cleanedupcleanedupclean', removed: 3, left: 0 });
     l2.append({ event: 'base-intent', base: 'br-s3-leftleftleftleftleftle' });
@@ -291,26 +300,22 @@ test('S3-L40 interrupted run: the next run reports the earlier base from the led
     assert.deepEqual(unfinishedBasesFromLedgers(out, null), [w.b.name, 'br-s3-leftleftleftleftleftle'].sort());
     assert.deepEqual(unfinishedBasesFromLedgers(out, 'C-1'), ['br-s3-leftleftleftleftleftle']);
     assert.equal(w.calls.length, before, 'reporting performs no file-system operation through the ports');
-    assert.ok(fs.existsSync(w.b.abs('wr')), 'an interrupted run\'s objects stay in place for the operator');
+    assert.ok(sfs.existsSync(w.b.abs('wr')), 'an interrupted run\'s objects stay in place for the operator');
     assert.equal((await cleanupBase(w.b, w.io)).complete, true);
   } finally {
-    for (const r of ['C-1', 'C-2']) {
-      fs.unlinkSync(path.join(out, r, 'ledger.jsonl'));
-      fs.rmdirSync(path.join(out, r));
-    }
-    fs.rmdirSync(out);
+    ev.settle();
     w.done();
   }
 });
 
 test('S3-L40 source rules: the cleanup and boundary modules hold no recursive, wildcard, listing, permission or attribute operation', () => {
-  const dir = path.join(import.meta.dirname, '..', 'native-s3', 'support');
+  const dir = nodePath.join(import.meta.dirname, '..', 'native-s3', 'support');
   for (const f of ['cleanup.ts', 'boundary.ts']) {
-    const code = fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const code = hostFs.readFileSync(nodePath.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     for (const re of [/recursive/, /\brmSync\b/, /\breaddir/, /\bopendir/, /\bchmod/, /\bchown/, /\butimes/, /\battrib\b/, /\bicacls\b/, /\btakeown\b/, /\bglob\b/, /\*\.\*/, /\bremoveFixtureSafely\b/]) assert.doesNotMatch(code, re, `${f}: ${re}`);
   }
   // The native removal ports: rmdir and unlink only, never with options.
-  const env = fs.readFileSync(path.join(dir, 'native-env.ts'), 'utf8');
+  const env = hostFs.readFileSync(nodePath.join(dir, 'native-env.ts'), 'utf8');
   const m = /export function windowsRemovePorts[\s\S]*?\n}\n/.exec(env);
   assert.ok(m !== null);
   assert.doesNotMatch(m[0], /recursive|rmSync|readdir|chmod|chown|\battrib\b|force/);

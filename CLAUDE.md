@@ -135,7 +135,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R33 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29). Never executes a Windows binary and never runs the native suite |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07). Never executes a Windows binary and never runs the native suite |
 | `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
 | `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 005B.3E guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures with private run container and case bases only (`--confirm-native-run=<fingerprint>` and `--stage-c-private-creation-approved=<fingerprint>:<test-variant helper SHA-256 prefix>`, 005B.3F.2); D permission-setting fixtures in its own new run container (also `--e2ii-approved=<fingerprint>` and the latest stage C run passed completely with that stage C authorization; never a null DACL); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; C also D-7; D also D-8, E-2 (ii)) |
 | `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
@@ -268,7 +268,12 @@ latest stage C run being a complete clean pass for the same fingerprint
 and binaries (`support/stage-c-evidence.ts`, never an older pass;
 A-025-05). No file there is named `*.test.ts`, nothing runs on
 import, no other source imports it, and no npm hook exists (s24 checks
-all of this). Every fixture lives in a fresh, registered, verified case
+all of this). Every stage, A included, also needs npm's positive
+evidence: `npm_lifecycle_event` `native:s3` and `npm_lifecycle_script`
+equal to `NATIVE_COMMAND`; missing evidence never authorizes and only
+`--list` runs without it (A-028-03, 005B.3F.3A). This is a guard against
+accidental starts, not a security boundary against same-user code; only
+s24 may start the runner, and only with that evidence removed. Every fixture lives in a fresh, registered, verified case
 base (design R since 005B.3F.2: `%LOCALAPPDATA%\br-s3-<24>\b-<24>`, see
 below; formerly `%TEMP%\br-s3-<24 random>`); every object is created through
 `FixtureBase` after its runtime check and registered with its identity
@@ -344,6 +349,26 @@ creation counts only after `validatePrivateCreation` (shared protocol
 rules and the authorized ancestor chain); the container is removed only
 through `finishContainer` after every run-level and case-level process
 ledger was positively settled.
+Cloud simulation rules (005B.3F.3A, A-028-01/05; 005B.3F.3B, A-028-06/07):
+tests that hand paths to `platform: 'posix'` ports use only the simulated
+namespace (`test/s3/support/sim-namespace.ts`: `/br-sim/...` built with
+`path.posix`, real files only through `sfs` or `hostFs`); a host path
+reaching the simulation is refused (`ESIMLEAK`) and fails the file, and
+`/` and `/br-sim` are virtual, never created on a real drive. Cloud test
+fixtures use their own prefixes (`br-s3t-`, `br-s3ev-`, `br-s3sim-`,
+never `br-s3-`, which belongs to the native suite) and live in an
+`OwnedTree`: every inspection, mutation and removal first establishes the
+chain from the file-system root to the object's parent (kind and recorded
+identity, then `realpath`); only creation evidence (exclusive `mkdir`,
+`O_CREAT | O_EXCL` bound by the creating descriptor, `symlink`, `link` to
+a registered file, a creator's own reported identity) makes an object
+removable; writes and appends only to a registered object whose identity
+is checked before any change; never `record` by name or existence, never
+listing, recursion, permission or attribute changes. Teardown in a
+`finally` never throws (`settle()`, `removeTemp`); problems fail the file
+afterwards. Never skip or relax a test because the host is Windows; make
+the simulation host-independent instead. The integration worlds and the
+M0A/readiness fixtures are not removed (separate maintenance issue).
 Production contract J, G9, the journal location and readiness are
 unchanged by design R; the contract J amendment (D-3) is separate.
 D-7 (stage C) and D-8 (E-2 (ii), stage D) are not approved.

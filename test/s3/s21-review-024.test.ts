@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { FsGuard, NATIVE_OPENED_FILE_OPS, readVerifiedBytes } from '../../src/readiness/fs-guard.ts';
 import type { MetadataProbe, SecurityPathResult } from '../../src/readiness/metadata-probe.ts';
 import type { WorkRootIo } from '../../src/readiness/work-root.ts';
@@ -25,6 +25,7 @@ import { type OpenedFileOps, type OpenedStats, readOpenedFile, recordingOps } fr
 import type { WorkRootWriteIo } from '../../src/workroot/integration.ts';
 import { REPARSE, WORK_ROOT } from '../readiness/helpers.ts';
 import { readiness, readinessOptions, type World, world, type WorldWrap } from './support/integration-world.ts';
+import { OwnedTree } from './support/owned-tree.ts';
 import { assessReadiness } from '../../src/readiness/assess.ts';
 
 const W = WORK_ROOT.toLowerCase();
@@ -304,20 +305,41 @@ test('A-024-02: the marker\'s bytes and the identity recorded for it are one ver
 
 // ---------------------------------------------------------------- A-024-03
 
-function journalFixture(): { file: string; local: string; profile: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'br-s3-s21-'));
+/**
+ * 005B.3F.3A (A-028-05): each journal fixture is an OwnedTree (prefix
+ * br-s3t-s21-, never mistaken for a native br-s3-* fixture); what the test
+ * or the store creates is recorded at its creation and removed after the
+ * file's tests by proven identity only. Before this assignment these
+ * fixtures had no teardown at all (15 left per run).
+ */
+const TREES: OwnedTree[] = [];
+const STORES: FileJournalStore[] = [];
+after(() => {
+  for (const s of STORES) s.close();
+  const left: string[] = [];
+  for (const t of TREES) left.push(...t.dispose().left);
+  TREES.length = 0;
+  if (left.length > 0) throw new Error(`s21 fixture objects left in place:\n  ${left.join('\n  ')}`);
+});
+
+function journalFixture(): { file: string; local: string; profile: string; tree: OwnedTree } {
+  const tree = OwnedTree.create('br-s3t-s21-');
+  TREES.push(tree);
+  const root = tree.root;
   const profile = path.join(root, 'Users', 'tester');
   const local = path.join(profile, 'AppData', 'Local');
-  fs.mkdirSync(path.join(local, 'Boardroom', 'state'), { recursive: true });
+  tree.mkdirChain(path.join(local, 'Boardroom', 'state'));
   const file = path.join(local, 'Boardroom', 'state', 'work-root.jsonl');
-  fs.writeFileSync(file, '{"a":1}\n');
-  return { file, local, profile };
+  tree.createFile(file, '{"a":1}\n');
+  return { file, local, profile, tree };
 }
 
-function writerStore(f: { local: string; profile: string }, fsOps: JournalFsOps): FileJournalStore {
+function writerStore(f: { local: string; profile: string; tree: OwnedTree }, fsOps: JournalFsOps): FileJournalStore {
   const l = journalLocationAt(f.local, f.profile, 'win32');
   assert.ok(l.ok);
-  return new FileJournalStore({ location: l.location, chainVerdict: async () => ({ status: 'holds' }), fsOps });
+  const s = new FileJournalStore({ location: l.location, chainVerdict: async () => ({ status: 'holds' }), fsOps: f.tree.journalOps(fsOps) });
+  STORES.push(s);
+  return s;
 }
 
 const code = (e: unknown): string => (e as JournalStoreError).code;
@@ -384,7 +406,7 @@ test('A-024-03: the opened journal file itself is validated before any content i
   });
   await t.test('a path-level second hard link is refused by both before anything is opened', async () => {
     const fx = journalFixture();
-    fs.linkSync(fx.file, `${fx.file}.second`);
+    fx.tree.hardlink(fx.file, `${fx.file}.second`);
     const s = writerStore(fx, NODE_JOURNAL_FS);
     await assert.rejects(s.read(), (e) => code(e) === 'journal-hard-linked');
     assert.ok(!s.log.some((l) => l.startsWith('open')));

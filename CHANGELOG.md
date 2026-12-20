@@ -8,6 +8,90 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3B — Regression fixture ownership, cleanup and recovery corrections (PR #16, cloud only)
+
+#### Recorded
+- [Review 028 record](docs/reviews/M0B-prep/005B.3F.3A-review-028-record.md):
+  Grok approved the 005B.3F.3A implementation, cleanup design and phase 1
+  recovery proposal (summary; directly inspected `owned-tree.ts`,
+  `sim-namespace.ts`, `gate.ts`, the investigation record and the recovery
+  proposal). The Architect's separate findings A-028-06 to A-028-08 were
+  each confirmed by Claude and demonstrated against `c63971a`.
+
+#### Fixed (cloud test support and tests only)
+- A-028-06: `OwnedTree` establishes the chain from the file-system root to
+  every object's parent (lstat kind and identity, then realpath) before any
+  inspection, mutation or removal; the simulated namespace establishes the
+  world's root before every host access; unknown types and redirecting
+  folders are never entered or removed.
+- A-028-07: only exclusive creation (bound to the created object by its
+  descriptor or an immediate lstat) or a creator's own reported identity
+  registers an object; writes and appends need a registered object whose
+  identity is checked on the descriptor before any change; renames keep
+  identity continuity; identity reuse drops stale registrations; simulated
+  link targets stay inside their own world.
+- Teardown in `finally` no longer throws (`settle()`, `removeTemp`); problems
+  fail the file afterwards, never replacing the original failure.
+- Integration-world listing-based teardown withdrawn (F-3F3B-1).
+
+#### Changed
+- A-028-08: the legacy `%TEMP%` recovery document's executable script is
+  withdrawn and replaced with phase 1 requirements, an assessment that
+  PowerShell 5.1 cannot meet them dependably, alternatives P1-A to P1-C,
+  a conceptual phase 2, explicit permission to leave the folders untouched,
+  and an exact historical-inventory classification proposal (not
+  implemented).
+- Windows guide: stage C is expected to refuse (exit 5) while the 20 legacy
+  entries exist (F-3F3B-3).
+
+#### Added
+- `test/s3/s35-fixture-ownership-provenance.test.ts` (17 tests, operation
+  traces). S3 845/845; fingerprint `350ec0929c2e61c0` (210 files).
+
+### Assignment 005B.3F.3A — Native Windows Regression Run 1: investigation and corrections (new PR, cloud only)
+
+#### Recorded
+- PR #15 (005B.3F.2, 005B.3F.2A) merged by Eric on 2026-12-20 (`a5e745c`).
+- Native Windows Regression Run 1 on fingerprint `067ee1787ab90270`
+  (Architect-supplied evidence; Claude did not inspect raw Windows logs):
+  stage A `A-20261220T113217Z` PASS, stage B `B-20261220T113258Z` PASS,
+  C1 `test:all` FAILED (S3 794/645/142 failed/7 skipped; M0A and
+  readiness passed), C2 (native stage C) not executed, and an unexpected
+  stage E report `E-20261220T113732Z` produced by the s24 test (S3-W18
+  FAIL, 20 legacy `%TEMP%` test fixtures). D-7 for that fingerprint does
+  not transfer.
+- [Investigation and correction record](docs/milestones/005B.3F.3A-regression-run-1-investigation.md):
+  every per-file failure count reproduced exactly in the cloud; 142 vs 128
+  explained (Node counts parents that fail only through subtests);
+  findings F-3F3A-1 to F-3F3A-6.
+- [Legacy `%TEMP%` fixture recovery proposal](docs/milestones/005B.3F.3A-legacy-temp-fixture-recovery.md)
+  (review only; phase 1 read-only inventory; nothing authorized).
+
+#### Fixed (test side only; no production code, binary or helper change)
+- A-028-01: simulation tests use a host-independent POSIX namespace
+  (`test/s3/support/sim-namespace.ts`, `/br-sim`, with virtual `/` and
+  `/br-sim` and leak refusal) backed by a proven-ownership tree; every
+  security assertion kept.
+- A-028-02: s13 termination test is platform-aware (Windows `kill()`
+  terminates; POSIX keeps the ignored-SIGTERM case) and gains a
+  deterministic injected-observation test; elapsed time still never
+  establishes termination.
+- A-028-03: the native gate refuses every stage (A to E) unless npm's
+  `native:s3` lifecycle event and its exact script line are present;
+  missing evidence never authorizes; `--list` stays available. Native
+  suite version 0.4.2.
+- A-028-04: s32 normalizes repository paths from recursive listings
+  (both separator styles tested).
+- A-028-05: s20 and s21 fixtures (now `br-s3t-` prefix) and the
+  integration worlds are removed after the tests through proven-ownership
+  teardown (recorded identity, deepest first, non-recursive, never
+  listing, never following links).
+
+#### Added
+- `test/s3/s34-host-independence.test.ts` (12 tests), `test/s3/support/owned-tree.ts`,
+  `sim-namespace.ts`, `repo-paths.ts`; Windows guide section "Second
+  native run" with stop gates. S3 828/828; fingerprint `57af5defb533cd5f`.
+
 ### Assignment 005B.3F.2A — Design R, Architect Review 027 corrections (PR #15, cloud only)
 
 #### Recorded

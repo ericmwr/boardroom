@@ -12,26 +12,50 @@ import fs from 'node:fs';
 import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { FileJournalStore, JournalStoreError, NODE_JOURNAL_FS, type JournalFsOps } from '../../src/workroot/journal-file.ts';
 import { journalLocationAt, productionJournalLocation } from '../../src/workroot/journal-location.ts';
 import { MAX_RECORD_BYTES } from '../../src/workroot/journal-schema.ts';
+import { OwnedTree } from './support/owned-tree.ts';
 import { LinuxAbstractSocketLock, NamedPipeWriterLock, productionWriterLock, UnavailableWriterLock, writerLockName, writerPipePath, type NetApi } from '../../src/workroot/writer-lock.ts';
 
 const DIGEST = 'ab'.repeat(32);
 
-function fixture(): { root: string; profile: string; local: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'br-s3-s20-'));
+/**
+ * 005B.3F.3A (A-028-05): each fixture is an OwnedTree (prefix br-s3t-s20-,
+ * which can never be mistaken for a native br-s3-* fixture); every folder
+ * and file the test or the store creates is recorded at its creation and
+ * removed after the file's tests by proven identity only. Before this
+ * assignment these fixtures had no teardown at all (5 left per run, on
+ * Linux and on Eric's PC alike).
+ */
+const TREES = new Map<string, OwnedTree>();
+const STORES: FileJournalStore[] = [];
+after(() => {
+  for (const s of STORES) s.close();
+  const left: string[] = [];
+  for (const t of TREES.values()) left.push(...t.dispose().left);
+  TREES.clear();
+  if (left.length > 0) throw new Error(`s20 fixture objects left in place:\n  ${left.join('\n  ')}`);
+});
+
+function fixture(): { root: string; profile: string; local: string; tree: OwnedTree } {
+  const tree = OwnedTree.create('br-s3t-s20-');
+  const root = tree.root;
   const profile = path.join(root, 'Users', 'tester');
   const local = path.join(profile, 'AppData', 'Local');
-  fs.mkdirSync(local, { recursive: true });
-  return { root, profile, local };
+  tree.mkdirChain(local); // one recorded non-recursive mkdir per component
+  TREES.set(local, tree);
+  return { root, profile, local, tree };
 }
 
 function store(local: string, profile: string, o: { mayCreateFolders?: boolean; fsOps?: JournalFsOps } = {}): { s: FileJournalStore; file: string; stateDir: string } {
   const l = journalLocationAt(local, profile, 'win32');
   assert.ok(l.ok);
-  return { s: new FileJournalStore({ location: l.location, chainVerdict: async () => ({ status: 'holds' }), ...o }), file: l.location.file, stateDir: l.location.stateDir };
+  const tree = TREES.get(local)!;
+  const s = new FileJournalStore({ location: l.location, chainVerdict: async () => ({ status: 'holds' }), ...o, fsOps: tree.journalOps(o.fsOps ?? NODE_JOURNAL_FS) });
+  STORES.push(s);
+  return { s, file: l.location.file, stateDir: l.location.stateDir };
 }
 
 const code = (e: unknown): string => (e as JournalStoreError).code;
@@ -88,13 +112,13 @@ test('file store: ordered append and flush, bounded records, identity pinned acr
   await s.flush();
   assert.equal(fs.readFileSync(file, 'utf8'), 'one\ntwo\n');
   // Another writer appended behind the store's back: the expected size no longer matches.
-  fs.appendFileSync(file, 'sneaky\n');
+  f.tree.appendOwned(file, 'sneaky\n');
   await assert.rejects(s.append(Buffer.from('three\n')), (e) => code(e) === 'journal-changed');
   assert.equal(fs.readFileSync(file, 'utf8'), 'one\ntwo\nsneaky\n', 'nothing written after the change');
   // Replaced file (new identity): refused, never adopted.
   await s.read();
-  fs.renameSync(file, path.join(f.root, 'old.jsonl'));
-  fs.writeFileSync(file, 'one\ntwo\nsneaky\n');
+  f.tree.rename(file, path.join(f.root, 'old.jsonl')); // a deliberate rename of a registered file: its identity moves with it
+  f.tree.createFile(file, 'one\ntwo\nsneaky\n');
   await assert.rejects(s.append(Buffer.from('three\n')), (e) => code(e) === 'journal-changed');
 });
 
@@ -102,13 +126,13 @@ test('file store: links, hard links and non-regular journals are refused before 
   const f = fixture();
   const { s, file, stateDir } = store(f.local, f.profile, { mayCreateFolders: true });
   await s.ensureFolders();
-  fs.writeFileSync(path.join(f.root, 'elsewhere.jsonl'), '');
-  fs.symlinkSync(path.join(f.root, 'elsewhere.jsonl'), file);
+  f.tree.createFile(path.join(f.root, 'elsewhere.jsonl'), '');
+  f.tree.symlink(path.join(f.root, 'elsewhere.jsonl'), file); // the link object itself is registered, never its target
   assert.equal((await s.contractJ()).status, 'fails');
   await assert.rejects(s.read(), (e) => code(e) === 'journal-not-regular');
-  fs.unlinkSync(file);
-  fs.writeFileSync(file, '');
-  fs.linkSync(file, path.join(stateDir, 'second-name'));
+  f.tree.remove(file);
+  f.tree.createFile(file, '');
+  f.tree.hardlink(file, path.join(stateDir, 'second-name'));
   assert.deepEqual(await s.contractJ(), { status: 'fails', reason: 'hard-link' });
   await assert.rejects(s.read(), (e) => code(e) === 'journal-hard-linked');
   const u = store(f.local, f.profile);
@@ -124,7 +148,7 @@ test('file store: a short read, a short write and a failed flush are explicit ou
   const a = store(f.local, f.profile, { mayCreateFolders: true, fsOps: shortRead });
   await a.s.ensureFolders();
   await a.s.createExclusive();
-  fs.writeFileSync(a.file, 'abc\n');
+  f.tree.writeOwned(a.file, 'abc\n'); // created exclusively by the store (registered from its descriptor)
   await assert.rejects(a.s.read(), (e) => code(e) === 'journal-short-read');
   const shortWrite: JournalFsOps = { ...NODE_JOURNAL_FS, write: () => 0 };
   const b = store(f.local, f.profile, { fsOps: shortWrite });

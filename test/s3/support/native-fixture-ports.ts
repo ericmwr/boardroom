@@ -5,15 +5,23 @@
  * (attributes) and the owner/access facts are simulated, and every fault
  * can be injected per path. EC-2 only: nothing here proves Windows
  * behaviour.
+ *
+ * 005B.3F.3A (A-028-01): the ports speak only SIMULATED POSIX paths
+ * (sim-namespace.ts, under /br-sim); the real backing storage is a host
+ * folder the code under test never sees. `/` and `/br-sim` are virtual
+ * folders answered here; a host path (on Windows `C:\...`) reaching these
+ * ports is a namespace leak (ESIMLEAK) that fails the test on every host.
+ * Path arithmetic on simulated paths uses path.posix only.
  */
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import nodePath from 'node:path';
 import type { AttributeFact, BoundaryPorts, SecurityFact, StatFact } from '../../native-s3/support/boundary.ts';
 import type { LinkFact, RemovePorts } from '../../native-s3/support/cleanup.ts';
 import type { ContainerPorts, InventoryPorts, PrivateCreation } from '../../native-s3/support/container.ts';
 import { HELPER_VERSION, type HelperReady, type HelperResult } from '../../../src/workroot/helper-protocol.ts';
-import { removeFixtureSafely } from '../../readiness/helpers.ts';
+import { hostOf, isSimForm, SimWorld, sfs, virtualStat, where } from './sim-namespace.ts';
+
+const path = nodePath.posix;
 
 export const USER = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
 export const OTHER = 'S-1-5-21-1111111111-2222222222-3333333333-1002';
@@ -23,7 +31,8 @@ export const SHARED_SDDL = `O:${USER}D:PAI(A;OICI;FA;;;${USER})(A;OICI;FA;;;SY)(
 export const FOREIGN_SDDL = `O:${OTHER}D:PAI(A;OICI;FA;;;${OTHER})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`;
 
 export function statFact(p: string): StatFact {
-  const s = fs.lstatSync(p, { bigint: true });
+  const w = where(p);
+  const s = w.kind === 'virtual' ? virtualStat(w.ino) : fs.lstatSync(hostOf(p, 'lstat'), { bigint: true });
   const kind: StatFact['kind'] = s.isSymbolicLink() ? 'link' : s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other';
   return { kind, identity: { dev: s.dev, ino: s.ino, birth: s.birthtimeNs > 0n ? s.birthtimeNs : null } };
 }
@@ -34,15 +43,30 @@ export function errno(code: string): NodeJS.ErrnoException {
   return e;
 }
 
-/** A disposable stand-in for %TEMP% (named br-s3sim-*, never br-s3-*), removed with removeFixtureSafely. */
+const WORLD_OF = new Map<string, SimWorld>();
+
+/**
+ * A disposable stand-in for %TEMP%: the SIMULATED path of a fresh world
+ * (`/br-sim/br-s3sim-*`, never br-s3-*), backed by a fresh host folder.
+ */
 export function fakeTemp(): string {
-  return fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'br-s3sim-')));
+  const w = SimWorld.create();
+  WORLD_OF.set(w.root, w);
+  return w.root;
 }
 
-/** Test teardown: the shared safe remover (never recursive, never through a link). */
-export function removeTemp(p: string): void {
-  const r = removeFixtureSafely(p, { parent: path.dirname(p) });
-  if (!r.removed) throw new Error(`simulation folder left: ${r.left.map((l) => l.reason).join('; ')}`);
+/**
+ * Test teardown (005B.3F.3A, A-028-05; 005B.3F.3B, A-028-06/07): removes
+ * only the objects the world registered with creation evidence, proven by
+ * kind and identity beneath re-established parents, deepest first, one
+ * non-recursive removal each. Never throws (it runs in a `finally`): a leak
+ * or anything left is returned and fails the file afterwards.
+ */
+export function removeTemp(p: string): string[] {
+  const w = WORLD_OF.get(p);
+  if (w === undefined) return [`${JSON.stringify(p)}: not a simulation world root (refused)`];
+  WORLD_OF.delete(p);
+  return w.dispose();
 }
 
 export interface PortFaults {
@@ -105,10 +129,13 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
   const own = (p: string): AttributeFact | null => {
     if (f.noAttributes.has(p)) return null;
     if (f.plainByProbe.has(p)) return { directory: true, reparsePoint: false };
+    if (!isSimForm(p)) return null; // the probe answers nothing for a path outside the simulated namespace
     try {
-      const s = fs.lstatSync(p);
+      const w = where(p);
+      const s = w.kind === 'virtual' ? virtualStat(w.ino) : fs.lstatSync(hostOf(p, 'probe'));
       return { directory: s.isDirectory(), reparsePoint: !f.noReparse.has(p) && (s.isSymbolicLink() || f.reparse.has(p)) };
-    } catch {
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ESIMLEAK') throw e;
       return null;
     }
   };
@@ -134,7 +161,7 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
     env: (n) => f.env[n],
     realpath: (p) => {
       calls.push({ op: 'realpath', path: p });
-      return f.realpathOverride.get(p) ?? fs.realpathSync(p);
+      return f.realpathOverride.get(p) ?? sfs.realpathSync(p);
     },
     lstat: (p) => {
       const c = f.lstatError.get(p);
@@ -165,7 +192,7 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
       calls.push({ op: 'mkdir', path: p });
       const c = f.mkdirError.get(p);
       if (c !== undefined) throw errno(c);
-      fs.mkdirSync(p); // never recursive
+      sfs.mkdirSync(p); // never recursive; recorded for the proven-ownership teardown
     },
     randomSuffix: () => f.suffix(),
     linkFacts: async (ps) => {
@@ -175,9 +202,10 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
         let target: string | null;
         let isLink = false;
         try {
-          isLink = fs.lstatSync(p).isSymbolicLink();
-          target = isLink ? fs.readlinkSync(p) : null;
-        } catch {
+          isLink = sfs.lstatSync(p).isSymbolicLink();
+          target = isLink ? sfs.readlinkSync(p) : null;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ESIMLEAK') throw e;
           return null;
         }
         if (f.linkTarget.has(p)) target = f.linkTarget.get(p)!;
@@ -188,12 +216,12 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
       calls.push({ op: 'rmdir', path: p });
       // Windows RemoveDirectoryW removes a directory junction itself (never its target); POSIX rmdir
       // refuses a directory symlink with ENOTDIR, so the simulation removes the link entry the same way.
-      if (fs.lstatSync(p).isSymbolicLink()) fs.unlinkSync(p);
-      else fs.rmdirSync(p); // never recursive
+      if (sfs.lstatSync(p).isSymbolicLink()) sfs.unlinkSync(p);
+      else sfs.rmdirSync(p); // never recursive
     },
     unlink: (p) => {
       calls.push({ op: 'unlink', path: p });
-      fs.unlinkSync(p);
+      sfs.unlinkSync(p);
     },
   };
 }
@@ -224,7 +252,7 @@ const FILETIME_UNIX_EPOCH = 116444736000000000n;
 
 /** A helper-style identity of the object at `p` (volume serial = dev, file ID = ino, FILETIME from birth). */
 export function helperIdentityOf(p: string): { volumeSerial: string; fileId: string; creationTime: string } {
-  const s = fs.lstatSync(p, { bigint: true });
+  const s = fs.lstatSync(hostOf(p, 'identity'), { bigint: true });
   return { volumeSerial: s.dev.toString(16), fileId: s.ino.toString(16), creationTime: (s.birthtimeNs / 100n + FILETIME_UNIX_EPOCH).toString() };
 }
 
@@ -260,13 +288,13 @@ export function posixContainerPorts(local: string, f: PortFaults, sim: Container
       if (mode === 'not-started') return out({ started: false, blocked: 'N10 blocked (simulated)', pid: null, ready: null, result: null, violation: null, exitCode: null, completion: 'not-run' });
       if (mode === 'refused-exists') return out(clean({ outcome: 'refused', reason: 'exists', win32: 183 }));
       if (mode === 'interrupted') return out(clean(null, { violation: 'no result line (simulated)', exitCode: null }));
-      fs.mkdirSync(target);
+      sfs.mkdirSync(target);
       if (mode === 'interrupted-after-create') return out(clean(null, { violation: 'helper ended without a result (simulated)', exitCode: null }));
       if (mode === 'unverifiable') return out(clean({ outcome: 'created-unverifiable', win32: 5 }));
       const identity = helperIdentityOf(target);
       if (mode === 'replace-after') {
-        fs.rmdirSync(target);
-        fs.mkdirSync(target);
+        sfs.rmdirSync(target);
+        sfs.mkdirSync(target);
       }
       const result: HelperResult = { outcome: 'created', identity, ancestorIdentities: [...chain], linkCount: 1, verify: mode === 'verify-failed' ? 'extra-entry' : 'ok', sddl: PRIVATE_SDDL, sddlDigest: 'x' };
       return out(clean(result, mode === 'dirty-exchange' ? { completion: 'violation: stderr output (simulated)' } : {}));

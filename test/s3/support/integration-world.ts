@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import fs from 'node:fs';
+import { after } from 'node:test';
 import { assessReadiness } from '../../../src/readiness/assess.ts';
 import { createEnvView } from '../../../src/readiness/env-access.ts';
 import { probeContractJ } from '../../../src/readiness/journal-evidence.ts';
@@ -55,6 +55,29 @@ export interface WorldWrap {
   write?: (write: WorkRootWriteIo, after: () => boolean) => WorkRootWriteIo;
 }
 
+/**
+ * Integration worlds (s18, s19, s21) are readiness fixtures: `fakeWindows`
+ * (test/readiness/helpers.ts) makes each world under a `br-ready-<prefix>-`
+ * root and fills it, and the production code under test creates objects
+ * inside it through its own ports. 005B.3F.3A removed them afterwards with
+ * the readiness suite's listing-based remover; 005B.3F.3B (A-028-06,
+ * A-028-07) WITHDRAWS that removal: it deleted every object it listed
+ * beneath the root, including objects this test never proved it created
+ * (on Windows the root inherits %TEMP%'s access list, which lets foreign
+ * principals add entries), and it did not establish the temporary folder's
+ * chain first. Recording creation evidence for everything `fakeWindows`
+ * and the production ports make would mean changing the shared readiness
+ * helpers, which this assignment keeps out of scope. These roots therefore
+ * stay in place after the run, like the readiness suite's own br-ready-*
+ * fixtures: the separate maintenance issue F-3F3A-3. They never use the
+ * native suite's br-s3- namespace. The journal stores are still closed
+ * after the file's tests.
+ */
+const WORLD_STORES: FileJournalStore[] = [];
+after(() => {
+  for (const s of WORLD_STORES) s.close();
+});
+
 export function world(prefix: string, o: { security?: SecurityFixtureOptions; helperSddl?: string; workRoot?: string; helperChain?: (w: FakeWindows) => string[]; shareWith?: World; rootId?: string; wrap?: WorldWrap } = {}): World {
   const w = o.shareWith?.w ?? fakeWindows(prefix);
   const drive = driveOf(w);
@@ -64,6 +87,7 @@ export function world(prefix: string, o: { security?: SecurityFixtureOptions; he
   assert.ok(l.ok);
   const loc = l.location;
   const store = new FileJournalStore({ location: loc, chainVerdict: () => probeContractJ(probe, loc), mayCreateFolders: true });
+  WORLD_STORES.push(store);
   const spawned = { count: 0 };
   const locks = o.shareWith?.locks ?? new FakeLockRegistry();
   const hostChain = o.helperChain?.(w) ?? [drive.hostOf('C:\\')];

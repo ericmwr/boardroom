@@ -9,12 +9,17 @@
  * and "both detections" assertions below fail there.
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import hostFs from 'node:fs';
+import nodePath from 'node:path';
 import test from 'node:test';
 import { createFixtureBase, type FixtureBase, NO_LEDGER, verifyTemp } from '../native-s3/support/boundary.ts';
 import { cleanupBase, type CleanupResult } from '../native-s3/support/cleanup.ts';
 import { exclusiveWrite } from '../native-s3/support/exclusive-file.ts';
 import { type Call, fakeTemp, faults, posixPorts, removeTemp } from './support/native-fixture-ports.ts';
+import { sfs, simCreator } from './support/sim-namespace.ts';
+
+/** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
+const path = nodePath.posix;
 
 async function world() {
   const temp = fakeTemp();
@@ -31,9 +36,9 @@ async function world() {
 /** wr/attempts/a.txt, sib/keep.txt, junction j -> sib. */
 function populate(b: FixtureBase): void {
   for (const d of ['wr', 'wr/attempts', 'sib']) assert.equal(b.mkdir(d).ok, true, d);
-  assert.equal(b.createFile('wr/attempts/a.txt', exclusiveWrite('a')).ok, true);
-  assert.equal(b.createFile('sib/keep.txt', exclusiveWrite('k')).ok, true);
-  assert.equal(b.junction('j', 'sib', (t, l) => fs.symlinkSync(t, l, 'dir')).ok, true);
+  assert.equal(b.createFile('wr/attempts/a.txt', simCreator(exclusiveWrite('a'))).ok, true);
+  assert.equal(b.createFile('sib/keep.txt', simCreator(exclusiveWrite('k'))).ok, true);
+  assert.equal(b.junction('j', 'sib', (t, l) => sfs.symlinkSync(t, l, 'dir')).ok, true);
 }
 
 const below = (b: FixtureBase, rel: string) => (c: Call) => c.path === b.abs(rel) || c.path.startsWith(`${b.abs(rel)}/`);
@@ -65,11 +70,11 @@ test('A-025-01 a replaced base: nothing below it is inspected or removed (no bul
   try {
     populate(w.b);
     const moved = `${w.b.path}-moved`;
-    fs.renameSync(w.b.path, moved);
-    fs.mkdirSync(w.b.path); // a look-alike with the same names
-    fs.mkdirSync(w.b.abs('wr'));
-    fs.mkdirSync(w.b.abs('wr/attempts'));
-    fs.writeFileSync(w.b.abs('wr/attempts/a.txt'), 'not ours');
+    sfs.renameSync(w.b.path, moved);
+    sfs.mkdirSync(w.b.path); // a look-alike with the same names
+    sfs.mkdirSync(w.b.abs('wr'));
+    sfs.mkdirSync(w.b.abs('wr/attempts'));
+    sfs.writeFileSync(w.b.abs('wr/attempts/a.txt'), 'not ours');
     const mark = w.calls.length;
     const r = await cleanupBase(w.b, w.io);
     const ops = w.calls.slice(mark);
@@ -78,11 +83,11 @@ test('A-025-01 a replaced base: nothing below it is inspected or removed (no bul
     assert.ok(!ops.some((c) => c.path.startsWith(`${w.b.path}/`)), 'no descendant was looked at (lstat, probe, link facts)');
     assert.match(reasonOf(r, ''), /fixture boundary could not be re-established \(the fixture base is not the object verified before/);
     assert.match(reasonOf(r, 'wr/attempts/a.txt'), /not inspected: the fixture boundary could not be re-established/);
-    assert.equal(fs.readFileSync(w.b.abs('wr/attempts/a.txt'), 'utf8'), 'not ours');
+    assert.equal(sfs.readFileSync(w.b.abs('wr/attempts/a.txt'), 'utf8'), 'not ours');
     // Put the original back: then everything registered is removed as usual.
-    for (const x of ['wr/attempts/a.txt']) fs.unlinkSync(w.b.abs(x));
-    for (const x of ['wr/attempts', 'wr', '']) fs.rmdirSync(x === '' ? w.b.path : w.b.abs(x));
-    fs.renameSync(moved, w.b.path);
+    for (const x of ['wr/attempts/a.txt']) sfs.unlinkSync(w.b.abs(x));
+    for (const x of ['wr/attempts', 'wr', '']) sfs.rmdirSync(x === '' ? w.b.path : w.b.abs(x));
+    sfs.renameSync(moved, w.b.path);
     assert.equal((await cleanupBase(w.b, w.io)).complete, true);
   } finally {
     w.done();
@@ -122,10 +127,10 @@ test('A-025-01 an intermediate parent replaced, missing, redirected or denied: n
     const w = await world();
     try {
       populate(w.b);
-      fs.renameSync(w.b.abs('wr'), `${w.b.path}/wr-old`);
-      fs.mkdirSync(w.b.abs('wr'));
-      fs.mkdirSync(w.b.abs('wr/attempts'));
-      fs.writeFileSync(w.b.abs('wr/attempts/a.txt'), 'not ours');
+      sfs.renameSync(w.b.abs('wr'), `${w.b.path}/wr-old`);
+      sfs.mkdirSync(w.b.abs('wr'));
+      sfs.mkdirSync(w.b.abs('wr/attempts'));
+      sfs.writeFileSync(w.b.abs('wr/attempts/a.txt'), 'not ours');
       const mark = w.calls.length;
       const r = await cleanupBase(w.b, w.io);
       const ops = w.calls.slice(mark);
@@ -134,7 +139,7 @@ test('A-025-01 an intermediate parent replaced, missing, redirected or denied: n
       assert.match(reasonOf(r, 'wr/attempts/a.txt'), /not inspected: its parent was not verified/);
       assert.ok(!ops.some(below(w.b, 'wr/attempts')), 'nothing below the replaced parent is looked at');
       assert.ok(r.removed.some((x) => x.rel === 'sib') && r.removed.some((x) => x.rel === 'j'), 'independent registered siblings are still removed');
-      assert.equal(fs.readFileSync(w.b.abs('wr/attempts/a.txt'), 'utf8'), 'not ours');
+      assert.equal(sfs.readFileSync(w.b.abs('wr/attempts/a.txt'), 'utf8'), 'not ours');
     } finally {
       w.done();
     }
@@ -143,9 +148,9 @@ test('A-025-01 an intermediate parent replaced, missing, redirected or denied: n
     const w = await world();
     try {
       populate(w.b);
-      fs.unlinkSync(w.b.abs('wr/attempts/a.txt'));
-      fs.rmdirSync(w.b.abs('wr/attempts'));
-      fs.rmdirSync(w.b.abs('wr'));
+      sfs.unlinkSync(w.b.abs('wr/attempts/a.txt'));
+      sfs.rmdirSync(w.b.abs('wr/attempts'));
+      sfs.rmdirSync(w.b.abs('wr'));
       const mark = w.calls.length;
       const r = await cleanupBase(w.b, w.io);
       assert.deepEqual(r.vanished.sort(), ['wr', 'wr/attempts', 'wr/attempts/a.txt']);
@@ -216,8 +221,8 @@ test('A-025-01 deepest first after safe inspection; each object and its parent r
         // Swap the file right after inspection, before its removal re-check.
         if (!swapped && p === target && w.calls.filter((c) => c.op === 'attributes' && c.path === target).length > 0) {
           swapped = true;
-          fs.unlinkSync(target);
-          fs.writeFileSync(target, 'swapped');
+          sfs.unlinkSync(target);
+          sfs.writeFileSync(target, 'swapped');
         }
         return w.io.lstat(p);
       },
@@ -225,7 +230,7 @@ test('A-025-01 deepest first after safe inspection; each object and its parent r
     const r = await cleanupBase(w.b, io);
     assert.match(reasonOf(r, 'wr/attempts/a.txt'), /changed between inspection and removal/);
     assert.ok(!ops.some((c) => c.path === target), 'the swapped file is not removed');
-    assert.equal(fs.readFileSync(target, 'utf8'), 'swapped');
+    assert.equal(sfs.readFileSync(target, 'utf8'), 'swapped');
     assert.match(reasonOf(r, 'wr'), /contains an object that was left/);
   } finally {
     w.done();
@@ -236,14 +241,14 @@ test('A-025-02 in cleanup: objects not proven created by this run are never insp
   const w = await world();
   try {
     populate(w.b);
-    fs.mkdirSync(w.b.abs('helperout'));
+    sfs.mkdirSync(w.b.abs('helperout'));
     assert.equal(w.b.registerHelperResult('helperout', 'private', null)?.provenance, 'observed');
     const mark = w.calls.length;
     const r = await cleanupBase(w.b, w.io);
     assert.match(reasonOf(r, 'helperout'), /not removed: not proven created by this run \(observed: the helper gave no usable result/);
     assert.equal(r.left.find((l) => l.rel === 'helperout')?.provenance, 'observed');
     assert.ok(!w.calls.slice(mark).some((c) => c.path === w.b.abs('helperout')), 'not even inspected');
-    assert.ok(fs.existsSync(w.b.abs('helperout')));
+    assert.ok(sfs.existsSync(w.b.abs('helperout')));
   } finally {
     w.done();
   }
@@ -254,8 +259,8 @@ test('A-025-04 junction removal requires lstat, probe and link facts to agree, t
   const cases: Case[] = [
     ['all detections agree, registered target, same identity: removed', () => undefined, null],
     ['lstat: not a link (replaced by a folder)', (w) => {
-      fs.unlinkSync(w.b.abs('j'));
-      fs.mkdirSync(w.b.abs('j'));
+      sfs.unlinkSync(w.b.abs('j'));
+      sfs.mkdirSync(w.b.abs('j'));
     }, /a junction must be a link by lstat/],
     ['probe: no reparse point although lstat reports a link', (w) => w.f.noReparse.add(w.b.abs('j')), /detections disagree/],
     ['probe: evidence missing', (w) => w.f.noAttributes.add(w.b.abs('j')), /second detection missing/],
@@ -266,14 +271,14 @@ test('A-025-04 junction removal requires lstat, probe and link facts to agree, t
     ['target unreadable', (w) => w.f.linkTarget.set(w.b.abs('j'), null), /target could not be read/],
     ['target changed to another registered sibling', (w) => {
       assert.equal(w.b.mkdir('sib2').ok, true);
-      fs.unlinkSync(w.b.abs('j'));
-      fs.symlinkSync(w.b.abs('sib2'), w.b.abs('j'), 'dir');
+      sfs.unlinkSync(w.b.abs('j'));
+      sfs.symlinkSync(w.b.abs('sib2'), w.b.abs('j'), 'dir');
       w.f.linkTarget.set(w.b.abs('j'), w.b.abs('sib2'));
     }, /identity changed since creation/],
     ['target reported elsewhere (same entry)', (w) => w.f.linkTarget.set(w.b.abs('j'), '/'), /no longer points to its registered sibling/],
     ['identity changed (recreated to the same target)', (w) => {
-      fs.unlinkSync(w.b.abs('j'));
-      fs.symlinkSync(w.b.abs('sib'), w.b.abs('j'), 'dir');
+      sfs.unlinkSync(w.b.abs('j'));
+      sfs.symlinkSync(w.b.abs('sib'), w.b.abs('j'), 'dir');
     }, /identity changed since creation/],
   ];
   for (const [name, mod, re] of cases) {
@@ -283,7 +288,7 @@ test('A-025-04 junction removal requires lstat, probe and link facts to agree, t
         populate(w.b);
         mod(w);
         // The historical volume junction is never recreated: every link here points to a sibling inside the base.
-        if (fs.lstatSync(w.b.abs('j')).isSymbolicLink()) assert.ok(fs.readlinkSync(w.b.abs('j')).startsWith(`${w.b.path}/`));
+        if (sfs.lstatSync(w.b.abs('j')).isSymbolicLink()) assert.ok(sfs.readlinkSync(w.b.abs('j')).startsWith(`${w.b.path}/`));
         const mark = w.calls.length;
         const r = await cleanupBase(w.b, w.io);
         const ops = w.calls.slice(mark);
