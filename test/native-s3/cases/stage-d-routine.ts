@@ -1,0 +1,370 @@
+/**
+ * Stage D (EC-3b, Windows; needs E-2 (ii) and the native-run
+ * authorization): rows that run the complete S3 writer routine (C0 to C6)
+ * on fixture work roots with the real ports: the S2 validator and the
+ * read-only probe for every observation, the pinned helper, the file
+ * journal store on a fixture journal and the named-pipe lock under a
+ * fixture-only name: S3-W05, W12, W13, W14, W24, W25, W26, W28, W29.
+ *
+ * Only the environment anchors are fixture values (implementation record
+ * section 5.4): the separation rules are evaluated against a fixture
+ * profile, because the fixtures live inside the real profile on purpose.
+ *
+ * A C0 refusal caused by the real chain above %TEMP% (ancestor rights or
+ * owners) is reported BLOCKED with its reason, not FAIL: it is an
+ * environmental precondition that stage B reports in advance.
+ */
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { workRootPathDigest } from '../../../src/readiness/work-root.ts';
+import { runWorkRootTransaction, type TransactionResult } from '../../../src/workroot/creation.ts';
+import { createProductionHelperLauncher, createTestVariantHelperLauncher, type TestVariantOptions } from '../../../src/workroot/helper-native.ts';
+import { Blocked, type CaseContext, expect, HarnessError, type NativeCase } from '../support/case.ts';
+import { currentLedger } from '../support/processes.ts';
+import { runW24Scenario } from '../support/w24-evidence.ts';
+import { requireTier } from '../support/gate.ts';
+import { adoptWorldObjects, childWorld, registerJournaledRoot, endOwnChild, type FixtureWorld, fixtureReadiness, journalBytes, journalHelperRecords, prepareWorld, queryRecordedHelper, sibling, sleep, startOwnChild, worldPorts } from '../support/native-env.ts';
+import { childArgs, childLine } from './stage-c.ts';
+
+type Variant = { variant: 'production' } | { variant: 'test'; descriptor: 'private'; fault: TestVariantOptions['fault'] };
+
+/** One writer transaction in this process; registers whatever it created. */
+async function transaction(w: FixtureWorld, v: Variant = { variant: 'production' }): Promise<TransactionResult> {
+  const name = path.win32.basename(w.workRoot);
+  const l = v.variant === 'production' ? createProductionHelperLauncher(w.workRoot, process.env) : createTestVariantHelperLauncher(w.workRoot, { descriptor: v.descriptor, fault: v.fault, tempRoot: os.tmpdir() }, process.env);
+  if (!l.ok) throw new Error(`helper not usable: ${l.reason}`);
+  const ports = worldPorts(w, l.launcher, l.c0, {
+    checkpoint: (n) => {
+      // A-025-02: the work root is registered with the journal's workroot-created identity (the helper's own result).
+      if (n === 'after-created' || n === 'after-result') registerJournaledRoot(w, name, 'private');
+    },
+  });
+  const digest = workRootPathDigest(w.workRoot, 'win32');
+  if (digest === null) throw new Error('no path digest');
+  try {
+    return await runWorkRootTransaction(ports, { pathDigest: digest });
+  } finally {
+    registerJournaledRoot(w, name, 'private');
+    adoptWorldObjects(w, [name]);
+  }
+}
+
+function summary(r: TransactionResult): string {
+  return `${r.outcome}${r.refusal !== null ? ` ${r.refusal}` : ''}${r.stop !== null ? ` stop ${r.stop.cause}` : ''}; T6 ${r.classification?.r ?? '-'}; records ${r.appended.map((a) => a.kind.replace('workroot-', '')).join(',') || 'none'}`;
+}
+
+/** A C0 refusal from the real chain is an environmental precondition (BLOCKED), not a product failure. */
+function blockedByPreflight(r: TransactionResult): void {
+  if (r.outcome === 'refused' && r.refusal !== null && r.refusal.startsWith('c0-') && r.refusal !== 'c0-target-exists') throw new Blocked(`C0 preflight refused (${r.refusal}${r.refusalDetail !== null ? `: ${r.refusalDetail}` : ''}); see stage B`);
+  if (r.outcome === 'refused' && r.refusal === 'bootstrap-failed') throw new Blocked('the fixture journal could not be bootstrapped (contract J on the fixture chain); see stage B');
+}
+
+async function readyWorld(ctx: CaseContext, w: FixtureWorld): Promise<void> {
+  const r = await transaction(w);
+  ctx.note(`creation ${path.win32.basename(w.workRoot)}: ${summary(r)}`);
+  blockedByPreflight(r);
+  expect(r.outcome === 'ready', 'the fixture creation did not reach ready');
+}
+
+function records(w: FixtureWorld): { kinds: string[]; whole: boolean } {
+  const b = journalBytes(w);
+  if (b === null) return { kinds: [], whole: true };
+  const text = b.toString('utf8');
+  const lines = text.split('\n');
+  const whole = text.endsWith('\n') && lines.slice(0, -1).every((l) => {
+    try {
+      JSON.parse(l);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  return { kinds: lines.filter((l) => l !== '').map((l) => (JSON.parse(l) as { kind: string }).kind), whole };
+}
+
+const sha = (b: Buffer | null): string => (b === null ? 'absent' : createHash('sha256').update(b).digest('hex'));
+
+export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
+  {
+    id: 'S3-W05',
+    stage: 'D',
+    needsBase: true,
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      const args = childArgs(ctx, base!, { mode: 'create', world: childWorld(w) });
+      const a = startOwnChild(args);
+      const b = startOwnChild(args);
+      const [oa, ob] = [childLine(await a.firstLine), childLine(await b.firstLine)];
+      ctx.process('writer A', await a.exited.then(() => true));
+      ctx.process('writer B', await b.exited.then(() => true));
+      adoptWorldObjects(w, undefined, [a, b]);
+      ctx.note(`A: ${String(oa.outcome)} ${String(oa.refusal)} (T6 ${String(oa.r)}); B: ${String(ob.outcome)} ${String(ob.refusal)} (T6 ${String(ob.r)})`);
+      for (const o of [oa, ob]) if (o.outcome === 'refused' && typeof o.refusal === 'string' && o.refusal.startsWith('c0-') && o.refusal !== 'c0-target-exists') throw new Blocked(`C0 preflight refused (${o.refusal}); see stage B`);
+      const rec = records(w);
+      const created = rec.kinds.filter((k) => k === 'workroot-created').length;
+      ctx.note(`journal: ${rec.kinds.length} records, ${created} workroot-created, lines ${rec.whole ? 'whole' : 'NOT WHOLE'}`);
+      expect([oa.outcome, ob.outcome].filter((x) => x === 'ready').length === 1, 'not exactly one creation reached ready');
+      expect(created === 1, 'not exactly one workroot-created record');
+      expect(rec.whole, 'an interleaved or partial line in the journal');
+      const rd = await fixtureReadiness(w);
+      ctx.note(`readiness: ${rd.status}, journal ${rd.trust}, ${rd.r ?? '-'}`);
+      expect(rd.trust === 'TRUSTED' && rd.status === 'OK', 'the journal is not TRUSTED or the root is not OK');
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W12',
+    stage: 'D',
+    needsBase: true,
+    mayPreserve: ['w12a'],
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      // (a) exit-after-create (test variant, private): the helper ends right after CreateDirectoryW, with no output.
+      const wa = sibling(w, 'w12a');
+      const ra = await transaction(wa, { variant: 'test', descriptor: 'private', fault: 'exit-after-create' });
+      blockedByPreflight(ra);
+      const rda = await fixtureReadiness(wa);
+      ctx.note(`exit-after-create: ${summary(ra)}; readiness ${rda.status} ${rda.r ?? '-'}`);
+      expect(ra.stop?.cause === 'helper-protocol' || ra.stop?.cause === 'helper-exit-unobserved', 'the missing result was not a protocol stop');
+      expect(rda.r === 'R2' && rda.status === 'EXISTS_NOT_OWNED', 'not classified R2 / EXISTS_NOT_OWNED');
+      // (b) to (e): a test-owned writer stops at a named point.
+      const points: [string, string, (r: Awaited<ReturnType<typeof fixtureReadiness>>) => boolean][] = [
+        ['w12b', 'after-intent', (r) => r.r === 'R1' && r.status === 'ABSENT'],
+        ['w12c', 'after-created', (r) => r.r === 'R3a' && r.status === 'INCOMPLETE'],
+        ['w12d', 'during-marker', (r) => r.status === 'INCOMPLETE' && r.d === 'D7'],
+        ['w12e', 'after-marker', (r) => r.r === 'R4' && r.status === 'INCOMPLETE'],
+      ];
+      for (const [name, at, ok] of points) {
+        const ws = sibling(w, name);
+        const c = startOwnChild(childArgs(ctx, base!, { mode: 'crash', at, world: childWorld(ws) }));
+        const o = childLine(await c.firstLine);
+        ctx.process(`writer stopping at ${at}`, await c.exited.then(() => true));
+        adoptWorldObjects(ws, [name], [c]);
+        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
+        const rd = await fixtureReadiness(ws);
+        ctx.note(`${at}: child ${String(o.crashed ?? o.outcome)}; readiness ${rd.status} ${rd.r ?? '-'}${rd.d !== null ? ` ${rd.d}` : ''}`);
+        expect(o.crashed === at, `the writer did not stop at ${at}`);
+        expect(ok(rd), `${at}: unexpected classification`);
+        if (at === 'during-marker') {
+          const marker = ws.base.abs(`${name}\\boardroom-work-root.json`);
+          const before = sha(fs.readFileSync(marker));
+          const again = await transaction(ws);
+          const after = sha(fs.readFileSync(marker));
+          ctx.note(`resume over a partial marker: ${summary(again)}; marker ${before === after ? 'unchanged' : 'CHANGED'}`);
+          expect(again.outcome === 'refused' && before === after, 'a partial marker was resumed over or changed');
+        }
+        if (at === 'after-marker') {
+          const again = await transaction(ws);
+          ctx.note(`resume after C5: ${summary(again)}`);
+          expect(again.outcome === 'ready' && again.operation === 'resume-c6', 'C6 was not resumed');
+        }
+      }
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W13',
+    stage: 'D',
+    needsBase: true,
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      await readyWorld(ctx, w);
+      const r6 = await fixtureReadiness(w);
+      expect(r6.status === 'OK' && r6.r === 'R6', 'not OK / R6 before the replacement');
+      const mv = base!.renameRegistered('wr', 'wrold', (a, b) => fs.renameSync(a, b));
+      if (!mv.ok) throw new Error(mv.reason);
+      // An unjournaled replacement at the same path, by the production helper called directly (no journal record).
+      const { productionLauncher, runHelperDirect, chainIdentities } = await import('../support/native-env.ts');
+      const t = base!.helperTarget('wr');
+      if (!t.ok) throw new Error(t.reason);
+      const run = await runHelperDirect(productionLauncher(t.target), chainIdentities(base!.path));
+      base!.registerHelperResult('wr', 'private', run.result);
+      if (run.blocked !== null) throw new Blocked(run.blocked);
+      expect(run.result?.outcome === 'created', 'the replacement was not created');
+      const rd = await fixtureReadiness(w);
+      ctx.note(`after replacement: readiness ${rd.status} ${rd.r ?? '-'} (${rd.finding ?? ''})`);
+      expect(rd.status === 'INVALID' && rd.r === 'R5', 'the replaced root was not R5 INVALID');
+      expect(fs.existsSync(base!.abs('wrold')) && fs.existsSync(base!.abs('wr')), 'Boardroom removed something');
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W14',
+    stage: 'D',
+    needsBase: true,
+    mayPreserve: ['wr'],
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      const r = await transaction(w, { variant: 'test', descriptor: 'private', fault: 'bad-output' });
+      blockedByPreflight(r);
+      const rd = await fixtureReadiness(w);
+      ctx.note(`bad-output: ${summary(r)}; readiness ${rd.status} ${rd.r ?? '-'}`);
+      expect(r.stop?.cause === 'helper-protocol', 'the malformed result was not a protocol stop');
+      expect(!r.appended.some((a) => a.kind === 'workroot-created'), 'a created record was written for an unknown outcome');
+      expect(rd.r === 'R2', 'not classified R2 from the disk');
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W24',
+    stage: 'D',
+    needsBase: true,
+    mayPreserve: ['w24b'],
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      // A-025-08: every claim is an assertion credited only when observed (support/w24-evidence.ts).
+      for (const [name, at] of [['w24a', 'after-helper-record'], ['w24b', 'after-go']] as const) {
+        const ws = sibling(w, name);
+        const recordsBefore = journalHelperRecords(ws).length;
+        const c = startOwnChild(childArgs(ctx, base!, { mode: 'wait-at', at, world: childWorld(ws), helper: { variant: 'test', descriptor: 'private', fault: 'pause-after-pin' } }));
+        const o = childLine(await c.firstLine);
+        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
+        const helpers = journalHelperRecords(ws).slice(recordsBefore);
+        const childEnded = await endOwnChild(c);
+        ctx.process(`writer ended by the test at ${at}`, childEnded);
+        adoptWorldObjects(ws, [name], [c]);
+        const helper = helpers.length === 1 ? helpers[0]! : null;
+        const result = await runW24Scenario(
+          { at, childWaitingAt: typeof o.waiting === 'string' ? o.waiting : null, childEndObserved: childEnded, newHelperRecords: helpers.length },
+          {
+            queryHelper: async () => (helper === null ? { state: 'unknown', how: 'no single helper record' } : queryRecordedHelper(helper)),
+            freshTransaction: async () => {
+              const r = await transaction(ws);
+              blockedByPreflight(r);
+              return { outcome: r.outcome, refusal: r.refusal, r: r.classification?.r ?? null, operation: r.operation, createdRecord: r.appended.some((a) => a.kind === 'workroot-created') };
+            },
+            targetOnDisk: async () => {
+              try {
+                fs.lstatSync(ws.workRoot);
+                return 'present';
+              } catch (e) {
+                return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown';
+              }
+            },
+            pause: (ms) => sleep(ms),
+            now: () => Date.now(),
+          },
+        );
+        for (const st of result.steps) ctx.note(`${at}: ${st}`);
+        for (const a of result.assertions) ctx.assertion(`${at} ${a.id}`, a.status, a.evidence);
+        if (result.verdict === 'UNRESOLVED') {
+          // No cleanup (the ledger keeps it unresolved whatever a later query says), no further native case, a non-passing exit.
+          currentLedger().markUnresolved(`helper of the ${at} scenario`, 'the case could not establish its end (A-025-08 branch C)');
+          ctx.note(`${at}: helper outcome UNRESOLVED: the fixture is preserved untouched and the stage stops`);
+          return { outcome: 'BLOCKED' };
+        }
+        if (result.verdict === 'HARNESS_ERROR') throw new HarnessError(`${at}: ${result.failures.join('; ')}`);
+        if (result.verdict === 'FAIL') throw new Error(`${at}: ${result.failures.join('; ')}`);
+      }
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W25',
+    stage: 'D',
+    needsBase: true,
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      const c = startOwnChild(childArgs(ctx, base!, { mode: 'wait-at', at: 'after-intent', world: childWorld(w) }));
+      const o = childLine(await c.firstLine);
+      if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
+      expect(o.waiting === 'after-intent', 'the writer did not reach the open transaction');
+      adoptWorldObjects(w, [], [c]);
+      const snap = (): string => JSON.stringify(base!.registered().map((x) => x.rel).sort()) + sha(journalBytes(w));
+      const before = snap();
+      const listing = (): string => JSON.stringify([fs.readdirSync(base!.path), fs.readdirSync(w.location.stateDir)]);
+      const lBefore = listing();
+      const rd = await fixtureReadiness(w);
+      ctx.note(`readiness during the transaction: ${rd.status} (view ${rd.view})`);
+      expect(rd.status === 'UNCERTAIN', 'readiness was not UNCERTAIN while a writer was active');
+      expect(snap() === before && listing() === lBefore, 'readiness changed the fixture');
+      ctx.process('writer ended by the test', await endOwnChild(c));
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W26',
+    stage: 'D',
+    needsBase: true,
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      const w2 = sibling(w, 'wr2');
+      const a = startOwnChild(childArgs(ctx, base!, { mode: 'create', world: childWorld(w) }));
+      const b = startOwnChild(childArgs(ctx, base!, { mode: 'create', world: childWorld(w2) }));
+      const [oa, ob] = [childLine(await a.firstLine), childLine(await b.firstLine)];
+      ctx.process('writer wr', await a.exited.then(() => true));
+      ctx.process('writer wr2', await b.exited.then(() => true));
+      adoptWorldObjects(w, ['wr', 'wr2'], [a, b]);
+      for (const o of [oa, ob]) if (o.outcome === 'refused' && typeof o.refusal === 'string' && o.refusal.startsWith('c0-')) throw new Blocked(`C0 preflight refused (${o.refusal}); see stage B`);
+      ctx.note(`wr: ${String(oa.outcome)} ${String(oa.refusal)}; wr2: ${String(ob.outcome)} ${String(ob.refusal)}`);
+      // writer-busy is allowed for one of them if the other's transaction outlasted the 5-second bound; then it is retried once.
+      if (oa.outcome !== 'ready') ctx.note(`retry wr: ${summary(await transaction(w))}`);
+      if (ob.outcome !== 'ready') ctx.note(`retry wr2: ${summary(await transaction(w2))}`);
+      const rec = records(w);
+      const [r1, r2] = [await fixtureReadiness(w), await fixtureReadiness(w2)];
+      ctx.note(`journal ${rec.kinds.length} records, lines ${rec.whole ? 'whole' : 'NOT WHOLE'}; wr ${r1.status}, wr2 ${r2.status}, trust ${r1.trust}`);
+      expect(rec.whole, 'an interleaved or partial line');
+      expect(r1.status === 'OK' && r2.status === 'OK' && r1.trust === 'TRUSTED', 'both roots are not OK on a TRUSTED journal');
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W28',
+    stage: 'D',
+    needsBase: true,
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      await readyWorld(ctx, w);
+      const c = startOwnChild(childArgs(ctx, base!, { mode: 'torn', world: childWorld(sibling(w, 'w28torn')) }));
+      const o = childLine(await c.firstLine);
+      ctx.process('writer that tears its append', await c.exited.then(() => true));
+      adoptWorldObjects(sibling(w, 'w28torn'), ['w28torn'], [c]);
+      expect(o.crashed === 'torn-append', 'the writer did not tear an append');
+      const h0 = sha(journalBytes(w));
+      for (let i = 1; i <= 3; i++) {
+        const r = await transaction(sibling(w, `w28n${i}`));
+        const h = sha(journalBytes(w));
+        ctx.note(`attempt ${i}: ${summary(r)}; bytes ${h === h0 ? 'unchanged' : 'CHANGED'}`);
+        expect(r.outcome === 'refused' && r.refusal === 'journal-tail-unresolved', 'a write was not refused on the torn tail');
+        expect(h === h0, 'the journal bytes changed');
+      }
+      const last = journalBytes(w);
+      expect(last !== null && last[last.length - 1] !== 0x0a, 'a line feed was appended to the torn tail');
+      return { outcome: 'PASS' };
+    },
+  },
+  {
+    id: 'S3-W29',
+    stage: 'D',
+    needsBase: true,
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      for (const [name, at, d] of [['w29m', 'after-marker-write', 'D6'], ['w29a', 'after-attempts', 'D11']] as const) {
+        const ws = sibling(w, name);
+        const c = startOwnChild(childArgs(ctx, base!, { mode: 'crash', at, world: childWorld(ws) }));
+        const o = childLine(await c.firstLine);
+        ctx.process(`writer stopping at ${at}`, await c.exited.then(() => true));
+        adoptWorldObjects(ws, [name], [c]);
+        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
+        expect(o.crashed === at, `the writer did not stop at ${at}`);
+        const rd = await fixtureReadiness(ws);
+        const again = await transaction(ws);
+        ctx.note(`${at}: readiness ${rd.status} ${rd.r ?? '-'} ${rd.d ?? '-'}; continuation attempt: ${summary(again)}`);
+        expect(rd.status === 'INCOMPLETE' && rd.d === d, `${at}: not classified ${d} INCOMPLETE`);
+        expect(again.outcome === 'refused', `${at}: the blocked state was continued`);
+      }
+      return { outcome: 'PASS' };
+    },
+  },
+];

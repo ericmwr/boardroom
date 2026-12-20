@@ -8,6 +8,165 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3E.2 — Final native fixture evidence and completion semantics (PR #13)
+
+#### Recorded
+- Architect accepted A-025-01 to A-025-06; native null-DACL execution stays
+  excluded. Architect decision: exit code 6 is
+  `CONDITIONAL_COMPLETION_REVIEW_REQUIRED` (not a clean pass, not native
+  acceptance). New findings A-025-07 (final inventory reconciliation) and
+  A-025-08 (W24 assertion strength). Record: Review 025 record section 5.
+
+#### Added
+- `test/native-s3/support/completion.ts`: result classes PASS, FAIL,
+  BLOCKED, SKIP, HARNESS_ERROR, CONDITIONAL_COMPLETION_REVIEW_REQUIRED;
+  `reconcileInventory` (registered accounting against the physical
+  `%TEMP%\br-s3-*` listing before and after the run) and
+  `decideCompletion` (exit codes 0 to 6; exit 6 only under every condition
+  the Architect listed; any unexpected leftover, unresolved process,
+  cleanup failure, mismatch or unavailable inventory overrides it).
+- `test/native-s3/support/w24-evidence.ts`: S3-W24 scenario driver with
+  assertions A (alive + HELPER_UNRESOLVED refusal), B (positive end, then
+  a fresh disk observation and a fresh writer), C (unresolved: no cleanup,
+  stage stops, no credit) and D (no `go`, no folder); termination never
+  inferred from elapsed time.
+- Cloud regressions: `test/s3/s28-completion-reconciliation.test.ts` (12)
+  and `test/s3/s29-w24-evidence.test.ts` (13); four new stage C evidence
+  refusals in s27; s24 checks the not-required rows in the listing.
+
+#### Changed
+- `tools/native-s3/run.ts`: inventory collected separately before and
+  after; per-base accounting (`removed`, `left`, `unaccounted`); left items
+  carry the case and exact local path (sanitized when shared); a listing
+  that fails is "unavailable", never "none" (stages C and D refuse to
+  start, exit 1); exit and completion from `decideCompletion`;
+  `markDeclared` never declares a proven-created object.
+- `support/evidence.ts`: tool 0.3.0, schema 3, assignment 005B.3E.2;
+  report fields `completion`, `completionReasons`, `inventory`,
+  `reconciliation`, case `assertions`; Markdown labels the conditional
+  class, shows assertions and never presents an excluded assertion as
+  observed.
+- `support/stage-c-evidence.ts`: stage D also needs completion `PASS`, both
+  inventories collected and a reconciled inventory (exit 6 never counts).
+- `cases/stage-e.ts`: `fixtureInventory`; S3-W18 classifies each present
+  base by the earlier run that recorded it (declared, left, unrecorded),
+  never claiming it for the current run.
+- `cases/stage-d-routine.ts` S3-W24 uses the driver; `support/processes.ts`
+  `markUnresolved`; `support/case.ts` `ctx.assertion`; `support/native-env.ts`
+  `journalHelperRecords`, `queryRecordedHelper`.
+- Docs: guide (exit-code table; no removal before Architect review),
+  owner decision package (E-2 (ii) text revised, **not approved**), matrix
+  (counts table, W24), implementation record section 16, review record
+  section 5, PROJECT_STATUS, ROADMAP, CLAUDE.md.
+
+#### Results (Node 24.24.0, cloud)
+- typecheck exit 0; M0A 196/196/0/0; readiness 300/294/0/6; S3 729/729;
+  `test:all` exit 0; helper and launcher `build.sh --check` byte-identical;
+  source fingerprint `140ee8464f622fcb` (198 files). No Windows program executed.
+
+### Assignment 005B.3E.1 — Native fixture safety corrections following Architect and Grok Review 025 (PR #13)
+
+#### Recorded
+- Grok Review 025 (as relayed by Eric; full text not supplied): approves
+  the general S3.4 preparation; recommends excluding null-DACL creation
+  by default (F-3E-N1); no native binary executed. Architect: six
+  required corrections A-025-01 to A-025-06; dispositions of F-3E-1 to
+  F-3E-9. Record: `docs/reviews/M0B-prep/005B.3E-S3.4-review-record.md`.
+
+#### Changed
+- A-025-01 `test/native-s3/support/cleanup.ts`: boundary (temp chain and
+  base) re-verified before any descendant; inspection root to leaf only
+  beneath parents verified in the same cleanup; per-level probe requests;
+  object and parent re-checked immediately before each single removal.
+- A-025-02 `support/boundary.ts`: provenance (`created`, `observed`,
+  `unknown`) and creation evidence for every object; only proven-created
+  objects are removed; `registerHelperResult` takes the helper result;
+  `adopt` takes evidence; exclusive files report the creating
+  descriptor's identity first (`support/exclusive-file.ts`); journal and
+  child evidence (`journalEvidenceFor`, child evidence lines); cases may
+  declare helper output without evidence (`mayPreserve`; S3-W12, W14,
+  W24), reported for manual removal with the new exit code 6.
+- A-025-03: native null-DACL creation removed: `--without-null-dacl`
+  withdrawn (now an unknown option), `testVariantLauncher` refuses
+  descriptors outside `NATIVE_DESCRIPTORS`, S3-W10 creates only
+  `empty-dacl` and reports the excluded assertion; inventory counts 26
+  fully native and 1 partly native required rows.
+- A-025-04: junction removal needs lstat, probe and link type
+  (`RemovePorts.linkFacts`) to agree, with the registered target and
+  identity.
+- A-025-05: `support/stage-c-evidence.ts`; stage D accepts only the latest
+  stage C run as a complete clean pass for the same fingerprint and
+  binaries (no fallback).
+- A-025-06: `support/processes.ts` process ledger; every process
+  registered at its start; settled before cleanup (also after a thrown
+  body); unresolved processes preserve the fixture and stop the stage
+  regardless of `--keep-going` (`run.ts` `stopReason`).
+- Native suite report tool 0.2.0, schema 2, assignment 005B.3E.1.
+- Guide, owner decision package (E-2 (ii) text: six test descriptors,
+  never a null DACL; **not approved**), matrix, implementation record
+  section 15, PROJECT_STATUS, CLAUDE.md.
+
+#### Tests
+- New `test/s3/s25` (29), `s26` (16), `s27` (38); s22 to s24 updated.
+  S3 700/700; M0A 196/196; readiness 300/294/0/6; `test:all` exit 0;
+  both `build.sh --check` byte-identical; fingerprint `09cc0fbd40f88c0b`
+  (194 files). The new tests fail on `8c23bdd` as the findings state.
+
+#### Not changed
+- No native helper, launcher or production source change; no Windows
+  program executed. E-2 (ii), E-2 (i), E-1 not approved; S3.5, S4, S5 and
+  M0B not authorized.
+
+### Assignment 005B.3E — S3.4 native Windows fixture preparation and verification guide (new PR)
+
+#### Recorded
+- PR #12 (005B.3D, 005B.3D.1) merged by Eric on 2026-12-20 (merge
+  `63c2ac0`): S3.3 accepted as a cloud implementation (status documents
+  no longer say "stopped for Architect review").
+- Authorization (Eric, 2026-12-20): S3.4 test preparation, cloud
+  simulation and documentation only. E-12 stays approved; E-2 (ii) and
+  E-2 (i) not approved; E-1 undecided; no Windows execution and no
+  permission-setting fixture execution.
+
+#### Added
+- `test/native-s3/`: the S3 native suite for S3-W01 to S3-W30, prepared
+  and **not run**: fixture boundary S3-L39 (`support/boundary.ts`),
+  registry cleanup S3-L40 (`support/cleanup.ts`), authorization gate
+  (`support/gate.ts`), descriptor table, evidence and sanitization,
+  Windows ports, test-owned writer child, inventory with N1 to N15 and
+  J1 to J5, cases per guide stage A to E.
+- `tools/native-s3/run.ts` and the npm script `native:s3` (the only entry
+  point; refused under the test runner and every other npm script; stages
+  C and D bound to the running source fingerprint; D also needs
+  `--e2ii-approved` and a passed stage C; `--without-null-dacl` honours an
+  E-2 (ii) exclusion).
+- Cloud simulations `test/s3/s22` (fixture boundary), `s23` (cleanup:
+  EACCES, EPERM, EBUSY, ENOTEMPTY, identity change, unexpected reparse
+  point, interrupted run), `s24` (authorization separation, inventory
+  counts, descriptor verdicts), with `test/s3/support/native-fixture-ports.ts`.
+- `docs/milestones/005B.3E-S3.4-implementation-record.md` (design,
+  descriptors, cleanup guarantees, coverage, findings F-3E-1 to F-3E-9,
+  requirements outside the E-2 (ii) text) and
+  `docs/milestones/005B.3E-S3.4-windows-verification-guide.md` (Windows
+  PowerShell 5.1, stages A to E with STOP conditions).
+
+#### Changed
+- S3 matrix: S3-L39 and S3-L40 implemented; native rows reconciled
+  (section 3.2): 30 rows, 27 required, W17 optional, W08 simulation only,
+  W15 not testable within the fixture boundary; W01 read-only; W06, W07,
+  W16, W17 run under EC-3b.
+- S3 owner decision package: proposed updated E-2 (ii) text (fixture
+  boundary, seven descriptors, binaries, named pipe, test-owned process
+  termination and query, sibling junction, own renames, cleanup limits,
+  possible leftovers, `null-dacl` exclusion option). **Not approved.**
+- CLAUDE.md (native suite commands and rules), PROJECT_STATUS.md,
+  ROADMAP.md.
+
+#### Unchanged
+- No production source, native helper, launcher, readiness or
+  diagnostics tool change; no dependency. Nothing executed on Windows;
+  no Wine.
+
 ### Assignment 005B.3D.1 — S3.3 corrections after Review 024 (PR #12)
 
 #### Recorded
