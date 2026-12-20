@@ -203,6 +203,8 @@ const ANCESTORS = [
   { volumeSerial: 'a1b2c3d4', fileId: '5' },
   { volumeSerial: 'a1b2c3d4', fileId: 'a0' },
 ];
+/** The authorization frame for ANCESTORS, the chain the simulated C0 authorizes (A-023-01). */
+const FRAME = 'go 2 a1b2c3d4:5 a1b2c3d4:a0\n';
 
 /** The production launcher with its process start pointed at the fake helper (the real binary is only hashed). */
 function fakeLauncher(scenario: string, extra: object = {}): { launcher: NativeHelperLauncher; state: { child: ChildProcess | null; writes: string[] } } {
@@ -246,7 +248,7 @@ test('S3.2 protocol: the normal path over real pipes reaches workroot-ready; go 
   const { r, kinds, writes, child } = await runWith('ok', { endToEnd: true });
   assert.equal(r.outcome, 'ready', JSON.stringify(r.stop));
   assert.deepEqual(kinds, ['intent', 'helper', 'created', 'verified', 'marker', 'ready']);
-  assert.deepEqual(writes, ['go\n']);
+  assert.deepEqual(writes, [FRAME]);
   assert.ok(exitedChild(child), 'exit observed (H6)');
 });
 
@@ -309,9 +311,9 @@ test('S3.2 protocol violations after go: outcome unknown, no workroot-created, e
     ['contradictory-identity', /contradictory evidence: file-id-of-ancestor/],
     ['contradictory-volume', /contradictory evidence: volume-differs/],
     ['contradictory-sddl', /contradictory evidence: verify-ok-but-sddl-not-contract-a/],
-    ['extra-output', /after result: (unexpected line|too-many-lines)/],
-    ['too-many-lines', /after result: (unexpected line|too-many-lines)/],
-    ['stderr', /after result: stderr-output/],
+    ['extra-output', /^output violation: (unexpected-output|too-many-lines)$/],
+    ['too-many-lines', /^output violation: (unexpected-output|too-many-lines)$/],
+    ['stderr', /^output violation: stderr-output$/],
     ['exit-code', /^exit 1$/],
     ['no-result', /^result line: eof$/],
   ];
@@ -322,7 +324,7 @@ test('S3.2 protocol violations after go: outcome unknown, no workroot-created, e
       assert.equal(r.stop?.afterRecord, 'workroot-helper');
       assert.match(r.stop!.detail!, detail);
       assert.deepEqual(kinds, ['intent', 'helper'], 'helper record only: replay needs termination evidence, then the disk decides');
-      assert.deepEqual(writes, ['go\n']);
+      assert.deepEqual(writes, [FRAME]);
       assert.ok(exitedChild(child));
     });
   }
@@ -348,7 +350,7 @@ test('S3.2 session: unconfirmed termination stays unconfirmed (elapsed time prov
   try {
     const ready = await s.readLine(3000);
     assert.equal(ready.kind, 'line');
-    await s.sendGo();
+    assert.deepEqual(await s.sendGo(FRAME), { kind: 'sent' });
     assert.equal((await s.readLine(3000)).kind, 'line');
     assert.deepEqual(await s.waitExit(200), { kind: 'timeout' });
     await s.terminate(); // SIGTERM is ignored by this fake
@@ -364,6 +366,6 @@ test('S3.2 session: a process that never started reports no process ID and a not
   assert.equal(s.spawnedPid, null);
   assert.deepEqual(await s.readLine(5), { kind: 'violation', detail: 'spawn-failed' });
   assert.deepEqual(await s.waitExit(5), { kind: 'exited', code: -1 });
-  await s.sendGo(); // never written anywhere
+  assert.deepEqual(await s.sendGo(FRAME), { kind: 'failed', detail: 'not-started' }); // never written anywhere
   assert.equal(HELPER_EXIT.RESULT, 0);
 });

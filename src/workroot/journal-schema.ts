@@ -46,16 +46,18 @@ export const RECORD_KINDS = [
 export type RecordKind = (typeof RECORD_KINDS)[number];
 
 /**
- * Helper refusal codes (protocol 1, final in 005B.3C; PROTOCOL.md section 6).
+ * Helper refusal codes (protocol 2, 005B.3C.1; PROTOCOL.md section 6).
  * 005B.3C added ancestor-not-directory, token-integrity, token-appcontainer,
  * token-impersonating, token-uncertain, os-error and fixture-boundary (test
- * variant only); existing journals stay readable (only additions).
+ * variant only); 005B.3C.1 added ancestor-identity-mismatch (A-023-01);
+ * existing journals stay readable (only additions).
  */
 export const REFUSAL_REASONS = [
   'exists',
   'parent-missing',
   'ancestor-reparse',
   'ancestor-not-directory',
+  'ancestor-identity-mismatch',
   'path-not-canonical',
   'unsupported-volume',
   'token-elevated',

@@ -15,7 +15,8 @@
  *   cmd <u16hex>              -> "ok <pathhex> <descriptor> <fault>" | "usage"
  *   lex <u16hex>              -> "<code>" (0 ok, 1 V1, 2 V2, 3 V3)
  *   anc <u16hex>              -> "<n> <end>,<end>,..."
- *   go <bytehex>              -> "<state>" (0 incomplete, 1 ok, 2 malformed)
+ *   auth <bytehex>            -> "<status> <count> <vs>:<fid>,..." (0 ok, 1 empty, 2 incomplete, 3 malformed)
+ *   chain <bytehex> <vs:fid,...|->  -> "1" | "0" (pinned chain equals the frame) | "x" (frame not ok)
  *   fix <temphex> <u16hex>    -> "1" | "0" | "na" (production build)
  *   sddl <u16hex>             -> "1 <ascii>" | "0"
  *   deadline <created> <now>  -> "1" | "0"
@@ -112,9 +113,34 @@ int main(void) {
       printf("%zu ", c);
       for (size_t i = 0; i < c; i++) printf(i == 0 ? "%zu" : ",%zu", ends[i]);
       printf("\n");
-    } else if (strcmp(op, "go") == 0) {
+    } else if (strcmp(op, "auth") == 0) {
       size_t n = parse_bytehex(f1, bytes, MAX_IN);
-      printf("%d\n", hp_go_state(bytes, n));
+      static HpAuth au;
+      int st = hp_parse_auth(bytes, n, &au);
+      printf("%d %zu", st, au.count);
+      for (size_t i = 0; i < au.count; i++) printf(i == 0 ? " %x:%llx" : ",%x:%llx", (unsigned)au.anc[i].volume_serial, (unsigned long long)au.anc[i].file_id);
+      printf("\n");
+    } else if (strcmp(op, "chain") == 0) {
+      size_t n = parse_bytehex(f1, bytes, MAX_IN);
+      static HpAuth au;
+      static HpAncestor obs[HP_MAX_COMPONENTS + 8];
+      size_t m = 0;
+      if (strcmp(f2, "-") != 0) {
+        char *save2 = NULL;
+        for (char *t = strtok_r(f2, ",", &save2); t != NULL && m < HP_MAX_COMPONENTS + 8; t = strtok_r(NULL, ",", &save2)) {
+          char *colon = strchr(t, ':');
+          if (colon == NULL) {
+            fprintf(stderr, "bad chain\n");
+            exit(2);
+          }
+          *colon = 0;
+          obs[m].volume_serial = (uint32_t)strtoul(t, NULL, 16);
+          obs[m].file_id = (uint64_t)strtoull(colon + 1, NULL, 16);
+          m++;
+        }
+      }
+      if (hp_parse_auth(bytes, n, &au) != HP_AUTH_OK) printf("x\n");
+      else printf("%d\n", hp_chain_equal(&au, obs, m));
     } else if (strcmp(op, "fix") == 0) {
 #ifdef BOARDROOM_WORKROOT_TESTING
       static uint16_t b[MAX_IN];

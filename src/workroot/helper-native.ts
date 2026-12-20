@@ -15,7 +15,7 @@
  *      non-detached, standard input/output/error as pipes, no shell, the
  *      exact command line `"<helper>" create "<target>"` (test variant:
  *      plus a fixed descriptor and fault name), a minimal environment, and
- *      a HelperSession that enforces the line rules of protocol 1.
+ *      a HelperSession that enforces the line rules of protocol 2.
  *
  * Nothing here is connected to a user-facing command (S4) or to the
  * readiness tool (005B.3D). Nothing here runs on the cloud host except
@@ -37,12 +37,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lexicalCheck } from '../readiness/work-root.ts';
-import { EXIT_NOT_STARTED, EXIT_SIGNALLED, GO_MESSAGE, HELPER_LINE_MAX_BYTES, HELPER_STDOUT_MAX_BYTES, type HelperLauncher, type HelperSession, type HelperVariant, parseReady, type ReadLine, readyContradiction, type WaitExit } from './helper-protocol.ts';
+import { AUTH_SEND_TIMEOUT_MS, EXIT_NOT_STARTED, EXIT_SIGNALLED, HELPER_LINE_MAX_BYTES, HELPER_STDOUT_MAX_BYTES, type HelperLauncher, type HelperSession, type HelperVariant, type OutputCompletion, parseReady, type ReadLine, readyContradiction, type SendGo, type WaitExit } from './helper-protocol.ts';
 
 /** SHA-256 of native/win-workroot-helper/bin/boardroom-workroot.exe (production). */
-export const PINNED_WORKROOT_HELPER_SHA256 = '4c3384007e039b95f99471c37e5650fb01138a903ff5571e2d973afe513abc0b';
+export const PINNED_WORKROOT_HELPER_SHA256 = '9cf14beee3a2f4ba24f0b167bccf2a484c3b447371ab30df1fce701f07ffdc76';
 /** SHA-256 of test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe (test only). */
-export const PINNED_WORKROOT_TESTVARIANT_SHA256 = '50c0aad8e2facd580d53fdb5348ad977c7c23b314c1a904216a559fdece20af7';
+export const PINNED_WORKROOT_TESTVARIANT_SHA256 = 'e5b0e7fff8e79d6ff05796e5fcf7fd38cc6469220237aa12f6edd676c38e0d76';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PRODUCTION_HELPER_PATH = path.join(REPO_ROOT, 'native', 'win-workroot-helper', 'bin', 'boardroom-workroot.exe');
@@ -215,11 +215,22 @@ export function buildHelperSpawn(helper: VerifiedHelper, target: string, env: Re
 
 type Waiter = () => void;
 
+/** Lifecycle of one output stream (A-023-02). */
+interface StreamState {
+  ended: boolean;
+  closed: boolean;
+}
+
 /**
- * One helper process, read under protocol 1's line rules (S3-L14):
+ * One helper process, read under protocol 2's line rules (S3-L14):
  * printable ASCII lines of at most 4096 bytes ending in a line feed, at
  * most two of them, nothing on standard error, the first one the ready
  * line of the expected variant naming the started process.
+ *
+ * Output completion is tracked separately from the process exit
+ * (A-023-02): both streams must end and close without error, standard
+ * error must stay empty and no line may be left unread. The first
+ * violation is kept and reported by both readLine and completion.
  */
 export class NativeHelperSession implements HelperSession {
   readonly spawnedPid: number | null;
@@ -229,9 +240,11 @@ export class NativeHelperSession implements HelperSession {
   private total = 0;
   private lineCount = 0;
   private ended = false;
-  private broken = false;
+  private violation: string | null = null;
   private exitCode: number | null = null;
   private goSent = false;
+  private readonly out: StreamState = { ended: false, closed: false };
+  private readonly err: StreamState = { ended: false, closed: false };
   private readonly waiters = new Set<Waiter>();
   private readonly expect: { variant: HelperVariant; spawnCalledMs: number };
   private readonly now: () => number;
@@ -256,12 +269,42 @@ export class NativeHelperSession implements HelperSession {
       this.exitCode = typeof code === 'number' ? code : signal !== null ? EXIT_SIGNALLED : EXIT_SIGNALLED;
       this.notify();
     });
-    child.stdin?.on('error', () => undefined); // writing to a helper that has exited is not an error here
-    child.stdout?.on('data', (b: Buffer) => this.onStdout(b));
-    child.stdout?.on('end', () => this.onEnd());
-    child.stdout?.on('error', () => this.onEnd());
-    child.stderr?.on('data', () => this.fail('stderr-output'));
-    child.stderr?.on('error', () => undefined);
+    child.stdin?.on('error', () => undefined); // reported through sendGo's own completion, never as success
+    const stdout = child.stdout;
+    const stderr = child.stderr;
+    if (stdout === null || stdout === undefined) {
+      this.fail('stdout-missing');
+      this.ended = true;
+    } else {
+      stdout.on('data', (b: Buffer) => this.onStdout(b));
+      stdout.on('end', () => this.onStdoutEnd());
+      stdout.on('error', () => {
+        this.fail('stdout-error');
+        this.ended = true;
+        this.notify();
+      });
+      stdout.on('close', () => {
+        if (!this.out.ended) this.fail('stdout-closed-before-end');
+        this.out.closed = true;
+        this.ended = true;
+        this.notify();
+      });
+    }
+    if (stderr === null || stderr === undefined) {
+      this.fail('stderr-missing');
+    } else {
+      stderr.on('data', () => this.fail('stderr-output'));
+      stderr.on('end', () => {
+        this.err.ended = true;
+        this.notify();
+      });
+      stderr.on('error', () => this.fail('stderr-error'));
+      stderr.on('close', () => {
+        if (!this.err.ended) this.fail('stderr-closed-before-end');
+        this.err.closed = true;
+        this.notify();
+      });
+    }
   }
 
   private notify(): void {
@@ -269,26 +312,26 @@ export class NativeHelperSession implements HelperSession {
   }
 
   private fail(detail: string): void {
-    if (this.broken) return;
-    this.broken = true; // one violation is enough; nothing after it is trusted
+    if (this.violation !== null) return; // one violation is enough; nothing after it is trusted
+    this.violation = detail;
     this.queue.push({ kind: 'violation', detail });
     this.notify();
   }
 
   private onStdout(b: Buffer): void {
-    if (this.broken) return;
+    if (this.violation !== null) return;
     this.total += b.length;
     if (this.total > HELPER_STDOUT_MAX_BYTES) {
       this.fail('stdout-too-large');
       return;
     }
     this.partial = Buffer.concat([this.partial, b]);
-    for (let i = this.partial.indexOf(0x0a); i !== -1 && !this.broken; i = this.partial.indexOf(0x0a)) {
+    for (let i = this.partial.indexOf(0x0a); i !== -1 && this.violation === null; i = this.partial.indexOf(0x0a)) {
       const raw = this.partial.subarray(0, i);
       this.partial = this.partial.subarray(i + 1);
       this.onLine(raw);
     }
-    if (!this.broken && this.partial.length > HELPER_LINE_MAX_BYTES) this.fail('line-too-long');
+    if (this.violation === null && this.partial.length > HELPER_LINE_MAX_BYTES) this.fail('line-too-long');
   }
 
   private onLine(raw: Buffer): void {
@@ -309,8 +352,9 @@ export class NativeHelperSession implements HelperSession {
     this.notify();
   }
 
-  private onEnd(): void {
-    if (!this.broken && this.partial.length > 0) this.fail('unterminated-line');
+  private onStdoutEnd(): void {
+    if (this.partial.length > 0) this.fail('unterminated-line');
+    this.out.ended = true;
     this.ended = true;
     this.notify();
   }
@@ -340,24 +384,65 @@ export class NativeHelperSession implements HelperSession {
     return this.ended ? { kind: 'eof' } : { kind: 'timeout' };
   }
 
-  async sendGo(): Promise<void> {
-    if (this.goSent || this.child === null || this.spawnedPid === null) return; // go is sent at most once
-    this.goSent = true;
+  /**
+   * H4 (A-023-03): writes the one authorization frame and closes standard
+   * input. 'sent' only when the write completed and the stream finished
+   * (flushed to the pipe and ended) without error within the bound.
+   */
+  async sendGo(frame: string): Promise<SendGo> {
+    if (this.goSent) return { kind: 'failed', detail: 'already-sent' };
+    this.goSent = true; // at most one attempt, whatever its outcome
+    if (this.child === null || this.spawnedPid === null) return { kind: 'failed', detail: 'not-started' };
     const stdin = this.child.stdin;
-    if (stdin === null || stdin.destroyed || !stdin.writable) return;
-    await new Promise<void>((resolve) => {
-      stdin.write(GO_MESSAGE, 'ascii', () => resolve());
+    if (stdin === null || stdin === undefined || stdin.destroyed || !stdin.writable) return { kind: 'failed', detail: 'stdin-unavailable' };
+    return new Promise<SendGo>((resolve) => {
+      let done = false;
+      const finish = (r: SendGo): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(r);
+      };
+      const timer = setTimeout(() => finish({ kind: 'failed', detail: 'stdin-timeout' }), AUTH_SEND_TIMEOUT_MS);
+      stdin.once('error', () => finish({ kind: 'failed', detail: 'stdin-error' }));
+      stdin.once('finish', () => finish({ kind: 'sent' })); // every byte handed to the pipe, then the pipe closed
+      stdin.once('close', () => finish(stdin.writableFinished ? { kind: 'sent' } : { kind: 'failed', detail: 'stdin-closed' }));
+      try {
+        stdin.write(frame, 'ascii', (e) => {
+          if (e) finish({ kind: 'failed', detail: 'stdin-error' });
+        });
+        stdin.end();
+      } catch {
+        finish({ kind: 'failed', detail: 'stdin-error' });
+      }
     });
   }
 
   async closeInput(): Promise<void> {
-    // destroy() closes the pipe handle, so the helper reads end of input (H5).
+    // destroy() closes the pipe handle, so the helper reads end of input without a frame (H5).
     this.child?.stdin?.destroy();
   }
 
   async waitExit(timeoutMs: number): Promise<WaitExit> {
     await this.wait(() => this.exitCode !== null, timeoutMs);
     return this.exitCode !== null ? { kind: 'exited', code: this.exitCode } : { kind: 'timeout' };
+  }
+
+  private streamsDone(): boolean {
+    return this.out.ended && this.out.closed && this.err.ended && this.err.closed;
+  }
+
+  async completion(timeoutMs: number): Promise<OutputCompletion> {
+    await this.wait(() => this.violation !== null || (this.streamsDone() && this.exitCode !== null), timeoutMs);
+    if (this.violation !== null) return { kind: 'violation', detail: this.violation };
+    if (this.queue.length > 0) return { kind: 'violation', detail: 'unexpected-output' };
+    if (this.exitCode === null) return { kind: 'unresolved', detail: 'exit-not-observed' };
+    const open: string[] = [];
+    if (!this.out.ended) open.push('stdout-not-ended');
+    else if (!this.out.closed) open.push('stdout-not-closed');
+    if (!this.err.ended) open.push('stderr-not-ended');
+    else if (!this.err.closed) open.push('stderr-not-closed');
+    return open.length === 0 ? { kind: 'clean' } : { kind: 'unresolved', detail: open.join(',') };
   }
 
   async terminate(): Promise<void> {

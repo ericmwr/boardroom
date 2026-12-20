@@ -1,6 +1,6 @@
 /**
  * Fake native helper for the S3.2 wrapper tests (Assignment 005B.3C, EC-2
- * only). A real child process that speaks helper protocol 1 over real pipes
+ * only). A real child process that speaks helper protocol 2 over real pipes
  * so NativeHelperSession is exercised end to end on Linux, with scripted
  * deviations. It creates nothing, touches no file and starts nothing.
  *
@@ -8,10 +8,11 @@
  *
  * config: { identity, ancestors, sddl? } for created results.
  */
+import { AUTH_FRAME_MAX_BYTES, HELPER_PROTOCOL, parseAuthorizationFrame } from '../../../src/workroot/helper-protocol.ts';
 import { CONTRACT_A_SDDL, createdLine, readyLine, refusedLine, unverifiableLine } from './protocol-lines.ts';
 
 const scenario = process.argv[2] ?? 'ok';
-const config = JSON.parse(process.argv[3] ?? '{}') as { identity?: { volumeSerial: string; fileId: string; creationTime?: string }; ancestors?: { volumeSerial: string; fileId: string }[]; sddl?: string };
+const config = JSON.parse(process.argv[3] ?? '{}') as { identity?: { volumeSerial: string; fileId: string; creationTime?: string }; ancestors?: { volumeSerial: string; fileId: string }[]; sddl?: string; deadlineMs?: number };
 
 const toFiletime = (ms: number): bigint => (BigInt(Math.floor(ms)) + 11644473600000n) * 10000n;
 const started = toFiletime(Date.now() - process.uptime() * 1000);
@@ -64,27 +65,47 @@ switch (scenario) {
 
 if (scenario === 'exit-before-go') exit(0);
 
-let got = '';
+// H5 (protocol 2): read standard input to its end, then accept exactly one complete frame
+// whose chain equals the one this fake "pins" (config.ancestors), as the native helper does.
+const chunks: Buffer[] = [];
+let size = 0;
+let settled = false;
+const settle = (): boolean => {
+  if (settled) return false;
+  settled = true;
+  clearTimeout(deadline);
+  return true;
+};
 const deadline = setTimeout(() => {
+  if (!settle()) return;
   out(`${refusedLine('deadline-exceeded')}\n`);
   exit(0);
-}, 5000);
+}, config.deadlineMs ?? 5000);
 process.stdin.on('data', (b: Buffer) => {
-  got += b.toString('latin1');
-  if (got.length < 3 && 'go\n'.startsWith(got)) return;
-  clearTimeout(deadline);
-  if (got !== 'go\n') {
-    out('{"protocol":1,"phase":"not-authorized","reason":"malformed"}\n');
+  if (settled) return;
+  chunks.push(b);
+  size += b.length;
+  if (size > AUTH_FRAME_MAX_BYTES && settle()) {
+    out(`{"protocol":${HELPER_PROTOCOL},"phase":"not-authorized","reason":"malformed"}\n`);
+    exit(3);
+  }
+});
+process.stdin.on('end', () => {
+  if (!settle()) return;
+  const parsed = parseAuthorizationFrame(Buffer.concat(chunks));
+  if (parsed.kind !== 'ok') {
+    const reason = parsed.kind === 'empty' ? 'eof' : parsed.kind;
+    out(`{"protocol":${HELPER_PROTOCOL},"phase":"not-authorized","reason":"${reason}"}\n`);
     exit(3);
     return;
   }
-  setTimeout(afterGo, 5); // a second message right behind go would arrive here first in a real pipe; not modelled
-});
-process.stdin.on('end', () => {
-  if (got === 'go\n') return;
-  clearTimeout(deadline);
-  out('{"protocol":1,"phase":"not-authorized","reason":"eof"}\n');
-  exit(3);
+  const pinned = config.ancestors ?? [{ volumeSerial: 'a1b2c3d4', fileId: '5' }];
+  if (scenario !== 'ignore-chain' && (parsed.ancestors.length !== pinned.length || parsed.ancestors.some((a, i) => a.volumeSerial !== pinned[i]!.volumeSerial || a.fileId !== pinned[i]!.fileId))) {
+    out(`${refusedLine('ancestor-identity-mismatch')}\n`);
+    exit(0);
+    return;
+  }
+  setTimeout(afterGo, 5);
 });
 
 function afterGo(): void {

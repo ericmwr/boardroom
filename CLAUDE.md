@@ -217,9 +217,14 @@ steps.
 Native helper rules (005B.3C, S3.2; E-12 option A approved by Eric):
 `native/win-workroot-helper/` holds the only code that creates a work
 root; it makes exactly one `CreateDirectoryW` call with the protected
-contract A descriptor, does nothing on the file system before `go`,
+contract A descriptor, does nothing on the file system before its
+authorization (protocol 2: one frame naming the C0 ancestor chain, then
+end of input), refuses before creating unless the pinned chain equals
+that chain (A-023-01),
 never adopts, removes, renames or changes the permissions of anything,
-and reports by protocol 1 (`PROTOCOL.md`). Any change to `helper.c` or
+and reports by protocol 2 (`PROTOCOL.md`); the wrapper accepts a result
+only after the observed exit and clean completion of both output streams
+(A-023-02). Any change to `helper.c` or
 `helper-pure.h` requires a rebuild with `build.sh`, updated
 `SHA256SUMS` and both pins in `src/workroot/helper-native.ts`, and
 review. Test-only behaviour lives only under

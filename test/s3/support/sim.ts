@@ -11,7 +11,7 @@
 import { type C0Observation, type C4Observation, type Checkpoint, type JournalStore, type ResumePreflight, type SessionObservation, type WorkRootPorts, SimulatedCrash, type MarkerWrite, type AttemptsCreate } from '../../../src/workroot/creation.ts';
 import { type ContractJEvidence } from '../../../src/workroot/journal.ts';
 import { type AncestorIdentity, type CreatedVerify, type FileIdentity, type JournalRecord, type RecordBody, type RecordKind, pathDigestOf, serializeRecord, sha256Hex, common } from '../../../src/workroot/journal-schema.ts';
-import type { HelperLauncher, HelperSession, ReadLine, WaitExit } from '../../../src/workroot/helper-protocol.ts';
+import { type HelperLauncher, type HelperSession, type OutputCompletion, parseAuthorizationFrame, type ReadLine, type SendGo, type WaitExit } from '../../../src/workroot/helper-protocol.ts';
 import { createdLine, readyLine, refusedLine, unverifiableLine } from './protocol-lines.ts';
 import type { AttemptsObservation, DiskObservation, MarkerObservation, OracleAnswer, ProcessOracle } from '../../../src/workroot/replay.ts';
 import { FakeLockRegistry, type LockProvider } from '../../../src/workroot/writer-lock.ts';
@@ -189,8 +189,12 @@ export class SimStore implements JournalStore {
 export interface HelperScript {
   ready?: 'ok' | 'eof' | 'timeout' | 'malformed' | 'extra-field' | 'oversize' | 'wrong-pid' | 'violation' | 'result-first';
   onGo?: 'create' | 'suspend' | { refuse: string } | 'malformed' | 'unknown-field' | 'unknown-code' | 'oversize' | 'no-line' | 'duplicate-ready' | 'unverifiable' | 'contradictory' | 'violation' | 'exit-before-go';
-  /** What follows the result line (005B.3C): nothing (default), another line, or a stream violation. */
-  trailing?: 'none' | 'extra-line' | 'violation' | 'no-end';
+  /** Output completion after the exit (A-023-02): clean (default), another line, a stream violation, standard-error output, a stream error, or never finished. */
+  trailing?: 'none' | 'extra-line' | 'violation' | 'no-end' | 'stderr' | 'stream-error';
+  /** The chain the helper finds when it pins the ancestors (A-023-01; default: the world's). */
+  pinned?: AncestorIdentity[];
+  /** Delivery of the authorization frame (A-023-03): delivered (default) or failed. */
+  sendGo?: 'ok' | 'fail';
   verify?: CreatedVerify;
   helperAncestors?: AncestorIdentity[];
   exitCode?: number;
@@ -205,6 +209,8 @@ export class SimHelperSession implements HelperSession {
   readonly creationTime: string;
   readonly spawnedPid: number | null;
   go = false;
+  /** The authorization frame received, if any. */
+  frame: string | null = null;
   inputClosed = false;
   exited = false;
   created = false;
@@ -253,13 +259,7 @@ export class SimHelperSession implements HelperSession {
       return { kind: 'line', text: this.readyText() };
     }
     if (!this.go) return { kind: 'eof' };
-    if (this.resultRead) {
-      const t = this.script.trailing ?? 'none';
-      if (t === 'extra-line') return { kind: 'line', text: this.readyText() };
-      if (t === 'violation') return { kind: 'violation', detail: 'unterminated-line' };
-      if (t === 'no-end') return { kind: 'timeout' };
-      return { kind: 'eof' };
-    }
+    if (this.resultRead) return { kind: 'eof' };
     if (this.result === null) return this.exited ? { kind: 'eof' } : { kind: 'timeout' };
     this.resultRead = true;
     if (this.result === '<violation>') return { kind: 'violation', detail: 'line-too-long' };
@@ -281,10 +281,30 @@ export class SimHelperSession implements HelperSession {
     this.result = createdLine({ identity, ancestors: this.script.helperAncestors ?? this.world.ancestors, verify: this.script.verify ?? 'ok' });
   }
 
-  async sendGo(): Promise<void> {
+  async sendGo(frame: string): Promise<SendGo> {
     this.log.push('go');
-    if (this.go || this.inputClosed || this.exited) return; // go is accepted once only; a helper that exited reads nothing
+    if (this.go || this.inputClosed || this.exited) return { kind: 'failed', detail: 'stdin-unavailable' }; // a helper that exited reads nothing
+    if ((this.script.sendGo ?? 'ok') === 'fail') {
+      this.inputClosed = true;
+      return { kind: 'failed', detail: 'stdin-error' };
+    }
     this.go = true;
+    this.frame = frame;
+    this.inputClosed = true; // the frame is followed by end of input
+    // H5 and A-023-01 as the native helper does them: one complete frame, then the pinned chain must equal it.
+    const parsed = parseAuthorizationFrame(Buffer.from(frame, 'latin1'));
+    if (parsed.kind !== 'ok') {
+      this.result = null;
+      this.notAuthorized = true;
+      this.exit();
+      return { kind: 'sent' };
+    }
+    const pinned = this.script.pinned ?? this.world.ancestors;
+    if (parsed.ancestors.length !== pinned.length || parsed.ancestors.some((a, i) => a.volumeSerial !== pinned[i]!.volumeSerial || a.fileId !== pinned[i]!.fileId)) {
+      this.result = refusedLine('ancestor-identity-mismatch');
+      if ((this.script.exit ?? 'normal') === 'normal') this.exit();
+      return { kind: 'sent' };
+    }
     const g = this.script.onGo ?? 'create';
     if (g === 'create') this.doCreate();
     else if (g === 'suspend' || g === 'no-line') this.result = null;
@@ -312,6 +332,20 @@ export class SimHelperSession implements HelperSession {
     } else if (g === 'exit-before-go') this.result = null;
     else this.result = refusedLine(g.refuse);
     if ((this.script.exit ?? 'normal') === 'normal' && g !== 'suspend') this.exit();
+    return { kind: 'sent' };
+  }
+
+  private notAuthorized = false;
+
+  async completion(): Promise<OutputCompletion> {
+    if (!this.exited) return { kind: 'unresolved', detail: 'exit-not-observed' };
+    const t = this.script.trailing ?? 'none';
+    if (t === 'extra-line') return { kind: 'violation', detail: 'unexpected-output' };
+    if (t === 'violation') return { kind: 'violation', detail: 'unterminated-line' };
+    if (t === 'stderr') return { kind: 'violation', detail: 'stderr-output' };
+    if (t === 'stream-error') return { kind: 'violation', detail: 'stdout-error' };
+    if (t === 'no-end') return { kind: 'unresolved', detail: 'stdout-not-ended' };
+    return { kind: 'clean' };
   }
 
   async closeInput(): Promise<void> {
@@ -321,7 +355,7 @@ export class SimHelperSession implements HelperSession {
   }
 
   async waitExit(): Promise<WaitExit> {
-    return this.exited ? { kind: 'exited', code: this.script.exitCode ?? (this.go ? 0 : 3) } : { kind: 'timeout' };
+    return this.exited ? { kind: 'exited', code: this.script.exitCode ?? (this.go && !this.notAuthorized ? 0 : 3) } : { kind: 'timeout' };
   }
 
   async terminate(): Promise<void> {

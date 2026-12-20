@@ -24,7 +24,7 @@
  */
 import { type ContractJEvidence, analyzeJournal, crossRecordViolation, sequenceViolation } from './journal.ts';
 import { type AncestorIdentity, ancestorsEqual, common, type FileIdentity, identityEquals, type IntentRecord, type JournalRecord, MAX_JOURNAL_BYTES, MAX_RECORD_BYTES, type RecordBody, type RecordKind, parseLine, serializeRecord, type VerifyFailedCheck } from './journal-schema.ts';
-import { awaitExit, createdContradiction, type HelperLauncher, type HelperSession, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS, TRAILING_WAIT_MS } from './helper-protocol.ts';
+import { authorizationFrame, awaitExit, createdContradiction, type HelperLauncher, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS, STREAM_COMPLETION_MS } from './helper-protocol.ts';
 import { type Classification, classifyPath, type DiskObservation, type ProcessOracle, type RootHistory, selectPath, type WorkRootStatus } from './replay.ts';
 import { acquireBounded, type LockProvider } from './writer-lock.ts';
 
@@ -541,14 +541,6 @@ export class SimulatedCrash extends Error {
 }
 const isCrash = (e: unknown): boolean => e instanceof SimulatedCrash;
 
-/** After the result line and the exit: only the end of output may follow. Returns a violation detail, or null. */
-async function trailingOutput(session: HelperSession): Promise<string | null> {
-  const t = await session.readLine(TRAILING_WAIT_MS);
-  if (t.kind === 'eof') return null;
-  if (t.kind === 'violation') return `after result: ${t.detail}`;
-  return t.kind === 'line' ? 'after result: unexpected line' : 'after result: output did not end';
-}
-
 function stop(result: TransactionResult, cause: StopCause, afterRecord: RecordKind | null, detail: string | null = null, status: WorkRootStatus | null = null): TransactionResult {
   result.outcome = 'stopped';
   result.stop = { cause, afterRecord, detail };
@@ -560,6 +552,11 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
   const rootId = intent.rootId;
   result.rootIdPrefix = prefix(rootId);
   const base = () => common(rootId, ports.now());
+
+  // A-023-01: the frame that binds the helper to the exact ancestor chain this C0 authorized.
+  // Built before C1: evidence that cannot be stated in the helper's forms starts nothing.
+  const frame = authorizationFrame(c0.ancestorIdentities);
+  if (frame === null) return stop(result, 'helper-protocol', null, 'authorization: ancestor evidence not in helper form');
 
   // C1: intent (built and sized before the capacity check), durable before C2.
   const a1 = await appendRecord(ports, result, intent, size);
@@ -586,7 +583,14 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
     return stop(result, a2, 'workroot-helper');
   }
   await cp('after-helper-record');
-  await session.sendGo(); // H4
+  const sent = await session.sendGo(frame); // H4: one frame, then end of input (A-023-03)
+  if (sent.kind !== 'sent') {
+    // Not delivered as a whole: never treated as authorized. The helper may still have read it,
+    // so nothing about creation is journaled; replay lets the disk decide (R1/R2).
+    await session.closeInput();
+    const code = await awaitExit(session);
+    return stop(result, code === null ? 'helper-exit-unobserved' : 'helper-protocol', 'workroot-helper', `authorization not delivered: ${sent.detail}`);
+  }
   await cp('after-go');
   const resultLine = await session.readLine(RESULT_TIMEOUT_MS);
   const parsed = resultLine.kind === 'line' ? parseResult(resultLine.text) : null;
@@ -595,9 +599,10 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
   if (exitCode === null) return stop(result, 'helper-exit-unobserved', 'workroot-helper');
   if (parsed === null) return stop(result, 'helper-protocol', 'workroot-helper', resultLine.kind === 'violation' ? `result line: ${resultLine.detail}` : `result line: ${resultLine.kind}`);
   if (exitCode !== 0) return stop(result, 'helper-protocol', 'workroot-helper', `exit ${exitCode}`);
-  // Nothing may follow the result line (005B.3C): further output, standard-error output or an unterminated line is a violation.
-  const trailing = await trailingOutput(session);
-  if (trailing !== null) return stop(result, 'helper-protocol', 'workroot-helper', trailing);
+  // A-023-02: after the observed exit, both output streams must end and close cleanly: no further line,
+  // no standard-error byte, no stream error, bounded. Anything else is a protocol failure (no ownership).
+  const streams = await session.completion(STREAM_COMPLETION_MS);
+  if (streams.kind !== 'clean') return stop(result, 'helper-protocol', 'workroot-helper', `output ${streams.kind}: ${streams.detail}`);
   const contradiction = parsed.outcome === 'created' ? createdContradiction(ready, parsed) : null;
   if (contradiction !== null) return stop(result, 'helper-protocol', 'workroot-helper', `contradictory evidence: ${contradiction}`);
   const outcome = parsed;

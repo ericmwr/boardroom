@@ -27,11 +27,11 @@
 #include <stdint.h>
 
 /* ------------------------------------------------------------------------- */
-/* Fixed limits (protocol 1; native/win-workroot-helper/PROTOCOL.md).        */
+/* Fixed limits (protocol 2; native/win-workroot-helper/PROTOCOL.md).        */
 /* ------------------------------------------------------------------------- */
 
-#define HP_PROTOCOL 1
-#define HP_HELPER_VERSION "1.0.0"
+#define HP_PROTOCOL 2
+#define HP_HELPER_VERSION "2.0.0"
 /* Whole command line, UTF-16 units, without the terminator. */
 #define HP_MAX_CMDLINE 1024u
 /* V3: the work root is at most 100 UTF-16 units (ADR-007). */
@@ -42,18 +42,28 @@
 #define HP_MAX_LINE 4096u
 /* The SDDL read back from the new folder, ASCII. */
 #define HP_MAX_SDDL 512u
-/* The authorization message is exactly these three bytes. */
-#define HP_GO_LEN 3u
+/*
+ * The authorization frame (005B.3C.1, A-023-01 and A-023-03):
+ * "go <n>" then n times " <volumeSerial>:<fileId>", one line feed, then end
+ * of input. Longest frame: 5 + 50 * 26 + 1 = 1306 bytes.
+ */
+#define HP_AUTH_MAX 1400u
 
 /* Exit codes (PROTOCOL.md section 7). */
 #define HP_EXIT_RESULT 0u          /* a well-formed result line was written */
 #define HP_EXIT_USAGE 2u           /* command line not in the accepted shape */
-#define HP_EXIT_NOT_AUTHORIZED 3u  /* no valid go: end of input, malformed or duplicate */
+#define HP_EXIT_NOT_AUTHORIZED 3u  /* no complete authorization frame followed by end of input */
 #define HP_EXIT_INTERNAL 4u        /* standard output unusable or process times unavailable */
 #define HP_EXIT_FAULT 70u          /* test variant only: exit-after-create */
 
 /* Provided by the C runtime on the host, and by helper.c on Windows. */
 void *memcpy(void *dst, const void *src, size_t n);
+
+/* One file identity as the helper reports and compares it. */
+typedef struct {
+  uint32_t volume_serial;
+  uint64_t file_id;
+} HpAncestor;
 
 /* ------------------------------------------------------------------------- */
 /* Test-variant enumerations (fixed; no free-form input).                    */
@@ -302,19 +312,98 @@ static size_t hp_ancestor_ends(const uint16_t *p, size_t n, size_t *ends, size_t
 }
 
 /* ------------------------------------------------------------------------- */
-/* Authorization message (PROTOCOL.md section 4).                            */
+/* Authorization frame (PROTOCOL.md section 4; protocol 2).                  */
 /* ------------------------------------------------------------------------- */
 
-enum { HP_GO_INCOMPLETE = 0, HP_GO_OK = 1, HP_GO_MALFORMED = 2 };
+/* The ancestor chain the writer authorized (C0), drive root first. */
+typedef struct {
+  size_t count;
+  HpAncestor anc[HP_MAX_COMPONENTS];
+} HpAuth;
 
-/* Classifies the bytes received so far: exactly "go\n" is OK; a strict prefix is incomplete; anything else malformed. */
-static int hp_go_state(const unsigned char *b, size_t n) {
-  static const unsigned char go[HP_GO_LEN] = {'g', 'o', '\n'};
-  if (n > HP_GO_LEN) return HP_GO_MALFORMED;
-  for (size_t k = 0; k < n; k++) {
-    if (b[k] != go[k]) return HP_GO_MALFORMED;
+enum { HP_AUTH_OK = 0, HP_AUTH_EMPTY = 1, HP_AUTH_INCOMPLETE = 2, HP_AUTH_MALFORMED = 3 };
+
+/*
+ * Canonical lowercase hexadecimal, no leading zeros ("0" for zero), at most
+ * max_digits digits, starting at *i and ending before a non-hex byte.
+ */
+static int hp_auth_hex(const unsigned char *b, size_t end, size_t *i, unsigned max_digits, uint64_t *out) {
+  size_t k = *i;
+  uint64_t v = 0;
+  unsigned digits = 0;
+  while (k < end) {
+    unsigned char c = b[k];
+    unsigned d;
+    if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+    else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a') + 10u;
+    else break;
+    if (digits == 1u && v == 0u) return 0; /* leading zero */
+    if (++digits > max_digits) return 0;
+    v = (v << 4) | d;
+    k++;
   }
-  return n == HP_GO_LEN ? HP_GO_OK : HP_GO_INCOMPLETE;
+  if (digits == 0u) return 0;
+  *i = k;
+  *out = v;
+  return 1;
+}
+
+/*
+ * Classifies everything read from standard input up to end of input.
+ * Exactly one complete frame is OK. Nothing is EMPTY. Bytes without a line
+ * feed are INCOMPLETE. Anything else (a second frame, trailing bytes, a bad
+ * token, a count that does not match the entries, more than 50 entries,
+ * oversize input) is MALFORMED.
+ */
+static int hp_parse_auth(const unsigned char *b, size_t n, HpAuth *a) {
+  a->count = 0;
+  if (n == 0u) return HP_AUTH_EMPTY;
+  if (n > HP_AUTH_MAX) return HP_AUTH_MALFORMED;
+  size_t lf = 0, lfs = 0;
+  for (size_t k = 0; k < n; k++) {
+    if (b[k] == '\n') {
+      lf = k;
+      lfs++;
+    }
+  }
+  if (lfs == 0u) return HP_AUTH_INCOMPLETE;
+  if (lfs != 1u || lf != n - 1u) return HP_AUTH_MALFORMED;
+  size_t end = n - 1u;
+  if (end < 4u || b[0] != 'g' || b[1] != 'o' || b[2] != ' ') return HP_AUTH_MALFORMED;
+  size_t i = 3;
+  /* count: decimal 1..50, no leading zero */
+  uint64_t count = 0;
+  unsigned digits = 0;
+  while (i < end && b[i] >= '0' && b[i] <= '9') {
+    if (digits == 1u && count == 0u) return HP_AUTH_MALFORMED;
+    if (++digits > 2u) return HP_AUTH_MALFORMED;
+    count = count * 10u + (uint64_t)(b[i] - '0');
+    i++;
+  }
+  if (digits == 0u || count == 0u || count > HP_MAX_COMPONENTS) return HP_AUTH_MALFORMED;
+  for (size_t k = 0; k < (size_t)count; k++) {
+    if (i >= end || b[i] != ' ') return HP_AUTH_MALFORMED;
+    i++;
+    uint64_t vs = 0, fid = 0;
+    if (!hp_auth_hex(b, end, &i, 8u, &vs)) return HP_AUTH_MALFORMED;
+    if (i >= end || b[i] != ':') return HP_AUTH_MALFORMED;
+    i++;
+    if (!hp_auth_hex(b, end, &i, 16u, &fid)) return HP_AUTH_MALFORMED;
+    a->anc[k].volume_serial = (uint32_t)vs;
+    a->anc[k].file_id = fid;
+  }
+  if (i != end) return HP_AUTH_MALFORMED;
+  a->count = (size_t)count;
+  return HP_AUTH_OK;
+}
+
+/* 1 when the observed (pinned) chain is exactly the authorized one: same length, same order, same identities. */
+static int hp_chain_equal(const HpAuth *a, const HpAncestor *obs, size_t n) {
+  if (a->count != n || n == 0u || n > HP_MAX_COMPONENTS) return 0;
+  for (size_t k = 0; k < n; k++) {
+    if (a->anc[k].volume_serial != obs[k].volume_serial || a->anc[k].file_id != obs[k].file_id) return 0;
+  }
+  return 1;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -446,14 +535,14 @@ static void hp_open(HpLine *l, const char *phase) {
   hp_put_strval(l, phase);
 }
 
-/* {"protocol":1,"phase":"usage"} */
+/* {"protocol":2,"phase":"usage"} */
 static void hp_msg_usage(HpLine *l) {
   hp_open(l, "usage");
   hp_put(l, "}");
   hp_end(l);
 }
 
-/* {"protocol":1,"phase":"ready","helper":"1.0.0","variant":"production","pid":N,"creationTime":"N"} */
+/* {"protocol":2,"phase":"ready","helper":"2.0.0","variant":"production","pid":N,"creationTime":"N"} */
 static void hp_msg_ready(HpLine *l, uint32_t pid, uint64_t creation_time) {
   hp_open(l, "ready");
   hp_put(l, ",\"helper\":");
@@ -468,7 +557,7 @@ static void hp_msg_ready(HpLine *l, uint32_t pid, uint64_t creation_time) {
   hp_end(l);
 }
 
-/* {"protocol":1,"phase":"not-authorized","reason":"eof|malformed|input-error|stdin-not-pipe"} */
+/* {"protocol":2,"phase":"not-authorized","reason":"eof|incomplete|malformed|input-error|stdin-not-pipe"} */
 static void hp_msg_not_authorized(HpLine *l, const char *reason) {
   hp_open(l, "not-authorized");
   hp_put(l, ",\"reason\":");
@@ -477,7 +566,7 @@ static void hp_msg_not_authorized(HpLine *l, const char *reason) {
   hp_end(l);
 }
 
-/* {"protocol":1,"phase":"result","outcome":"refused","reason":"...","win32":N} */
+/* {"protocol":2,"phase":"result","outcome":"refused","reason":"...","win32":N} */
 static void hp_msg_refused(HpLine *l, const char *reason, uint32_t win32) {
   hp_open(l, "result");
   hp_put(l, ",\"outcome\":\"refused\",\"reason\":");
@@ -488,7 +577,7 @@ static void hp_msg_refused(HpLine *l, const char *reason, uint32_t win32) {
   hp_end(l);
 }
 
-/* {"protocol":1,"phase":"result","outcome":"created-unverifiable","win32":N}: created, but no handle could be opened. */
+/* {"protocol":2,"phase":"result","outcome":"created-unverifiable","win32":N}: created, but no handle could be opened. */
 static void hp_msg_unverifiable(HpLine *l, uint32_t win32) {
   hp_open(l, "result");
   hp_put(l, ",\"outcome\":\"created-unverifiable\",\"win32\":");
@@ -497,13 +586,9 @@ static void hp_msg_unverifiable(HpLine *l, uint32_t win32) {
   hp_end(l);
 }
 
-typedef struct {
-  uint32_t volume_serial;
-  uint64_t file_id;
-} HpAncestor;
 
 /*
- * {"protocol":1,"phase":"result","outcome":"created",
+ * {"protocol":2,"phase":"result","outcome":"created",
  *  "identity":{"volumeSerial":"h","fileId":"h","creationTime":"d"},
  *  "ancestorIdentities":[{"volumeSerial":"h","fileId":"h"},...],
  *  "linkCount":N,"verify":"ok","sddl":"O:...D:..."}

@@ -8,6 +8,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3C.1 — Native helper corrections after Review 023 (PR #11)
+
+#### Recorded
+- Grok Review 023 (as relayed by Eric; full text not supplied): approved
+  the implementation, S3.3 readiness and future fixture testing subject
+  to authorization gates; inspected `helper.c`, `helper-protocol.ts`,
+  `helper-native.ts` and the record; no rebuild or execution. Architect
+  retained A-023-01 to A-023-03 and accepted F-3C-1 to F-3C-9 (F-3C-8 as
+  a native assumption). `docs/reviews/M0B-prep/005B.3C-S3.2-review-record.md`.
+
+#### Changed
+- **Protocol 2** (helper `2.0.0`): one authorization frame
+  `go <n> <volumeSerial>:<fileId> ...\n` naming the C0 ancestor chain,
+  then end of input (A-023-03); the helper reads to end of input and
+  accepts exactly one frame; it refuses `ancestor-identity-mismatch`
+  unless the pinned chain equals the frame, before `CreateDirectoryW`
+  (A-023-01).
+- Wrapper: frame delivery confirmed by stream finish (bounded); output
+  accepted only after the observed exit and clean end and close of both
+  streams, no standard-error byte, no stream error (A-023-02).
+- Binaries rebuilt: production 17,408 bytes `9cf14bee…f07ffdc76`; test
+  variant 19,456 bytes `e5b0e7ff…6c38e0d76`; pins and `SHA256SUMS`.
+- `REFUSAL_REASONS` gains `ancestor-identity-mismatch` (additive).
+- `PROTOCOL.md` file-ID range statement corrected; README replacement
+  windows rewritten.
+
+#### Added
+- `test/s3/s17-helper-corrections.test.ts`; frame and chain cases in
+  `s15`; source rules in `s16`; output-completion cases in `s14`.
+
 ### Assignment 005B.3C — S3.2 native work-root creation helper (cloud build and tests only, new PR)
 
 #### Recorded

@@ -179,8 +179,18 @@ test('S3.2 helper source review rules', () => {
   // The deadline is checked immediately before the one write.
   assert.match(c, /return finish_refused\("deadline-exceeded", 0\);\s*SECURITY_ATTRIBUTES sa;[\s\S]{0,200}if \(!CreateDirectoryW\(g_path, &sa\)\)/);
   // Nothing touches the file system before go: the first CreateFileW/CreateDirectoryW/GetFullPathNameW call comes after wait_for_go.
-  const goAt = c.indexOf('GoResult go = wait_for_go(');
+  const goAt = c.indexOf('GoResult go = read_authorization(');
   assert.ok(goAt > 0);
+  // A-023-03: the frame is read to end of input; nothing is accepted while input stays open.
+  assert.match(c, /if \(e == ERROR_BROKEN_PIPE \|\| e == ERROR_PIPE_NOT_CONNECTED \|\| e == ERROR_NO_DATA\) break;/);
+  assert.match(c, /switch \(hp_parse_auth\(g_auth_buf, have, &g_auth\)\)/);
+  // A-023-01: the pinned chain is compared with the authorized chain after pinning, while the handles are held, before the one write.
+  const pinAt = c.indexOf('const char *pin = pin_ancestors(&win32);');
+  const chainAt = c.indexOf('if (!hp_chain_equal(&g_auth, g_anc_id, g_anc_count)) return finish_refused("ancestor-identity-mismatch", 0);');
+  const writeAt = c.indexOf('if (!CreateDirectoryW(g_path, &sa))');
+  assert.ok(pinAt > goAt && chainAt > pinAt && writeAt > chainAt, 'go, then pin, then compare, then create');
+  assert.equal(c.slice(chainAt, writeAt).includes('cleanup('), false, 'no handle is released between the comparison and the creation');
+  assert.match(c, /hp_ancestor_ends\(g_args.path, g_args.path_len, ends, HP_MAX_COMPONENTS\) != g_auth.count\) return finish_refused\("ancestor-identity-mismatch", 0\);/);
   for (const fsCall of ['open_dir(', 'CreateDirectoryW(g_path', 'GetFullPathNameW(', 'GetTempPathW(', 'pin_ancestors(&']) {
     const runAt = c.indexOf('static DWORD run(void)');
     assert.ok(c.indexOf(fsCall, runAt) > goAt, `${fsCall} only after go`);

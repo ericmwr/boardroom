@@ -1,7 +1,8 @@
 # Build information and provenance
 
 Assignment 005B.3C (step S3.2, E-12 option A approved by Eric on
-2026-12-19). Everything needed to rebuild the work-root creation helper
+2026-12-19); rebuilt in **005B.3C.1** for protocol 2 (Review 023
+corrections A-023-01 and A-023-03). Everything needed to rebuild the work-root creation helper
 from the reviewed source and compare it byte for byte. This build is
 independent of the containment launcher: `build.sh` here never reads,
 runs or changes `native/win-job-launcher/`.
@@ -10,8 +11,12 @@ runs or changes `native/win-job-launcher/`.
 
 | Output | Purpose | Size | SHA-256 |
 |---|---|---|---|
-| `native/win-workroot-helper/bin/boardroom-workroot.exe` | Production helper (`variant: production`). Pinned in `src/workroot/helper-native.ts` (`PINNED_WORKROOT_HELPER_SHA256`) | 16,896 bytes | `4c3384007e039b95f99471c37e5650fb01138a903ff5571e2d973afe513abc0b` |
-| `test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe` | Test-only variant of the same source with `-DBOARDROOM_WORKROOT_TESTING` (`variant: test`; fixed descriptor variants, four bounded faults, native `%TEMP%\br-s3-*` boundary). Pinned separately (`PINNED_WORKROOT_TESTVARIANT_SHA256`). Never selectable by production code | 18,944 bytes | `50c0aad8e2facd580d53fdb5348ad977c7c23b314c1a904216a559fdece20af7` |
+| `native/win-workroot-helper/bin/boardroom-workroot.exe` | Production helper (`variant: production`). Pinned in `src/workroot/helper-native.ts` (`PINNED_WORKROOT_HELPER_SHA256`) | 17,408 bytes | `9cf14beee3a2f4ba24f0b167bccf2a484c3b447371ab30df1fce701f07ffdc76` |
+| `test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe` | Test-only variant of the same source with `-DBOARDROOM_WORKROOT_TESTING` (`variant: test`; fixed descriptor variants, four bounded faults, native `%TEMP%\br-s3-*` boundary). Pinned separately (`PINNED_WORKROOT_TESTVARIANT_SHA256`). Never selectable by production code | 19,456 bytes | `e5b0e7fff8e79d6ff05796e5fcf7fd38cc6469220237aa12f6edd676c38e0d76` |
+
+Superseded 005B.3C (protocol 1) hashes, for reference only (no longer
+committed): production `4c338400…3abc0b` (16,896 bytes), test variant
+`50c0aad8…e20af7` (18,944 bytes).
 
 The hashes are also in `native/win-workroot-helper/bin/SHA256SUMS` and
 `test/fixtures/win-workroot-helper/SHA256SUMS`.
@@ -85,13 +90,16 @@ Source files that go into the helper: `helper.c` and `helper-pure.h`
 (the pure part, also compiled for the host by test S3-L36 through
 `test/native/workroot-helper-pure-driver.c`).
 
-## Cloud evidence for 005B.3C (not Windows evidence)
+## Cloud evidence for 005B.3C and 005B.3C.1 (not Windows evidence)
 
 - `build.sh --check` printed OK for the helper; the launcher's
   `build.sh --check` printed OK with its pinned hashes unchanged
   (`85abf9ff…e30c09`, `2f7bf2e0…a71d`, `ff4256d7…6008`).
 - A rebuild from a clean copy of the two source files and `build.sh` at
   another absolute path produced the same bytes (S3-L37 test).
+- 005B.3C.1: both commands repeated after the rebuild, both OK; the
+  import lists are unchanged (the frame reader uses the same
+  `PeekNamedPipe` and `ReadFile`).
 - Neither binary was executed. No Wine or emulator was used.
 
 ## Signing

@@ -17,19 +17,25 @@
  * ERROR_ALREADY_EXISTS) and never removes the folder it created, even when
  * the verification through its handle fails.
  *
- * Sequence (the go-handshake H2 to H5, proposal section 23):
+ * Sequence (the go-handshake H2 to H5, proposal section 23; protocol 2,
+ * 005B.3C.1):
  *   1. parse the command line (strict shape; nothing else is read);
  *   2. report {"phase":"ready", pid, creationTime} on standard output;
- *   3. wait for exactly "go\n" on standard input, within the 5-second
- *      self-deadline; end of input, any other byte, a second message or
- *      the deadline ends the process WITHOUT any file-system operation;
+ *   3. read standard input to its end, within the 5-second self-deadline,
+ *      and accept exactly one complete authorization frame
+ *      "go <n> <volumeSerial>:<fileId> ...\n" naming the ancestor chain the
+ *      writer authorized (A-023-01, A-023-03); empty, partial, duplicate,
+ *      trailing or oversize input, input left open past the deadline, or the
+ *      deadline itself end the process WITHOUT any file-system operation;
  *   4. token checks (not elevated, medium integrity, no AppContainer, not
  *      impersonating, Administrators not enabled);
  *   5. lexical rules V1 to V3 again, GetFullPathNameW identity;
  *      test variant only: the native fixture boundary;
  *   6. open and pin every ancestor (no FILE_SHARE_DELETE), refuse reparse
  *      points, non-directories, non-canonical final paths, non-NTFS or
- *      non-fixed volumes; record each ancestor's identity;
+ *      non-fixed volumes; record each ancestor's identity; while every
+ *      handle is still held, refuse unless the pinned chain equals the
+ *      authorized chain exactly (count, order, volume serial, file ID);
  *   7. deadline check again, then CreateDirectoryW(path, protected SD);
  *   8. open the new folder and verify through that handle only: type,
  *      final path, identity, creation time, owner, protected DACL, exactly
@@ -160,45 +166,50 @@ static DWORD finish_not_authorized(const char *reason) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* H5: the authorization, bounded by the self-deadline.                      */
+/* H5: the authorization frame, read to end of input within the deadline.   */
 /* ------------------------------------------------------------------------- */
 
-typedef enum { GO_OK, GO_EOF, GO_MALFORMED, GO_INPUT_ERROR, GO_DEADLINE } GoResult;
+typedef enum { GO_OK, GO_EOF, GO_INCOMPLETE, GO_MALFORMED, GO_INPUT_ERROR, GO_DEADLINE } GoResult;
 
-static GoResult wait_for_go(uint64_t created, ULONGLONG tick0) {
-  unsigned char got[HP_GO_LEN + 1u];
+static unsigned char g_auth_buf[HP_AUTH_MAX + 1u];
+static HpAuth g_auth;
+
+/*
+ * Reads standard input until the writer closes it (end of input), then
+ * classifies everything received as one frame. Input that stays open past
+ * the self-deadline, or more than HP_AUTH_MAX bytes, never authorizes.
+ */
+static GoResult read_authorization(uint64_t created, ULONGLONG tick0) {
   size_t have = 0;
   for (;;) {
     if (!hp_within_deadline(created, now_ft()) || GetTickCount64() - tick0 > HP_DEADLINE_MS) return GO_DEADLINE;
     DWORD avail = 0;
     if (!PeekNamedPipe(g_in, NULL, 0, NULL, &avail, NULL)) {
       DWORD e = GetLastError();
-      if (e == ERROR_BROKEN_PIPE || e == ERROR_PIPE_NOT_CONNECTED || e == ERROR_NO_DATA) return GO_EOF;
+      if (e == ERROR_BROKEN_PIPE || e == ERROR_PIPE_NOT_CONNECTED || e == ERROR_NO_DATA) break; /* end of input */
       return GO_INPUT_ERROR;
     }
     if (avail == 0) {
-      if (have == HP_GO_LEN) return GO_OK;
       Sleep(POLL_MS);
       continue;
     }
-    /* Read at most one byte more than the message, so a second message or trailing byte is seen. */
-    DWORD want = (DWORD)(HP_GO_LEN + 1u - have);
+    /* Read at most one byte beyond the limit, so oversize input is seen. */
+    DWORD want = (DWORD)(HP_AUTH_MAX + 1u - have);
     if (avail < want) want = avail;
     DWORD n = 0;
-    if (want == 0 || !ReadFile(g_in, got + have, want, &n, NULL) || n == 0 || n > want) return GO_INPUT_ERROR;
+    if (want == 0 || !ReadFile(g_in, g_auth_buf + have, want, &n, NULL) || n == 0 || n > want) return GO_INPUT_ERROR;
     have += n;
-    int st = hp_go_state(got, have);
-    if (st == HP_GO_MALFORMED) return GO_MALFORMED;
-    if (st == HP_GO_OK) {
-      /* Exactly once: anything already queued behind "go\n" is a malformed authorization. */
-      DWORD more = 0;
-      if (!PeekNamedPipe(g_in, NULL, 0, NULL, &more, NULL)) {
-        DWORD e = GetLastError();
-        if (e == ERROR_BROKEN_PIPE || e == ERROR_PIPE_NOT_CONNECTED || e == ERROR_NO_DATA) return GO_OK;
-        return GO_INPUT_ERROR;
-      }
-      return more == 0 ? GO_OK : GO_MALFORMED;
-    }
+    if (have > HP_AUTH_MAX) return GO_MALFORMED;
+  }
+  switch (hp_parse_auth(g_auth_buf, have, &g_auth)) {
+  case HP_AUTH_OK:
+    return GO_OK;
+  case HP_AUTH_EMPTY:
+    return GO_EOF;
+  case HP_AUTH_INCOMPLETE:
+    return GO_INCOMPLETE;
+  default:
+    return GO_MALFORMED;
   }
 }
 
@@ -565,10 +576,12 @@ static DWORD run(void) {
   hp_msg_ready(&g_line, GetCurrentProcessId(), created);
   if (!write_line(&g_line)) return HP_EXIT_INTERNAL;
 
-  /* 3. H5: exactly one "go\n" within the self-deadline; otherwise exit without any file-system operation. */
-  GoResult go = wait_for_go(created, tick0);
+  /* 3. H5: exactly one complete authorization frame, then end of input, within the self-deadline;
+   *    otherwise exit without any file-system operation. */
+  GoResult go = read_authorization(created, tick0);
   if (go == GO_DEADLINE) return finish_refused("deadline-exceeded", 0);
   if (go == GO_EOF) return finish_not_authorized("eof");
+  if (go == GO_INCOMPLETE) return finish_not_authorized("incomplete");
   if (go == GO_MALFORMED) return finish_not_authorized("malformed");
   if (go != GO_OK) return finish_not_authorized("input-error");
 
@@ -598,10 +611,15 @@ static DWORD run(void) {
   }
 #endif
 
-  /* 6. Pin the ancestor chain. */
+  /* 6. Pin the ancestor chain, then bind it to the authorized chain (A-023-01) while every handle is held. */
+  {
+    size_t ends[HP_MAX_COMPONENTS];
+    if (hp_ancestor_ends(g_args.path, g_args.path_len, ends, HP_MAX_COMPONENTS) != g_auth.count) return finish_refused("ancestor-identity-mismatch", 0);
+  }
   DWORD win32 = 0;
   const char *pin = pin_ancestors(&win32);
   if (pin != NULL) return finish_refused(pin, win32);
+  if (!hp_chain_equal(&g_auth, g_anc_id, g_anc_count)) return finish_refused("ancestor-identity-mismatch", 0);
 #ifdef BOARDROOM_WORKROOT_TESTING
   if (g_args.fault == HP_FAULT_PAUSE_AFTER_PIN) Sleep(2000);
 #endif

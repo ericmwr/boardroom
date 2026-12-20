@@ -1,6 +1,7 @@
 /**
- * Creation-helper protocol 1: the go-handshake H1 to H7 and the exact line
- * formats of the native helper (Assignment 005B.3C, step S3.2; proposal
+ * Creation-helper protocol 2: the go-handshake H1 to H7 and the exact line
+ * formats of the native helper (Assignment 005B.3C, step S3.2, corrected in
+ * 005B.3C.1 after Review 023: A-023-01 to A-023-03; proposal
  * sections 4.3 and 23; the normative text is
  * native/win-workroot-helper/PROTOCOL.md).
  *
@@ -12,13 +13,19 @@
  * orchestrator (creation.ts) parses them with the functions below.
  *
  *   H1 spawn non-detached, standard input a pipe, no shell
- *   H2 helper -> {"protocol":1,"phase":"ready","helper":"1.0.0",
+ *   H2 helper -> {"protocol":2,"phase":"ready","helper":"2.0.0",
  *                 "variant":"production","pid":<n>,"creationTime":"<decimal>"}
- *      then it waits for standard input; no file-system action
+ *      then it reads standard input to its end; no file-system action
  *   H3 writer appends and flushes workroot-helper {pid, creationTime}
- *   H4 only then the writer sends exactly "go\n"
- *   H5 the helper accepts go once, within its 5-second self-deadline; on end
- *      of input, any other byte or a second message it exits without creating
+ *   H4 only then the writer sends one authorization frame
+ *      "go <n> <volumeSerial>:<fileId> ...\n" naming the ancestor chain C0
+ *      authorized, and closes standard input (A-023-01, A-023-03)
+ *   H5 the helper accepts exactly one complete frame followed by end of input,
+ *      within its 5-second self-deadline; empty, partial, duplicate, trailing
+ *      or oversize input, or input left open, ends it without creating; it
+ *      compares the frame with the chain it pinned before CreateDirectoryW
+ *   H6' after the exit, both output streams must end cleanly: no further
+ *      line, no standard-error byte, no stream error (A-023-02)
  *   H6 the writer waits for the exit (10 s, terminate, 5 s more); an exit that
  *      is never observed leaves the creation unresolved (elapsed time never
  *      proves termination)
@@ -30,8 +37,8 @@
 import { evaluateContractA, parseSddl } from '../readiness/sddl.ts';
 import { type AncestorIdentity, CREATED_VERIFY, type CreatedVerify, type FileIdentity, MAX_ANCESTORS, REFUSAL_REASONS, type RefusalReason, sha256Hex } from './journal-schema.ts';
 
-export const HELPER_PROTOCOL = 1;
-export const HELPER_VERSION = '1.0.0';
+export const HELPER_PROTOCOL = 2;
+export const HELPER_VERSION = '2.0.0';
 export const HELPER_VARIANTS = ['production', 'test'] as const;
 export type HelperVariant = (typeof HELPER_VARIANTS)[number];
 
@@ -43,15 +50,17 @@ export const HELPER_SDDL_MAX = 512;
 export const HELPER_MAX_ANCESTORS = 50;
 /** The whole of standard output: a ready line and a result line, each with its line feed. */
 export const HELPER_STDOUT_MAX_BYTES = 2 * (HELPER_LINE_MAX_BYTES + 1);
-/** The authorization message (H4), byte for byte. */
-export const GO_MESSAGE = 'go\n';
+/** Longest authorization frame (native HP_AUTH_MAX); the longest valid one is 1306 bytes. */
+export const AUTH_FRAME_MAX_BYTES = 1400;
 
 export const READY_TIMEOUT_MS = 5000;
 export const RESULT_TIMEOUT_MS = 10000;
 export const EXIT_WAIT_MS = 10000;
 export const EXIT_AFTER_TERMINATE_MS = 5000;
-/** After the exit: how long the end of standard output may take to arrive (trailing-output check). */
-export const TRAILING_WAIT_MS = 2000;
+/** After the exit: how long both output streams may take to end and close (A-023-02). */
+export const STREAM_COMPLETION_MS = 2000;
+/** How long writing and closing the authorization frame may take before it counts as not delivered. */
+export const AUTH_SEND_TIMEOUT_MS = 2000;
 
 /** Exit codes (PROTOCOL.md section 7). Only EXIT_RESULT accompanies a result the writer acts on. */
 export const HELPER_EXIT = { RESULT: 0, USAGE: 2, NOT_AUTHORIZED: 3, INTERNAL: 4, FAULT: 70 } as const;
@@ -62,6 +71,15 @@ export const EXIT_SIGNALLED = -2;
 
 export type ReadLine = { kind: 'line'; text: string } | { kind: 'eof' } | { kind: 'timeout' } | { kind: 'violation'; detail: string };
 export type WaitExit = { kind: 'exited'; code: number } | { kind: 'timeout' };
+/** H4: the frame was written and standard input closed cleanly, or not. */
+export type SendGo = { kind: 'sent' } | { kind: 'failed'; detail: string };
+/**
+ * A-023-02, after the exit: clean only when both output streams ended and
+ * closed without error, nothing was written to standard error and no line
+ * is left unread. Violation: something went wrong. Unresolved: the streams
+ * did not finish within the bound (never treated as clean).
+ */
+export type OutputCompletion = { kind: 'clean' } | { kind: 'violation'; detail: string } | { kind: 'unresolved'; detail: string };
 
 export interface HelperSession {
   /**
@@ -71,7 +89,10 @@ export interface HelperSession {
    */
   readonly spawnedPid: number | null;
   readLine(timeoutMs: number): Promise<ReadLine>;
-  sendGo(): Promise<void>;
+  /** H4: writes the authorization frame once, then closes standard input. */
+  sendGo(frame: string): Promise<SendGo>;
+  /** A-023-02: completion of both output streams after the exit, bounded by timeoutMs. */
+  completion(timeoutMs: number): Promise<OutputCompletion>;
   /** End of input: a helper that has not received go exits without creating (H5). */
   closeInput(): Promise<void>;
   waitExit(timeoutMs: number): Promise<WaitExit>;
@@ -147,6 +168,52 @@ function nativeAncestor(v: unknown): v is AncestorIdentity {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
   const o = v as Record<string, unknown>;
   return keysAre(o, ['volumeSerial', 'fileId']) && typeof o.volumeSerial === 'string' && HEX32.test(o.volumeSerial) && typeof o.fileId === 'string' && HEX64BIT.test(o.fileId);
+}
+
+/**
+ * H4 (A-023-01, A-023-03): the single authorization frame naming the exact
+ * ancestor chain C0 authorized, drive root first. Null when the chain cannot
+ * be stated in the helper's canonical forms (empty, more than 50 entries, a
+ * non-canonical identity): then no helper is started.
+ */
+export function authorizationFrame(ancestors: readonly AncestorIdentity[]): string | null {
+  if (ancestors.length < 1 || ancestors.length > HELPER_MAX_ANCESTORS) return null;
+  let f = `go ${ancestors.length}`;
+  for (const a of ancestors) {
+    if (!HEX32.test(a.volumeSerial) || !HEX64BIT.test(a.fileId)) return null;
+    f += ` ${a.volumeSerial}:${a.fileId}`;
+  }
+  f += '\n';
+  return f.length <= AUTH_FRAME_MAX_BYTES ? f : null;
+}
+
+export type AuthFrameParse = { kind: 'ok'; ancestors: AncestorIdentity[] } | { kind: 'empty' } | { kind: 'incomplete' } | { kind: 'malformed' };
+
+/**
+ * Independent TypeScript model of the helper's frame parser (hp_parse_auth),
+ * used by the fake helper and checked against the C code (S3-L36).
+ */
+export function parseAuthorizationFrame(bytes: Uint8Array): AuthFrameParse {
+  if (bytes.length === 0) return { kind: 'empty' };
+  if (bytes.length > AUTH_FRAME_MAX_BYTES) return { kind: 'malformed' };
+  let lfs = 0;
+  for (const b of bytes) if (b === 0x0a) lfs++;
+  if (lfs === 0) return { kind: 'incomplete' };
+  if (lfs !== 1 || bytes[bytes.length - 1] !== 0x0a) return { kind: 'malformed' };
+  for (const b of bytes.subarray(0, -1)) if (b < 0x20 || b > 0x7e) return { kind: 'malformed' };
+  const text = Buffer.from(bytes.subarray(0, -1)).toString('ascii');
+  const m = /^go ([1-9][0-9]?)((?: [^ ]+)*)$/.exec(text);
+  if (m === null) return { kind: 'malformed' };
+  const count = Number(m[1]);
+  const tokens = m[2] === '' ? [] : m[2]!.slice(1).split(' ');
+  if (count > HELPER_MAX_ANCESTORS || tokens.length !== count) return { kind: 'malformed' };
+  const ancestors: AncestorIdentity[] = [];
+  for (const t of tokens) {
+    const parts = t.split(':');
+    if (parts.length !== 2 || !HEX32.test(parts[0]!) || !HEX64BIT.test(parts[1]!)) return { kind: 'malformed' };
+    ancestors.push({ volumeSerial: parts[0]!, fileId: parts[1]! });
+  }
+  return { kind: 'ok', ancestors };
 }
 
 /** Strict parse of the H2 line; null is a protocol violation. */

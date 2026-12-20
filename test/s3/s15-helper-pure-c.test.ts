@@ -30,7 +30,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { lexicalCheck } from '../../src/readiness/work-root.ts';
 import { buildHelperSpawn, fixtureTargetOk, PRODUCTION_HELPER, TEST_VARIANT_HELPER, verifyHelperBinary } from '../../src/workroot/helper-native.ts';
-import { HELPER_LINE_MAX_BYTES, parseReady, parseResult } from '../../src/workroot/helper-protocol.ts';
+import { authorizationFrame, HELPER_LINE_MAX_BYTES, HELPER_PROTOCOL, parseAuthorizationFrame, parseReady, parseResult } from '../../src/workroot/helper-protocol.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DRIVER = path.join(REPO, 'test', 'native', 'workroot-helper-pure-driver.c');
@@ -252,9 +252,80 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
     });
   });
 
-  await t.test('authorization: exactly "go\\n"; prefixes incomplete; anything else malformed', () => {
-    const cases: [string, number][] = [['', 0], ['g', 0], ['go', 0], ['go\n', 1], ['go\r\n', 2], ['GO\n', 2], ['go\ngo\n', 2], ['go\n\n', 2], ['x', 2], ['o', 2], ['g\n', 2], ['go ', 2], ['\u00ff', 2]];
-    assert.deepEqual(all(false, cases.map(([b]) => `go ${bytes(b)}`)), cases.map(([, s]) => String(s)));
+  await t.test('authorization frame (A-023-01, A-023-03): exactly one complete frame; the C parser agrees with the TypeScript model', () => {
+    const F2 = 'go 2 a1b2c3d4:5 a1b2c3d4:a0\n';
+    const chain50 = Array.from({ length: 50 }, (_, k) => ({ volumeSerial: 'ffffffff', fileId: (0xfffffffffffff00n + BigInt(k)).toString(16) }));
+    const max = authorizationFrame(chain50)!;
+    assert.equal(Buffer.byteLength(max) <= 1306, true, 'longest valid frame');
+    // [input, expected status (0 ok, 1 empty, 2 incomplete, 3 malformed)]
+    const cases: [string, number][] = [
+      [F2, 0], ['go 1 0:0\n', 0], ['go 1 ffffffff:ffffffffffffffff\n', 0], [max, 0],
+      ['', 1], ['g', 2], ['go', 2], ['go 2 a1b2c3d4:5', 2], ['go\n', 3], ['go 2 a1b2c3d4:5\n', 3], // empty, partial, count mismatch
+      [F2 + F2, 3], [F2 + 'x', 3], [F2 + '\n', 3], ['x' + F2, 3], // duplicate and trailing bytes
+      ['go 3 a1b2c3d4:5 a1b2c3d4:a0\n', 3], ['go 1 a1b2c3d4:5 a1b2c3d4:a0\n', 3], // too few, too many entries
+      ['go 0\n', 3], ['go 02 a:5 a:6\n', 3], ['go 51 ' + '1:1 '.repeat(50) + '1:1\n', 3], ['go 100\n', 3], // count rules
+      ['go 1 A1B2C3D4:5\n', 3], ['go 1 0a1:5\n', 3], ['go 1 a1:05\n', 3], ['go 1 123456789:5\n', 3], ['go 1 1:12345678901234567\n', 3], // canonical hex only
+      ['go 1 1:-5\n', 3], ['go 1 1:5:6\n', 3], ['go 1  1:5\n', 3], ['go 1 1:5 \n', 3], ['go 1 1;5\n', 3], ['go 1 :5\n', 3], ['go 1 1:\n', 3],
+      ['go 1 1:5\r\n', 3], ['GO 1 1:5\n', 3], ['go\t1 1:5\n', 3], ['go 1 1:5\u00ff\n', 3], [max.slice(0, -1) + ' 1:1\n', 3],
+      ['go 1 1:5'.padEnd(1401, ' '), 3], // oversize without a line feed is malformed, not incomplete
+    ];
+    const toBytes = (x: string): Buffer => Buffer.from(x, 'latin1');
+    for (const testing of [false, true]) {
+      const ans = all(testing, cases.map(([b]) => `auth ${bytes(b)}`));
+      cases.forEach(([b, want], i) => {
+        assert.equal(ans[i]!.split(' ')[0], String(want), JSON.stringify(b.slice(0, 60)));
+        const model = parseAuthorizationFrame(toBytes(b));
+        assert.equal(model.kind, ['ok', 'empty', 'incomplete', 'malformed'][want], `TS model: ${JSON.stringify(b.slice(0, 60))}`);
+        if (model.kind === 'ok') assert.equal(ans[i], `0 ${model.ancestors.length} ${model.ancestors.map((a) => `${a.volumeSerial}:${a.fileId}`).join(',')}`);
+      });
+    }
+    // Seeded random frames and mutations: the C parser and the TS model never disagree.
+    let seed = 0x5eed;
+    const rnd = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed % n;
+    };
+    const alphabet = 'go 0123456789abcdefABx:\n\r-';
+    const inputs: string[] = [];
+    for (let k = 0; k < 2000; k++) {
+      const chain = Array.from({ length: 1 + rnd(4) }, () => ({ volumeSerial: rnd(3) === 0 ? '0' : (1 + rnd(0xfffffff)).toString(16), fileId: rnd(3) === 0 ? '0' : (1 + rnd(0x7fffffff)).toString(16) }));
+      let f = authorizationFrame(chain)!;
+      const m = rnd(4);
+      for (let j = 0; j < m; j++) {
+        const at = rnd(f.length + 1);
+        const op = rnd(3);
+        const ch = alphabet[rnd(alphabet.length)]!;
+        f = op === 0 ? f.slice(0, at) + ch + f.slice(at) : op === 1 ? f.slice(0, at) + f.slice(at + 1) : f.slice(0, at) + ch + f.slice(at + 1);
+      }
+      inputs.push(f);
+    }
+    const ans = all(false, inputs.map((f) => `auth ${bytes(f)}`));
+    let disagreements = 0;
+    inputs.forEach((f, i) => {
+      const model = parseAuthorizationFrame(toBytes(f));
+      const want = { ok: 0, empty: 1, incomplete: 2, malformed: 3 }[model.kind];
+      if (ans[i]!.split(' ')[0] !== String(want)) disagreements++;
+      else if (model.kind === 'ok' && ans[i] !== `0 ${model.ancestors.length} ${model.ancestors.map((a) => `${a.volumeSerial}:${a.fileId}`).join(',')}`) disagreements++;
+    });
+    assert.equal(disagreements, 0, 'C and TypeScript agree on every random frame');
+  });
+
+  await t.test('pinned chain against the authorized chain (A-023-01): equal only with the same count, order and identities', () => {
+    const F = bytes('go 3 a1:5 a1:a0 a1:b7\n');
+    const cases: [string, string][] = [
+      ['a1:5,a1:a0,a1:b7', '1'],
+      ['a1:5,a1:a0', '0'], // pinned chain shorter (count mismatch)
+      ['a1:5,a1:a0,a1:b7,a1:c1', '0'], // longer
+      ['a1:a0,a1:5,a1:b7', '0'], // reordered
+      ['a2:5,a1:a0,a1:b7', '0'], // volume serial differs
+      ['a1:5,a1:a1,a1:b7', '0'], // file ID differs
+      ['a1:5,a1:a0,a1:b8', '0'], // last (the parent) differs
+      ['-', '0'], // nothing pinned
+    ];
+    for (const testing of [false, true]) {
+      assert.deepEqual(all(testing, cases.map(([c]) => `chain ${F} ${c}`)), cases.map(([, r]) => r));
+      assert.deepEqual(all(testing, [`chain ${bytes('go 1 a1:5')} a1:5`, `chain ${bytes('go 1 a1:5\n\n')} a1:5`, `chain - a1:5`]), ['x', 'x', 'x'], 'malformed, partial or empty evidence never compares equal');
+    }
   });
 
   await t.test('fixture boundary (test variant only; absent from the production build)', () => {
@@ -285,7 +356,7 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
 
   await t.test('every output line parses with the protocol parser; longest line within 4096 bytes; overflow detected', () => {
     const cmds = [
-      'ready 4321 133800000000000000', 'ready 4294967295 9223372036854775807', 'usage', 'notauth eof', 'notauth malformed', 'refused exists 183', 'refused token-elevated 0', 'refused os-error 4294967295', 'unverifiable 5',
+      'ready 4321 133800000000000000', 'ready 4294967295 9223372036854775807', 'usage', 'notauth incomplete', 'refused ancestor-identity-mismatch 0', 'refused exists 183', 'refused token-elevated 0', 'refused os-error 4294967295', 'unverifiable 5',
       'created a1b2c3d4 5000000001a2f3 133800000000000001 2 1 ok O:S-1-5-21-1-2-3-1001D:PAI(A;OICI;FA;;;S-1-5-21-1-2-3-1001)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)',
       `created ffffffff ffffffffffffffff 9223372036854775807 50 4294967295 extra-entry ${'S'.repeat(512)}`, // the longest possible line (SDDL at its 512 limit)
       'created 0 0 0 1 0 not-empty -',
@@ -310,7 +381,7 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
         assert.ok(Buffer.byteLength(p.text) <= HELPER_LINE_MAX_BYTES);
         assert.match(p.text, /^[\x20-\x7e]+$/);
         const j = JSON.parse(p.text) as { protocol: number; phase: string; variant?: string };
-        assert.equal(j.protocol, 1);
+        assert.equal(j.protocol, HELPER_PROTOCOL);
         if (j.phase === 'ready') {
           assert.ok(parseReady(p.text) !== null, p.text);
           assert.equal(j.variant, testing ? 'test' : 'production');

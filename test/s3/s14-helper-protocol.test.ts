@@ -23,7 +23,7 @@ const ANC = [
 
 test('S3.2 ready line: strict keys, canonical numbers, known variant', () => {
   const ok = readyLine({ pid: 4321, creationTime: '133800000000000000' });
-  assert.deepEqual(parseReady(ok), { pid: 4321, creationTime: '133800000000000000', variant: 'production', helper: '1.0.0' });
+  assert.deepEqual(parseReady(ok), { pid: 4321, creationTime: '133800000000000000', variant: 'production', helper: '2.0.0' });
   assert.equal(parseReady(readyLine({ pid: 4321, creationTime: '133800000000000000', variant: 'test' }))!.variant, 'test');
   const bad = [
     readyLine({ pid: 0, creationTime: '1' }),
@@ -34,7 +34,7 @@ test('S3.2 ready line: strict keys, canonical numbers, known variant', () => {
     readyLine({ pid: 4294967296, creationTime: '1' }),
     readyLine({ pid: 4321, creationTime: '1', variant: 'faults' }),
     readyLine({ pid: 4321, creationTime: '1', helper: 'x' }),
-    ok.replace('"protocol":1', '"protocol":2'),
+    ok.replace('"protocol":2', '"protocol":1'), // protocol 1 is retired (005B.3C.1)
     ok.replace('{"protocol"', '{"extra":0,"protocol"'),
     ok.replace(',"variant":"production"', ''),
     `${ok} `.repeat(400),
@@ -46,7 +46,7 @@ test('S3.2 ready line: strict keys, canonical numbers, known variant', () => {
   for (const b of bad) assert.equal(parseReady(b), null, b.slice(0, 120));
 });
 
-test('S3.2 result line: every refusal reason and verify value of protocol 1, and nothing else', () => {
+test('S3.2 result line: every refusal reason and verify value of protocol 2, and nothing else', () => {
   for (const reason of REFUSAL_REASONS) assert.deepEqual(parseResult(refusedLine(reason, 5)), { outcome: 'refused', reason, win32: 5 });
   assert.equal(parseResult(refusedLine('usage')), null);
   assert.equal(parseResult(refusedLine('exists', -1)), null);
@@ -155,12 +155,12 @@ test('S3.2 orchestrator: missing, duplicate and violating ready lines; result be
   }
 });
 
-test('S3.2 orchestrator: nothing may follow the result line', async (t) => {
-  for (const trailing of ['extra-line', 'violation', 'no-end'] as const) {
+test('S3.2 orchestrator: nothing may follow the result line; output must complete cleanly (A-023-02)', async (t) => {
+  for (const trailing of ['extra-line', 'violation', 'no-end', 'stderr', 'stream-error'] as const) {
     await t.test(trailing, async () => {
       const { r, store, c } = await run({ trailing });
       assert.equal(r.stop?.cause, 'helper-protocol');
-      assert.match(r.stop!.detail!, /^after result: /);
+      assert.match(r.stop!.detail!, trailing === 'no-end' ? /^output unresolved: / : /^output violation: /);
       assert.deepEqual(store.kinds(), ['intent', 'helper'], 'the folder exists but is never recorded as created');
       assert.equal(c.r, 'R2', 'the helper ended; the disk decides; unknown provenance');
       assert.equal(c.status, 'EXISTS_NOT_OWNED');
