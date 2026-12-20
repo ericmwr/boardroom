@@ -8,6 +8,105 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.1A — Windows compatibility: Architect Review 026 corrections (PR #14, documentation only)
+
+#### Recorded
+- Architect disposition (planning only): Option E preferred; accepted in
+  principle the integrity/confidentiality separation, strict privacy for
+  Boardroom-owned state, journals and homes, the existing trusted-owner
+  set, G10 beside G9, fixture relocation out of `%TEMP%`, and deferring
+  per-attempt `TEMP`/`TMP` to S5. Eric approved none of D-2, D-3,
+  E-2 (ii), E-2 (i), a work-root location or any native execution.
+- Architect's direct inspection of stage B report `B-20261220T041451Z`:
+  `C:\Users` owner SYSTEM, G9 PASS; profile foreign `0x1200a9` and
+  capability `0x100020`; `AppData` foreign `0x1200a9` `[OICI]`; `Local`
+  foreign `0x1200a9` `[OICIID]`, no foreign creation or replacement
+  rights; `%TEMP%` three foreign `0x1301ff` `[OICI]` and one `0x1200a9`
+  `[OICIID]`. F-2, F-3, F-3b answered; G10 appears satisfied by the
+  snapshot (no G10 implementation run).
+- Grok Review 026 (summary; direct inspection of investigation,
+  amendments and options only): documentation merge, Option E, fixture
+  relocation (subject to authorization) and production contract J
+  amendment APPROVE; no further diagnostics; native execution
+  conditional. F-3F-1 and F-3F-2 dispositioned.
+
+#### Added
+- `docs/milestones/005B.3F.1A-fixture-relocation-and-authorization-plan.md`:
+  container provenance terms and rules, designs P/R/B compared (design R,
+  per-run private `%LOCALAPPDATA%\br-s3-<random>`, recommended); stage C
+  and stage D authorization scopes, future gate changes and draft owner
+  wording (A-026-01); contract J on relocated fixtures without any
+  production change (A-026-03); revised sequence (005B.3F.2 fixtures only;
+  later production contract J assignment); regressions T-01 to T-14.
+- `docs/reviews/M0B-prep/005B.3F-review-026-record.md`: both reviews,
+  dispositions, disagreements, correction traceability.
+
+#### Changed
+- Investigation: unconditional "stage C is safe" statements and the
+  exploratory-run option withdrawn (A-026-04); stage B entry detail
+  E13 to E18; sequence and decisions revised (D-4 settled, D-5 not
+  needed, new D-7 and D-8).
+- Amendments: AM-3 fixed container withdrawn in favour of design R;
+  AM-1 scoped to production only; G10 evidence noted.
+- Options: Option C revised; the claim that fixtures need AM-1 corrected.
+- Evidence plan: deferred and conditional. Evidence record: section 1b.
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/reviews/M0B-prep/README.md`.
+
+#### Not changed
+- No source, test, dependency, binary or permission change; source
+  fingerprint `140ee8464f622fcb`; nothing run natively. ADR-005 and
+  ADR-007 remain Proposed; `Boardroom-v0.2.md` untouched.
+
+### Assignment 005B.3F.1 — Windows environment compatibility and trust-boundary investigation (documentation only)
+
+#### Recorded
+- PR #13 (005B.3E to 005B.3E.2) merged by Eric on 2026-12-20 (merge
+  commit `79c62a1`): S3.4 accepted.
+- S3.5 partially underway: stage A (`A-20261220T041122Z`) and stage B
+  (`B-20261220T041451Z`) of `79c62a1` (fingerprint `140ee8464f622fcb`)
+  passed on Eric's PC; stages C and D paused. Drive-root owner
+  TrustedInstaller confirmed (A-3A-1). `%TEMP%` fails G9; the profile is
+  owned by SYSTEM; profile, `AppData`, `Local` and `%TEMP%` are not
+  private. The Architect's separate read-only access-list observations
+  (`CodexSandboxUsers`, two unresolved identities, a capability
+  principal) are recorded as a distinct source.
+
+#### Added
+- `docs/milestones/005B.3F.1-windows-environment-investigation.md`:
+  root cause per area (fixture bases, stages C and D, contract J,
+  contract D, G9, S4, S5, Codex compatibility), the SYSTEM-owned profile
+  question, the confidentiality versus integrity split, Codex Windows
+  sandbox compatibility from official OpenAI and Microsoft documentation
+  and the published Codex source (labelled separately), the stage C
+  decision, the recommended path and implementation sequence with
+  gates, and decisions D-1 to D-6.
+- `docs/milestones/005B.3F.1-options-and-decision-matrix.md`: options A
+  to E with security properties, permission changes, Codex and home
+  compatibility, bootstrap trust, ancestor protection, complexity,
+  evidence, rollback, decisions and ADR impact; decision matrix.
+- `docs/milestones/005B.3F.1-proposed-architecture-amendments.md`:
+  AM-1 (contract J integrity role for the profile chain), AM-2
+  (Boardroom-owned folders private at creation), AM-3 (S3 fixtures leave
+  `%TEMP%`), AM-4 (creation-rights rule "G10"), AM-5 (per-attempt
+  `TEMP`), AM-6 (Codex attempt folders, open). None approved; no ADR
+  edited.
+- `docs/milestones/005B.3F.1-read-only-evidence-plan.md`: facts F-1 to
+  F-7, first from the existing stage B report, then a review-only,
+  read-only PowerShell 5.1 diagnostic (block 1; optional block 2).
+  **Not executed.**
+- `docs/reviews/M0B-prep/005B.3F-S3.5-native-evidence-record.md`.
+
+#### Changed
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `CLAUDE.md` (S3 native suite note),
+  `docs/reviews/M0B-prep/README.md`: current state, S3.5 status, new
+  blocker and decisions.
+
+#### Not changed
+- No source, test, dependency, binary, permission or configuration
+  change; nothing run natively; no requirement of the approved
+  specification changed. E-12 approved; E-2 (ii), E-2 (i), E-1
+  undecided; stages C and D, S4, S5 and M0B not authorized.
+
 ### Assignment 005B.3E.2 — Final native fixture evidence and completion semantics (PR #13)
 
 #### Recorded
