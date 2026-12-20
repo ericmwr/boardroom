@@ -617,3 +617,39 @@ export function evaluateAncestorRights(sddl: string | null, ctx: EvaluationConte
   if (findings.length === 0) findings.push('G9 passed: no other principal holds DELETE, WRITE_DAC, WRITE_OWNER, Full control or FILE_DELETE_CHILD (inherit-only entries ignored).');
   return { verdict, owner, findings };
 }
+
+// ---------------------------------------------------------------------------
+// 005B.3D: ancestor owner class (Architect finding A-3A-1)
+// ---------------------------------------------------------------------------
+
+/** TrustedInstaller (NT SERVICE\TrustedInstaller). Accepted as an ancestor owner; S3-W21 must confirm it on Eric's PC. */
+export const SID_TRUSTED_INSTALLER = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464';
+
+export type OwnerClass = 'current-user' | 'system' | 'administrators' | 'trusted-installer' | 'other' | 'unknown';
+
+/**
+ * The owner class of an ancestor from its SDDL (never the SID itself in a
+ * report). 'unknown' when the token, the descriptor or its owner is not
+ * available, or the token is elevated (I-2): an unknown class is never
+ * treated as trusted.
+ */
+export function ancestorOwnerClass(sddl: string | null, ctx: EvaluationContext): OwnerClass {
+  if (ctx.token === null || ctx.token.elevated || sddl === null) return 'unknown';
+  const p = parseSddl(sddl);
+  if (!p.ok || p.sd.owner === null) return 'unknown';
+  if (p.sd.owner === SID_TRUSTED_INSTALLER) return 'trusted-installer';
+  const k = new PrincipalClassifier(ctx.token.userSid).kind(p.sd.owner);
+  return k === 'current-user' ? 'current-user' : k === 'system' ? 'system' : k === 'administrators' ? 'administrators' : 'other';
+}
+
+/**
+ * The accepted ancestor owner set (proposal section 8, A-3A-1): the current
+ * user, SYSTEM, Administrators or TrustedInstaller. Applied wherever journal
+ * ownership success depends on an ancestor chain (005B.3D): the work root's
+ * ancestors before journal-derived OK, and the journal chain's ancestors
+ * (contract J). Not applied to S2's G9 otherwise (unchanged).
+ */
+export function ownerClassAllowed(c: OwnerClass): 'allowed' | 'outside-allowed-set' | 'unknown' {
+  if (c === 'unknown') return 'unknown';
+  return c === 'other' ? 'outside-allowed-set' : 'allowed';
+}

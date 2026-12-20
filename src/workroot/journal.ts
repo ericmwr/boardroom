@@ -24,11 +24,15 @@
  */
 import { ancestorsEqual, type CreatedRecord, type FileIdentity, identityEquals, type IntentRecord, type JournalRecord, MAX_JOURNAL_BYTES, MAX_RECORD_BYTES, parseLine, sha256Hex } from './journal-schema.ts';
 
-/** Contract J evidence for the journal chain (injected; the probe that produces it is 005B.3D). */
+/**
+ * Contract J evidence for the journal chain (injected in 005B.3B; produced
+ * from the single readiness probe and Node's second detection since
+ * 005B.3D, src/readiness/journal-evidence.ts). 005B.3D added reasons only.
+ */
 export type ContractJEvidence =
   | { status: 'holds' }
-  | { status: 'fails'; reason: 'not-private' | 'wrong-owner' | 'deny-entry' | 'other-principal' | 'hard-link' | 'reparse-point' | 'not-regular-file' }
-  | { status: 'uncertain'; reason: 'probe-unavailable' | 'probe-timeout' | 'elevated-token' };
+  | { status: 'fails'; reason: 'not-private' | 'wrong-owner' | 'deny-entry' | 'other-principal' | 'hard-link' | 'reparse-point' | 'not-regular-file' | 'outside-profile' | 'ancestor-rights' | 'ancestor-owner' | 'oversize' }
+  | { status: 'uncertain'; reason: 'probe-unavailable' | 'probe-timeout' | 'elevated-token' | 'not-windows' | 'location-unavailable' | 'token-unavailable' | 'unverified-component' | 'acl-unavailable' | 'ancestor-owner-unknown' };
 
 export type JournalState = 'ABSENT' | 'TRUSTED' | 'UNTRUSTED' | 'UNCERTAIN' | 'CORRUPT' | 'TAIL_UNRESOLVED';
 export type TailClass = 'TC0' | 'TC1' | 'TC2' | 'TC3';

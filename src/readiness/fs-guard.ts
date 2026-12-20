@@ -36,6 +36,8 @@ export interface ProbeNode {
   parent: number;
   /** Read the access list (a plain directory only). Only where a rule needs it: the work-root chain, attempts\\ and the homes. */
   acl: boolean;
+  /** 005B.3D: read the access list of a plain file (contract J: the work-root journal only). */
+  fileAcl?: boolean;
 }
 
 /** Root-to-leaf components of an absolute path ("C:\\", "C:\\a", "C:\\a\\b"). */
@@ -57,6 +59,8 @@ export interface ProbeTarget {
   caseInsensitive: boolean;
   /** Which access lists are needed: every component (chain), the target itself (leaf), or none (attributes only). */
   acl: 'chain' | 'leaf' | 'none';
+  /** 005B.3D: the target is a file whose own access list is needed (contract J). */
+  fileAcl?: boolean;
 }
 
 function keyOf(p: string, caseInsensitive: boolean): string {
@@ -77,11 +81,15 @@ export function buildProbeTree(targets: readonly ProbeTarget[]): ProbeNode[] {
       const acl = t.acl === 'chain' || (t.acl === 'leaf' && j === comps.length - 1);
       const k = keyOf(c, t.caseInsensitive);
       let i = index.get(k);
+      const fileAcl = t.fileAcl === true && j === comps.length - 1;
       if (i === undefined) {
         i = nodes.length;
-        nodes.push({ path: c, parent, acl });
+        nodes.push(fileAcl ? { path: c, parent, acl, fileAcl } : { path: c, parent, acl });
         index.set(k, i);
-      } else if (acl) nodes[i]!.acl = true;
+      } else {
+        if (acl) nodes[i]!.acl = true;
+        if (fileAcl) nodes[i]!.fileAcl = true;
+      }
       parent = i;
     });
   }
@@ -301,4 +309,56 @@ export function readVerifiedFile(guard: FsGuard, p: string, max: number, io: Ver
   const got = io.openRead(p, max);
   if (got === null || got.identity !== before) return { verdict, text: null };
   return { verdict, text: got.text };
+}
+
+/** File operations of a verified byte read (injectable for confined tests). */
+export interface VerifiedBytesIo {
+  /** "dev:ino" of the path itself (not following a link) when it is a regular file, or null. */
+  leafIdentity(p: string): string | null;
+  /** Opens and reads at most `max` bytes; returns the bytes, the opened file's own "dev:ino" and its size, or null. */
+  openReadBytes(p: string, max: number): { bytes: Uint8Array; identity: string; size: number } | null;
+}
+
+export const NATIVE_VERIFIED_BYTES_IO: VerifiedBytesIo = {
+  leafIdentity: NATIVE_VERIFIED_READ_IO.leafIdentity,
+  openReadBytes: (p, max) => {
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      const st = fs.fstatSync(fd, { bigint: true });
+      if (!st.isFile() || st.size > BigInt(max)) return null;
+      const buf = Buffer.alloc(Number(st.size));
+      let off = 0;
+      while (off < buf.length) {
+        const n = fs.readSync(fd, buf, off, buf.length - off, off);
+        if (n === 0) break;
+        off += n;
+      }
+      return { bytes: buf.subarray(0, off), identity: `${st.dev}:${st.ino}`, size: Number(st.size) };
+    } catch {
+      return null;
+    } finally {
+      if (fd !== null) fs.closeSync(fd);
+    }
+  },
+};
+
+/**
+ * 005B.3D: the bytes of a file, read only after the guard established it as
+ * a regular file that passed every detection, and only when the opened file
+ * is the same object (device and file ID before and after opening), within
+ * the bound, and read completely (bytes read equal its size). Used for the
+ * work-root journal (G3); nothing else.
+ */
+export function readVerifiedBytes(guard: FsGuard, p: string, max: number, io: VerifiedBytesIo): { verdict: GuardVerdict; bytes: Uint8Array | null; reason: 'ok' | 'not-a-verified-file' | 'over-bound' | 'identity' | 'short-read' } {
+  const verdict = guard.leaf(p);
+  if (verdict.state !== 'file' || verdict.stats === null) return { verdict, bytes: null, reason: 'not-a-verified-file' };
+  if (verdict.stats.size > max) return { verdict, bytes: null, reason: 'over-bound' };
+  const before = io.leafIdentity(p);
+  if (before === null) return { verdict, bytes: null, reason: 'identity' };
+  const got = io.openReadBytes(p, max);
+  if (got === null) return { verdict, bytes: null, reason: 'identity' };
+  if (got.identity !== before) return { verdict, bytes: null, reason: 'identity' };
+  if (got.bytes.length !== got.size) return { verdict, bytes: null, reason: 'short-read' };
+  return { verdict, bytes: got.bytes, reason: 'ok' };
 }

@@ -17,6 +17,8 @@ import { homeNeedsPrivacyCheck, homePath, homesGuard, homesProbeTargets, inspect
 import { inspectWorkingDirectory } from './isolation.ts';
 import { evaluateContractD } from './sddl.ts';
 import { prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOwnershipEvidence } from './work-root.ts';
+import { evaluateJournalEvidence, journalNotEvaluated, planJournal } from './journal-evidence.ts';
+import type { Presence } from '../workroot/writer-lock.ts';
 import { listNames } from './names.ts';
 import { stageTable } from './stages.ts';
 import { NULL_PROBE, type MetadataProbe, type SecurityProbeRequest } from './metadata-probe.ts';
@@ -59,8 +61,14 @@ export interface ReadinessOptions {
    * parent-folder presence checks. Production never supplies it.
    */
   workRootIo?: WorkRootIo;
-  /** Test hook (confined fixtures only): synthetic ownership evidence. Production has none before S3. */
+  /** Test hook (confined fixtures only): synthetic ownership evidence. Production evidence comes only from the trusted journal reader (005B.3D). */
   workRootOwnershipEvidence?: WorkRootOwnershipEvidence;
+  /**
+   * Test hook (confined fixtures only; 005B.3D): answers the writer-presence
+   * checks G1 and G5. Production probes the writer's named pipe for the
+   * token user and never supplies this.
+   */
+  journalWriterPresence?: () => Promise<Presence>;
   /** Test hook: approved execution identities (default: the reviewed, empty list). */
   approvedIdentities?: readonly ApprovedExecutableIdentity[];
   /** Test hooks. */
@@ -118,7 +126,7 @@ const UNVERIFIED: Readonly<Record<ReadinessProvider, readonly string[]>> = {
 
 const NO_ROOT_MOVE = 'Do not move the providers root (--root) for this: it holds the dedicated provider homes, which stay under %LOCALAPPDATA%.';
 
-function workRootActions(work: WorkingDirectoryReport, wr: WorkRootReport): string[] {
+export function workRootActions(work: WorkingDirectoryReport, wr: WorkRootReport): string[] {
   const out: string[] = [];
   switch (wr.status) {
     case 'NOT_CONFIGURED':
@@ -340,14 +348,32 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
     ...(o.workRootIo !== undefined ? { io: o.workRootIo } : {}),
     ...(o.workRootOwnershipEvidence !== undefined ? { ownershipEvidence: o.workRootOwnershipEvidence } : {}),
   });
-  const nodes = o.platform === 'win32' ? buildProbeTree([...(preparedWorkRoot.needs?.targets ?? []), ...homesProbeTargets(rootOpts)]) : [];
+  // 005B.3D: the journal's chain and file join the same probe tree, only when a work root is to be validated.
+  const journalPlan = o.platform === 'win32' && preparedWorkRoot.needs !== null && o.workRootOwnershipEvidence === undefined ? planJournal(o.platform, view, o.homeDir) : null;
+  const nodes = o.platform === 'win32' ? buildProbeTree([...(preparedWorkRoot.needs?.targets ?? []), ...(journalPlan?.targets ?? []), ...homesProbeTargets(rootOpts)]) : [];
   const securityRequest: SecurityProbeRequest | undefined = o.platform === 'win32' && nodes.length > 0 ? { nodes, volumeRoot: preparedWorkRoot.needs?.volumeRoot ?? null } : undefined;
   const probed = probe.available ? await probe.probe(probeFiles, securityRequest) : null;
   const resultFor = (p: string) => (probed === null ? null : (probed.files[probeFiles.indexOf(p)] ?? null));
   const answer: ProbeAnswer | null = securityRequest === undefined ? null : { nodes, result: probed === null ? null : (probed.security ?? null) };
   const security = answer?.result ?? null;
-  const wrOutcome = preparedWorkRoot.finish(answer);
-  const workRoot = wrOutcome.report;
+  // Production ownership evidence comes only from the trusted journal reader (journal-evidence.ts).
+  const evaluated =
+    journalPlan !== null && o.workRootOverride !== undefined
+      ? await evaluateJournalEvidence({ platform: o.platform, plan: journalPlan, prepared: preparedWorkRoot, answer, configured: o.workRootOverride, ...(o.journalWriterPresence !== undefined ? { writerPresence: o.journalWriterPresence } : {}) })
+      : null;
+  const wrOutcome = evaluated?.outcome ?? preparedWorkRoot.finish(answer);
+  const workRoot = evaluated?.workRoot ?? wrOutcome.report;
+  const workRootJournal =
+    evaluated?.journal ??
+    journalNotEvaluated(
+      o.workRootOwnershipEvidence !== undefined
+        ? 'Synthetic ownership evidence (test fixture only) replaces the journal in this run.'
+        : o.platform !== 'win32'
+          ? `The journal is evaluated on Windows only (platform ${o.platform}).`
+          : o.workRootOverride === undefined
+            ? 'No --work-root is configured, so no journal evidence is needed.'
+            : 'The configured work root was refused before any file-system access.',
+    );
   const work = inspectWorkingDirectory({ workRoot, findings: wrOutcome.findings, ancestorsInspected: wrOutcome.ancestorsInspected, ancestorsComplete: wrOutcome.ancestorsComplete });
   const guard = homesGuard(o.platform, answer);
   const root = resolveProvidersRoot(rootOpts, guard);
@@ -369,6 +395,7 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
     homeDir: o.homeDir,
     providersRoot: root,
     workRoot,
+    workRootJournal,
     workingDirectory: work,
     system: probed?.system ?? null,
     probe: { name: probe.name, ran: probed !== null, error: probed?.error ?? (probe.available ? null : 'not available on this platform') },

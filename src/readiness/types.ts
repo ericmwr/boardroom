@@ -289,11 +289,12 @@ export interface WorkRootReport {
   /** I-2: true when the token is elevated (owner and access then UNCERTAIN, never OK). */
   elevated: boolean | null;
   /**
-   * Evidence that Boardroom created the folder. In S2 there is no work-root
-   * journal, so production is always 'none' and an existing folder can never
-   * be OK. 'synthetic-test-only' appears only in confined test fixtures.
+   * Evidence that Boardroom created the folder. 'journal' (S3.3, 005B.3D)
+   * is set only by the trusted journal reader after a fully verified R6;
+   * otherwise production is 'none' and an existing folder is never OK.
+   * 'synthetic-test-only' appears only in confined test fixtures.
    */
-  ownershipEvidence: 'none' | 'synthetic-test-only';
+  ownershipEvidence: 'none' | 'synthetic-test-only' | 'journal';
   limitations: string[];
 }
 
@@ -439,8 +440,46 @@ export interface EnvironmentReport {
   envFindings: EnvFinding[];
   providersRoot: ProvidersRootInfo;
   workRoot: WorkRootReport;
+  /** Schema 4 (005B.3D): the work-root ownership journal, sanitized. */
+  workRootJournal: WorkRootJournalReport;
   workingDirectory: WorkingDirectoryReport;
   probe: { name: string; ran: boolean; error: string | null };
+}
+
+// ---------------------------------------------------------------------------
+// Work-root journal (schema 4, Assignment 005B.3D, S3.3)
+// ---------------------------------------------------------------------------
+
+/**
+ * The sanitized journal section. It never carries a path, a username, a
+ * SID, a full hash or digest, or any record content: only fixed codes,
+ * counts, the first 8 hex characters of the sole live rootId and plain
+ * sentences.
+ */
+export interface WorkRootJournalReport {
+  /** 'evaluated' only on Windows with a configured, lexically valid --work-root and a probe answer. */
+  evaluation: 'evaluated' | 'not-evaluated';
+  /** Fixed label of the accepted location; never the expanded path. */
+  location: '%LOCALAPPDATA%\\Boardroom\\state\\work-root.jsonl';
+  /** Contract J over the journal's folder chain and file. */
+  chain: { status: 'HOLDS' | 'FAILS' | 'UNCERTAIN' | 'NOT_EVALUATED'; reason: string };
+  /** Journal trust state (ABSENT, TRUSTED, UNTRUSTED, UNCERTAIN, CORRUPT, TAIL_UNRESOLVED), or NOT_READ. */
+  trust: 'ABSENT' | 'TRUSTED' | 'UNTRUSTED' | 'UNCERTAIN' | 'CORRUPT' | 'TAIL_UNRESOLVED' | 'NOT_READ';
+  /** Why the journal is not TRUSTED: a fixed code, or null. */
+  trustReason: string | null;
+  /** Valid, terminated records (null when not read). */
+  recordCount: number | null;
+  /** Tail class TC0 to TC3, or null. */
+  tail: 'TC0' | 'TC1' | 'TC2' | 'TC3' | null;
+  /** First 8 hex characters of the sole live rootId for this path, or null. */
+  rootIdPrefix: string | null;
+  /** The consistent-view outcome (G1 to G6). */
+  view: { reason: string; rounds: number };
+  /** Recovery classification for the configured path (section 7 table; R/D rows), or null when not classified. */
+  recovery: { r: string; d: string | null; finding: string; status: string; readiness: string; continuation: string; verification: string; history: { refused: number; dangling: number } } | null;
+  findings: string[];
+  /** The safe next action. Never recommends deleting, renaming or changing a folder of unknown provenance. */
+  nextAction: string;
 }
 
 // ---------------------------------------------------------------------------

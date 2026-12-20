@@ -147,6 +147,9 @@ test('R24 fixture confinement is test-only and never weakens the production scan
       assert.doesNotMatch(s, /fixtureOnlyLstat|simulatedDrive|fixtureDriveIo|syntheticEvidence|synthetic-test-only|workRootOwnershipEvidence|isolationLstat/, f);
       const sets = [...s.matchAll(/workRootIo\s*:\s*([^,}\n]+)/g)].map((m) => m[1]!.trim());
       for (const v of sets) assert.ok(v === 'deps.workRootIo' || v === 'WorkRootIo;', `${f}: workRootIo may only pass through the CLI's test dependency (found "${v}")`);
+      // 005B.3D: the writer-presence hook likewise only passes through.
+      const pres = [...s.matchAll(/journalWriterPresence\s*[:?]+\s*([^,}\n]+)/g)].map((m) => m[1]!.trim());
+      for (const v of pres) assert.ok(v === 'deps.journalWriterPresence' || v === '() => Promise<Presence>;', `${f}: journalWriterPresence may only pass through the CLI's test dependency (found "${v}")`);
     }
     for (const f of fs.readdirSync(path.join(REPO_ROOT, 'src', 'readiness'))) {
       const s = fs.readFileSync(path.join(REPO_ROOT, 'src', 'readiness', f), 'utf8');
@@ -154,11 +157,14 @@ test('R24 fixture confinement is test-only and never weakens the production scan
       // The hooks are only declared and passed through; no module assigns a value of its own.
       assert.doesNotMatch(s, /workRootIo\s*:\s*(?!WorkRootIo;|o\.workRootIo)/, `${f} must not set workRootIo`);
       assert.doesNotMatch(s, /workRootOwnershipEvidence\s*:\s*(?!WorkRootOwnershipEvidence;|o\.workRootOwnershipEvidence)/, `${f} must not set ownership evidence`);
+      // 005B.3D: the writer-presence test hook is only declared and passed through.
+      assert.doesNotMatch(s, /journalWriterPresence\s*:\s*(?!\(\) => Promise<Presence>;|o\.journalWriterPresence)/, `${f} must not set the writer-presence hook`);
       // 'synthetic-test-only' appears only as the type and the report label.
       for (const m of s.matchAll(/'synthetic-test-only'/g)) {
         const line = s.slice(s.lastIndexOf('\n', m.index) + 1, s.indexOf('\n', m.index));
         if (/^\s*(\*|\/\/)/.test(line)) continue; // documentation
-        assert.match(line, /kind: 'synthetic-test-only'|'none' \| 'synthetic-test-only'|\? 'synthetic-test-only' : 'none'/, `${f}: unexpected use: ${line.trim()}`);
+        // 005B.3D adds one runtime check: evidence of any other kind is ignored (production evidence never travels through the option).
+        assert.match(line, /kind: 'synthetic-test-only'|'none' \| 'synthetic-test-only'|\? 'synthetic-test-only' : 'none'|\.kind === 'synthetic-test-only' \? i\.ownershipEvidence : undefined/, `${f}: unexpected use: ${line.trim()}`);
       }
     }
     // The command's entry point passes only env, platform and home directory.

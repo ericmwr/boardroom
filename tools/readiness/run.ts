@@ -30,6 +30,7 @@
  * Exit codes: 0 = done (read the report); 1 = usage error or failure;
  * 2 = reports withheld because the self-check found sensitive content.
  */
+import type { Presence } from '../../src/workroot/writer-lock.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -124,6 +125,12 @@ export interface RunDeps {
    * deliberately no hook for ownership evidence (R24).
    */
   workRootIo?: WorkRootIo;
+  /**
+   * Test only (005B.3D): answers the journal writer-presence checks G1 and
+   * G5 in confined fixtures. The command's own entry point never supplies
+   * it; production probes the writer's named pipe (R24).
+   */
+  journalWriterPresence?: () => Promise<Presence>;
 }
 
 export async function runReadiness(argv: readonly string[], io: RunIo, deps: RunDeps): Promise<number> {
@@ -154,6 +161,7 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
     ...(parsed.root !== undefined ? { providersRootOverride: parsed.root } : {}),
     ...(parsed.workRoot !== undefined ? { workRootOverride: parsed.workRoot } : {}),
     ...(deps.workRootIo !== undefined ? { workRootIo: deps.workRootIo } : {}),
+    ...(deps.journalWriterPresence !== undefined ? { journalWriterPresence: deps.journalWriterPresence } : {}),
   };
   const assessment = await assessReadiness(options);
   const tokenize = rootTokenizer(view, deps.platform, assessment.initPlan.root.path, parsed.workRoot ?? null);
