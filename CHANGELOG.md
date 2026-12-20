@@ -8,6 +8,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3C — Legacy fixture classification and Windows regression readiness (documentation only, new PR)
+
+Recorded: PR #16 (005B.3F.3A and 005B.3F.3B) merged by Eric on
+2026-12-20 (merge commit `93de957`, head `7e3e0e0`, fingerprint
+`350ec0929c2e61c0`) as the accepted cloud regression correction baseline.
+
+Added (proposals only; nothing implemented, installed, run or authorized):
+- `docs/milestones/005B.3F.3C-legacy-fixture-classification-proposal.md`:
+  every historical creator of a top-level `br-s3-*` name on `main`
+  (native 005B.3E bases and design R containers: 30 characters; s20/s21
+  `mkdtemp`: 16 characters, libuv's 62-character alphabet); options A to
+  E compared; ownership shown to be irrelevant while Boardroom never acts
+  on the entries; recommended exact, case-sensitive, name-only
+  acknowledgement of the 20 recorded names, each also matching
+  `^br-s3-s2[01]-[A-Za-z0-9]{6}$`, for the legacy `%TEMP%` listing only;
+  everything else, including new regression-format names, case variants
+  and all of `%LOCALAPPDATA%`, still blocks; decision table, failure
+  cases, invariants, implementation outline, acceptance matrix L-01 to
+  L-15, findings F-3F3C-1 to F-3F3C-3, owner decisions O-L1 to O-L6.
+- `docs/milestones/005B.3F.3C-windows-regression-ci-feasibility.md`:
+  verified GitHub facts with sources (standard `windows-2025` runner,
+  administrator with UAC disabled, USD 0.010 per Windows minute,
+  included compute, budgets, `workflow_dispatch` on the default branch),
+  audit of `test:all` and every npm script for a hosted runner, runner
+  differences, a manual-only, `contents: read`, SHA-pinned example
+  workflow inside the document, evidence boundary, billing estimate
+  (about 10 to 15 minutes, USD 0.10 to 0.15 per run), acceptance checks
+  CI-01 to CI-10, owner decisions O-C1 to O-C6, and the separate
+  temporary-fixture maintenance item.
+
+Changed: `PROJECT_STATUS.md`, `ROADMAP.md`, `CLAUDE.md` (one line),
+`docs/milestones/005B.3F.3A-legacy-temp-fixture-recovery.md` (pointer to
+the new proposal), `docs/reviews/M0B-prep/README.md`,
+`docs/reviews/M0B-prep/005B.3F.3A-review-028-record.md` (merge recorded).
+No source, test, workflow, dependency, binary, setting or permission
+change; the source fingerprint is unchanged.
+
 ### Assignment 005B.3F.3B — Regression fixture ownership, cleanup and recovery corrections (PR #16, cloud only)
 
 #### Recorded
