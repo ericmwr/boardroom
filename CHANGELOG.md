@@ -8,6 +8,75 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3C.1 — Native helper corrections after Review 023 (PR #11)
+
+#### Recorded
+- Grok Review 023 (as relayed by Eric; full text not supplied): approved
+  the implementation, S3.3 readiness and future fixture testing subject
+  to authorization gates; inspected `helper.c`, `helper-protocol.ts`,
+  `helper-native.ts` and the record; no rebuild or execution. Architect
+  retained A-023-01 to A-023-03 and accepted F-3C-1 to F-3C-9 (F-3C-8 as
+  a native assumption). `docs/reviews/M0B-prep/005B.3C-S3.2-review-record.md`.
+
+#### Changed
+- **Protocol 2** (helper `2.0.0`): one authorization frame
+  `go <n> <volumeSerial>:<fileId> ...\n` naming the C0 ancestor chain,
+  then end of input (A-023-03); the helper reads to end of input and
+  accepts exactly one frame; it refuses `ancestor-identity-mismatch`
+  unless the pinned chain equals the frame, before `CreateDirectoryW`
+  (A-023-01).
+- Wrapper: frame delivery confirmed by stream finish (bounded); output
+  accepted only after the observed exit and clean end and close of both
+  streams, no standard-error byte, no stream error (A-023-02).
+- Binaries rebuilt: production 17,408 bytes `9cf14bee…f07ffdc76`; test
+  variant 19,456 bytes `e5b0e7ff…6c38e0d76`; pins and `SHA256SUMS`.
+- `REFUSAL_REASONS` gains `ancestor-identity-mismatch` (additive).
+- `PROTOCOL.md` file-ID range statement corrected; README replacement
+  windows rewritten.
+
+#### Added
+- `test/s3/s17-helper-corrections.test.ts`; frame and chain cases in
+  `s15`; source rules in `s16`; output-completion cases in `s14`.
+
+### Assignment 005B.3C — S3.2 native work-root creation helper (cloud build and tests only, new PR)
+
+#### Recorded
+- PR #10 (005B.3B to 005B.3B.2) merged by Eric on 2026-12-19
+  (`f75a4c7`): S3.1 accepted. Eric explicitly approved **E-12 option A**
+  on 2026-12-19. E-2 (i) and E-2 (ii) not approved; E-1 undecided.
+
+#### Added
+- `native/win-workroot-helper/`: CRT-free helper source (`helper.c`,
+  `helper-pure.h`), independent reproducible `build.sh` (`--check`),
+  production binary `bin/boardroom-workroot.exe` (16,896 bytes,
+  SHA-256 `4c3384007e039b95…513abc0b`), `README.md`, `PROTOCOL.md`
+  (protocol 1), `BUILD-INFO.md`.
+- Test-only variant `test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe`
+  (18,944 bytes, `50c0aad8e2facd58…fdece20af7`), separately pinned.
+- `src/workroot/helper-native.ts`: pinned hashes, binary verification,
+  spawn spec (no `PATH`, no shell, non-detached, piped), real-pipe
+  session, production and test-variant launchers. Imported by tests only.
+- Tests `test/s3/s13` to `s16` (S3-L35 to S3-L38, S3-L41, protocol
+  cases), host-compiled pure C driver `test/native/workroot-helper-pure-driver.c`,
+  fake native helper over real pipes. S3 suite 434.
+
+#### Changed
+- `src/workroot/helper-protocol.ts`: provisional line format replaced
+  by protocol 1 (F-3B-5 closed): strict parsers, PID and creation-time
+  checks against the started process, contradiction checks.
+- `src/workroot/creation.ts` (C2): PID must match the started process;
+  nothing may follow the result; contradictory evidence and
+  `created-unverifiable` are never journaled as created.
+- `src/workroot/journal-schema.ts`: refusal reasons and verify codes
+  extended (additive; schema 1).
+- `test/s3/s12`: A-022-06 reuse stimulus uses a fresh creation time;
+  new test shows the old stimulus is now stopped earlier in C2.
+- `test/s3/s07`: S3.2 boundary rules.
+
+#### Not changed
+- Containment launcher (source, build, binaries, pins), readiness
+  tool, diagnostics, harness, CLI. Neither helper binary was executed.
+
 ### Assignment 005B.3B.2 — Final writer/read consistency (cloud only, PR #10)
 
 #### Recorded

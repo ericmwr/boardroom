@@ -11,7 +11,8 @@
 import { type C0Observation, type C4Observation, type Checkpoint, type JournalStore, type ResumePreflight, type SessionObservation, type WorkRootPorts, SimulatedCrash, type MarkerWrite, type AttemptsCreate } from '../../../src/workroot/creation.ts';
 import { type ContractJEvidence } from '../../../src/workroot/journal.ts';
 import { type AncestorIdentity, type CreatedVerify, type FileIdentity, type JournalRecord, type RecordBody, type RecordKind, pathDigestOf, serializeRecord, sha256Hex, common } from '../../../src/workroot/journal-schema.ts';
-import type { HelperLauncher, HelperSession, ReadLine, WaitExit } from '../../../src/workroot/helper-protocol.ts';
+import { type HelperLauncher, type HelperSession, type OutputCompletion, parseAuthorizationFrame, type ReadLine, type SendGo, type WaitExit } from '../../../src/workroot/helper-protocol.ts';
+import { createdLine, readyLine, refusedLine, unverifiableLine } from './protocol-lines.ts';
 import type { AttemptsObservation, DiskObservation, MarkerObservation, OracleAnswer, ProcessOracle } from '../../../src/workroot/replay.ts';
 import { FakeLockRegistry, type LockProvider } from '../../../src/workroot/writer-lock.ts';
 
@@ -186,23 +187,35 @@ export class SimStore implements JournalStore {
 // ---------------------------------------------------------------- simulated helper
 
 export interface HelperScript {
-  ready?: 'ok' | 'eof' | 'timeout' | 'malformed' | 'extra-field' | 'oversize';
-  onGo?: 'create' | 'suspend' | { refuse: string } | 'malformed' | 'unknown-field' | 'unknown-code' | 'oversize' | 'no-line';
+  ready?: 'ok' | 'eof' | 'timeout' | 'malformed' | 'extra-field' | 'oversize' | 'wrong-pid' | 'violation' | 'result-first';
+  onGo?: 'create' | 'suspend' | { refuse: string } | 'malformed' | 'unknown-field' | 'unknown-code' | 'oversize' | 'no-line' | 'duplicate-ready' | 'unverifiable' | 'contradictory' | 'violation' | 'exit-before-go';
+  /** Output completion after the exit (A-023-02): clean (default), another line, a stream violation, standard-error output, a stream error, or never finished. */
+  trailing?: 'none' | 'extra-line' | 'violation' | 'no-end' | 'stderr' | 'stream-error';
+  /** The chain the helper finds when it pins the ancestors (A-023-01; default: the world's). */
+  pinned?: AncestorIdentity[];
+  /** Delivery of the authorization frame (A-023-03): delivered (default) or failed. */
+  sendGo?: 'ok' | 'fail';
   verify?: CreatedVerify;
   helperAncestors?: AncestorIdentity[];
   exitCode?: number;
   /** normal: exits after its result; never: never exits; after-terminate: exits only when terminated. */
   exit?: 'normal' | 'never' | 'after-terminate';
+  /** The process ID the launcher reports for the started process (default: the helper's own). */
+  spawnedPid?: number | null;
 }
 
 export class SimHelperSession implements HelperSession {
   readonly pid: number;
   readonly creationTime: string;
+  readonly spawnedPid: number | null;
   go = false;
+  /** The authorization frame received, if any. */
+  frame: string | null = null;
   inputClosed = false;
   exited = false;
   created = false;
   private lines = 0;
+  private resultRead = false;
   readonly log: string[] = [];
   private result: string | null = null;
 
@@ -217,6 +230,7 @@ export class SimHelperSession implements HelperSession {
     const p = world.newProcess();
     this.pid = p.pid;
     this.creationTime = p.creationTime;
+    this.spawnedPid = script.spawnedPid === undefined ? p.pid : script.spawnedPid;
   }
 
   private exit(): void {
@@ -226,19 +240,30 @@ export class SimHelperSession implements HelperSession {
     }
   }
 
+  private readyText(): string {
+    return readyLine({ pid: this.pid, creationTime: this.creationTime });
+  }
+
   async readLine(): Promise<ReadLine> {
     this.lines++;
     if (this.lines === 1) {
       const r = this.script.ready ?? 'ok';
       if (r === 'eof') return { kind: 'eof' };
       if (r === 'timeout') return { kind: 'timeout' };
-      if (r === 'malformed') return { kind: 'line', text: '{"phase":"ready","pid":' };
-      if (r === 'extra-field') return { kind: 'line', text: JSON.stringify({ phase: 'ready', pid: this.pid, creationTime: this.creationTime, path: 'x' }) };
-      if (r === 'oversize') return { kind: 'line', text: JSON.stringify({ phase: 'ready', pid: this.pid, creationTime: this.creationTime }) + ' '.repeat(3000) };
-      return { kind: 'line', text: JSON.stringify({ phase: 'ready', pid: this.pid, creationTime: this.creationTime }) };
+      if (r === 'violation') return { kind: 'violation', detail: 'stderr-output' };
+      if (r === 'malformed') return { kind: 'line', text: '{"protocol":1,"phase":"ready","pid":' };
+      if (r === 'extra-field') return { kind: 'line', text: this.readyText().replace('{"protocol"', '{"path":"x","protocol"') };
+      if (r === 'oversize') return { kind: 'line', text: this.readyText() + ' '.repeat(5000) };
+      if (r === 'wrong-pid') return { kind: 'line', text: readyLine({ pid: this.pid + 1, creationTime: this.creationTime }) };
+      if (r === 'result-first') return { kind: 'line', text: refusedLine('exists') };
+      return { kind: 'line', text: this.readyText() };
     }
     if (!this.go) return { kind: 'eof' };
-    return this.result === null ? { kind: 'timeout' } : { kind: 'line', text: this.result };
+    if (this.resultRead) return { kind: 'eof' };
+    if (this.result === null) return this.exited ? { kind: 'eof' } : { kind: 'timeout' };
+    this.resultRead = true;
+    if (this.result === '<violation>') return { kind: 'violation', detail: 'line-too-long' };
+    return { kind: 'line', text: this.result };
   }
 
   /** Performs the creation of a suspended helper (it was paused after its last check). */
@@ -248,31 +273,79 @@ export class SimHelperSession implements HelperSession {
 
   private doCreate(): void {
     if (this.world.folders.has(this.pathDigest)) {
-      this.result = JSON.stringify({ phase: 'result', outcome: 'refused', reason: 'exists' });
+      this.result = refusedLine('exists', 183);
       return;
     }
     const identity = this.world.createFolder(this.pathDigest);
     this.created = true;
-    this.result = JSON.stringify({ phase: 'result', outcome: 'created', identity, sddlDigest: sha256Hex('O:..D:PAI(...)'), ancestorIdentities: this.script.helperAncestors ?? this.world.ancestors, verify: this.script.verify ?? 'ok' });
+    this.result = createdLine({ identity, ancestors: this.script.helperAncestors ?? this.world.ancestors, verify: this.script.verify ?? 'ok' });
   }
 
-  async sendGo(): Promise<void> {
+  async sendGo(frame: string): Promise<SendGo> {
     this.log.push('go');
-    if (this.go || this.inputClosed || this.exited) return; // go is accepted once only
+    if (this.go || this.inputClosed || this.exited) return { kind: 'failed', detail: 'stdin-unavailable' }; // a helper that exited reads nothing
+    if ((this.script.sendGo ?? 'ok') === 'fail') {
+      this.inputClosed = true;
+      return { kind: 'failed', detail: 'stdin-error' };
+    }
     this.go = true;
+    this.frame = frame;
+    this.inputClosed = true; // the frame is followed by end of input
+    // H5 and A-023-01 as the native helper does them: one complete frame, then the pinned chain must equal it.
+    const parsed = parseAuthorizationFrame(Buffer.from(frame, 'latin1'));
+    if (parsed.kind !== 'ok') {
+      this.result = null;
+      this.notAuthorized = true;
+      this.exit();
+      return { kind: 'sent' };
+    }
+    const pinned = this.script.pinned ?? this.world.ancestors;
+    if (parsed.ancestors.length !== pinned.length || parsed.ancestors.some((a, i) => a.volumeSerial !== pinned[i]!.volumeSerial || a.fileId !== pinned[i]!.fileId)) {
+      this.result = refusedLine('ancestor-identity-mismatch');
+      if ((this.script.exit ?? 'normal') === 'normal') this.exit();
+      return { kind: 'sent' };
+    }
     const g = this.script.onGo ?? 'create';
     if (g === 'create') this.doCreate();
     else if (g === 'suspend' || g === 'no-line') this.result = null;
-    else if (g === 'malformed') this.result = '{"phase":"result","outcome":';
+    else if (g === 'malformed') this.result = '{"protocol":1,"phase":"result","outcome":';
     else if (g === 'unknown-field') {
       this.doCreate();
-      this.result = this.result!.replace('{"phase"', '{"extra":1,"phase"');
-    } else if (g === 'unknown-code') this.result = JSON.stringify({ phase: 'result', outcome: 'refused', reason: 'not-a-known-code' });
+      this.result = this.result!.replace('{"protocol"', '{"extra":1,"protocol"');
+    } else if (g === 'unknown-code') this.result = refusedLine('not-a-known-code');
     else if (g === 'oversize') {
       this.doCreate();
-      this.result = `${this.result!.slice(0, -1)},"pad":"${'p'.repeat(3000)}"}`;
-    } else this.result = JSON.stringify({ phase: 'result', outcome: 'refused', reason: g.refuse });
+      this.result = `${this.result!.slice(0, -1)},"pad":"${'p'.repeat(5000)}"}`;
+    } else if (g === 'duplicate-ready') this.result = this.readyText();
+    else if (g === 'unverifiable') {
+      this.world.createFolder(this.pathDigest);
+      this.created = true;
+      this.result = unverifiableLine(5);
+    } else if (g === 'contradictory') {
+      // Created, but the reported identity names a file ID of one of its own ancestors.
+      const identity = this.world.createFolder(this.pathDigest);
+      this.created = true;
+      this.result = createdLine({ identity: { ...identity, fileId: this.world.ancestors[0]!.fileId }, ancestors: this.world.ancestors });
+    } else if (g === 'violation') {
+      this.doCreate();
+      this.result = '<violation>';
+    } else if (g === 'exit-before-go') this.result = null;
+    else this.result = refusedLine(g.refuse);
     if ((this.script.exit ?? 'normal') === 'normal' && g !== 'suspend') this.exit();
+    return { kind: 'sent' };
+  }
+
+  private notAuthorized = false;
+
+  async completion(): Promise<OutputCompletion> {
+    if (!this.exited) return { kind: 'unresolved', detail: 'exit-not-observed' };
+    const t = this.script.trailing ?? 'none';
+    if (t === 'extra-line') return { kind: 'violation', detail: 'unexpected-output' };
+    if (t === 'violation') return { kind: 'violation', detail: 'unterminated-line' };
+    if (t === 'stderr') return { kind: 'violation', detail: 'stderr-output' };
+    if (t === 'stream-error') return { kind: 'violation', detail: 'stdout-error' };
+    if (t === 'no-end') return { kind: 'unresolved', detail: 'stdout-not-ended' };
+    return { kind: 'clean' };
   }
 
   async closeInput(): Promise<void> {
@@ -282,7 +355,7 @@ export class SimHelperSession implements HelperSession {
   }
 
   async waitExit(): Promise<WaitExit> {
-    return this.exited ? { kind: 'exited', code: this.script.exitCode ?? 0 } : { kind: 'timeout' };
+    return this.exited ? { kind: 'exited', code: this.script.exitCode ?? (this.go && !this.notAuthorized ? 0 : 3) } : { kind: 'timeout' };
   }
 
   async terminate(): Promise<void> {
@@ -294,6 +367,11 @@ export class SimHelperSession implements HelperSession {
   writerDied(): void {
     this.inputClosed = true;
     if (!this.go) this.exit();
+  }
+
+  /** The helper ends on its own after its ready line, before any go (exit-before-go scenario). */
+  exitNow(): void {
+    this.exit();
   }
 }
 
@@ -310,6 +388,7 @@ export class SimHelperLauncher implements HelperLauncher {
   async spawn(): Promise<HelperSession> {
     const s = new SimHelperSession(this.world, this.pathDigest, this.script);
     this.sessions.push(s);
+    if (this.script.onGo === 'exit-before-go') s.exitNow();
     return s;
   }
   get last(): SimHelperSession {

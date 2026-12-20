@@ -19,8 +19,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { C0Observation, C4Observation, JournalStore, MarkerWrite, AttemptsCreate, ResumePreflight, WorkRootPorts } from '../../../src/workroot/creation.ts';
 import type { ContractJEvidence } from '../../../src/workroot/journal.ts';
-import { type AncestorIdentity, type FileIdentity, pathDigestOf, sha256Hex } from '../../../src/workroot/journal-schema.ts';
-import type { HelperLauncher, HelperSession, ReadLine, WaitExit } from '../../../src/workroot/helper-protocol.ts';
+import { type AncestorIdentity, ancestorsEqual, type FileIdentity, pathDigestOf, sha256Hex } from '../../../src/workroot/journal-schema.ts';
+import { type HelperLauncher, type HelperSession, type OutputCompletion, parseAuthorizationFrame, type ReadLine, type SendGo, type WaitExit } from '../../../src/workroot/helper-protocol.ts';
+import { createdLine, readyLine, refusedLine } from './protocol-lines.ts';
 import type { DiskObservation, MarkerObservation, AttemptsObservation } from '../../../src/workroot/replay.ts';
 import type { LockProvider } from '../../../src/workroot/writer-lock.ts';
 
@@ -94,6 +95,7 @@ let fakePid = 0;
 class MkdirHelperSession implements HelperSession {
   private go = false;
   private result: string | null = null;
+  private delivered = 0;
   private readonly target: string;
   private readonly ancestors: AncestorIdentity[];
   private readonly pid: number;
@@ -102,19 +104,32 @@ class MkdirHelperSession implements HelperSession {
     this.ancestors = ancestors;
     this.pid = 1_000_000 + process.pid * 100 + ++fakePid;
   }
-  async readLine(): Promise<ReadLine> {
-    if (!this.go) return { kind: 'line', text: JSON.stringify({ phase: 'ready', pid: this.pid, creationTime: '1' }) };
-    return this.result === null ? { kind: 'timeout' } : { kind: 'line', text: this.result };
+  get spawnedPid(): number {
+    return this.pid;
   }
-  async sendGo(): Promise<void> {
-    if (this.go) return;
+  async readLine(): Promise<ReadLine> {
+    if (!this.go) return { kind: 'line', text: readyLine({ pid: this.pid, creationTime: '1' }) };
+    if (this.result === null) return { kind: 'timeout' };
+    return this.delivered++ === 0 ? { kind: 'line', text: this.result } : { kind: 'eof' };
+  }
+  async sendGo(frame: string): Promise<SendGo> {
+    if (this.go) return { kind: 'failed', detail: 'already-sent' };
     this.go = true;
+    const parsed = parseAuthorizationFrame(Buffer.from(frame, 'latin1'));
+    if (parsed.kind !== 'ok' || !ancestorsEqual(parsed.ancestors, this.ancestors)) {
+      this.result = refusedLine('ancestor-identity-mismatch');
+      return { kind: 'sent' };
+    }
     try {
       fs.mkdirSync(this.target); // exclusive, non-recursive
-      this.result = JSON.stringify({ phase: 'result', outcome: 'created', identity: identityOf(this.target), sddlDigest: sha256Hex('simulated'), ancestorIdentities: this.ancestors, verify: 'ok' });
+      this.result = createdLine({ identity: identityOf(this.target), ancestors: this.ancestors });
     } catch (e) {
-      this.result = JSON.stringify({ phase: 'result', outcome: 'refused', reason: (e as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'access-denied' });
+      this.result = refusedLine((e as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'access-denied');
     }
+    return { kind: 'sent' };
+  }
+  async completion(): Promise<OutputCompletion> {
+    return { kind: 'clean' };
   }
   async closeInput(): Promise<void> {}
   async waitExit(): Promise<WaitExit> {

@@ -135,7 +135,8 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 3) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R32 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures) |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16). Never executes a Windows binary |
+| `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
 On Windows, the harness starts the provider only through the pinned
@@ -210,8 +211,28 @@ before appending it, never reporting success on a journal its reader
 rejects (A-022-06);
 reading a record never proves it durable (F-3B-3). The Linux
 abstract-socket lock is for cloud tests only; the Windows named-pipe
-lock, the native helper (E-12) and the readiness integration are later,
-separately authorized steps.
+lock and the readiness integration are later, separately authorized
+steps.
+
+Native helper rules (005B.3C, S3.2; E-12 option A approved by Eric):
+`native/win-workroot-helper/` holds the only code that creates a work
+root; it makes exactly one `CreateDirectoryW` call with the protected
+contract A descriptor, does nothing on the file system before its
+authorization (protocol 2: one frame naming the C0 ancestor chain, then
+end of input), refuses before creating unless the pinned chain equals
+that chain (A-023-01),
+never adopts, removes, renames or changes the permissions of anything,
+and reports by protocol 2 (`PROTOCOL.md`); the wrapper accepts a result
+only after the observed exit and clean completion of both output streams
+(A-023-02). Any change to `helper.c` or
+`helper-pure.h` requires a rebuild with `build.sh`, updated
+`SHA256SUMS` and both pins in `src/workroot/helper-native.ts`, and
+review. Test-only behaviour lives only under
+`BOARDROOM_WORKROOT_TESTING` and in the separately pinned test variant;
+production code must never be able to select it. Never run either binary
+without an authorized native step (S3.5, E-2 (ii)), and never through
+Wine or an emulator; nothing user-facing may call the wrapper before
+S3.3/S4 are authorized.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update

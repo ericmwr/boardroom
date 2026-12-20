@@ -156,7 +156,10 @@ test('A-022-06 new creation: a created identity already recorded for another roo
     w.newIdentity = () => {
       if (first) {
         first = false;
-        return { ...bIdentity }; // the helper "creates" a folder that reports B's identity
+        // The helper "creates" a folder that reports B's volume serial and file ID. 005B.3C: its creation
+        // time is a fresh one, so the helper protocol's own consistency rule (a folder is never older than
+        // the helper process) does not stop it first and the writer's reader-rule check is what refuses it.
+        return { ...bIdentity, creationTime: orig().creationTime };
       }
       return orig();
     };
@@ -258,4 +261,27 @@ test('A-022-06 positive: creation and authorized resumes leave histories the rea
     assert.equal(r.outcome, 'ready');
     assert.equal(analyze(store.bytes).state, 'TRUSTED');
   });
+});
+
+test('A-022-06 (005B.3C) the same reuse with B\'s old creation time is stopped earlier, by the helper protocol: nothing appended', async () => {
+  const world = new SimWorld();
+  const store = new SimStore();
+  new History(store, world).full(uuid(1), PATH_B);
+  const bIdentity = world.folders.get(PATH_B)!.identity;
+  const { r, calls } = await run(world, store, { clock: { now: T0 + 60_000 } }, (_p, w) => {
+    const orig = w.newIdentity.bind(w);
+    let first = true;
+    w.newIdentity = () => {
+      if (first) {
+        first = false;
+        return { ...bIdentity }; // older than the helper process that reports it
+      }
+      return orig();
+    };
+  });
+  assert.equal(r.stop!.cause, 'helper-protocol');
+  assert.match(r.stop!.detail!, /contradictory evidence: folder-older-than-helper/);
+  assert.deepEqual(store.kinds().slice(-2), ['intent', 'helper'], 'no created record');
+  assert.ok(!calls.includes('writeMarker'));
+  assert.equal(analyze(store.bytes).state, 'TRUSTED');
 });
