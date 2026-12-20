@@ -8,6 +8,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3D — Legacy regression fixture classification (cloud implementation, new PR)
+
+Recorded: PR #17 (005B.3F.3C proposals) merged by Eric on 2026-12-20
+(merge commit `907f213`); Grok Review 029 (approved: documentation
+merge, classification implementation, manual CI implementation; direct
+inspection of the two planning documents only); Architect refinements
+A-029-01 to A-029-03; Eric's approval of Group A (O-L1 to O-L6) and
+Group B (manual Windows CI, separate assignment, not implemented).
+
+Added:
+- `test/native-s3/support/legacy-names.ts`: pure name classification;
+  the frozen list of the 20 names from `E-20261220T113732Z`; regression
+  grammar `^br-s3-s2[01]-[A-Za-z0-9]{6}$`; classes
+  `ACKNOWLEDGED_HISTORICAL_REGRESSION` (legacy `%TEMP%` only, exact,
+  case-sensitive, name only, never touched), `LOCATION_NOT_SEPARATED`,
+  `AMBIGUOUS_CASE_VARIANT`, `UNEXPECTED_REGRESSION_FORMAT`,
+  `POSSIBLE_NATIVE_OR_UNKNOWN`, `FIXTURE_CONTAINER_OR_UNKNOWN`;
+  A-029-01 location separation from already-established facts; O-L3
+  before/after reconciliation.
+- `test/s3/s36-legacy-classification.test.ts` (17 tests: L-01 to L-14
+  and the assignment's additional checks).
+- `docs/milestones/005B.3F.3D-legacy-fixture-classification-implementation.md`,
+  `docs/reviews/M0B-prep/005B.3F.3C-review-029-record.md`.
+
+Changed:
+- Native suite inventory: case-insensitive candidate selection
+  (F-3F3C-1); `names` keeps only blocking names; acknowledged names
+  reported separately; stage C/D precondition and stage E S3-W18 count
+  blocking names only and name their classes; an acknowledged name
+  appearing or disappearing during a run is a reconciliation problem
+  (exit 3). Report schema 5, tool 0.5.0; stage C evidence accepts
+  acknowledged names only as an unchanged subset of the frozen set.
+- Guide, status, roadmap, the 005B.3F.3C proposals and the legacy
+  recovery design updated (the 20 entries stay untouched, O-L6).
+- s27, s28, s31, s33 adjusted in shape only.
+
+Unchanged: `src/`, both native binaries (`build.sh --check`
+byte-identical), readiness, contract J, gates G9/G10, design R creation
+checks. No native or Windows execution, no workflow, no billing change.
+
 ### Assignment 005B.3F.3C — Legacy fixture classification and Windows regression readiness (documentation only, new PR)
 
 Recorded: PR #16 (005B.3F.3A and 005B.3F.3B) merged by Eric on

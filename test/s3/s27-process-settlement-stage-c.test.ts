@@ -272,6 +272,7 @@ function passingReport(started: string, over: Partial<NativeReport> = {}): Nativ
     totals: { PASS: cases.length, FAIL: 0, SKIP: 0, NOT_TESTABLE: 0, BLOCKED: 0, HARNESS_ERROR: 0 },
     fixtures: { ...emptyAccounting(), container: { name: 'br-s3-x', status: 'removed', reason: null } },
     leftovers: { before: [], after: [] },
+    acknowledgedHistorical: { source: 'E-20261220T113732Z', wording: 'w', before: [], after: [], separation: { before: 'separated', after: 'separated' } }, // 005B.3F.3D (schema 5)
     inventory: { before: 'collected', after: 'collected' },
     reconciliation: { ok: true, problems: [], inventoryUnavailable: false, historical: [], preserved: [] },
     completion: 'PASS',

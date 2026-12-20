@@ -30,12 +30,24 @@
  * decides; the cloud tests (s28) drive it directly.
  */
 import type { CaseRecord, LeftItem } from './evidence.ts';
+import { type ClassifiedName, reconcileAcknowledged, type Separation } from './legacy-names.ts';
 
 /** The run-level result classes (005B.3E.2 section 4). */
 export type RunCompletion = 'PASS' | 'FAIL' | 'BLOCKED' | 'SKIP' | 'HARNESS_ERROR' | 'CONDITIONAL_COMPLETION_REVIEW_REQUIRED';
 
-/** One physical inventory of %TEMP%\br-s3-* names. */
-export type InventoryResult = { status: 'collected'; names: string[] } | { status: 'unavailable'; reason: string } | { status: 'not-applicable' };
+/**
+ * One physical inventory. `names`: every BLOCKING name (Design R
+ * %LOCALAPPDATA%\br-s3-* names, and legacy %TEMP% names with the legacy
+ * mark), exactly as before 005B.3F.3D. 005B.3F.3D (O-L1, A-029-01):
+ * `acknowledged` holds the acknowledged historical regression names of the
+ * legacy %TEMP% listing (names only; never fixtures, never this run's,
+ * never ownership), `blocking` the class of each blocking name, and
+ * `separation` the location-separation verdict. Absent fields mean none.
+ */
+export type InventoryResult =
+  | { status: 'collected'; names: string[]; acknowledged?: string[]; blocking?: ClassifiedName[]; separation?: Separation }
+  | { status: 'unavailable'; reason: string }
+  | { status: 'not-applicable' };
 
 /** 005B.3F.2: how the registered accounting ended for this run's container. */
 export interface ContainerAccount {
@@ -62,6 +74,20 @@ export interface Reconciliation {
   historical: string[];
   /** This run's bases that are still present (preserved), by name. */
   preserved: string[];
+  /**
+   * 005B.3F.3D: acknowledged historical regression names present both before
+   * and after the run (legacy %TEMP% listing; names only; never removed,
+   * verified, owned or cleaned by any run). Optional for older reports.
+   */
+  acknowledged?: string[];
+}
+
+/** O-L3 (005B.3F.3D): the acknowledged sets before and after a run, when both inventories were collected. */
+function acknowledgedProblems(before: InventoryResult, after: InventoryResult): { problems: string[]; kept: string[] } {
+  if (before.status !== 'collected' || after.status !== 'collected') return { problems: [], kept: [] };
+  const b = before.acknowledged ?? [];
+  const a = after.acknowledged ?? [];
+  return { problems: reconcileAcknowledged(b, a), kept: b.filter((n) => a.includes(n)) };
 }
 
 export interface ReconcileInput {
@@ -127,12 +153,15 @@ export function reconcileInventory(i: ReconcileInput): Reconciliation {
     }
   }
   if (i.vanished > 0) problems.push(`${i.vanished} registered object(s) vanished without this run removing them (unexplained)`);
+  const ack = acknowledgedProblems(i.before, i.after);
+  problems.push(...ack.problems);
   return {
     ok: problems.length === 0,
     problems,
     inventoryUnavailable,
     historical: before.filter((n) => after.includes(n) && !own.has(n)),
     preserved: i.bases.filter((b) => b.status === 'left' && after.includes(b.name)).map((b) => b.name),
+    acknowledged: ack.kept,
   };
 }
 
@@ -310,10 +339,13 @@ function reconcileDesignR(i: ReconcileInput, c: ContainerAccount | null, childre
     }
   }
   if (i.vanished > 0) problems.push(`${i.vanished} registered object(s) vanished without this run removing them (unexplained)`);
+  const ack = acknowledgedProblems(i.before, i.after);
+  problems.push(...ack.problems);
   return {
     ok: problems.length === 0,
     problems,
     inventoryUnavailable,
+    acknowledged: ack.kept,
     historical: before.filter((n) => after.includes(n) && (c === null || n !== c.name)),
     preserved: c !== null && c.status === 'left' && after.includes(c.name) ? [c.name, ...i.bases.filter((b) => b.status === 'left').map((b) => b.name)] : [],
   };

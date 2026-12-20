@@ -66,6 +66,7 @@ import { ancestorOwnerClass, evaluateAncestorRights, evaluateContractA, evaluate
 import { createdContradiction, type HelperReady, type HelperResult, readyContradiction } from '../../../src/workroot/helper-protocol.ts';
 import { fixtureLocalOk } from '../../../src/workroot/helper-native.ts';
 import { type AncestorIdentity, ancestorsEqual } from '../../../src/workroot/journal-schema.ts';
+import { isCandidate, locationSeparation, type Separation } from './legacy-names.ts';
 import { api, type AttributeFact, BASE_PREFIX, BASE_SUFFIX, type BoundaryPorts, CASE_BASE_PREFIX, codeOf, componentsOf, FixtureBase, fold, type Identity, identityFromFileIdentity, identityText, lexicallyPlain, type Ledger, NO_LEDGER, type Provenance, type Refusal, sameIdentity, type SecurityFact, type StatFact, type VerifiedParent } from './boundary.ts';
 import { evaluateCreationRights } from './g10.ts';
 
@@ -651,12 +652,15 @@ export type FolderListing = { status: 'collected'; names: string[] } | { status:
  * One guarded, read-only listing of `<folder>\br-s3-*` after `folder` and
  * its whole chain passed both detections parent first (already in `est`),
  * its real path equals its lexical path, and (when recorded) every identity
- * is unchanged. Only names starting with the fixture prefix are kept.
+ * is unchanged. Only fixture candidate names are kept, selected without
+ * regard to case (F-3F3C-1, 005B.3F.3D: it can only select more). Nothing
+ * beneath the folder is opened, resolved or inspected: only the names the
+ * listing returns are used.
  * Listing is not permission to create or remove: G9, owner and privacy are
  * not required here (they gate creation, not accounting), so the known
  * %TEMP% G9 failure never blocks the legacy accounting by itself.
  */
-function listFolder(ports: InventoryPorts, folder: string, est: ChainOutcome, what: string): FolderListing {
+function listFolder(ports: InventoryPorts, folder: string, est: ChainOutcome, what: string): FolderListing & { real?: string } {
   if (!est.ok) return { status: 'unavailable', reason: `${what}: ${est.reason}; never listed` };
   let real: string;
   try {
@@ -666,11 +670,14 @@ function listFolder(ports: InventoryPorts, folder: string, est: ChainOutcome, wh
   }
   if (fold(ports, real) !== fold(ports, folder)) return { status: 'unavailable', reason: `${what} is reached through a link, junction, subst drive or short name; never listed` };
   try {
-    return { status: 'collected', names: ports.readdir(folder).filter((n) => n.startsWith(BASE_PREFIX)).sort() };
+    return { status: 'collected', names: ports.readdir(folder).filter((n) => isCandidate(n)).sort(), real };
   } catch (e) {
     return { status: 'unavailable', reason: `${what}: listing failed (${codeOf(e)})` };
   }
 }
+
+/** The guarded inventory's raw result: candidate names of both listings and the A-029-01 separation verdict. */
+export type GuardedInventory = { status: 'collected'; local: string[]; legacy: string[]; separation: Separation } | { status: 'unavailable'; reason: string };
 
 /**
  * The read-only fixture inventory: %LOCALAPPDATA%\br-s3-* (Local from both
@@ -678,9 +685,12 @@ function listFolder(ports: InventoryPorts, folder: string, est: ChainOutcome, wh
  * %TEMP%\br-s3-* names. Both chains are established together (one probe
  * run). `priorLocal` (root first, Local last), when the run verified Local
  * earlier, adds identity continuity for the final inventory. Any failure
- * makes the whole inventory unavailable, never empty.
+ * makes the whole inventory unavailable, never empty. 005B.3F.3D (A-029-01):
+ * the verdict whether the two listing folders are reliably distinct comes
+ * only from facts already established here (both chains' lstat identities
+ * and both real paths); nothing more is observed for it.
  */
-export async function guardedInventory(ports: InventoryPorts, priorLocal: readonly Identity[] | null = null): Promise<{ status: 'collected'; local: string[]; legacy: string[] } | { status: 'unavailable'; reason: string }> {
+export async function guardedInventory(ports: InventoryPorts, priorLocal: readonly Identity[] | null = null): Promise<GuardedInventory> {
   let known: string | null;
   try {
     known = await ports.knownLocal();
@@ -704,5 +714,8 @@ export async function guardedInventory(ports: InventoryPorts, priorLocal: readon
   if (local.status !== 'collected') return local;
   const legacy = listFolder(ports, temp, te!, 'legacy %TEMP% (historical accounting only)');
   if (legacy.status !== 'collected') return legacy;
-  return { status: 'collected', local: local.names, legacy: legacy.names };
+  const separation = le!.ok && te!.ok && local.real !== undefined && legacy.real !== undefined
+    ? locationSeparation(ports.platform, { path: r.local, real: local.real, comps: localComps, stats: le!.stats }, { path: temp, real: legacy.real, comps: tempComps, stats: te!.stats })
+    : { separated: false as const, reason: 'historical exception refused: the listing folders were not established' };
+  return { status: 'collected', local: local.names, legacy: legacy.names, separation };
 }

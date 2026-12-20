@@ -32,10 +32,13 @@ import type { LedgerEvent } from './boundary.ts';
 import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, type Reconciliation, type RunCompletion } from './completion.ts';
 
 export const NATIVE_SUITE_TOOL = 'boardroom-s3-native-suite';
-export const NATIVE_SUITE_VERSION = '0.4.2';
-export const NATIVE_SUITE_ASSIGNMENT = '005B.3F.3A';
-/** Schema 4 (005B.3F.2, design R): run container and two-level reconciliation; gate.json records the stage C private-creation authorization. */
-export const NATIVE_SUITE_SCHEMA = 4;
+export const NATIVE_SUITE_VERSION = '0.5.0';
+export const NATIVE_SUITE_ASSIGNMENT = '005B.3F.3D';
+/**
+ * Schema 4 (005B.3F.2, design R): run container and two-level reconciliation; gate.json records the stage C private-creation authorization.
+ * Schema 5 (005B.3F.3D): `acknowledgedHistorical` (acknowledged historical regression names of the legacy %TEMP% listing, separate from the blocking `leftovers`) and `reconciliation.acknowledged`.
+ */
+export const NATIVE_SUITE_SCHEMA = 5;
 
 export type CaseOutcome = 'PASS' | 'FAIL' | 'SKIP' | 'NOT_TESTABLE' | 'BLOCKED' | 'HARNESS_ERROR';
 
@@ -125,6 +128,13 @@ export interface NativeReport {
   fixtures: FixtureAccounting;
   /** %LOCALAPPDATA%\br-s3-* names present before and after the run (005B.3F.2; names are random; counts matter). */
   leftovers: { before: string[]; after: string[] };
+  /**
+   * 005B.3F.3D: acknowledged historical regression names in the legacy
+   * %TEMP% listing (names only; null when that inventory was not collected),
+   * with the A-029-01 location-separation verdict of each inventory. Never
+   * fixtures, never this run's, never removed, verified, owned or cleaned.
+   */
+  acknowledgedHistorical?: { source: string; wording: string; before: string[] | null; after: string[] | null; separation: { before: string; after: string } };
   /** A-025-07: whether each physical inventory was collected, and the reconciliation with the registered accounting. */
   inventory: { before: InventoryResult['status'] | string; after: InventoryResult['status'] | string };
   reconciliation: Reconciliation;
@@ -325,7 +335,9 @@ export function renderMarkdown(r: NativeReport): string {
   lines.push(`| Completion reasons | ${r.completionReasons.length === 0 ? 'none' : r.completionReasons.join('; ').replace(/\|/g, '\\|')} |`);
   lines.push(`| Totals (case outcomes) | ${Object.entries(r.totals).map(([k, v]) => `${k} ${v}`).join(', ')} |`);
   lines.push(`| Fixtures | bases ${r.fixtures.basesCreated}, objects ${r.fixtures.objectsCreated}, removed ${r.fixtures.removed}, left ${r.fixtures.left.length}, vanished ${r.fixtures.vanished} |`);
-  lines.push(`| %LOCALAPPDATA%\\br-s3-* before / after | ${r.leftovers.before.length} / ${r.leftovers.after.length} (inventory ${r.inventory.before} / ${r.inventory.after}) |`);
+  lines.push(`| Blocking fixture entries (%LOCALAPPDATA%\\br-s3-*, legacy %TEMP%) before / after | ${r.leftovers.before.length} / ${r.leftovers.after.length} (inventory ${r.inventory.before} / ${r.inventory.after}) |`);
+  const ah = r.acknowledgedHistorical;
+  lines.push(`| Acknowledged historical regression names (legacy %TEMP%, not blocking) | ${ah === undefined ? 'not reported' : `${ah.before === null ? 'not collected' : ah.before.length} / ${ah.after === null ? 'not collected' : ah.after.length} (location: ${ah.separation.before} / ${ah.separation.after}); ${ah.wording.replace(/\|/g, '\\|')}`} |`);
   lines.push(`| Run container (design R) | ${r.fixtures.container === undefined || r.fixtures.container === null ? 'none created' : `${r.fixtures.container.status}${r.fixtures.container.reason !== null ? ` (${r.fixtures.container.reason.replace(/\|/g, '\\|')})` : ''}`} |`);
   lines.push(`| Stage C private-creation authorization | ${r.authorization?.stageCPrivateCreation ? `fingerprint ${r.authorization.stageCPrivateCreation.fingerprint}, test-variant helper ${r.authorization.stageCPrivateCreation.testHelperSha256Prefix}` : 'not applicable'} |`);
   lines.push(`| Fixture parent (Local chain) | ${r.parent === undefined || r.parent === null ? 'not evaluated' : `${r.parent.local}; ${r.parent.facts.map((f) => `${f.component}: owner ${f.owner}, G9 ${f.g9}${f.g10 !== undefined ? `, G10 ${f.g10}` : ''}`).join('; ')}; lengths Local ${r.parent.layout.local}, container ${r.parent.layout.container}, base ${r.parent.layout.base}, longest target ${r.parent.layout.longestTarget} (limit 100; Local at most ${r.parent.layout.maxLocal})`} |`);
@@ -346,6 +358,10 @@ export function renderMarkdown(r: NativeReport): string {
     lines.push('', '## Left in place (do not remove anything before the Architect has reviewed this report; see the guide, stage E)', '');
     for (const l of runLeft) lines.push(`- run container ${l.path ?? l.base}${l.provenance !== undefined ? ` (provenance ${l.provenance})` : ''}${l.declared === true ? ' [holds only declared preserved helper output]' : ' [NOT declared]'}: ${l.reason}`);
     for (const l of r.fixtures.left) lines.push(`- ${l.caseId !== undefined ? `${l.caseId}: ` : ''}${l.path ?? `${l.base}${l.rel === '' ? '' : `\\${l.rel}`}`}${l.descriptor !== undefined ? ` (descriptor ${l.descriptor})` : ''}${l.provenance !== undefined ? ` (provenance ${l.provenance})` : ''}${l.declared === true ? ' [declared by the case: preserved helper output]' : ' [NOT declared]'}: ${l.reason}`);
+  }
+  if (ah !== undefined && ((ah.before ?? []).length > 0 || (ah.after ?? []).length > 0)) {
+    lines.push('', `## Acknowledged historical regression names (legacy %TEMP%; ${ah.source})`, '', `Not blocking and not this run's. ${ah.wording}.`, '');
+    for (const n of [...new Set([...(ah.before ?? []), ...(ah.after ?? [])])].sort()) lines.push(`- ${n}${(ah.before ?? []).includes(n) ? '' : ' (not present before the run)'}${(ah.after ?? []).includes(n) ? '' : ' (not present after the run)'}`);
   }
   lines.push('', '## Notice', '', ...r.notice.map((n) => `- ${n}`), '');
   return lines.join('\n');

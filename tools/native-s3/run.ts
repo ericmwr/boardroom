@@ -49,7 +49,8 @@ import { STAGE_B_CASES } from '../../test/native-s3/cases/stage-b.ts';
 import { STAGE_C_CASES } from '../../test/native-s3/cases/stage-c.ts';
 import { STAGE_D_HELPER_CASES } from '../../test/native-s3/cases/stage-d-helper.ts';
 import { STAGE_D_ROUTINE_CASES } from '../../test/native-s3/cases/stage-d-routine.ts';
-import { localFixtureInventory, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
+import { describeBlocking, localFixtureInventory, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
+import { ACKNOWLEDGED_SOURCE, ACKNOWLEDGED_WORDING } from '../../test/native-s3/support/legacy-names.ts';
 import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, reconcileInventory } from '../../test/native-s3/support/completion.ts';
 import type { FixtureBase, Identity, Ledger } from '../../test/native-s3/support/boundary.ts';
 import { type ContainerCleanup, type ContainerRemovePorts, cleanupContainer, createCaseBase, createRunContainer, layoutLengths, type RunContainer, verifyLocalParent } from '../../test/native-s3/support/container.ts';
@@ -164,6 +165,18 @@ export function listInventory(): string {
   return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertion excluded from native execution (A-025-03): ${excluded.join('; ')}\nNot required: S3-W08 simulation only; S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nAn excluded assertion is never native evidence; a PASS of S3-W10 covers its native assertions only.\n`;
 }
 
+/**
+ * 005B.3F.3D: the report's account of acknowledged historical regression
+ * names (legacy %TEMP% listing; names only). Separate from the blocking
+ * leftovers and from this run's fixtures; never described as removed,
+ * verified, safe, owned or cleaned.
+ */
+export function acknowledgedSection(before: InventoryResult, after: InventoryResult): NonNullable<NativeReport['acknowledgedHistorical']> {
+  const names = (i: InventoryResult) => (i.status === 'collected' ? [...(i.acknowledged ?? [])] : null);
+  const sep = (i: InventoryResult) => (i.status !== 'collected' ? 'not collected' : i.separation === undefined ? 'not evaluated' : i.separation.separated ? 'separated' : i.separation.reason);
+  return { source: ACKNOWLEDGED_SOURCE, wording: ACKNOWLEDGED_WORDING, before: names(before), after: names(after), separation: { before: sep(before), after: sep(after) } };
+}
+
 async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s: string) => void): Promise<number> {
   const keepGoing = options.keepGoing;
   const stage = auth.stage;
@@ -202,7 +215,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   let stop: string | null = null;
   let preStop: { kind: 'earlier-fixtures' | 'inventory-unavailable'; detail: string } | null = null;
   if (createsFixtures && beforeInv.status !== 'collected') preStop = { kind: 'inventory-unavailable', detail: `the fixture inventory could not be collected before the run (${beforeInv.status === 'unavailable' ? beforeInv.reason : beforeInv.status}); nothing was run` };
-  else if (createsFixtures && before.length > 0) preStop = { kind: 'earlier-fixtures', detail: `earlier fixture folders are still present (${before.length}); run stage E and stop for Architect review; never remove anything before that review` };
+  else if (createsFixtures && before.length > 0) preStop = { kind: 'earlier-fixtures', detail: `earlier fixture folders are still present (${before.length}: ${describeBlocking(beforeInv)}); run stage E and stop for Architect review; never remove anything before that review` };
   if (preStop !== null) stop = preStop.detail;
   const cports = createsFixtures && process.platform === 'win32' ? windowsContainerPorts() : null;
   if (createsFixtures) activateDescriptorPolicy(auth); // stage C: private only; D: the test descriptors (never the null DACL)
@@ -402,6 +415,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     totals: totalsOf(cases),
     fixtures: accounting,
     leftovers: { before, after },
+    acknowledgedHistorical: acknowledgedSection(beforeInv, afterInv),
     inventory: { before: beforeInv.status === 'unavailable' ? `unavailable: ${beforeInv.reason}` : beforeInv.status, after: afterInv.status === 'unavailable' ? `unavailable: ${afterInv.reason}` : afterInv.status },
     reconciliation,
     completion: 'HARNESS_ERROR',

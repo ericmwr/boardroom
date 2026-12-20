@@ -271,7 +271,7 @@ function invWorld(over: Record<string, FakeWinNode> = {}) {
 test('A-027-02 guarded inventory: listed only after both detections parent first; read-only; no access list consulted', async () => {
   const w = invWorld();
   const r = await localFixtureInventory(w.ports);
-  assert.deepEqual(r, { status: 'collected', names: [CN, '%TEMP%\\br-s3-old'] });
+  assert.deepEqual(r.status === 'collected' ? { status: r.status, names: r.names } : r, { status: 'collected', names: [CN, '%TEMP%\\br-s3-old'] }); // 005B.3F.3D: blocking names (classification: s36)
   assert.deepEqual(parentFirstViolations(w.calls, 'win32'), []);
   assert.equal(w.calls.filter((c) => c.op === 'attributes').length > 0 && w.calls[0]!.op, 'attributes', 'one probe request first');
   assert.ok(w.calls.every((c) => ['attributes', 'lstat', 'realpath', 'readdir'].includes(c.op)), 'never a security read, a creation or a removal');
