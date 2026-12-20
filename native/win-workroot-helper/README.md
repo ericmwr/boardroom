@@ -35,9 +35,17 @@ real work-root creation (S4) is a separate authorization.
    medium, not AppContainer, not SYSTEM or an Administrators member.
 4. Re-checks the lexical rules (same as S2) and refuses any path Windows
    would normalize (`GetFullPathNameW` must return it unchanged).
-5. Test variant only: refuses any target outside
-   `%TEMP%\br-s3-<base>\<name>` (second, native boundary; the wrapper
-   checks the same first).
+5. Test variant only (design R, 005B.3F.2): establishes the Local
+   application data folder itself (`SHGetFolderPathW(CSIDL_LOCAL_APPDATA,
+   SHGFP_TYPE_CURRENT)`) and requires it to equal, ASCII case folded, the
+   `LOCALAPPDATA` value the wrapper passes; then accepts exactly three
+   target shapes: the run container `<Local>\br-s3-<24>`, a case base
+   `<Local>\br-s3-<24>\b-<24>`, and a leaf `<base>\<name>` (name 1 to 32
+   of `[A-Za-z0-9_-]`). The container and the case base accept only the
+   private descriptor; the null-DACL variant is refused in every shape
+   (and no longer exists in the descriptor builder). Every refusal is
+   `fixture-boundary` (protocol unchanged). The wrapper checks the same
+   first, so this is the second, native boundary.
 6. Opens every ancestor from the drive root to the parent with
    `FILE_FLAG_OPEN_REPARSE_POINT` and **without** `FILE_SHARE_DELETE`,
    keeping every handle open, so no ancestor can be renamed or deleted
@@ -61,9 +69,12 @@ real work-root creation (S4) is a separate authorization.
 
 It never removes, renames, moves, or changes the attributes or
 permissions of anything, including a folder it created whose
-verification failed. It starts no process, loads no library and reads
-no environment variable (the test variant's `GetTempPathW` reads `TMP`
-and `TEMP`, which the wrapper sets for it).
+verification failed. It starts no process, loads no library at run time
+and the production helper reads no environment variable. The test
+variant only (005B.3F.2) imports `SHELL32.dll!SHGetFolderPathW` (loaded
+by the Windows loader at start) and reads `LOCALAPPDATA`, which the
+wrapper sets for it; both are used only after authorization, and only
+to establish the fixture root independently of the caller.
 
 ## Production and test variant separation
 

@@ -137,7 +137,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:readiness` | Readiness regression suite R01 to R33 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D) |
 | `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29). Never executes a Windows binary and never runs the native suite |
 | `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
-| `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 005B.3E guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures without permission setting (`--confirm-native-run=<fingerprint>`); D permission-setting fixtures (also `--e2ii-approved=<fingerprint>` and the latest stage C run passed completely; never a null DACL); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; D also E-2 (ii)) |
+| `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 005B.3E guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures with private run container and case bases only (`--confirm-native-run=<fingerprint>` and `--stage-c-private-creation-approved=<fingerprint>:<test-variant helper SHA-256 prefix>`, 005B.3F.2); D permission-setting fixtures in its own new run container (also `--e2ii-approved=<fingerprint>` and the latest stage C run passed completely with that stage C authorization; never a null DACL); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; C also D-7; D also D-8, E-2 (ii)) |
 | `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
@@ -188,7 +188,8 @@ work-root creation (S4) are separate authorizations, never combined.
 S3 is planned in
 `docs/milestones/005B.3A-S3-architecture-proposal.md` (PR #9 merged;
 sections 21 to 27 govern); its native
-fixtures never link outside their own `%TEMP%\br-s3-*` base and are
+fixtures never link outside their own case base (design R,
+`%LOCALAPPDATA%\br-s3-*\b-*`, 005B.3F.2) and are
 removed only non-recursively (W29 lesson).
 
 S3 journal rules (005B.3B, S3.1 in `src/workroot/`): the modules are
@@ -267,18 +268,19 @@ latest stage C run being a complete clean pass for the same fingerprint
 and binaries (`support/stage-c-evidence.ts`, never an older pass;
 A-025-05). No file there is named `*.test.ts`, nothing runs on
 import, no other source imports it, and no npm hook exists (s24 checks
-all of this). Every fixture lives in a fresh, registered, verified base
-`%TEMP%\br-s3-<24 random>`; every object is created through
+all of this). Every fixture lives in a fresh, registered, verified case
+base (design R since 005B.3F.2: `%LOCALAPPDATA%\br-s3-<24>\b-<24>`, see
+below; formerly `%TEMP%\br-s3-<24 random>`); every object is created through
 `FixtureBase` after its runtime check and registered with its identity
 and provenance: only objects proven created by this run (own exclusive
 creation, the helper's own result, this run's journal record or a
 child's evidence line, with the same identity) are ever removed;
 presence, an expected name or a prior absence is never evidence
 (A-025-02); junctions only to a registered sibling; weakened descriptors
-only under a private base and `%TEMP%`; the null-DACL variant is never
+only under a private base and a private parent (the run container); the null-DACL variant is never
 created natively and no option may enable it (A-025-03); cleanup only
-through `cleanupBase` (registry only; the temporary-folder chain and the
-base re-verified before any descendant, inspection root to leaf only
+through `cleanupBase` (registry only; the parent chain (Local and the run
+container) and the base re-verified before any descendant, inspection root to leaf only
 beneath verified parents, A-025-01; both detections, identity check,
 re-check right before one `rmdir`/`unlink`; a junction only when lstat,
 probe and link type agree with its registered target, A-025-04; never
@@ -306,6 +308,33 @@ or capability principals as trusted, and never change existing access
 lists; the proposed corrections (AM-1 to AM-6 in
 `docs/milestones/005B.3F.1-proposed-architecture-amendments.md`) are not
 approved.
+
+Design R (005B.3F.2; D-2 approved by Eric for cloud implementation):
+native fixtures never live in `%TEMP%` (`verifyTemp` and
+`createFixtureBase` refuse on Windows; no fallback). Each stage C or D
+run creates one private run container `%LOCALAPPDATA%\br-s3-<24>` and
+one private case base `b-<24>` per case, only through
+`support/container.ts` and only by the pinned test-variant helper with
+the private descriptor, after Local is verified from two agreeing sources
+(environment and known-folder API), by both reparse detections, the
+owner set, G9, the fixture-only G10 (`support/g10.ts`; never imported by
+`src/` or `tools/readiness/`), a non-elevated token and the 100-unit
+budget (`layoutLengths`; Local at most 33 units). A container or base is
+registered only from the helper's own complete result with a matching
+identity; an interrupted or unproven one is never removed or listed; the
+container is removed last, by one non-recursive `rmdir`, only when every
+base was removed. The test variant natively accepts exactly the three
+shapes (container, base, `<base>\<name>`), establishes Local itself and
+allows only the private descriptor for container and base; the wrapper's
+`TestVariantOptions` has no root field. Stage C may start the helper with
+the private descriptor only (`support/descriptor-guard.ts`); stage D
+creates its own new container. Inventory and reconciliation cover
+`%LOCALAPPDATA%\br-s3-*` (plus legacy `%TEMP%\br-s3-*`) at container and
+case-base level. Fixed leaf names below a base are at most 8 units
+(`w06m\w06`); never lengthen them without recomputing the budget.
+Production contract J, G9, the journal location and readiness are
+unchanged by design R; the contract J amendment (D-3) is separate.
+D-7 (stage C) and D-8 (E-2 (ii), stage D) are not approved.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update

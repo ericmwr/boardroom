@@ -24,7 +24,8 @@ import {
   c0HelperObservation,
   createProductionHelperLauncher,
   createTestVariantHelperLauncher,
-  fixtureTargetOk,
+  fixtureDescriptorOk,
+  fixtureTargetShape,
   type HelperBinarySpec,
   NativeHelperLauncher,
   NativeHelperSession,
@@ -137,7 +138,7 @@ test('S3-L35 production cannot select the test variant; no PATH lookup; no shell
     assert.deepEqual(s.spec.options.env, { SystemRoot: 'C:\\Windows' }, 'no PATH, no profile variables');
   });
   await t.test('test options with the production binary are refused', () => {
-    const s = buildHelperSpawn(prod.helper, TARGET, ENV, { descriptor: 'null-dacl', fault: 'none', tempRoot: 'C:\\T' });
+    const s = buildHelperSpawn(prod.helper, TARGET, ENV, { descriptor: 'private', fault: 'none' });
     assert.deepEqual(s, { ok: false, reason: 'test-options-for-production' });
   });
   await t.test('the production factory takes no variant, binary or pin parameter', () => {
@@ -150,17 +151,44 @@ test('S3-L35 production cannot select the test variant; no PATH lookup; no shell
     assert.doesNotMatch(body, /TEST_VARIANT|testvariant|TestVariantOptions/);
     assert.doesNotMatch(src, /shell:\s*true|execSync|execFile|exec\(|\bPATH\b\s*:/);
   });
-  await t.test('test variant: fixed lists only; fixture targets only (Node side of the boundary)', () => {
-    const root = 'C:\\Users\\u\\AppData\\Local\\Temp';
-    const ok = buildHelperSpawn(testv.helper, `${root}\\br-s3-AbC123\\root1`, ENV, { descriptor: 'null-dacl', fault: 'none', tempRoot: root });
+  await t.test('test variant: fixed lists only; design R fixture targets only (Node side of the boundary, 005B.3F.2)', () => {
+    const local = 'C:\\Users\\u\\AppData\\Local';
+    const env = { ...ENV, LOCALAPPDATA: local };
+    const C = `${local}\\br-s3-${'A'.repeat(23)}1`;
+    const B = `${C}\\b-${'b'.repeat(23)}2`;
+    const leaf = `${B}\\root1`;
+    const ok = buildHelperSpawn(testv.helper, leaf, env, { descriptor: 'empty-dacl', fault: 'none' });
     assert.ok(ok.ok);
-    assert.deepEqual(ok.spec.args, ['create', `"${root}\\br-s3-AbC123\\root1"`, 'null-dacl', 'none']);
-    assert.deepEqual(ok.spec.options.env, { SystemRoot: 'C:\\Windows', TMP: root, TEMP: root });
-    assert.deepEqual(buildHelperSpawn(testv.helper, `${root}\\br-s3-AbC123\\root1`, ENV), { ok: false, reason: 'test-options-missing' });
-    assert.deepEqual(buildHelperSpawn(testv.helper, `${root}\\br-s3-AbC123\\root1`, ENV, { descriptor: 'O:BAD:P' as never, fault: 'none', tempRoot: root }), { ok: false, reason: 'test-option-unknown' });
-    for (const target of ['C:\\BoardroomRuntime', `${root}\\other\\root1`, `${root}\\br-s3-AbC123`, `${root}\\br-s3-AbC123\\a\\b`, `${root}\\br-s3-\\root1`, `${root}\\br-s3-AbC123\\ro.ot`]) {
-      assert.equal(fixtureTargetOk(root, target), false, target);
-      assert.deepEqual(createTestVariantHelperLauncher(target, { descriptor: 'private', fault: 'none', tempRoot: root }, ENV).ok, false, target);
+    assert.deepEqual(ok.spec.args, ['create', `"${leaf}"`, 'empty-dacl', 'none']);
+    assert.deepEqual(ok.spec.options.env, { SystemRoot: 'C:\\Windows', LOCALAPPDATA: local }, 'the root is passed as LOCALAPPDATA only; never TMP or TEMP');
+    for (const [t2, shape] of [[C, 'container'], [B, 'base'], [leaf, 'leaf']] as const) {
+      assert.equal(fixtureTargetShape(local, t2), shape);
+      assert.ok(buildHelperSpawn(testv.helper, t2, env, { descriptor: 'private', fault: 'none' }).ok, `${shape}: private accepted`);
+    }
+    // A weakened descriptor at the container or case-base depth is refused before any process starts; the null DACL anywhere.
+    for (const d of ['extra-users-read', 'not-protected', 'null-dacl', 'empty-dacl', 'deny-user-ea', 'owner-rights', 'no-user-entry'] as const) {
+      assert.deepEqual(buildHelperSpawn(testv.helper, C, env, { descriptor: d, fault: 'none' }), { ok: false, reason: 'fixture-descriptor-not-allowed' }, `container ${d}`);
+      assert.deepEqual(buildHelperSpawn(testv.helper, B, env, { descriptor: d, fault: 'none' }), { ok: false, reason: 'fixture-descriptor-not-allowed' }, `base ${d}`);
+      assert.equal(fixtureDescriptorOk('leaf', d), d !== 'null-dacl', `leaf ${d}`);
+    }
+    assert.deepEqual(buildHelperSpawn(testv.helper, leaf, env, { descriptor: 'null-dacl', fault: 'none' }), { ok: false, reason: 'fixture-descriptor-not-allowed' });
+    assert.deepEqual(buildHelperSpawn(testv.helper, leaf, env), { ok: false, reason: 'test-options-missing' });
+    assert.deepEqual(buildHelperSpawn(testv.helper, leaf, env, { descriptor: 'O:BAD:P' as never, fault: 'none' }), { ok: false, reason: 'test-option-unknown' });
+    // No caller-selected anchor: an extra key (the 005B.3E tempRoot, or a localRoot) is refused; the anchor is LOCALAPPDATA only.
+    for (const extra of [{ tempRoot: 'C:\\T' }, { localRoot: 'C:\\Elsewhere' }, { anchor: local }]) {
+      assert.deepEqual(buildHelperSpawn(testv.helper, leaf, env, { descriptor: 'private', fault: 'none', ...extra } as never), { ok: false, reason: 'test-option-unknown' }, JSON.stringify(extra));
+    }
+    assert.deepEqual(buildHelperSpawn(testv.helper, leaf, ENV, { descriptor: 'private', fault: 'none' }), { ok: false, reason: 'fixture-local-unavailable' }, 'no LOCALAPPDATA: nothing to anchor to');
+    assert.deepEqual(buildHelperSpawn(testv.helper, leaf, { ...ENV, LOCALAPPDATA: 'C:\\Other\\Root' }, { descriptor: 'private', fault: 'none' }), { ok: false, reason: 'target-outside-fixture-base' }, 'another anchor in the environment does not cover this target');
+    assert.deepEqual(buildHelperSpawn(testv.helper, leaf, { ...ENV, localappdata: local }, { descriptor: 'private', fault: 'none' }).ok, true, 'the variable name compares case-insensitively, as on Windows');
+    const temp = `${local}\\Temp`;
+    for (const target of [
+      'C:\\BoardroomRuntime', `${local}\\other\\root1`, `${local}\\br-s3-AbC123\\root1`, `${temp}\\br-s3-${'A'.repeat(24)}\\root1`, `${local}\\BoardroomTest\\b-${'b'.repeat(24)}\\r1`,
+      `${C}\\root1`, `${B}\\a\\b`, `${B}\\ro.ot`, `${C}\\b-${'b'.repeat(23)}`, `${C}\\b-${'b'.repeat(25)}`, `${local}\\br-s3-${'A'.repeat(23)}`, `${local}\\br-s3-${'A'.repeat(25)}`,
+      `${local}\\BR-S3-${'A'.repeat(24)}`, `${C}\\B-${'b'.repeat(24)}`, `${local}\\br-s3-${'A'.repeat(23)}.`, `${B}\\${'r'.repeat(33)}`,
+    ]) {
+      assert.equal(fixtureTargetShape(local, target), null, target);
+      assert.deepEqual(createTestVariantHelperLauncher(target, { descriptor: 'private', fault: 'none' }, env).ok, false, target);
     }
   });
   await t.test('targets that are not lexically valid never reach a command line', () => {

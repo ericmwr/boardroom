@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AttributeFact, BoundaryPorts, SecurityFact, StatFact } from '../../native-s3/support/boundary.ts';
 import type { LinkFact, RemovePorts } from '../../native-s3/support/cleanup.ts';
+import type { ContainerPorts, PrivateCreation } from '../../native-s3/support/container.ts';
 import { removeFixtureSafely } from '../../readiness/helpers.ts';
 
 export const USER = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
@@ -156,6 +157,68 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
     unlink: (p) => {
       calls.push({ op: 'unlink', path: p });
       fs.unlinkSync(p);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- design R (005B.3F.2)
+
+/** What the simulated test-variant helper does for one private creation (default: create, report, verify ok). */
+export type SimHelperMode = 'create' | 'not-started' | 'interrupted' | 'interrupted-after-create' | 'refused-exists' | 'unverifiable' | 'verify-failed' | 'replace-after' | 'dirty-exchange';
+
+export interface ContainerSim {
+  /** The known-folder answer (default: the same Local). */
+  known: string | null | undefined;
+  /** Mode per target basename prefix ('br-s3-' or 'b-'), or per exact path. */
+  mode: Map<string, SimHelperMode>;
+  /** Every private creation requested: target and the chain it was authorized with. */
+  requests: { target: string; chain: number }[];
+  /** Runs before the helper's creation (e.g. to replace the container). */
+  before?: (target: string) => void;
+}
+
+export function containerSim(): ContainerSim {
+  return { known: undefined, mode: new Map(), requests: [] };
+}
+
+const FILETIME_UNIX_EPOCH = 116444736000000000n;
+
+/** A helper-style identity of the object at `p` (volume serial = dev, file ID = ino, FILETIME from birth). */
+export function helperIdentityOf(p: string): { volumeSerial: string; fileId: string; creationTime: string } {
+  const s = fs.lstatSync(p, { bigint: true });
+  return { volumeSerial: s.dev.toString(16), fileId: s.ino.toString(16), creationTime: (s.birthtimeNs / 100n + FILETIME_UNIX_EPOCH).toString() };
+}
+
+/**
+ * ContainerPorts over posixPorts: LOCALAPPDATA comes from f.env, the
+ * known-folder answer from sim.known, and private creation is a simulated
+ * helper (a plain mkdir plus a protocol-shaped result). EC-2 only.
+ */
+export function posixContainerPorts(local: string, f: PortFaults, sim: ContainerSim, calls: Call[] = []): ContainerPorts & RemovePorts {
+  if (!('LOCALAPPDATA' in f.env)) f.env.LOCALAPPDATA = local;
+  const base = posixPorts(local, f, calls);
+  return {
+    ...base,
+    knownLocal: async () => (sim.known === undefined ? local : sim.known),
+    createPrivate: async (target, chain): Promise<PrivateCreation> => {
+      sim.requests.push({ target, chain: chain.length });
+      calls.push({ op: 'createPrivate', path: target });
+      const name = path.basename(target);
+      const mode = sim.mode.get(target) ?? sim.mode.get(name.startsWith('br-s3-') ? 'br-s3-' : 'b-') ?? 'create';
+      sim.before?.(target);
+      if (mode === 'not-started') return { started: false, result: null, problem: 'N10 blocked (simulated)' };
+      if (mode === 'refused-exists') return { started: true, result: { outcome: 'refused', reason: 'exists', win32: 183 }, problem: null };
+      if (mode === 'interrupted') return { started: true, result: null, problem: 'no result line (simulated)' };
+      fs.mkdirSync(target);
+      if (mode === 'interrupted-after-create') return { started: true, result: null, problem: 'helper ended without a result (simulated)' };
+      if (mode === 'unverifiable') return { started: true, result: { outcome: 'created-unverifiable', win32: 5 }, problem: null };
+      const identity = helperIdentityOf(target);
+      if (mode === 'replace-after') {
+        fs.rmdirSync(target);
+        fs.mkdirSync(target);
+      }
+      const result = { outcome: 'created' as const, identity, ancestorIdentities: [], linkCount: 1, verify: (mode === 'verify-failed' ? 'extra-entry' : 'ok') as 'ok', sddl: PRIVATE_SDDL, sddlDigest: 'x' };
+      return { started: true, result, problem: mode === 'dirty-exchange' ? 'stderr output (simulated)' : null };
     },
   };
 }

@@ -407,43 +407,113 @@ static int hp_chain_equal(const HpAuth *a, const HpAncestor *obs, size_t n) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Test variant: native fixture boundary (proposal 9.2, second boundary).    */
+/* Test variant: native fixture boundary, design R (005B.3F.2; plan           */
+/* 005B.3F.1A section 1.4). Replaces the 005B.3E %TEMP% rule.                */
 /*                                                                           */
-/* The target must be <temp>br-s3-<base>\<name>, where <temp> is the         */
-/* temporary folder as GetTempPathW returns it (ending in a backslash),      */
-/* <base> is 1..32 of [A-Za-z0-9_-] and <name> 1..32 of [A-Za-z0-9_-]. ASCII */
-/* letters compare case-insensitively in <temp>; everything else exactly.    */
+/* <local> is the current user's Local application data folder as the       */
+/* helper itself establishes it (helper.c: the known-folder API, which must  */
+/* equal the LOCALAPPDATA value the wrapper passes). Exactly three target    */
+/* shapes are accepted, and nothing else:                                    */
+/*   1. <local>\br-s3-<R>              the run container                     */
+/*   2. <local>\br-s3-<R>\b-<R>        a case base                           */
+/*   3. <local>\br-s3-<R>\b-<R>\<name> a case leaf (helper rows)             */
+/* <R> is exactly 24 of [A-Za-z0-9_-] (144 random bits); <name> is 1..32 of  */
+/* [A-Za-z0-9_-]. ASCII letters compare case-insensitively inside <local>;   */
+/* the fixture components compare exactly. Shapes 1 and 2 accept only the    */
+/* private (contract A) descriptor; shape 3 accepts the fixed test           */
+/* descriptors; the null DACL is refused in every shape (A-025-03).          */
 /* ------------------------------------------------------------------------- */
 
 #ifdef BOARDROOM_WORKROOT_TESTING
+#define HP_FIXTURE_NONE 0
+#define HP_FIXTURE_CONTAINER 1
+#define HP_FIXTURE_BASE 2
+#define HP_FIXTURE_LEAF 3
+/* Length of every random fixture component (container and case base). */
+#define HP_FIXTURE_RANDOM 24u
+/* Longest <local> accepted (the known-folder buffer is MAX_PATH units). */
+#define HP_FIXTURE_LOCAL_MAX 259u
+
 static int hp_fixture_char(uint16_t c) {
   return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
 }
 
-static int hp_fixture_target(const uint16_t *temp, size_t tlen, const uint16_t *p, size_t n) {
-  if (tlen < 4 || temp[tlen - 1] != '\\' || n <= tlen) return 0;
-  for (size_t k = 0; k < tlen; k++) {
-    if (hp_ascii_upper(temp[k]) != hp_ascii_upper(p[k])) return 0;
+/*
+ * <local> itself: "X:\" followed by at least one more unit, no trailing
+ * backslash, no forward slash, quote or control character, and no empty,
+ * "." or ".." component. 1 when acceptable.
+ */
+static int hp_fixture_local_ok(const uint16_t *local, size_t llen) {
+  if (llen < 4u || llen > HP_FIXTURE_LOCAL_MAX) return 0;
+  uint16_t d = hp_ascii_upper(local[0]);
+  if (d < 'A' || d > 'Z' || local[1] != ':' || local[2] != '\\' || local[llen - 1u] == '\\') return 0;
+  size_t seg = 3u;
+  for (size_t i = 3u; i <= llen; i++) {
+    if (i == llen || local[i] == '\\') {
+      size_t sl = i - seg;
+      if (sl == 0u) return 0;
+      if (sl == 1u && local[seg] == '.') return 0;
+      if (sl == 2u && local[seg] == '.' && local[seg + 1u] == '.') return 0;
+      seg = i + 1u;
+      continue;
+    }
+    if (local[i] < 0x20u || local[i] == '/' || local[i] == '"' || local[i] == ':') return 0;
   }
-  size_t i = tlen;
-  static const char prefix[] = "br-s3-";
-  for (size_t k = 0; k < 6; k++) {
-    if (i >= n || p[i] != (uint16_t)prefix[k]) return 0;
+  return 1;
+}
+
+/* 1 when both texts name the same <local>: equal length, ASCII letters folded, everything else exact. */
+static int hp_fixture_local_agree(const uint16_t *a, size_t alen, const uint16_t *b, size_t blen) {
+  if (alen != blen || alen == 0u) return 0;
+  for (size_t k = 0; k < alen; k++) {
+    if (hp_ascii_upper(a[k]) != hp_ascii_upper(b[k])) return 0;
+  }
+  return 1;
+}
+
+/* Matches "<prefix><24 fixture chars>" at p[i..]; returns the index after it, or 0. */
+static size_t hp_fixture_random(const uint16_t *p, size_t n, size_t i, const char *prefix) {
+  for (size_t k = 0; prefix[k] != '\0'; k++) {
+    if (i >= n || p[i] != (uint16_t)(unsigned char)prefix[k]) return 0;
     i++;
   }
-  size_t b = i;
-  while (i < n && p[i] != '\\') {
-    if (!hp_fixture_char(p[i])) return 0;
+  for (size_t k = 0; k < HP_FIXTURE_RANDOM; k++) {
+    if (i >= n || !hp_fixture_char(p[i])) return 0;
     i++;
   }
-  if (i - b == 0 || i - b > 32u || i >= n) return 0;
-  i++; /* backslash */
+  return i;
+}
+
+/* The shape of a target (HP_FIXTURE_NONE when it is none of the three). */
+static int hp_fixture_shape(const uint16_t *local, size_t llen, const uint16_t *p, size_t n) {
+  if (!hp_fixture_local_ok(local, llen) || n <= llen + 1u) return HP_FIXTURE_NONE;
+  for (size_t k = 0; k < llen; k++) {
+    if (hp_ascii_upper(local[k]) != hp_ascii_upper(p[k])) return HP_FIXTURE_NONE;
+  }
+  if (p[llen] != '\\') return HP_FIXTURE_NONE;
+  size_t i = hp_fixture_random(p, n, llen + 1u, "br-s3-");
+  if (i == 0u) return HP_FIXTURE_NONE;
+  if (i == n) return HP_FIXTURE_CONTAINER;
+  if (p[i] != '\\') return HP_FIXTURE_NONE;
+  i = hp_fixture_random(p, n, i + 1u, "b-");
+  if (i == 0u) return HP_FIXTURE_NONE;
+  if (i == n) return HP_FIXTURE_BASE;
+  if (p[i] != '\\') return HP_FIXTURE_NONE;
+  i++;
   size_t c = i;
   while (i < n) {
-    if (!hp_fixture_char(p[i])) return 0;
+    if (!hp_fixture_char(p[i])) return HP_FIXTURE_NONE;
     i++;
   }
-  return i - c >= 1 && i - c <= 32u;
+  return (i - c >= 1u && i - c <= 32u) ? HP_FIXTURE_LEAF : HP_FIXTURE_NONE;
+}
+
+/* 1 when the descriptor may be created at a target of this shape. */
+static int hp_fixture_descriptor_ok(int shape, int descriptor) {
+  if (descriptor < 0 || descriptor >= HP_DESC_COUNT) return 0;
+  if (descriptor == HP_DESC_NULL_DACL) return 0; /* never natively (A-025-03), in any shape */
+  if (shape == HP_FIXTURE_CONTAINER || shape == HP_FIXTURE_BASE) return descriptor == HP_DESC_PRIVATE;
+  return shape == HP_FIXTURE_LEAF;
 }
 #endif
 

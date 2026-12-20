@@ -19,7 +19,10 @@
  * evidence ambiguous and is refused.
  *
  * Checked for the latest run, from files the runner writes:
- *   gate.json         stage C, the same fingerprint;
+ *   gate.json         stage C, the same fingerprint, and (005B.3F.2) the
+ *                     stage C private-creation authorization recorded for
+ *                     the same fingerprint and the same test-variant
+ *                     helper identity that is present now;
  *   ledger.jsonl      ends with run-complete (otherwise interrupted);
  *   local-detail.json the complete report: schema, tool, stage C, the same
  *                     fingerprint, binaries equal to the current ones and
@@ -128,5 +131,15 @@ export function latestStageCEvidence(i: StageCEvidenceInput): StageCEvidence {
   if (!Array.isArray(local.fixtures?.left) || local.fixtures.left.length > 0) return fail('fixtures were left');
   if (!Array.isArray(local.unresolvedProcesses) || local.unresolvedProcesses.length > 0) return fail('unresolved processes');
   if (!Array.isArray(local.leftovers?.after) || local.leftovers.after.length > 0) return fail('fixture folders were present after the run');
+  // 005B.3F.2: a design R run whose own run container was removed (the case-base level reconciled inside it).
+  if (local.fixtures?.layout !== 'design-r') return fail('not a design R run (fixtures outside %LOCALAPPDATA%\\br-s3-*)');
+  if (local.fixtures.container?.status !== 'removed') return fail(`the run container was not removed (${String(local.fixtures.container?.status)})`);
+  if (!Array.isArray(local.fixtures.runLeft) || local.fixtures.runLeft.length > 0) return fail('the run container or an unproven object was left');
+  if (local.runProblem !== undefined && local.runProblem !== null) return fail('the run could not prepare its fixture parent or container');
+  // 005B.3F.2 (A-025-05 extended; checked last so every earlier reason keeps its wording): the pass counts only with the stage C private-creation authorization for this code and this helper.
+  const auth = obj(gate.stageCPrivateCreation);
+  if (auth === null) return fail('no stage C private-creation authorization recorded (a pre-design-R run, or not authorized)');
+  if (auth.fingerprint !== i.fingerprint || auth.testHelperSha256Prefix !== i.binaries.testVariantHelper) return fail('the recorded stage C private-creation authorization names another fingerprint or another test-variant helper');
+
   return { ok: true, run };
 }

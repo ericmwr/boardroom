@@ -1,6 +1,17 @@
 /**
  * S3-L39: the S3 native fixture boundary (Assignment 005B.3E, S3.4;
- * proposal sections 9.1 to 9.3).
+ * proposal sections 9.1 to 9.3; relocated by 005B.3F.2, design R).
+ *
+ * 005B.3F.2 (design R, D-2 approved by Eric): on Windows the native suite
+ * never uses %TEMP%. Every stage C or D run creates its own private run
+ * container `%LOCALAPPDATA%\br-s3-<24 random>` and one private case base
+ * `<container>\b-<24 random>` per case, both through the pinned test-variant
+ * helper with the private descriptor (container.ts). The container then
+ * plays the role the temporary folder plays below (`VerifiedParent`): its
+ * chain (drive root to Local), its identity and its privacy are recorded and
+ * re-checked before every mutation and before cleanup. `verifyTemp` and
+ * `createFixtureBase` below are the 005B.3E mechanism; they now refuse on
+ * Windows and remain only for the confined POSIX simulations (EC-2).
  *
  * Every S3 native fixture lives in a fresh, registered, disposable base
  * folder `<temp>\br-s3-<random>` that this run created itself. Nothing is
@@ -51,6 +62,8 @@ import type { FileIdentity } from '../../../src/workroot/journal-schema.ts';
 
 /** The fixed prefix of every S3 fixture base (also enforced natively by the test-variant helper). */
 export const BASE_PREFIX = 'br-s3-';
+/** 005B.3F.2 (design R): prefix of a case base inside a run container (`b-<24 random>`). */
+export const CASE_BASE_PREFIX = 'b-';
 /** Base suffix: 24 characters of [A-Za-z0-9_-] (144 bits); the helper's native rule allows 1 to 32. */
 export const BASE_SUFFIX = /^[A-Za-z0-9_-]{24}$/;
 /** Helper targets (direct children of a base): the helper's native rule ([A-Za-z0-9_-], 1 to 32). */
@@ -140,8 +153,8 @@ export interface BoundaryPorts {
 
 export type Refusal = { ok: false; reason: string };
 
-const api = (ports: BoundaryPorts) => (ports.platform === 'win32' ? path.win32 : path.posix);
-const fold = (ports: BoundaryPorts, s: string): string => (ports.platform === 'win32' ? s.toLowerCase() : s);
+export const api = (ports: Pick<BoundaryPorts, 'platform'>) => (ports.platform === 'win32' ? path.win32 : path.posix);
+export const fold = (ports: Pick<BoundaryPorts, 'platform'>, s: string): string => (ports.platform === 'win32' ? s.toLowerCase() : s);
 
 /** The chain of components of an absolute path, root first (C:\, C:\Users, ... or /, /tmp, ...). */
 export function componentsOf(p: string, platform: 'win32' | 'posix'): string[] {
@@ -157,7 +170,7 @@ export function componentsOf(p: string, platform: 'win32' | 'posix'): string[] {
   return out;
 }
 
-function lexicallyPlain(p: string, ports: BoundaryPorts): boolean {
+export function lexicallyPlain(p: string, ports: Pick<BoundaryPorts, 'platform'>): boolean {
   const P = api(ports);
   if (!P.isAbsolute(p) || P.normalize(p) !== p) return false;
   if (ports.platform === 'win32') {
@@ -167,7 +180,7 @@ function lexicallyPlain(p: string, ports: BoundaryPorts): boolean {
   return true;
 }
 
-function codeOf(e: unknown): BoundaryErrorCode {
+export function codeOf(e: unknown): BoundaryErrorCode {
   const c = (e as NodeJS.ErrnoException | null)?.code;
   return c === 'ENOENT' || c === 'EEXIST' || c === 'EACCES' || c === 'EPERM' || c === 'ENOTEMPTY' || c === 'ENOTDIR' || c === 'EBUSY' ? c : 'OTHER';
 }
@@ -181,29 +194,32 @@ export function folderPrivacy(f: SecurityFact | null): 'private' | 'not-private'
   return d.privacy === 'PRIVATE' ? 'private' : d.privacy === 'NOT_PRIVATE' ? 'not-private' : 'uncertain';
 }
 
-/** The verified temporary folder (step 1 of every native run). */
-export interface VerifiedTemp {
+/**
+ * The verified parent of the fixture bases: under design R (005B.3F.2) the
+ * run container this run created (container.ts), in the POSIX simulations
+ * the stand-in temporary folder. `chain` holds every component above it,
+ * root first; for a run container that is the drive root down to Local.
+ */
+export interface VerifiedParent {
   path: string;
   identity: Identity;
   privacy: 'private' | 'not-private' | 'uncertain';
   /** Identities of every component above it, root first (re-checked before each mutation). */
   chain: { path: string; identity: Identity }[];
 }
+/** The 005B.3E name of VerifiedParent (kept for the POSIX simulations). */
+export type VerifiedTemp = VerifiedParent;
+
+/** 005B.3F.2: the Windows refusal of the %TEMP% mechanism (no fallback to %TEMP%). */
+export const NO_TEMP_ON_WINDOWS = 'design R (005B.3F.2): native fixtures never live in %TEMP%; use the private run container under %LOCALAPPDATA% (container.ts)';
 
 /**
  * Verifies the temporary folder by facts. Refuses on any doubt; never
  * creates, repairs or changes anything.
  */
 export async function verifyTemp(ports: BoundaryPorts): Promise<{ ok: true; temp: VerifiedTemp } | Refusal> {
+  if (ports.platform === 'win32') return { ok: false, reason: NO_TEMP_ON_WINDOWS };
   const t = ports.tmpdir();
-  if (ports.platform === 'win32') {
-    const temp = ports.env('TEMP');
-    const tmp = ports.env('TMP');
-    if (temp === undefined || tmp === undefined) return { ok: false, reason: 'TEMP and TMP must both be set' };
-    if (fold(ports, temp) !== fold(ports, t) || fold(ports, tmp) !== fold(ports, t)) return { ok: false, reason: 'TEMP, TMP and the Node temporary folder differ' };
-    const profile = ports.env('USERPROFILE');
-    if (profile === undefined || !fold(ports, t).startsWith(`${fold(ports, profile.replace(/\\+$/, ''))}\\`)) return { ok: false, reason: 'the temporary folder is not inside the user profile' };
-  }
   if (!lexicallyPlain(t, ports) || t === api(ports).parse(t).root) return { ok: false, reason: 'the temporary folder is not a plain absolute path' };
   let real: string;
   try {
@@ -290,7 +306,10 @@ export interface RegisteredObject {
 
 /** Ledger lines (append-only, outside the fixture): lets the next run report what an interrupted run left. */
 export type LedgerEvent =
-  | { event: 'base-intent'; base: string }
+  | { event: 'container-intent'; container: string }
+  | { event: 'container-registered'; container: string; identity: string; provenance: Provenance }
+  | { event: 'container-cleanup'; container: string; removed: boolean; reason: string }
+  | { event: 'base-intent'; base: string; container?: string }
   | { event: 'base-registered'; base: string; identity: string }
   | { event: 'object-intent'; base: string; rel: string; kind: ObjectKind }
   | { event: 'object-registered'; base: string; rel: string; kind: ObjectKind; identity: string; provenance: Provenance }
@@ -371,10 +390,10 @@ export class FixtureBase {
       return null;
     };
     for (const c of this.temp.chain) {
-      const r = verify(c.path, c.identity, 'a temporary-folder ancestor');
+      const r = verify(c.path, c.identity, 'a fixture-parent ancestor (temporary-folder or Local chain)');
       if (r !== null) return r;
     }
-    const tr = verify(this.temp.path, this.temp.identity, 'the temporary folder');
+    const tr = verify(this.temp.path, this.temp.identity, 'the fixture parent (temporary folder or run container)');
     if (tr !== null) return tr;
     const br = verify(this.path, this.identity, 'the fixture base');
     if (br !== null) return br;
@@ -638,7 +657,7 @@ export function restoreFixtureBase(s: BaseSnapshot, ports: BoundaryPorts, ledger
   const id = (t: IdText): Identity => ({ dev: BigInt(t.dev), ino: BigInt(t.ino), birth: t.birth === null ? null : BigInt(t.birth) });
   const temp: VerifiedTemp = { path: s.temp.path, identity: id(s.temp.identity), privacy: 'uncertain', chain: s.temp.chain.map((c) => ({ path: c.path, identity: id(c.identity) })) };
   const b = new FixtureBase({ path: s.path, identity: id(s.identity), temp, privacy: 'uncertain', ports, ledger });
-  if (!api(ports).basename(s.path).startsWith(BASE_PREFIX) || !BASE_SUFFIX.test(api(ports).basename(s.path).slice(BASE_PREFIX.length))) return { ok: false, reason: 'not a fixture base name' };
+  if (!baseNameOk(s.path, ports)) return { ok: false, reason: 'not a fixture base name' };
   for (const o of s.objects) b.restoreObject(o.rel, o.kind, o.identity === null ? null : id(o.identity), o.provenance === 'created' || o.provenance === 'observed' ? o.provenance : 'unknown');
   // The base and temporary-folder identities must still be the parent's (a direct-child name is used only to run the check).
   const why = b.checkBeforeMutation('identity-check');
@@ -653,6 +672,7 @@ export function restoreFixtureBase(s: BaseSnapshot, ports: BoundaryPorts, ledger
  * (it is empty and registered) together with the refusal.
  */
 export async function createFixtureBase(ports: BoundaryPorts, temp: VerifiedTemp, ledger: Ledger = NO_LEDGER): Promise<{ ok: true; base: FixtureBase } | (Refusal & { created: FixtureBase | null })> {
+  if (ports.platform === 'win32') return { ok: false, reason: NO_TEMP_ON_WINDOWS, created: null };
   const suffix = ports.randomSuffix();
   if (!BASE_SUFFIX.test(suffix)) return { ok: false, reason: 'random base name has the wrong shape', created: null };
   const name = `${BASE_PREFIX}${suffix}`;
@@ -698,8 +718,22 @@ export async function createFixtureBase(ports: BoundaryPorts, temp: VerifiedTemp
   return { ok: true, base: new FixtureBase({ path: p, identity: st.identity, temp, privacy: folderPrivacy(sec), ports, ledger }) };
 }
 
-/** Node side of the helper target rule (mirror of fixtureTargetOk and hp_fixture_target), for a registered base. */
+/**
+ * The name rule of a base path: design R (005B.3F.2) `<...>\br-s3-<24>\b-<24>`
+ * (always on Windows), or the 005B.3E `br-s3-<24>` of the POSIX simulations.
+ */
+export function baseNameOk(p: string, ports: Pick<BoundaryPorts, 'platform'>): boolean {
+  const P = api(ports);
+  const name = P.basename(p);
+  const parent = P.basename(P.dirname(p));
+  const designR = name.startsWith(CASE_BASE_PREFIX) && BASE_SUFFIX.test(name.slice(CASE_BASE_PREFIX.length)) && parent.startsWith(BASE_PREFIX) && BASE_SUFFIX.test(parent.slice(BASE_PREFIX.length));
+  if (ports.platform === 'win32') return designR;
+  return designR || (name.startsWith(BASE_PREFIX) && BASE_SUFFIX.test(name.slice(BASE_PREFIX.length)));
+}
+
+/** Node side of the helper target rule (mirror of fixtureTargetShape 'leaf' and hp_fixture_shape), for a registered base. */
 export function helperTargetInsideBase(base: FixtureBase, target: string): boolean {
-  const P = base.portsForCleanup().platform === 'win32' ? path.win32 : path.posix;
-  return P.dirname(target) === base.path && OBJECT_NAME.test(P.basename(target)) && base.name.startsWith(BASE_PREFIX) && BASE_SUFFIX.test(base.name.slice(BASE_PREFIX.length));
+  const ports = base.portsForCleanup();
+  const P = api(ports);
+  return P.dirname(target) === base.path && OBJECT_NAME.test(P.basename(target)) && baseNameOk(base.path, ports);
 }

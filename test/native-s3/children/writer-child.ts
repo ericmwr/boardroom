@@ -134,7 +134,9 @@ if (req.mode === 'hold') {
   }
   const target = w.workRoot;
   const h = req.helper ?? { variant: 'production' as const };
-  const launched = h.variant === 'production' ? createProductionHelperLauncher(target, process.env) : createTestVariantHelperLauncher(target, { descriptor: h.descriptor, fault: h.fault, tempRoot: path.dirname(base.path) }, process.env);
+  // 005B.3F.2: a child only ever asks the test variant for the private descriptor (the type says so; checked at run time too).
+  if (h.variant === 'test' && h.descriptor !== 'private') refuse('a writer child may start the test variant only with the private descriptor');
+  const launched = h.variant === 'production' ? createProductionHelperLauncher(target, process.env) : createTestVariantHelperLauncher(target, { descriptor: h.descriptor, fault: h.fault }, process.env);
   if (!launched.ok) refuse(`helper not usable: ${launched.reason}`);
   // Registers the helper's folder as soon as it exists (with the journal's workroot-created identity, A-025-02),
   // so C5/C6 writes pass the boundary's parent check.

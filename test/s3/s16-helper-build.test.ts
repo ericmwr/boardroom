@@ -93,22 +93,26 @@ const EXPECTED_IMPORTS = {
 };
 
 test('S3.2 helper binaries: PE32+ x64 console, no timestamp, ASLR/DEP, exact import lists', () => {
-  for (const [f, extra] of [[PRODUCTION_HELPER_PATH, []], [TEST_VARIANT_HELPER_PATH, ['AddAccessDeniedAceEx']], [TEST_VARIANT_HELPER_PATH, ['GetTempPathW']]] as [string, string[]][]) {
+  for (const [f, extra] of [[PRODUCTION_HELPER_PATH, []], [TEST_VARIANT_HELPER_PATH, ['AddAccessDeniedAceEx']], [TEST_VARIANT_HELPER_PATH, ['GetEnvironmentVariableW', 'SHGetFolderPathW']]] as [string, string[]][]) {
     const pe = peInfo(f);
     assert.equal(pe.machine, 0x8664);
     assert.equal(pe.timestamp, 0, 'no link time stamp (reproducible)');
     assert.equal(pe.subsystem, 3, 'console');
     assert.equal(pe.dllCharacteristics & 0x0160, 0x0160, 'high-entropy ASLR, dynamic base, NX');
-    assert.deepEqual(Object.keys(pe.imports).sort(), ['ADVAPI32.DLL', 'KERNEL32.DLL']);
     if (f === PRODUCTION_HELPER_PATH) {
+      assert.deepEqual(Object.keys(pe.imports).sort(), ['ADVAPI32.DLL', 'KERNEL32.DLL']);
       assert.deepEqual(pe.imports, EXPECTED_IMPORTS, 'production import list (review map)');
     } else {
-      const all = [...pe.imports['ADVAPI32.DLL']!, ...pe.imports['KERNEL32.DLL']!];
+      // 005B.3F.2 (design R): the test variant alone also imports SHGetFolderPathW from SHELL32 (the known Local folder).
+      assert.deepEqual(Object.keys(pe.imports).sort(), ['ADVAPI32.DLL', 'KERNEL32.DLL', 'SHELL32.DLL']);
+      assert.deepEqual(pe.imports['SHELL32.DLL'], ['SHGetFolderPathW'], 'the test variant imports exactly one SHELL32 function');
+      assert.equal(pe.imports['KERNEL32.DLL']!.includes('GetTempPathW'), false, 'design R: the test variant no longer reads the temporary folder');
+      const all = [...pe.imports['ADVAPI32.DLL']!, ...pe.imports['KERNEL32.DLL']!, ...pe.imports['SHELL32.DLL']!];
       for (const x of extra) assert.ok(all.includes(x), `test variant imports ${x}`);
     }
   }
   const prod = peInfo(PRODUCTION_HELPER_PATH).imports;
-  const forbidden = /^(DeleteFile|RemoveDirectory|MoveFile|ReplaceFile|CopyFile|SetFile(Security|Attributes|InformationByHandle)|SetSecurityInfo|SetNamedSecurityInfo|SetKernelObjectSecurity|CreateProcess|ShellExecute|WinExec|LoadLibrary|GetProcAddress|ConvertStringSecurityDescriptor|CreateHardLink|CreateSymbolicLink|DeviceIoControl|TerminateProcess|OpenProcess$|AdjustTokenPrivileges|ImpersonateLoggedOnUser|SetThreadToken|DuplicateToken|GetTempPath|AddAccessDeniedAce)/;
+  const forbidden = /^(DeleteFile|RemoveDirectory|MoveFile|ReplaceFile|CopyFile|SetFile(Security|Attributes|InformationByHandle)|SetSecurityInfo|SetNamedSecurityInfo|SetKernelObjectSecurity|CreateProcess|ShellExecute|WinExec|LoadLibrary|GetProcAddress|ConvertStringSecurityDescriptor|CreateHardLink|CreateSymbolicLink|DeviceIoControl|TerminateProcess|OpenProcess$|AdjustTokenPrivileges|ImpersonateLoggedOnUser|SetThreadToken|DuplicateToken|GetTempPath|AddAccessDeniedAce|SHGetFolderPath|SHGetKnownFolderPath|GetEnvironmentVariable)/;
   for (const names of Object.values(prod)) for (const n of names) assert.doesNotMatch(n, forbidden, `production must not import ${n}`);
 });
 
@@ -169,8 +173,8 @@ test('S3.2 helper source review rules', () => {
   // Test-only behaviour exists only under BOARDROOM_WORKROOT_TESTING.
   const prodC = productionLines(c).join('\n');
   const prodH = productionLines(h).join('\n');
-  assert.doesNotMatch(prodC, /GetTempPathW|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+|AddAccessDeniedAceEx|Sleep\(2000\)|ExitProcess\(HP_EXIT_FAULT\)|g_users_sid|g_owner_rights_sid/);
-  assert.doesNotMatch(prodH, /hp_fixture_target|HP_DESC_NAMES|HP_FAULT_NAMES|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+/);
+  assert.doesNotMatch(prodC, /GetTempPathW|SHGetFolderPathW|GetEnvironmentVariableW|shlobj|hp_fixture_|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+|AddAccessDeniedAceEx|Sleep\(2000\)|ExitProcess\(HP_EXIT_FAULT\)|g_users_sid|g_owner_rights_sid/);
+  assert.doesNotMatch(prodH, /hp_fixture_|HP_FIXTURE_|HP_DESC_NAMES|HP_FAULT_NAMES|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+/);
   assert.match(prodH, /#define HP_VARIANT_NAME "production"/);
   // The descriptor: three OICI full-control entries, protected, owner the token user (contract A).
   assert.match(c, /case HP_DESC_PRIVATE:\s*ok = allow\(acl, oici, FILE_ALL_ACCESS, g_user_sid\) && allow\(acl, oici, FILE_ALL_ACCESS, g_system_sid\) && allow\(acl, oici, FILE_ALL_ACCESS, g_admins_sid\);/);
@@ -191,7 +195,7 @@ test('S3.2 helper source review rules', () => {
   assert.ok(pinAt > goAt && chainAt > pinAt && writeAt > chainAt, 'go, then pin, then compare, then create');
   assert.equal(c.slice(chainAt, writeAt).includes('cleanup('), false, 'no handle is released between the comparison and the creation');
   assert.match(c, /hp_ancestor_ends\(g_args.path, g_args.path_len, ends, HP_MAX_COMPONENTS\) != g_auth.count\) return finish_refused\("ancestor-identity-mismatch", 0\);/);
-  for (const fsCall of ['open_dir(', 'CreateDirectoryW(g_path', 'GetFullPathNameW(', 'GetTempPathW(', 'pin_ancestors(&']) {
+  for (const fsCall of ['open_dir(', 'CreateDirectoryW(g_path', 'GetFullPathNameW(', 'SHGetFolderPathW(', 'GetEnvironmentVariableW(', 'pin_ancestors(&']) {
     const runAt = c.indexOf('static DWORD run(void)');
     assert.ok(c.indexOf(fsCall, runAt) > goAt, `${fsCall} only after go`);
   }

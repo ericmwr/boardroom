@@ -143,10 +143,32 @@ int main(void) {
       else printf("%d\n", hp_chain_equal(&au, obs, m));
     } else if (strcmp(op, "fix") == 0) {
 #ifdef BOARDROOM_WORKROOT_TESTING
+      /* 005B.3F.2 (design R): the shape of a target under <local>. */
       static uint16_t b[MAX_IN];
       size_t tn = parse_u16hex(f1, a, MAX_IN);
       size_t n = parse_u16hex(f2, b, MAX_IN);
-      printf("%d\n", hp_fixture_target(a, tn, b, n));
+      printf("%d\n", hp_fixture_shape(a, tn, b, n));
+#else
+      (void)f2;
+      printf("na\n");
+#endif
+    } else if (strcmp(op, "fixdesc") == 0) {
+#ifdef BOARDROOM_WORKROOT_TESTING
+      /* 005B.3F.2: may descriptor <f2> (its name) be created at shape <f1>? */
+      int d = -1;
+      for (int k = 0; k < HP_DESC_COUNT; k++)
+        if (strcmp(HP_DESC_NAMES[k], f2) == 0) d = k;
+      printf("%d\n", hp_fixture_descriptor_ok(atoi(f1), d));
+#else
+      (void)f2;
+      printf("na\n");
+#endif
+    } else if (strcmp(op, "localagree") == 0) {
+#ifdef BOARDROOM_WORKROOT_TESTING
+      static uint16_t b2[MAX_IN];
+      size_t an = parse_u16hex(f1, a, MAX_IN);
+      size_t bn = parse_u16hex(f2, b2, MAX_IN);
+      printf("%d %d\n", hp_fixture_local_ok(a, an), hp_fixture_local_agree(a, an, b2, bn));
 #else
       (void)f2;
       printf("na\n");

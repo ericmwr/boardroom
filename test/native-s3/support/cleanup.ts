@@ -130,8 +130,8 @@ export async function cleanupBase(base: FixtureBase, io: RemovePorts): Promise<C
 
   // ---- Phase 0: the temporary-folder chain and the base (A-025-01).
   const boundary: { path: string; identity: RegisteredObject['identity']; what: string }[] = [
-    ...base.temp.chain.map((c) => ({ path: c.path, identity: c.identity, what: 'a temporary-folder ancestor' })),
-    { path: base.temp.path, identity: base.temp.identity, what: 'the temporary folder' },
+    ...base.temp.chain.map((c) => ({ path: c.path, identity: c.identity, what: 'a fixture-parent ancestor (temporary-folder or Local chain)' })),
+    { path: base.temp.path, identity: base.temp.identity, what: 'the fixture parent (temporary folder or run container)' },
     { path: base.path, identity: base.identity, what: 'the fixture base' },
   ];
   const boundaryByLstat = (): string | null => {

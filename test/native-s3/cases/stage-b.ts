@@ -10,14 +10,22 @@
  * weakened fixture descriptor), and the G9 and owner-class verdicts of the
  * chain above %TEMP% (the integrated C0 preflight evaluates them for the
  * fixture work roots in stage D).
+ *
+ * 005B.3F.2 (design R): also the read-only design R preflight: both
+ * sources of the Local folder, the real Local chain with both detections,
+ * the owner set, G9, the fixture-only G10 on Local, the token, and the
+ * layout lengths in UTF-16 units against the 100-unit limit. It creates
+ * nothing; stages C and D repeat it themselves before every run.
  */
 import path from 'node:path';
 import { buildProbeTree } from '../../../src/readiness/fs-guard.ts';
 import { ancestorOwnerClass, evaluateAncestorRights, parseSddl, rightsLabel, SID_ADMINISTRATORS, SID_SYSTEM, SID_TRUSTED_INSTALLER, type TokenInfo } from '../../../src/readiness/sddl.ts';
 import { componentsOf, folderPrivacy } from '../support/boundary.ts';
 import { Blocked, type NativeCase } from '../support/case.ts';
+import { layoutLengths, verifyLocalParent } from '../support/container.ts';
+import { evaluateCreationRights } from '../support/g10.ts';
 import { requireTier } from '../support/gate.ts';
-import { runProbe, windowsBoundaryPorts } from '../support/native-env.ts';
+import { runProbe, windowsBoundaryPorts, windowsContainerPorts } from '../support/native-env.ts';
 
 const WELL_KNOWN: Readonly<Record<string, string>> = {
   [SID_SYSTEM]: 'SYSTEM',
@@ -95,7 +103,8 @@ export const STAGE_B_CASES: readonly NativeCase[] = [
         const owner = ancestorOwnerClass(r.sddl, { token });
         const g9 = evaluateAncestorRights(r.sddl, { token });
         const reparse = r.attributes !== null && (r.attributes & 0x400) !== 0;
-        ctx.note(`${label}: owner ${owner}; reparse ${String(reparse)}; G9 ${g9.verdict}; privacy ${folderPrivacy({ sddl: r.sddl, token })}; ${r.sddl === null ? 'no access list' : describeAcl(r.sddl, token)}`);
+        const g10 = label === '%LOCALAPPDATA%' ? `; G10 ${evaluateCreationRights(r.sddl, { token }).verdict}` : '';
+        ctx.note(`${label}: owner ${owner}; reparse ${String(reparse)}; G9 ${g9.verdict}${g10}; privacy ${folderPrivacy({ sddl: r.sddl, token })}; ${r.sddl === null ? 'no access list' : describeAcl(r.sddl, token)}`);
       }
       const tempIdx = nodes.findIndex((n) => n.path.toLowerCase() === temp.toLowerCase());
       const tempRes = tempIdx === -1 ? null : sec.paths[tempIdx];
@@ -110,6 +119,10 @@ export const STAGE_B_CASES: readonly NativeCase[] = [
           ctx.note(`drive root capability entries: ${caps.length === 0 ? 'none' : caps.map((a) => `${a.kind} ${rightsLabel(a.mask)} [${['OI', 'CI', 'IO', 'NP', 'ID'].filter((f) => a.flags[f as 'OI']).join('')}]`).join('; ')}`);
         }
       }
+      // Design R preflight (read-only; informational here: stage B passes either way, stages C and D refuse on it).
+      const pre = await verifyLocalParent(windowsContainerPorts());
+      const units = layoutLengths(lad.length);
+      ctx.note(`design R preflight: ${pre.ok ? 'PASS' : `REFUSED (${pre.reason})`}; lengths in UTF-16 units: Local ${units.local}, run container ${units.container}, case base ${units.base}, longest helper target ${units.longestTarget} (limit 100; Local at most ${units.maxLocal}; ${units.fits ? 'fits' : 'DOES NOT FIT'})`);
       ctx.note(`volume: ${sec.volume === null ? 'unknown' : `${sec.volume.driveType} ${sec.volume.driveFormat ?? '?'}`}`);
       return { outcome: 'PASS' };
     },

@@ -25,7 +25,7 @@ reasoning until the native run (S3.5, E-2 (ii), not approved).
 
 | Item | Rule |
 |---|---|
-| Process start (H1) | Node `child_process.spawn`, `shell: false`, `detached: false`, `windowsHide: true`, `windowsVerbatimArguments: true`, `stdio: ['pipe', 'pipe', 'pipe']`. No `PATH` lookup: the executable is the absolute pinned path. Environment: `SystemRoot` only (test variant: also `TMP` and `TEMP` set to the fixture temporary folder). Working directory: the helper's own folder |
+| Process start (H1) | Node `child_process.spawn`, `shell: false`, `detached: false`, `windowsHide: true`, `windowsVerbatimArguments: true`, `stdio: ['pipe', 'pipe', 'pipe']`. No `PATH` lookup: the executable is the absolute pinned path. Environment: `SystemRoot` only (test variant, since 005B.3F.2: also `LOCALAPPDATA`, the wrapper's own environment value; the helper requires it to equal the known-folder answer). Working directory: the helper's own folder |
 | Standard input | Must be a pipe (`GetFileType` = `FILE_TYPE_PIPE`), else `not-authorized` / `stdin-not-pipe`, exit 3, no file-system operation |
 | Standard output | Must be a pipe, else exit 4 with no output |
 | Standard error | Never written by the helper. Any byte the wrapper receives on standard error, at any time, is a protocol violation |
@@ -198,7 +198,7 @@ additive, journal schema 1 unchanged):
 | `deadline-exceeded` | Self-deadline passed (section 4) |
 | `access-denied` | Opening an ancestor or creating the folder was denied |
 | `os-error` | Any other failure before creation (with `win32`) |
-| `fixture-boundary` | Test variant only: target is not `%TEMP%\br-s3-<base>\<name>` |
+| `fixture-boundary` | Test variant only (design R, 005B.3F.2): the known-folder Local and `LOCALAPPDATA` are missing, not plain or disagree; or the target is not exactly `<Local>\br-s3-<24>`, `<Local>\br-s3-<24>\b-<24>` or `<Local>\br-s3-<24>\b-<24>\<name>`; or the descriptor is not allowed for that shape (container and base: private only; null DACL: never) |
 
 Verification codes (`verify` in `created`; additions to
 `CREATED_VERIFY` are additive): `identity-mismatch` (final path,

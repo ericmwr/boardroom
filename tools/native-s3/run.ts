@@ -46,16 +46,18 @@ import { STAGE_B_CASES } from '../../test/native-s3/cases/stage-b.ts';
 import { STAGE_C_CASES } from '../../test/native-s3/cases/stage-c.ts';
 import { STAGE_D_HELPER_CASES } from '../../test/native-s3/cases/stage-d-helper.ts';
 import { STAGE_D_ROUTINE_CASES } from '../../test/native-s3/cases/stage-d-routine.ts';
-import { fixtureInventory, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
-import { type BaseAccount, decideCompletion, type InventoryResult, reconcileInventory } from '../../test/native-s3/support/completion.ts';
-import { createFixtureBase, type FixtureBase, type VerifiedTemp, verifyTemp } from '../../test/native-s3/support/boundary.ts';
+import { localFixtureInventory, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
+import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, reconcileInventory } from '../../test/native-s3/support/completion.ts';
+import type { FixtureBase } from '../../test/native-s3/support/boundary.ts';
+import { cleanupContainer, createCaseBase, createRunContainer, layoutLengths, type RunContainer, verifyLocalParent } from '../../test/native-s3/support/container.ts';
+import { activateDescriptorPolicy, resetDescriptorPolicy } from '../../test/native-s3/support/descriptor-guard.ts';
 import { Blocked, type CaseContext, HarnessError, type NativeCase } from '../../test/native-s3/support/case.ts';
 import { runWithBase } from '../../test/native-s3/support/cleanup.ts';
 import { ProcessLedger, setProcessLedger } from '../../test/native-s3/support/processes.ts';
 import { latestStageCEvidence, type StageCEvidence } from '../../test/native-s3/support/stage-c-evidence.ts';
 import { type CaseOutcome, type CaseRecord, type LeftItem, emptyAccounting, FileLedger, NATIVE_SUITE_ASSIGNMENT, NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL, NATIVE_SUITE_VERSION, type NativeReport, renderMarkdown, runFolderName, sanitizationFindings, sanitizeContext, sanitizeValue, totalsOf } from '../../test/native-s3/support/evidence.ts';
 import { evaluateGate, type NativeAuthorization, type RunOptions, type Stage } from '../../test/native-s3/support/gate.ts';
-import { powershellVersion, REPO_ROOT, windowsBoundaryPorts, windowsRemovePorts } from '../../test/native-s3/support/native-env.ts';
+import { ownContainerListing, powershellVersion, REPO_ROOT, windowsContainerPorts, windowsContainerRemovePorts, windowsRemovePorts } from '../../test/native-s3/support/native-env.ts';
 
 export const STAGE_CASES: Readonly<Record<Stage, readonly NativeCase[]>> = {
   A: STAGE_A_CASES,
@@ -120,31 +122,64 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   const runDir = path.join(OUTPUT_ROOT, runFolderName(stage, started));
   fs.mkdirSync(runDir);
   const token = randomBytes(24).toString('hex');
-  fs.writeFileSync(path.join(runDir, 'gate.json'), `${JSON.stringify({ stage, fingerprint: auth.fingerprint, token, at: started.toISOString() })}\n`, { flag: 'wx' });
+  // 005B.3F.2: gate.json records the stage C private-creation authorization exactly as the gate issued it (stage D's prerequisite check reads it).
+  const stageCPrivateCreation = auth.stageCPrivateCreation ?? null;
+  fs.writeFileSync(path.join(runDir, 'gate.json'), `${JSON.stringify({ stage, fingerprint: auth.fingerprint, token, at: started.toISOString(), ...(stageCPrivateCreation !== null ? { stageCPrivateCreation } : {}) })}\n`, { flag: 'wx' });
   const ledger = new FileLedger(path.join(runDir, 'ledger.jsonl'));
-  // A-025-07: the physical inventory, collected separately from the registered accounting.
-  const beforeInv: InventoryResult = process.platform === 'win32' ? fixtureInventory() : { status: 'not-applicable' };
+  const createsFixtures = stage === 'C' || stage === 'D';
+  // A-025-07 (005B.3F.2: %LOCALAPPDATA%\br-s3-*, and the legacy %TEMP%\br-s3-* names): the physical inventory, collected separately from the registered accounting.
+  const beforeInv: InventoryResult = process.platform === 'win32' ? await localFixtureInventory() : { status: 'not-applicable' };
   const before = beforeInv.status === 'collected' ? beforeInv.names : [];
   const cases: CaseRecord[] = [];
   const accounting = emptyAccounting();
   const notice: string[] = [
     'Prepared in Assignment 005B.3E (S3.4). Native evidence only for cases marked "native"; nothing here is simulated.',
-    'Stages C and D create fixtures only under %TEMP%\\br-s3-<random> and remove only what this run registered, non-recursively.',
+    'Stages C and D (design R, 005B.3F.2) create one private run container %LOCALAPPDATA%\\br-s3-<random> and one private case base b-<random> per case inside it, and remove only what this run registered, non-recursively, the container last.',
     'local-detail.json and ledger.jsonl stay on this PC unless the Architect asks for them; report.md and report.json are the shareable files.',
   ];
   notice.push('The null-DACL test variant is excluded from native execution (A-025-03): never created; its assertion is simulation-only and reported as excluded.');
-  let temp: VerifiedTemp | null = null;
+  let container: RunContainer | null = null;
+  let containerAccount: ContainerAccount | null = null;
+  let runProblem: { kind: 'blocked' | 'harness'; detail: string } | null = null;
+  const runLeft: LeftItem[] = [];
+  let parent: NativeReport['parent'] = null;
+  const runSettlement: CaseRecord['settlement'] = [];
   let stop: string | null = null;
   let preStop: { kind: 'earlier-fixtures' | 'inventory-unavailable'; detail: string } | null = null;
-  if ((stage === 'C' || stage === 'D') && beforeInv.status !== 'collected') preStop = { kind: 'inventory-unavailable', detail: `the fixture inventory could not be collected before the run (${beforeInv.status === 'unavailable' ? beforeInv.reason : beforeInv.status}); nothing was run` };
-  else if ((stage === 'C' || stage === 'D') && before.length > 0) preStop = { kind: 'earlier-fixtures', detail: `earlier fixture folders are still present (${before.length}); run stage E and stop for Architect review; never remove anything before that review` };
+  if (createsFixtures && beforeInv.status !== 'collected') preStop = { kind: 'inventory-unavailable', detail: `the fixture inventory could not be collected before the run (${beforeInv.status === 'unavailable' ? beforeInv.reason : beforeInv.status}); nothing was run` };
+  else if (createsFixtures && before.length > 0) preStop = { kind: 'earlier-fixtures', detail: `earlier fixture folders are still present (${before.length}); run stage E and stop for Architect review; never remove anything before that review` };
   if (preStop !== null) stop = preStop.detail;
-  if (stop === null && (stage === 'C' || stage === 'D')) {
-    const v = await verifyTemp(windowsBoundaryPorts());
-    if (!v.ok) stop = `the temporary folder failed verification: ${v.reason}`;
-    else {
-      temp = v.temp;
-      notice.push(`%TEMP% privacy: ${temp.privacy}${temp.privacy !== 'private' ? ' (weakened descriptors will be refused)' : ''}`);
+  const cports = createsFixtures && process.platform === 'win32' ? windowsContainerPorts() : null;
+  if (createsFixtures) activateDescriptorPolicy(auth); // stage C: private only; D: the test descriptors (never the null DACL)
+  if (stop === null && createsFixtures) {
+    // Design R steps 1 and 2: both sources of Local, the real chain, both detections, owner set, G9, G10, token.
+    const v = await verifyLocalParent(cports!);
+    if (!v.ok) {
+      stop = `the Local application data folder failed verification: ${v.reason}`;
+      runProblem = { kind: 'blocked', detail: stop };
+    } else {
+      const lengths = layoutLengths(v.v.local.path.length);
+      parent = { local: 'LOCALAPPDATA and the known-folder API agree', facts: v.v.facts, layout: { local: lengths.local, container: lengths.container, base: lengths.base, longestTarget: lengths.longestTarget, maxLocal: lengths.maxLocal } };
+      // Step 3: the run container, with its own process ledger settled before anything else happens.
+      const plg = new ProcessLedger();
+      setProcessLedger(plg);
+      const cr = await createRunContainer(cports!, v.v.local, ledger);
+      const st = await plg.settle({ waitMs: SETTLE_WAIT_MS, terminateWaitMs: SETTLE_TERMINATE_WAIT_MS });
+      runSettlement.push(...st.processes);
+      if (cr.ok) container = cr.container;
+      else {
+        container = cr.created; // proven created but failed verification: cleaned up (empty) at the end
+        stop = `the run container was not prepared: ${cr.reason}`;
+        runProblem = { kind: cr.harness ? 'harness' : 'blocked', detail: stop };
+        if (cr.unproven !== null) {
+          runLeft.push({ base: cr.unproven.name, container: cr.unproven.name, rel: '', reason: `not removed: ${cr.unproven.reason}`, provenance: cr.unproven.provenance, path: cr.unproven.path, declared: false });
+          containerAccount = { name: cr.unproven.name, status: 'left', reason: cr.unproven.reason };
+        }
+      }
+      if (st.unresolved.length > 0) {
+        stop = `a helper process of the run container creation was not observed to end (${st.unresolved.map((u) => u.how).join('; ')}); nothing further was run`;
+        runProblem = runProblem ?? { kind: 'harness', detail: stop };
+      }
     }
   }
   const removePorts = process.platform === 'win32' ? windowsRemovePorts() : null;
@@ -199,11 +234,25 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
         rec.cleanupSkipped = `process settlement failed: ${e instanceof Error ? e.message : String(e)}`;
       }
     } else {
-      const created = await createFixtureBase(windowsBoundaryPorts(), temp!, ledger);
+      // Design R step 4: this case's own private base inside the run container (its helper process is in the case ledger).
+      const created = await createCaseBase(cports!, container!, ledger);
       const base = created.ok ? created.base : created.created;
-      if (!created.ok) rec.detail.push(`fixture base refused: ${created.reason}`);
+      if (!created.ok) rec.detail.push(`case base not prepared: ${created.reason}`);
       if (base === null) {
-        rec.outcome = 'HARNESS_ERROR';
+        rec.outcome = created.ok || created.harness ? 'HARNESS_ERROR' : 'BLOCKED';
+        try {
+          rec.cleanupSkipped = await settle();
+        } catch (e) {
+          rec.cleanupSkipped = `process settlement failed: ${e instanceof Error ? e.message : String(e)}`;
+        }
+        if (!created.ok && created.unproven !== null) {
+          // Never removed, never adopted: an interrupted or unproven base is reported and keeps the container.
+          const item: LeftItem = { base: created.unproven.name, container: container!.name, rel: '', reason: `not removed: ${created.unproven.reason}`, caseId: c.id, path: created.unproven.path, provenance: created.unproven.provenance, declared: false };
+          rec.fixtures.left.push(item);
+          accounting.left.push(item);
+          rec.fixtures.bases.push({ name: created.unproven.name, caseId: c.id, status: 'left' });
+          accounting.bases.push({ name: created.unproven.name, caseId: c.id, status: 'left' });
+        }
       } else {
         accounting.basesCreated++;
         rec.fixtures.basesCreated++;
@@ -213,7 +262,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
         rec.cleanupError = out.cleanupError;
         rec.cleanupSkipped = out.cleanupSkipped;
         const cl = out.cleanup;
-        const item = (l: { rel: string; reason: string; descriptor?: string; provenance?: string }): LeftItem => ({ base: base.name, rel: l.rel, reason: l.reason, caseId: c.id, path: l.rel === '' ? base.path : base.abs(l.rel), ...(l.descriptor !== undefined ? { descriptor: l.descriptor } : {}), ...(l.provenance !== undefined ? { provenance: l.provenance } : {}) });
+        const item = (l: { rel: string; reason: string; descriptor?: string; provenance?: string }): LeftItem => ({ base: base.name, container: container!.name, rel: l.rel, reason: l.reason, caseId: c.id, path: l.rel === '' ? base.path : base.abs(l.rel), ...(l.descriptor !== undefined ? { descriptor: l.descriptor } : {}), ...(l.provenance !== undefined ? { provenance: l.provenance } : {}) });
         const preserved = markDeclared(out.preserved.map(item), []);
         for (const item of preserved) {
           rec.fixtures.left.push(item);
@@ -244,10 +293,25 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     log(`    ${rec.outcome}${rec.bodyError !== null ? `: ${rec.bodyError}` : ''}${rec.cleanupError !== null ? ` [cleanup: ${rec.cleanupError}]` : ''}\n`);
     stop = stopReason(rec, keepGoing);
   }
-  const afterInv: InventoryResult = process.platform === 'win32' ? fixtureInventory() : { status: 'not-applicable' };
+  // Design R step 5: the run container last, only when every case base was removed and nothing unproven was recorded inside it.
+  let containerChildren: InventoryResult = { status: 'not-applicable' };
+  if (container !== null) {
+    const everyBaseRemoved = runSettlement.every((p) => p.outcome !== 'unresolved') && accounting.bases.every((b) => b.status === 'removed') && accounting.left.length === 0;
+    const cc = await cleanupContainer(container, windowsContainerRemovePorts(), everyBaseRemoved, ledger);
+    containerAccount = { name: container.name, status: cc.removed ? 'removed' : 'left', reason: cc.reason };
+    if (!cc.removed) {
+      const declared = /^contains objects that were left in place/.test(cc.reason ?? '') && accounting.left.length > 0 && accounting.left.every((l) => l.declared === true);
+      runLeft.push({ base: container.name, container: container.name, rel: '', reason: cc.reason ?? 'not removed', provenance: container.provenance, path: container.path, declared });
+    }
+    containerChildren = ownContainerListing(container);
+  }
+  resetDescriptorPolicy();
+  accounting.container = containerAccount;
+  accounting.runLeft = runLeft;
+  const afterInv: InventoryResult = process.platform === 'win32' ? await localFixtureInventory() : { status: 'not-applicable' };
   const after = afterInv.status === 'collected' ? afterInv.names : [];
-  const reconciliation = reconcileInventory({ createsFixtures: stage === 'C' || stage === 'D', before: beforeInv, after: afterInv, bases: accounting.bases, left: accounting.left, vanished: accounting.vanished });
-  const unresolved = cases.flatMap((c) => [...c.settlement.filter((p) => p.outcome === 'unresolved').map((p) => `${c.id}: ${p.role}`), ...c.processes.filter((p) => !p.ended).map((p) => `${c.id}: ${p.role} (not observed to end by the case)`)]);
+  const reconciliation = reconcileInventory({ createsFixtures, before: beforeInv, after: afterInv, bases: accounting.bases, left: [...accounting.left, ...runLeft], vanished: accounting.vanished, ...(createsFixtures ? { container: containerAccount, containerChildren } : {}) });
+  const unresolved = [...runSettlement.filter((p) => p.outcome === 'unresolved').map((p) => `run container: ${p.role}`), ...cases.flatMap((c) => [...c.settlement.filter((p) => p.outcome === 'unresolved').map((p) => `${c.id}: ${p.role}`), ...c.processes.filter((p) => !p.ended).map((p) => `${c.id}: ${p.role} (not observed to end by the case)`)])];
   const git = readGitRevision(REPO_ROOT);
   const report: NativeReport = {
     schemaVersion: NATIVE_SUITE_SCHEMA,
@@ -275,8 +339,11 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     exitCode: 0,
     sanitization: { status: 'PASS', findings: [] },
     notice,
+    authorization: { stageCPrivateCreation },
+    parent,
+    runProblem,
   };
-  const decision = decideCompletion({ cases, preStop, reconciliation, unresolvedProcesses: unresolved });
+  const decision = decideCompletion({ cases, preStop, reconciliation, unresolvedProcesses: unresolved, runLeft, runProblem });
   report.exitCode = decision.exitCode;
   report.completion = decision.completion;
   report.completionReasons = decision.reasons;
@@ -305,7 +372,8 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
 
 export async function main(argv: readonly string[], log: (s: string) => void): Promise<number> {
   const fp = sourceFingerprint(REPO_ROOT).fingerprint;
-  const g = evaluateGate({ platform: process.platform, argv, env: process.env, fingerprint: fp, stageCPassed: (f) => stageCPassed(f) });
+  const b = binaryFacts();
+  const g = evaluateGate({ platform: process.platform, argv, env: process.env, fingerprint: fp, stageCPassed: (f) => stageCPassed(f), testHelper: { sha256Prefix: b.testVariantHelper, pinMatches: b.pinsMatch.testVariantHelper } });
   if (!g.ok) {
     log(`Refused: ${g.reason}\nNothing was run.\n`);
     return 2;
