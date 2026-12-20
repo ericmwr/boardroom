@@ -8,6 +8,62 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3E.2 — Final native fixture evidence and completion semantics (PR #13)
+
+#### Recorded
+- Architect accepted A-025-01 to A-025-06; native null-DACL execution stays
+  excluded. Architect decision: exit code 6 is
+  `CONDITIONAL_COMPLETION_REVIEW_REQUIRED` (not a clean pass, not native
+  acceptance). New findings A-025-07 (final inventory reconciliation) and
+  A-025-08 (W24 assertion strength). Record: Review 025 record section 5.
+
+#### Added
+- `test/native-s3/support/completion.ts`: result classes PASS, FAIL,
+  BLOCKED, SKIP, HARNESS_ERROR, CONDITIONAL_COMPLETION_REVIEW_REQUIRED;
+  `reconcileInventory` (registered accounting against the physical
+  `%TEMP%\br-s3-*` listing before and after the run) and
+  `decideCompletion` (exit codes 0 to 6; exit 6 only under every condition
+  the Architect listed; any unexpected leftover, unresolved process,
+  cleanup failure, mismatch or unavailable inventory overrides it).
+- `test/native-s3/support/w24-evidence.ts`: S3-W24 scenario driver with
+  assertions A (alive + HELPER_UNRESOLVED refusal), B (positive end, then
+  a fresh disk observation and a fresh writer), C (unresolved: no cleanup,
+  stage stops, no credit) and D (no `go`, no folder); termination never
+  inferred from elapsed time.
+- Cloud regressions: `test/s3/s28-completion-reconciliation.test.ts` (12)
+  and `test/s3/s29-w24-evidence.test.ts` (13); four new stage C evidence
+  refusals in s27; s24 checks the not-required rows in the listing.
+
+#### Changed
+- `tools/native-s3/run.ts`: inventory collected separately before and
+  after; per-base accounting (`removed`, `left`, `unaccounted`); left items
+  carry the case and exact local path (sanitized when shared); a listing
+  that fails is "unavailable", never "none" (stages C and D refuse to
+  start, exit 1); exit and completion from `decideCompletion`;
+  `markDeclared` never declares a proven-created object.
+- `support/evidence.ts`: tool 0.3.0, schema 3, assignment 005B.3E.2;
+  report fields `completion`, `completionReasons`, `inventory`,
+  `reconciliation`, case `assertions`; Markdown labels the conditional
+  class, shows assertions and never presents an excluded assertion as
+  observed.
+- `support/stage-c-evidence.ts`: stage D also needs completion `PASS`, both
+  inventories collected and a reconciled inventory (exit 6 never counts).
+- `cases/stage-e.ts`: `fixtureInventory`; S3-W18 classifies each present
+  base by the earlier run that recorded it (declared, left, unrecorded),
+  never claiming it for the current run.
+- `cases/stage-d-routine.ts` S3-W24 uses the driver; `support/processes.ts`
+  `markUnresolved`; `support/case.ts` `ctx.assertion`; `support/native-env.ts`
+  `journalHelperRecords`, `queryRecordedHelper`.
+- Docs: guide (exit-code table; no removal before Architect review),
+  owner decision package (E-2 (ii) text revised, **not approved**), matrix
+  (counts table, W24), implementation record section 16, review record
+  section 5, PROJECT_STATUS, ROADMAP, CLAUDE.md.
+
+#### Results (Node 24.24.0, cloud)
+- typecheck exit 0; M0A 196/196/0/0; readiness 300/294/0/6; S3 729/729;
+  `test:all` exit 0; helper and launcher `build.sh --check` byte-identical;
+  source fingerprint `140ee8464f622fcb` (198 files). No Windows program executed.
+
 ### Assignment 005B.3E.1 — Native fixture safety corrections following Architect and Grok Review 025 (PR #13)
 
 #### Recorded

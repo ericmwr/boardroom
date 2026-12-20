@@ -15,12 +15,17 @@
  * (test/native-s3/support/gate.ts). Prepared in 005B.3E; running stages B
  * to E needs the native-run authorization, stage D also E-2 (ii).
  *
- * Exit codes: 0 all passed; 1 a failure or harness error; 2 refused by the
- * gate (nothing run); 3 something left behind that no case declared, or a
- * process not observed to end; 4 blocked (a precondition or an
- * operating-system refusal); 5 refused to start because earlier fixtures
- * are still present; 6 passed, with helper output a case declared it may
- * preserve (no creation evidence, A-025-02) left for manual removal.
+ * Exit codes (005B.3E.2; decided by support/completion.ts after the final
+ * inventory reconciliation, A-025-07): 0 PASS, clean completion; 1 FAIL or
+ * HARNESS_ERROR (also an inventory that could not be collected); 2 refused
+ * by the gate (nothing run); 3 FAIL: something left that no case declared,
+ * a process not confirmed ended, a cleanup not started or failed, or an
+ * accounting mismatch; 4 BLOCKED, or SKIP (nothing observed); 5 refused to
+ * start because earlier fixtures are still present; 6
+ * CONDITIONAL_COMPLETION_REVIEW_REQUIRED: every case passed and only helper
+ * output a case declared it may preserve (creation not proven, A-025-02)
+ * was left, under every condition of completion.ts; not a clean pass and
+ * not native acceptance: stop for Architect review.
  *
  * 005B.3E.1: every case runs with its own process ledger (A-025-06); the
  * ledger is settled before any cleanup, also after a thrown body, and an
@@ -41,13 +46,14 @@ import { STAGE_B_CASES } from '../../test/native-s3/cases/stage-b.ts';
 import { STAGE_C_CASES } from '../../test/native-s3/cases/stage-c.ts';
 import { STAGE_D_HELPER_CASES } from '../../test/native-s3/cases/stage-d-helper.ts';
 import { STAGE_D_ROUTINE_CASES } from '../../test/native-s3/cases/stage-d-routine.ts';
-import { leftoverBases, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
+import { fixtureInventory, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
+import { type BaseAccount, decideCompletion, type InventoryResult, reconcileInventory } from '../../test/native-s3/support/completion.ts';
 import { createFixtureBase, type FixtureBase, type VerifiedTemp, verifyTemp } from '../../test/native-s3/support/boundary.ts';
 import { Blocked, type CaseContext, HarnessError, type NativeCase } from '../../test/native-s3/support/case.ts';
 import { runWithBase } from '../../test/native-s3/support/cleanup.ts';
 import { ProcessLedger, setProcessLedger } from '../../test/native-s3/support/processes.ts';
 import { latestStageCEvidence, type StageCEvidence } from '../../test/native-s3/support/stage-c-evidence.ts';
-import { type CaseOutcome, type CaseRecord, type LeftItem, emptyAccounting, exitCodeOf, FileLedger, NATIVE_SUITE_ASSIGNMENT, NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL, NATIVE_SUITE_VERSION, type NativeReport, renderMarkdown, runFolderName, sanitizationFindings, sanitizeContext, sanitizeValue, totalsOf } from '../../test/native-s3/support/evidence.ts';
+import { type CaseOutcome, type CaseRecord, type LeftItem, emptyAccounting, FileLedger, NATIVE_SUITE_ASSIGNMENT, NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL, NATIVE_SUITE_VERSION, type NativeReport, renderMarkdown, runFolderName, sanitizationFindings, sanitizeContext, sanitizeValue, totalsOf } from '../../test/native-s3/support/evidence.ts';
 import { evaluateGate, type NativeAuthorization, type RunOptions, type Stage } from '../../test/native-s3/support/gate.ts';
 import { powershellVersion, REPO_ROOT, windowsBoundaryPorts, windowsRemovePorts } from '../../test/native-s3/support/native-env.ts';
 
@@ -78,7 +84,7 @@ export const SETTLE_TERMINATE_WAIT_MS = 10_000;
 export function markDeclared(left: readonly LeftItem[], mayPreserve: readonly string[]): LeftItem[] {
   const contains = (l: LeftItem) => /^contains (an object|objects) that (was|were) left in place/.test(l.reason);
   const primary = left.filter((l) => !contains(l));
-  const isDeclared = (l: LeftItem) => mayPreserve.includes(l.rel) && l.reason.startsWith('not removed: not proven created by this run');
+  const isDeclared = (l: LeftItem) => mayPreserve.includes(l.rel) && l.reason.startsWith('not removed: not proven created by this run') && l.provenance !== 'created';
   const allPrimaryDeclared = primary.length > 0 && primary.every(isDeclared);
   return left.map((l) => ({ ...l, declared: isDeclared(l) || (contains(l) && allPrimaryDeclared) }));
 }
@@ -103,7 +109,7 @@ export function listInventory(): string {
   const c = inventoryCounts();
   const lines = INVENTORY.map((r) => `${r.id}  stage ${r.stage}  ${r.cls.padEnd(9)}  ${r.requirement.padEnd(15)}  ${r.title}`);
   const excluded = INVENTORY.flatMap((r) => (r.excludedAssertions ?? []).map((x) => `${r.id}: ${x}`));
-  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertion excluded from native execution (A-025-03): ${excluded.join('; ')}\n`;
+  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertion excluded from native execution (A-025-03): ${excluded.join('; ')}\nNot required: S3-W08 simulation only; S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nAn excluded assertion is never native evidence; a PASS of S3-W10 covers its native assertions only.\n`;
 }
 
 async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s: string) => void): Promise<number> {
@@ -116,7 +122,9 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   const token = randomBytes(24).toString('hex');
   fs.writeFileSync(path.join(runDir, 'gate.json'), `${JSON.stringify({ stage, fingerprint: auth.fingerprint, token, at: started.toISOString() })}\n`, { flag: 'wx' });
   const ledger = new FileLedger(path.join(runDir, 'ledger.jsonl'));
-  const before = process.platform === 'win32' ? leftoverBases() : [];
+  // A-025-07: the physical inventory, collected separately from the registered accounting.
+  const beforeInv: InventoryResult = process.platform === 'win32' ? fixtureInventory() : { status: 'not-applicable' };
+  const before = beforeInv.status === 'collected' ? beforeInv.names : [];
   const cases: CaseRecord[] = [];
   const accounting = emptyAccounting();
   const notice: string[] = [
@@ -127,7 +135,10 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   notice.push('The null-DACL test variant is excluded from native execution (A-025-03): never created; its assertion is simulation-only and reported as excluded.');
   let temp: VerifiedTemp | null = null;
   let stop: string | null = null;
-  if ((stage === 'C' || stage === 'D') && before.length > 0) stop = `earlier fixture folders are still present (${before.length}); run stage E and follow its manual steps first`;
+  let preStop: { kind: 'earlier-fixtures' | 'inventory-unavailable'; detail: string } | null = null;
+  if ((stage === 'C' || stage === 'D') && beforeInv.status !== 'collected') preStop = { kind: 'inventory-unavailable', detail: `the fixture inventory could not be collected before the run (${beforeInv.status === 'unavailable' ? beforeInv.reason : beforeInv.status}); nothing was run` };
+  else if ((stage === 'C' || stage === 'D') && before.length > 0) preStop = { kind: 'earlier-fixtures', detail: `earlier fixture folders are still present (${before.length}); run stage E and stop for Architect review; never remove anything before that review` };
+  if (preStop !== null) stop = preStop.detail;
   if (stop === null && (stage === 'C' || stage === 'D')) {
     const v = await verifyTemp(windowsBoundaryPorts());
     if (!v.ok) stop = `the temporary folder failed verification: ${v.reason}`;
@@ -139,7 +150,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   const removePorts = process.platform === 'win32' ? windowsRemovePorts() : null;
   for (const c of STAGE_CASES[stage]) {
     const row = INVENTORY.find((r) => r.id === c.id)!;
-    const rec: CaseRecord = { id: c.id, title: row.title, evidence: 'native', expected: row.expected, outcome: 'SKIP', detail: [], bodyError: null, cleanupError: null, fixtures: emptyAccounting(), processes: [], settlement: [], cleanupSkipped: null, excluded: [], durationMs: 0 };
+    const rec: CaseRecord = { id: c.id, title: row.title, evidence: 'native', expected: row.expected, outcome: 'SKIP', detail: [], bodyError: null, cleanupError: null, fixtures: emptyAccounting(), processes: [], settlement: [], cleanupSkipped: null, excluded: [], assertions: [], durationMs: 0 };
     cases.push(rec);
     if (stop !== null) {
       rec.evidence = 'not-run';
@@ -148,7 +159,10 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     }
     const t0 = Date.now();
     log(`--- ${c.id} ${row.title}\n`);
-    const ctx: CaseContext = { auth, runDir, token, note: (l) => rec.detail.push(l), process: (role, ended) => rec.processes.push({ role, ended }), excluded: (a) => rec.excluded.push(a) };
+    const ctx: CaseContext = { auth, runDir, token, note: (l) => rec.detail.push(l), process: (role, ended) => rec.processes.push({ role, ended }), excluded: (a) => {
+        rec.excluded.push(a);
+        rec.assertions.push({ id: 'excluded', status: 'excluded', evidence: a });
+      }, assertion: (id, status, evidence) => rec.assertions.push({ id, status, evidence }) };
     // A-025-06: a fresh process ledger for this case; every process it starts is registered at its start.
     const plg = new ProcessLedger();
     setProcessLedger(plg);
@@ -199,7 +213,8 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
         rec.cleanupError = out.cleanupError;
         rec.cleanupSkipped = out.cleanupSkipped;
         const cl = out.cleanup;
-        const preserved = markDeclared(out.preserved.map((l) => ({ base: base.name, rel: l.rel, reason: l.reason, ...(l.descriptor !== undefined ? { descriptor: l.descriptor } : {}), ...(l.provenance !== undefined ? { provenance: l.provenance } : {}) })), []);
+        const item = (l: { rel: string; reason: string; descriptor?: string; provenance?: string }): LeftItem => ({ base: base.name, rel: l.rel, reason: l.reason, caseId: c.id, path: l.rel === '' ? base.path : base.abs(l.rel), ...(l.descriptor !== undefined ? { descriptor: l.descriptor } : {}), ...(l.provenance !== undefined ? { provenance: l.provenance } : {}) });
+        const preserved = markDeclared(out.preserved.map(item), []);
         for (const item of preserved) {
           rec.fixtures.left.push(item);
           accounting.left.push(item);
@@ -212,20 +227,26 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
           accounting.removed += cl.removed.length + (cl.complete ? 1 : 0);
           rec.fixtures.vanished += cl.vanished.length;
           accounting.vanished += cl.vanished.length;
-          const items = markDeclared(cl.left.map((l) => ({ base: base.name, rel: l.rel, reason: l.reason, ...(l.descriptor !== undefined ? { descriptor: l.descriptor } : {}), ...(l.provenance !== undefined ? { provenance: l.provenance } : {}) })), c.mayPreserve ?? []);
+          const items = markDeclared(cl.left.map(item), c.mayPreserve ?? []);
           for (const item of items) {
             rec.fixtures.left.push(item);
             accounting.left.push(item);
           }
           ledger.append({ event: 'cleanup', base: base.name, removed: cl.removed.length, left: cl.left.length });
         }
+        // A-025-07: the registered account of this base (reconciled with the final inventory below).
+        const status: BaseAccount['status'] = cl !== null && cl.complete ? 'removed' : rec.fixtures.left.some((l) => l.base === base.name) ? 'left' : 'unaccounted';
+        rec.fixtures.bases.push({ name: base.name, caseId: c.id, status });
+        accounting.bases.push({ name: base.name, caseId: c.id, status });
       }
     }
     rec.durationMs = Date.now() - t0;
     log(`    ${rec.outcome}${rec.bodyError !== null ? `: ${rec.bodyError}` : ''}${rec.cleanupError !== null ? ` [cleanup: ${rec.cleanupError}]` : ''}\n`);
     stop = stopReason(rec, keepGoing);
   }
-  const after = process.platform === 'win32' ? leftoverBases() : [];
+  const afterInv: InventoryResult = process.platform === 'win32' ? fixtureInventory() : { status: 'not-applicable' };
+  const after = afterInv.status === 'collected' ? afterInv.names : [];
+  const reconciliation = reconcileInventory({ createsFixtures: stage === 'C' || stage === 'D', before: beforeInv, after: afterInv, bases: accounting.bases, left: accounting.left, vanished: accounting.vanished });
   const unresolved = cases.flatMap((c) => [...c.settlement.filter((p) => p.outcome === 'unresolved').map((p) => `${c.id}: ${p.role}`), ...c.processes.filter((p) => !p.ended).map((p) => `${c.id}: ${p.role} (not observed to end by the case)`)]);
   const git = readGitRevision(REPO_ROOT);
   const report: NativeReport = {
@@ -244,6 +265,10 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     totals: totalsOf(cases),
     fixtures: accounting,
     leftovers: { before, after },
+    inventory: { before: beforeInv.status === 'unavailable' ? `unavailable: ${beforeInv.reason}` : beforeInv.status, after: afterInv.status === 'unavailable' ? `unavailable: ${afterInv.reason}` : afterInv.status },
+    reconciliation,
+    completion: 'HARNESS_ERROR',
+    completionReasons: [],
     unresolvedProcesses: unresolved,
     stop,
     excludedAssertions: cases.flatMap((c) => c.excluded.map((x) => `${c.id}: ${x}`)),
@@ -251,7 +276,10 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     sanitization: { status: 'PASS', findings: [] },
     notice,
   };
-  report.exitCode = stop !== null && stop.startsWith('earlier fixture') ? 5 : exitCodeOf(report);
+  const decision = decideCompletion({ cases, preStop, reconciliation, unresolvedProcesses: unresolved });
+  report.exitCode = decision.exitCode;
+  report.completion = decision.completion;
+  report.completionReasons = decision.reasons;
   fs.writeFileSync(path.join(runDir, 'local-detail.json'), `${JSON.stringify(report, null, 2)}\n`);
   const sctx = sanitizeContext(process.env, REPO_ROOT, process.platform === 'win32');
   const shareable = sanitizeValue(report, sctx);
@@ -261,13 +289,16 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   if (findings.length > 0) {
     report.sanitization = { status: 'FAIL', findings };
     report.exitCode = 1;
+    report.completion = 'HARNESS_ERROR';
+    report.completionReasons = [...report.completionReasons, 'the shareable report failed its sanitization check'];
+    fs.writeFileSync(path.join(runDir, 'local-detail.json'), `${JSON.stringify(report, null, 2)}\n`);
     log(`Sanitization check FAILED (${findings.join(', ')}): the shareable report was not written. local-detail.json is in ${runDir}\n`);
   } else {
     fs.writeFileSync(path.join(runDir, 'report.json'), json);
     fs.writeFileSync(path.join(runDir, 'report.md'), md);
   }
   ledger.append({ event: 'run-complete' });
-  log(`\nStage ${stage}: ${Object.entries(report.totals).filter(([, v]) => v > 0).map(([k, v]) => `${k} ${v}`).join(', ') || 'no cases'}; fixtures left ${accounting.left.length}; exit ${report.exitCode}\n`);
+  log(`\nStage ${stage}: ${report.completion}${report.completion === 'CONDITIONAL_COMPLETION_REVIEW_REQUIRED' ? ' (stop for Architect review; remove nothing)' : ''}; ${Object.entries(report.totals).filter(([, v]) => v > 0).map(([k, v]) => `${k} ${v}`).join(', ') || 'no cases'}; fixtures left ${accounting.left.length}; exit ${report.exitCode}\n`);
   log(`Reports: ${path.relative(REPO_ROOT, runDir)}\n`);
   return report.exitCode;
 }

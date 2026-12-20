@@ -67,6 +67,15 @@ export class ProcessLedger {
   }
 
   /**
+   * 005B.3E.2 (A-025-08): a case that could not establish a process's end
+   * records it here; the settlement then reports it unresolved whatever a
+   * later query says, so the fixture stays untouched and the stage stops.
+   */
+  markUnresolved(role: string, how: string): void {
+    this.tracked.push(unresolvable(role, how));
+  }
+
+  /**
    * Establishes the end of every registered process. `waitMs` bounds the
    * wait for a natural end, `terminateWaitMs` the wait after this run ended
    * a process through its own handle.

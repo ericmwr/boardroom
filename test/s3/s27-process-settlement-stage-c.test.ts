@@ -18,6 +18,7 @@ import { binaryFacts } from '../native-s3/cases/stage-a.ts';
 import { STAGE_C_CASES } from '../native-s3/cases/stage-c.ts';
 import { createFixtureBase, NO_LEDGER, verifyTemp } from '../native-s3/support/boundary.ts';
 import { runWithBase } from '../native-s3/support/cleanup.ts';
+import { reconcileInventory } from '../native-s3/support/completion.ts';
 import { type CaseRecord, emptyAccounting, exitCodeOf, type NativeReport, NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL } from '../native-s3/support/evidence.ts';
 import { childProcessTracked, helperSessionTracked, oracleTracked, ProcessLedger, type TrackedProcess } from '../native-s3/support/processes.ts';
 import { type Call, fakeTemp, faults, posixPorts, removeTemp } from './support/native-fixture-ports.ts';
@@ -200,7 +201,7 @@ test('A-025-06 runWithBase: no fixture operation while a process is unresolved, 
 });
 
 function rec(over: Partial<CaseRecord> = {}): CaseRecord {
-  return { id: 'S3-W99', title: 't', evidence: 'native', expected: '', outcome: 'PASS', detail: [], bodyError: null, cleanupError: null, fixtures: emptyAccounting(), processes: [], settlement: [], cleanupSkipped: null, excluded: [], durationMs: 0, ...over };
+  return { id: 'S3-W99', title: 't', evidence: 'native', expected: '', outcome: 'PASS', detail: [], bodyError: null, cleanupError: null, fixtures: emptyAccounting(), processes: [], settlement: [], cleanupSkipped: null, excluded: [], assertions: [], durationMs: 0, ...over };
 }
 
 test('A-025-06 stop rules: --keep-going never overrides unresolved processes, skipped or failed cleanup, or undeclared leftovers', () => {
@@ -230,7 +231,14 @@ test('A-025-06 stop rules: --keep-going never overrides unresolved processes, sk
   // Declared only when the reason is the missing creation evidence, never for a boundary, identity or removal problem.
   assert.deepEqual(markDeclared([{ base: 'b', rel: 'w12a', reason: 'identity changed since creation' }], ['w12a']).map((d) => d.declared), [false]);
   assert.deepEqual(markDeclared([{ base: 'b', rel: 'other', reason: 'not removed: not proven created by this run (observed)' }, { base: 'b', rel: '', reason: 'contains objects that were left in place; not removed' }], ['w12a']).map((d) => d.declared), [false, false]);
-  const report = (l: CaseRecord['fixtures']['left'], unresolved: string[] = []) => exitCodeOf({ totals: { PASS: 1, FAIL: 0, SKIP: 0, NOT_TESTABLE: 0, BLOCKED: 0, HARNESS_ERROR: 0 }, fixtures: left(l), unresolvedProcesses: unresolved });
+  // 005B.3E.2: exit 6 needs every condition of completion.ts, including the A-025-07 reconciliation (s28 covers each one).
+  const withPath = (l: CaseRecord['fixtures']['left']) => l.map((x) => ({ ...x, caseId: 'S3-W99', path: `T\\${x.base}${x.rel === '' ? '' : `\\${x.rel}`}`, provenance: x.rel === '' ? undefined : 'observed' }));
+  const report = (l: CaseRecord['fixtures']['left'], unresolved: string[] = []) => {
+    const items = withPath(l);
+    const bases = items.length > 0 ? [{ name: 'b', caseId: 'S3-W99', status: 'left' as const }] : [];
+    const reconciliation = reconcileInventory({ createsFixtures: true, before: { status: 'collected', names: [] }, after: { status: 'collected', names: items.length > 0 ? ['b'] : [] }, bases, left: items, vanished: 0 });
+    return exitCodeOf({ cases: [rec({ fixtures: { ...emptyAccounting(), left: items, bases }, cleanupError: items.length > 0 ? 'fixture left in place: x' : null })], unresolvedProcesses: unresolved, reconciliation });
+  };
   assert.equal(report(declared), 6, 'passed with declared preserved objects: exit 6');
   assert.equal(report([{ base: 'b', rel: 'x', reason: 'y' }]), 3);
   assert.equal(report(declared, ['S3-W12: helper']), 3, 'an unresolved process outranks declared preservation');
@@ -246,8 +254,8 @@ function passingReport(started: string, over: Partial<NativeReport> = {}): Nativ
   return {
     schemaVersion: NATIVE_SUITE_SCHEMA,
     tool: NATIVE_SUITE_TOOL,
-    toolVersion: '0.2.0',
-    assignment: '005B.3E.1',
+    toolVersion: '0.3.0',
+    assignment: '005B.3E.2',
     stage: 'C',
     tier: 'ec3a',
     startedAt: started,
@@ -259,6 +267,10 @@ function passingReport(started: string, over: Partial<NativeReport> = {}): Nativ
     totals: { PASS: cases.length, FAIL: 0, SKIP: 0, NOT_TESTABLE: 0, BLOCKED: 0, HARNESS_ERROR: 0 },
     fixtures: emptyAccounting(),
     leftovers: { before: [], after: [] },
+    inventory: { before: 'collected', after: 'collected' },
+    reconciliation: { ok: true, problems: [], inventoryUnavailable: false, historical: [], preserved: [] },
+    completion: 'PASS',
+    completionReasons: [],
     unresolvedProcesses: [],
     stop: null,
     excludedAssertions: [],
@@ -310,6 +322,10 @@ test('A-025-05 stage C evidence: only the latest run counts, and only a complete
     ['leftover fixtures (even with exit 0)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { fixtures: { ...emptyAccounting(), left: [{ base: 'br-s3-x', rel: '', reason: 'r' }] } }) }), /fixtures were left/],
     ['fixture folders present after the run', (root) => writeRun(root, NEW, { report: passingReport(NEW, { leftovers: { before: [], after: ['br-s3-x'] } }) }), /present after the run/],
     ['unresolved processes (even with exit 0)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { unresolvedProcesses: ['S3-W23: writer'] }) }), /unresolved processes/],
+    ['conditional completion (exit 6) is never a stage C pass (005B.3E.2)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { exitCode: 6 }) }), /exit code 6/],
+    ['completion not PASS although exit 0 (005B.3E.2)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { completion: 'CONDITIONAL_COMPLETION_REVIEW_REQUIRED' }) }), /completion CONDITIONAL_COMPLETION_REVIEW_REQUIRED/],
+    ['unreconciled inventory (A-025-07)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { reconciliation: { ok: false, problems: ['x'], inventoryUnavailable: false, historical: [], preserved: [] } }) }), /did not reconcile/],
+    ['inventory not collected (A-025-07)', (root) => writeRun(root, NEW, { report: passingReport(NEW, { inventory: { before: 'collected', after: 'unavailable: EACCES' } }) }), /inventory was not collected/],
     ['a case settlement unresolved', (root) => {
       const r = passingReport(NEW);
       r.cases[0]!.settlement = [{ role: 'w', outcome: 'unresolved', how: 'x' }];

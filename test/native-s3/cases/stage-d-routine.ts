@@ -21,9 +21,11 @@ import path from 'node:path';
 import { workRootPathDigest } from '../../../src/readiness/work-root.ts';
 import { runWorkRootTransaction, type TransactionResult } from '../../../src/workroot/creation.ts';
 import { createProductionHelperLauncher, createTestVariantHelperLauncher, type TestVariantOptions } from '../../../src/workroot/helper-native.ts';
-import { Blocked, type CaseContext, expect, type NativeCase } from '../support/case.ts';
+import { Blocked, type CaseContext, expect, HarnessError, type NativeCase } from '../support/case.ts';
+import { currentLedger } from '../support/processes.ts';
+import { runW24Scenario } from '../support/w24-evidence.ts';
 import { requireTier } from '../support/gate.ts';
-import { adoptWorldObjects, childWorld, registerJournaledRoot, endOwnChild, type FixtureWorld, fixtureReadiness, journalBytes, prepareWorld, rememberJournalHelperPids, sibling, sleep, startOwnChild, worldPorts } from '../support/native-env.ts';
+import { adoptWorldObjects, childWorld, registerJournaledRoot, endOwnChild, type FixtureWorld, fixtureReadiness, journalBytes, journalHelperRecords, prepareWorld, queryRecordedHelper, sibling, sleep, startOwnChild, worldPorts } from '../support/native-env.ts';
 import { childArgs, childLine } from './stage-c.ts';
 
 type Variant = { variant: 'production' } | { variant: 'test'; descriptor: 'private'; fault: TestVariantOptions['fault'] };
@@ -217,30 +219,49 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
     body: async (ctx, base) => {
       requireTier(ctx.auth, 'ec3b');
       const w = await prepareWorld(base!);
+      // A-025-08: every claim is an assertion credited only when observed (support/w24-evidence.ts).
       for (const [name, at] of [['w24a', 'after-helper-record'], ['w24b', 'after-go']] as const) {
         const ws = sibling(w, name);
+        const recordsBefore = journalHelperRecords(ws).length;
         const c = startOwnChild(childArgs(ctx, base!, { mode: 'wait-at', at, world: childWorld(ws), helper: { variant: 'test', descriptor: 'private', fault: 'pause-after-pin' } }));
         const o = childLine(await c.firstLine);
         if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
-        expect(o.waiting === at, `the writer did not reach ${at}`);
-        const pids = rememberJournalHelperPids(ws);
-        const ended = await endOwnChild(c);
-        ctx.process(`writer ended by the test at ${at}`, ended);
+        const helpers = journalHelperRecords(ws).slice(recordsBefore);
+        const childEnded = await endOwnChild(c);
+        ctx.process(`writer ended by the test at ${at}`, childEnded);
         adoptWorldObjects(ws, [name], [c]);
-        // Immediately: a fresh writer for the same path (it queries the helper's process through the test-only oracle).
-        const first = await transaction(ws);
-        ctx.note(`${at}: helper pids ${pids.length}; fresh writer at once: ${summary(first)}`);
-        expect(!first.appended.some((a) => a.kind === 'workroot-created' && first.operation !== 'new-creation'), 'a created record was written for the old intent');
-        const unresolved = first.outcome === 'refused' && first.classification?.r === 'HELPER_UNRESOLVED';
-        if (unresolved) {
-          await sleep(3_000);
-          const later = await transaction(ws);
-          ctx.note(`${at}: after the helper's pause: ${summary(later)}`);
-          expect(later.classification?.r !== 'HELPER_UNRESOLVED' || later.outcome === 'refused', 'inconsistent');
-        } else {
-          ctx.note(`${at}: the helper had already ended when the fresh writer asked (libuv kill-on-close job, F-3E-4); the disk decided`);
+        const helper = helpers.length === 1 ? helpers[0]! : null;
+        const result = await runW24Scenario(
+          { at, childWaitingAt: typeof o.waiting === 'string' ? o.waiting : null, childEndObserved: childEnded, newHelperRecords: helpers.length },
+          {
+            queryHelper: async () => (helper === null ? { state: 'unknown', how: 'no single helper record' } : queryRecordedHelper(helper)),
+            freshTransaction: async () => {
+              const r = await transaction(ws);
+              blockedByPreflight(r);
+              return { outcome: r.outcome, refusal: r.refusal, r: r.classification?.r ?? null, operation: r.operation, createdRecord: r.appended.some((a) => a.kind === 'workroot-created') };
+            },
+            targetOnDisk: async () => {
+              try {
+                fs.lstatSync(ws.workRoot);
+                return 'present';
+              } catch (e) {
+                return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown';
+              }
+            },
+            pause: (ms) => sleep(ms),
+            now: () => Date.now(),
+          },
+        );
+        for (const st of result.steps) ctx.note(`${at}: ${st}`);
+        for (const a of result.assertions) ctx.assertion(`${at} ${a.id}`, a.status, a.evidence);
+        if (result.verdict === 'UNRESOLVED') {
+          // No cleanup (the ledger keeps it unresolved whatever a later query says), no further native case, a non-passing exit.
+          currentLedger().markUnresolved(`helper of the ${at} scenario`, 'the case could not establish its end (A-025-08 branch C)');
+          ctx.note(`${at}: helper outcome UNRESOLVED: the fixture is preserved untouched and the stage stops`);
+          return { outcome: 'BLOCKED' };
         }
-        if (at === 'after-helper-record') expect(first.classification?.r !== 'R2', 'a helper that never received go created a folder');
+        if (result.verdict === 'HARNESS_ERROR') throw new HarnessError(`${at}: ${result.failures.join('; ')}`);
+        if (result.verdict === 'FAIL') throw new Error(`${at}: ${result.failures.join('; ')}`);
       }
       return { outcome: 'PASS' };
     },

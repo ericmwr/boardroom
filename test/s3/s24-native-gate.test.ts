@@ -108,7 +108,7 @@ test('case bodies refuse an authorization the gate did not issue, and one of ano
   assert.ok(c.ok && !c.list);
   assert.throws(() => requireTier(c.auth, 'ec3b'), /tier ec3b called under ec3a/, 'an EC-3a authorization never runs an EC-3b body');
   assert.throws(() => requireTier({ ...c.auth } as NativeAuthorization, 'ec3a'), /without an authorization issued/, 'a copy is not the issued object');
-  const ctx = { auth: forged, runDir: os.tmpdir(), token: 'x'.repeat(32), note: () => undefined, process: () => undefined, excluded: () => undefined };
+  const ctx = { auth: forged, runDir: os.tmpdir(), token: 'x'.repeat(32), note: () => undefined, process: () => undefined, excluded: () => undefined, assertion: () => undefined };
   let n = 0;
   for (const cases of Object.values(STAGE_CASES)) {
     for (const k of cases) {
@@ -150,6 +150,8 @@ test('inventory: S3-W01 to S3-W30 exactly once, reconciled counts, every case in
   assert.deepEqual({ full: c.requiredFullyNative, partial: c.requiredPartlyNative, excluded: c.excludedAssertions }, { full: 26, partial: 1, excluded: 1 });
   assert.deepEqual(INVENTORY.filter((r) => (r.excludedAssertions ?? []).length > 0).map((r) => r.id), ['S3-W10']);
   assert.match(listInventory(), /26 fully native, 1 partly native; 1 assertion excluded from native execution \(A-025-03\): S3-W10: null-DACL/);
+  assert.match(listInventory(), /Not required: S3-W08 simulation only; S3-W15 optional in the matrix and not testable within the fixture boundary .*; S3-W17 optional/);
+  assert.match(listInventory(), /An excluded assertion is never native evidence/);
 });
 
 test('descriptors: the eight shapes and the strict evaluator agree on every expectation', () => {

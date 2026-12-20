@@ -556,6 +556,47 @@ export function journalHelperProcesses(w: Pick<FixtureWorld, 'location'>): Track
   return out;
 }
 
+/** 005B.3E.2: the workroot-helper records of this world's fixture journal, in order (pid and creation time; local only). */
+export function journalHelperRecords(w: Pick<FixtureWorld, 'location'>): { rootId: string; pid: number; creationTime: string }[] {
+  let b: Buffer;
+  try {
+    b = fs.readFileSync(w.location.file);
+  } catch {
+    return [];
+  }
+  const out: { rootId: string; pid: number; creationTime: string }[] = [];
+  let start = 0;
+  for (let i = b.indexOf(0x0a); i !== -1; i = b.indexOf(0x0a, start)) {
+    const r = parseLine(b.subarray(start, i));
+    start = i + 1;
+    if (r.ok && r.record.kind === 'workroot-helper') {
+      rememberOwnPid(r.record.pid);
+      out.push({ rootId: r.record.rootId, pid: r.record.pid, creationTime: r.record.creationTime });
+    }
+  }
+  return out;
+}
+
+/**
+ * 005B.3E.2 (A-025-08): the test's own query of one recorded helper
+ * through the test-only process query. Ended only on a positive answer (no
+ * process with that ID, or another creation time); a query error or a
+ * malformed answer is unknown; never ends anything.
+ */
+export async function queryRecordedHelper(h: { pid: number; creationTime: string }): Promise<{ state: 'alive' | 'ended' | 'unknown'; how: string }> {
+  let a: OracleAnswer;
+  try {
+    a = await TEST_PROCESS_ORACLE.query(h.pid);
+  } catch (e) {
+    return { state: 'unknown', how: `process query failed (${e instanceof Error ? e.message : String(e)})` };
+  }
+  if (a.kind === 'no-process') return { state: 'ended', how: 'the process query reports no process with this ID' };
+  if (a.kind === 'error') return { state: 'unknown', how: `process query error (${a.code})` };
+  if (!/^[1-9][0-9]{0,19}$/.test(a.creationTime)) return { state: 'unknown', how: 'process query answer malformed' };
+  if (a.creationTime !== h.creationTime) return { state: 'ended', how: 'the ID now belongs to a process with another creation time' };
+  return { state: 'alive', how: 'the same process (pid and creation time) is running' };
+}
+
 /** Helper process IDs recorded in this world's own fixture journal: processes started by a process this run started. */
 export function rememberJournalHelperPids(w: FixtureWorld): number[] {
   const b = journalBytes(w);

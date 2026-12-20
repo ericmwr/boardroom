@@ -3,7 +3,7 @@
  * data plus a body; the runner gives the body a context only after the
  * gate passed for the case's stage. Importing a case module runs nothing.
  */
-import type { CaseOutcome } from './evidence.ts';
+import type { AssertionRecord, CaseOutcome } from './evidence.ts';
 import type { FixtureBase } from './boundary.ts';
 import type { NativeAuthorization, Stage } from './gate.ts';
 
@@ -18,6 +18,8 @@ export interface CaseContext {
   process(role: string, ended: boolean): void;
   /** A-025-03: an assertion of this row that is excluded from native execution (reported separately, never native coverage). */
   excluded(assertion: string): void;
+  /** 005B.3E.2: an assertion and whether it was actually observed in this run (no credit for unobserved outcomes). */
+  assertion(id: string, status: AssertionRecord['status'], evidence: string): void;
 }
 
 export interface CaseVerdict {

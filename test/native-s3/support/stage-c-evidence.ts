@@ -27,7 +27,9 @@
  *                     not stopped early, every required case present,
  *                     native and PASS and no other outcome, no body or
  *                     cleanup error, no skipped cleanup, no unresolved
- *                     process, nothing left, no %TEMP%\br-s3-* after;
+ *                     process, nothing left, no %TEMP%\br-s3-* after,
+ *                     completion PASS (never 6), both inventories
+ *                     collected and reconciled (005B.3E.2, A-025-07);
  *   report.json       present and agreeing (stage, fingerprint, exit 0).
  * Pure apart from reading those files (injected for the cloud tests).
  */
@@ -106,6 +108,10 @@ export function latestStageCEvidence(i: StageCEvidenceInput): StageCEvidence {
   if (b.pinsMatch?.productionHelper !== true || b.pinsMatch.testVariantHelper !== true || b.pinsMatch.launcher !== true) return fail('a binary did not match its pin');
   if (local.exitCode !== 0 || shared.exitCode !== 0) return fail(`exit code ${String(local.exitCode)}`);
   if (local.sanitization?.status !== 'PASS') return fail('sanitization did not pass');
+  // 005B.3E.2: only a clean PASS counts; exit 6 (CONDITIONAL_COMPLETION_REVIEW_REQUIRED) never does, nor an unreconciled inventory (A-025-07).
+  if (local.completion !== 'PASS' || shared.completion !== 'PASS') return fail(`completion ${String(local.completion)}`);
+  if (local.reconciliation?.ok !== true) return fail('the fixture accounting did not reconcile with the final inventory');
+  if (local.inventory?.before !== 'collected' || local.inventory.after !== 'collected') return fail('a fixture inventory was not collected');
   if (local.stop !== null) return fail(`stopped early (${String(local.stop).slice(0, 80)})`);
   if (!Array.isArray(local.cases)) return fail('case list missing');
   for (const id of i.required) {
