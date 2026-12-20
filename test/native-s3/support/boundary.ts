@@ -46,6 +46,8 @@
  */
 import path from 'node:path';
 import { evaluateContractD, type TokenInfo } from '../../../src/readiness/sddl.ts';
+import type { HelperResult } from '../../../src/workroot/helper-protocol.ts';
+import type { FileIdentity } from '../../../src/workroot/journal-schema.ts';
 
 /** The fixed prefix of every S3 fixture base (also enforced natively by the test-variant helper). */
 export const BASE_PREFIX = 'br-s3-';
@@ -69,10 +71,37 @@ export function identityText(i: Identity | null): string {
   return i === null ? 'unknown' : `${i.dev}:${i.ino}:${i.birth ?? '-'}`;
 }
 
+/** Parses identityText back (child evidence lines). */
+export function parseIdentityText(t: string): Identity | null {
+  const m = /^(\d{1,20}):(\d{1,20}):(\d{1,24}|-)$/.exec(t);
+  if (m === null) return null;
+  return { dev: BigInt(m[1]!), ino: BigInt(m[2]!), birth: m[3] === '-' ? null : BigInt(m[3]!) };
+}
+
+/** 100-nanosecond intervals between 1601-01-01 and 1970-01-01 (file-identity.ts). */
+const FILETIME_UNIX_EPOCH = 116444736000000000n;
+
+/**
+ * A helper-reported (or journaled) identity in Node's lstat form
+ * (file-identity.ts mapping: dev = volume serial, ino = file ID,
+ * birthtime = creation time). Null when the values are not canonical.
+ */
+export function identityFromFileIdentity(f: FileIdentity): Identity | null {
+  if (!/^[0-9a-f]{1,16}$/.test(f.volumeSerial) || !/^[0-9a-f]{1,16}$/.test(f.fileId) || !/^\d{1,20}$/.test(f.creationTime)) return null;
+  const ft = BigInt(f.creationTime);
+  if (ft < FILETIME_UNIX_EPOCH) return null;
+  return { dev: BigInt(`0x${f.volumeSerial}`), ino: BigInt(`0x${f.fileId}`), birth: (ft - FILETIME_UNIX_EPOCH) * 100n };
+}
+
+/**
+ * Same object: equal dev and ino, and equal creation time at FILETIME
+ * resolution (100 ns), the resolution of every helper- or journal-reported
+ * identity (005B.3E.1); a missing creation time is never proof alone.
+ */
 export function sameIdentity(a: Identity | null, b: Identity | null): boolean {
   if (a === null || b === null) return false;
   if (a.dev !== b.dev || a.ino !== b.ino) return false;
-  return a.birth === null || b.birth === null ? true : a.birth === b.birth;
+  return a.birth === null || b.birth === null ? true : a.birth / 100n === b.birth / 100n;
 }
 
 /** Detection 1: Node lstat of the path itself (bigint). */
@@ -208,6 +237,39 @@ export async function verifyTemp(ports: BoundaryPorts): Promise<{ ok: true; temp
 
 export type ObjectKind = 'dir' | 'file' | 'junction' | 'helper-dir';
 
+/**
+ * A-025-02: how strongly this run is known to have created an object.
+ *   created   creation evidence from this run, and the object observed at
+ *             the path has exactly the evidence's identity (eligible for
+ *             automatic removal);
+ *   observed  something is at the path, but this run cannot prove it
+ *             created that object (preserved and reported, never removed);
+ *   unknown   something may be at the path, but it could not be
+ *             inspected (preserved and reported, never removed).
+ * An expected name, a prior absence or a matching descriptor is never
+ * creation evidence.
+ */
+export type Provenance = 'created' | 'observed' | 'unknown';
+
+/** Creation evidence: the result of this run's own exclusive creation, or an identity this run's helper or writer reported. */
+export type CreationEvidence =
+  /** This run's own non-recursive mkdir succeeded (EEXIST would have failed it). */
+  | { kind: 'exclusive-mkdir' }
+  /** This run's own exclusive (O_EXCL) file creation; identity from the creating descriptor. */
+  | { kind: 'exclusive-file'; identity: Identity }
+  /** This run's own junction creation succeeded (it fails when the name exists). */
+  | { kind: 'exclusive-junction' }
+  /** The helper's own `created` result (protocol 2 identity from its handle). */
+  | { kind: 'helper-result'; identity: Identity }
+  /** A record of this run's fixture journal, written by this run's writer (helper-returned or creating-descriptor identity). */
+  | { kind: 'journal-record'; record: string; identity: Identity }
+  /** An evidence line a test-owned child printed right after its own exclusive creation. */
+  | { kind: 'child-record'; identity: Identity };
+
+function evidenceIdentity(e: CreationEvidence): Identity | null {
+  return e.kind === 'exclusive-mkdir' || e.kind === 'exclusive-junction' ? null : e.identity;
+}
+
 /** One object this run created, registered with the facts observed right after its creation. */
 export interface RegisteredObject {
   /** Path relative to the base, '\'- or '/'-separated per platform, fixed names only. */
@@ -220,6 +282,10 @@ export interface RegisteredObject {
   descriptor?: string;
   /** Monotonic creation order (cleanup goes deepest first, then newest first). */
   seq: number;
+  /** A-025-02: only 'created' objects with an identity are ever removed automatically. */
+  provenance: Provenance;
+  /** What the provenance rests on (creation evidence, or why there is none). */
+  basis: string;
 }
 
 /** Ledger lines (append-only, outside the fixture): lets the next run report what an interrupted run left. */
@@ -227,7 +293,7 @@ export type LedgerEvent =
   | { event: 'base-intent'; base: string }
   | { event: 'base-registered'; base: string; identity: string }
   | { event: 'object-intent'; base: string; rel: string; kind: ObjectKind }
-  | { event: 'object-registered'; base: string; rel: string; kind: ObjectKind; identity: string }
+  | { event: 'object-registered'; base: string; rel: string; kind: ObjectKind; identity: string; provenance: Provenance }
   | { event: 'cleanup'; base: string; removed: number; left: number }
   | { event: 'run-complete' };
 
@@ -317,6 +383,7 @@ export class FixtureBase {
     if (parentRel !== '.') {
       const parent = this.objects.find((o) => o.rel === parentRel && (o.kind === 'dir' || o.kind === 'helper-dir'));
       if (parent === undefined) return 'the parent is not a registered directory of this run';
+      if (parent.provenance !== 'created') return 'the parent is not proven created by this run';
       const pr = verify(this.abs(parentRel), parent.identity ?? { dev: -1n, ino: -1n, birth: null }, 'the registered parent');
       if (pr !== null) return pr;
     }
@@ -324,18 +391,65 @@ export class FixtureBase {
     return null;
   }
 
-  private record(rel: string, kind: ObjectKind, extra: Partial<RegisteredObject> = {}): RegisteredObject {
+  /** Is the parent of rel still the registered parent (or the base) with its registered identity? */
+  private parentUnchanged(rel: string): boolean {
+    const P = api(this.ports);
+    const parentRel = P.dirname(rel);
+    const parentPath = parentRel === '.' ? this.path : this.abs(parentRel);
+    const want = parentRel === '.' ? this.identity : (this.objects.find((o) => o.rel === parentRel && (o.kind === 'dir' || o.kind === 'helper-dir'))?.identity ?? null);
+    try {
+      const st = this.ports.lstat(parentPath);
+      return st.kind === 'dir' && sameIdentity(st.identity, want);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Registers what is at rel now, with the provenance its evidence allows
+   * (A-025-02). Without evidence, or when the observed identity differs from
+   * the evidence's, the object is 'observed' (never removed); when it cannot
+   * be inspected, 'unknown'.
+   */
+  private record(rel: string, kind: ObjectKind, evidence: CreationEvidence | null, extra: Partial<RegisteredObject> = {}, why = 'no creation evidence from this run'): RegisteredObject {
     let identity: Identity | null = null;
+    let provenance: Provenance;
+    let basis: string;
     try {
       const st = this.ports.lstat(this.abs(rel));
       identity = st.identity;
-    } catch {
-      identity = null; // registered anyway: cleanup then refuses to act without an identity and reports it
+      const want = evidence === null ? null : evidenceIdentity(evidence);
+      if (evidence === null) {
+        provenance = 'observed';
+        basis = why;
+      } else if (want !== null && !sameIdentity(identity, want)) {
+        provenance = 'observed';
+        basis = `${evidence.kind}: the object at the path has a different identity than the creation evidence`;
+      } else if (!this.parentUnchanged(rel)) {
+        provenance = 'observed';
+        basis = `${evidence.kind}: the parent changed around the creation`;
+      } else {
+        provenance = 'created';
+        basis = evidence.kind === 'journal-record' ? `journal-record ${evidence.record}` : evidence.kind;
+      }
+    } catch (e) {
+      provenance = 'unknown';
+      basis = `cannot be inspected (${codeOf(e)})`;
     }
-    const o: RegisteredObject = { rel, kind, identity, seq: ++this.seq, ...extra };
+    const o: RegisteredObject = { rel, kind, identity, seq: ++this.seq, provenance, basis, ...extra };
     this.objects.push(o);
-    this.ledger.append({ event: 'object-registered', base: this.name, rel, kind, identity: identityText(identity) });
+    this.ledger.append({ event: 'object-registered', base: this.name, rel, kind, identity: identityText(identity), provenance });
     return o;
+  }
+
+  /** Is anything at rel (including something that cannot be inspected)? */
+  private present(rel: string): boolean {
+    try {
+      this.ports.lstat(this.abs(rel));
+      return true;
+    } catch (e) {
+      return codeOf(e) !== 'ENOENT';
+    }
   }
 
   /** A plain folder made by Node (no descriptor set: it inherits the base's private entries). */
@@ -346,29 +460,38 @@ export class FixtureBase {
     try {
       io.mkdir(this.abs(rel));
     } catch (e) {
+      // Whatever is there now was not created by this call: preserved and reported, never removed.
+      if (this.present(rel)) this.record(rel, 'dir', null, {}, codeOf(e) === 'EEXIST' ? 'existed before this run\'s creation attempt (EEXIST)' : `the creation failed (${codeOf(e)})`);
       return { ok: false, reason: `mkdir failed (${codeOf(e)})` };
     }
-    return { ok: true, object: this.record(rel, 'dir') };
+    return { ok: true, object: this.record(rel, 'dir', { kind: 'exclusive-mkdir' }) };
   }
 
-  /** A file made by Node with exclusive creation (wx); the writer function performs the creation. */
-  createFile(rel: string, write: (abs: string) => void): { ok: true; object: RegisteredObject } | Refusal {
+  /**
+   * A file made by exclusive creation (O_EXCL). The create function opens the
+   * file exclusively and calls `created` with the identity of the creating
+   * descriptor (fstat) before it writes anything; that identity is the
+   * creation evidence. A file that exists without it (EEXIST, a failure
+   * before `created`) is registered as observed and never removed.
+   */
+  createFile(rel: string, create: (abs: string, created: (id: Identity) => void) => void): { ok: true; object: RegisteredObject } | Refusal {
     const why = this.checkBeforeMutation(rel);
     if (why !== null) return { ok: false, reason: why };
     this.ledger.append({ event: 'object-intent', base: this.name, rel, kind: 'file' });
+    const holder: { id: Identity | null } = { id: null };
     try {
-      write(this.abs(rel));
+      create(this.abs(rel), (x) => {
+        holder.id = x;
+      });
     } catch (e) {
-      // A partial file may exist: register it if it does, so cleanup can account for it.
-      try {
-        this.ports.lstat(this.abs(rel));
-        this.record(rel, 'file');
-      } catch {
-        /* nothing created */
-      }
+      const got = holder.id;
+      if (got !== null) this.record(rel, 'file', { kind: 'exclusive-file', identity: got }); // a partial file this run created
+      else if (this.present(rel)) this.record(rel, 'file', null, {}, codeOf(e) === 'EEXIST' ? 'existed before this run\'s creation attempt (EEXIST)' : `the creation failed before its identity was known (${codeOf(e)})`);
       return { ok: false, reason: `file creation failed (${codeOf(e)})` };
     }
-    return { ok: true, object: this.record(rel, 'file') };
+    const got = holder.id;
+    if (got === null) return { ok: true, object: this.record(rel, 'file', null, {}, 'the creating descriptor\'s identity was not reported') };
+    return { ok: true, object: this.record(rel, 'file', { kind: 'exclusive-file', identity: got }) };
   }
 
   /**
@@ -386,9 +509,10 @@ export class FixtureBase {
     try {
       make(this.abs(targetRel), this.abs(rel));
     } catch (e) {
+      if (this.present(rel)) this.record(rel, 'junction', null, { target: targetRel }, `the junction creation failed (${codeOf(e)})`);
       return { ok: false, reason: `junction creation failed (${codeOf(e)})` };
     }
-    return { ok: true, object: this.record(rel, 'junction', { target: targetRel }) };
+    return { ok: true, object: this.record(rel, 'junction', { kind: 'exclusive-junction' }, { target: targetRel }) };
   }
 
   /**
@@ -405,34 +529,41 @@ export class FixtureBase {
     return { ok: true, target: this.abs(name) };
   }
 
-  /** Registers whatever exists at a helper target after the helper ended (created, exit-after-create, unknown). */
-  registerHelperResult(name: string, descriptor: string): RegisteredObject | null {
-    try {
-      this.ports.lstat(this.abs(name));
-    } catch (e) {
-      // EACCES/EPERM: something exists that cannot be inspected; register it without identity (cleanup reports it).
-      const c = codeOf(e);
-      if (c === 'ENOENT') return null;
-    }
+  /**
+   * Registers what is at a helper target after the helper ended. Only a
+   * `created` result whose identity equals the folder now at the path is
+   * creation evidence (A-025-02); anything else that is there (no result,
+   * a malformed result, created-unverifiable, a refusal) is preserved as
+   * observed or unknown and reported.
+   */
+  registerHelperResult(name: string, descriptor: string, result: HelperResult | null): RegisteredObject | null {
     if (this.objects.some((o) => o.rel === name)) return null;
-    return this.record(name, 'helper-dir', { descriptor });
-  }
-
-  /** Restores a parent's registration (restoreFixtureBase only). */
-  restoreObject(rel: string, kind: ObjectKind, identity: Identity | null): void {
-    this.objects.push({ rel, kind, identity, seq: ++this.seq });
-  }
-
-  /** Registers an object a test-owned child process created under a registered directory (for example a crash host's journal). */
-  adopt(rel: string, kind: ObjectKind): RegisteredObject | Refusal {
-    if (!this.relOk(rel)) return { ok: false, reason: 'name outside the fixture naming rule' };
-    if (this.objects.some((o) => o.rel === rel)) return { ok: false, reason: 'already registered' };
-    try {
-      this.ports.lstat(this.abs(rel));
-    } catch (e) {
-      if (codeOf(e) === 'ENOENT') return { ok: false, reason: 'absent' };
+    if (!this.present(name)) return null;
+    if (result !== null && result.outcome === 'created') {
+      const id = identityFromFileIdentity(result.identity);
+      if (id !== null) return this.record(name, 'helper-dir', { kind: 'helper-result', identity: id }, { descriptor });
+      return this.record(name, 'helper-dir', null, { descriptor }, 'the helper reported a non-canonical identity');
     }
-    return this.record(rel, kind);
+    const why = result === null ? 'the helper gave no usable result (outcome unknown)' : result.outcome === 'created-unverifiable' ? 'the helper reported created-unverifiable (no identity)' : `the helper refused (${result.reason}); not created by it`;
+    return this.record(name, 'helper-dir', null, { descriptor }, why);
+  }
+
+  /** Restores a parent's registration (restoreFixtureBase only); provenance is the parent's, never upgraded. */
+  restoreObject(rel: string, kind: ObjectKind, identity: Identity | null, provenance: Provenance): void {
+    this.objects.push({ rel, kind, identity, seq: ++this.seq, provenance, basis: 'restored from the parent\'s registration' });
+  }
+
+  /**
+   * Registers an object that something other than a FixtureBase method of
+   * this process created (a test-owned child, the writer routine, the
+   * helper inside a child), with the evidence available for it. Without
+   * evidence, or with evidence for another identity, it is observed only.
+   */
+  adopt(rel: string, kind: ObjectKind, evidence: CreationEvidence | null, o: { why?: string; descriptor?: string } = {}): RegisteredObject | Refusal {
+    if (!this.relOk(rel)) return { ok: false, reason: 'name outside the fixture naming rule' };
+    if (this.objects.some((x) => x.rel === rel)) return { ok: false, reason: 'already registered' };
+    if (!this.present(rel)) return { ok: false, reason: 'absent' };
+    return this.record(rel, kind, evidence, o.descriptor !== undefined ? { descriptor: o.descriptor } : {}, o.why);
   }
 
   /** Marks an object as moved (S3-W13 renames the fixture root to a registered sibling name). */
@@ -455,11 +586,20 @@ export class FixtureBase {
     }
     // Same object, new name; registered objects beneath it move with it.
     const sep = this.ports.platform === 'win32' ? '\\' : '/';
+    try {
+      if (!sameIdentity(this.ports.lstat(this.abs(toRel)).identity, o.identity)) {
+        o.provenance = 'observed';
+        o.basis = 'a different object appeared at the new name';
+      }
+    } catch {
+      o.provenance = 'unknown';
+      o.basis = 'cannot be inspected after the rename';
+    }
     for (const x of this.objects) {
       if (x.rel === fromRel) x.rel = toRel;
       else if (x.rel.startsWith(`${fromRel}${sep}`)) x.rel = `${toRel}${x.rel.slice(fromRel.length)}`;
     }
-    this.ledger.append({ event: 'object-registered', base: this.name, rel: toRel, kind: o.kind, identity: identityText(o.identity) });
+    this.ledger.append({ event: 'object-registered', base: this.name, rel: toRel, kind: o.kind, identity: identityText(o.identity), provenance: o.provenance });
     return { ok: true };
   }
 
@@ -475,7 +615,7 @@ export class FixtureBase {
       path: this.path,
       identity: id(this.identity)!,
       temp: { path: this.temp.path, identity: id(this.temp.identity)!, chain: this.temp.chain.map((c) => ({ path: c.path, identity: id(c.identity)! })) },
-      objects: this.objects.filter((o) => o.kind === 'dir' || o.kind === 'helper-dir').map((o) => ({ rel: o.rel, kind: o.kind, identity: id(o.identity) })),
+      objects: this.objects.filter((o) => o.kind === 'dir' || o.kind === 'helper-dir').map((o) => ({ rel: o.rel, kind: o.kind, identity: id(o.identity), provenance: o.provenance })),
     };
   }
 }
@@ -485,7 +625,7 @@ export interface BaseSnapshot {
   path: string;
   identity: IdText;
   temp: { path: string; identity: IdText; chain: { path: string; identity: IdText }[] };
-  objects: { rel: string; kind: ObjectKind; identity: IdText | null }[];
+  objects: { rel: string; kind: ObjectKind; identity: IdText | null; provenance: Provenance }[];
 }
 
 /**
@@ -499,7 +639,7 @@ export function restoreFixtureBase(s: BaseSnapshot, ports: BoundaryPorts, ledger
   const temp: VerifiedTemp = { path: s.temp.path, identity: id(s.temp.identity), privacy: 'uncertain', chain: s.temp.chain.map((c) => ({ path: c.path, identity: id(c.identity) })) };
   const b = new FixtureBase({ path: s.path, identity: id(s.identity), temp, privacy: 'uncertain', ports, ledger });
   if (!api(ports).basename(s.path).startsWith(BASE_PREFIX) || !BASE_SUFFIX.test(api(ports).basename(s.path).slice(BASE_PREFIX.length))) return { ok: false, reason: 'not a fixture base name' };
-  for (const o of s.objects) b.restoreObject(o.rel, o.kind, o.identity === null ? null : id(o.identity));
+  for (const o of s.objects) b.restoreObject(o.rel, o.kind, o.identity === null ? null : id(o.identity), o.provenance === 'created' || o.provenance === 'observed' ? o.provenance : 'unknown');
   // The base and temporary-folder identities must still be the parent's (a direct-child name is used only to run the check).
   const why = b.checkBeforeMutation('identity-check');
   if (why !== null) return { ok: false, reason: why };

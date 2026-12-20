@@ -40,8 +40,13 @@ import type { OracleAnswer, ProcessOracle } from '../../../src/workroot/replay.t
 import { NamedPipeWriterLock } from '../../../src/workroot/writer-lock.ts';
 import type { WorkRootPorts } from '../../../src/workroot/creation.ts';
 import { ATTRIBUTE_DIRECTORY, ATTRIBUTE_REPARSE_POINT } from '../../../src/readiness/metadata-probe.ts';
-import { type AttributeFact, type BoundaryPorts, componentsOf, type FixtureBase, type SecurityFact, type StatFact } from './boundary.ts';
-import type { RemovePorts } from './cleanup.ts';
+import { workRootPathDigest } from '../../../src/readiness/work-root.ts';
+import { type FileIdentity, identityEquals, type JournalRecord, parseLine } from '../../../src/workroot/journal-schema.ts';
+import { type AttributeFact, type BoundaryPorts, componentsOf, type CreationEvidence, type FixtureBase, type Identity, identityFromFileIdentity, parseIdentityText, type SecurityFact, type StatFact } from './boundary.ts';
+import type { LinkFact, RemovePorts } from './cleanup.ts';
+import { NATIVE_DESCRIPTORS } from './descriptors.ts';
+import { exclusiveCreate, identityOfStats, writeAll } from './exclusive-file.ts';
+import { childProcessTracked, currentLedger, helperSessionTracked, oracleTracked, trackedLauncher, type TrackedProcess } from './processes.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -113,8 +118,41 @@ export function windowsBoundaryPorts(): BoundaryPorts {
   };
 }
 
+/**
+ * A-025-04: the link facts of registered junctions, read-only. The reparse
+ * type comes from Windows PowerShell's Get-Item LinkType (Junction,
+ * SymbolicLink, or another tag), the target from Node's readlink (the
+ * reparse data itself; the junction is never entered). Anything that
+ * cannot be read is null (the junction is then left in place).
+ */
+async function windowsLinkFacts(paths: readonly string[]): Promise<(LinkFact | null)[]> {
+  if (paths.length === 0) return [];
+  const list = paths.map((p) => `'${p.replace(/'/g, "''")}'`).join(',');
+  const script = `foreach ($p in @(${list})) { try { $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop; $t = [string]$i.LinkType; if ($t -eq '') { 'none' } else { $t } } catch { 'error' } }`;
+  const r = await defaultRunner(windowsPowerShellPathFor(systemRoot()), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { SystemRoot: systemRoot() }, 60_000);
+  const types = r.code === 0 ? r.stdout.split(/\r?\n/).filter((l) => l !== '') : [];
+  return paths.map((p, i): LinkFact | null => {
+    const t = types.length === paths.length ? types[i]! : 'error';
+    if (t === 'error') return null;
+    let target: string | null = null;
+    try {
+      target = normalizeLinkTarget(fs.readlinkSync(p));
+    } catch {
+      target = null;
+    }
+    return { type: t === 'Junction' ? 'junction' : t === 'SymbolicLink' ? 'symbolic-link' : t === 'none' ? 'none' : 'other', target };
+  });
+}
+
+/** Strips the \\?\ and \\??\ prefixes and a trailing separator (junction targets as readlink reports them). */
+export function normalizeLinkTarget(t: string): string {
+  let s = t.replace(/^\\\\\?\\|^\\\?\?\\/, '');
+  if (s.length > 3 && s.endsWith('\\')) s = s.slice(0, -1);
+  return s;
+}
+
 export function windowsRemovePorts(b: BoundaryPorts = windowsBoundaryPorts()): RemovePorts {
-  return { lstat: b.lstat, attributes: b.attributes, rmdir: (p) => fs.rmdirSync(p), unlink: (p) => fs.unlinkSync(p) };
+  return { lstat: b.lstat, attributes: b.attributes, linkFacts: windowsLinkFacts, rmdir: (p) => fs.rmdirSync(p), unlink: (p) => fs.unlinkSync(p) };
 }
 
 /** The token of the current process as the probe reports it (user SID kept in memory only). */
@@ -189,6 +227,7 @@ export async function runHelperDirect(launcher: HelperLauncher, ancestors: Ances
   const s = await launcher.spawn();
   out.pid = s.spawnedPid;
   rememberOwnPid(s.spawnedPid);
+  currentLedger().track(helperSessionTracked('helper (direct run)', s)); // A-025-06: registered at its start
   if (s.spawnedPid === null) {
     out.blocked = 'the helper process could not be started (blocked by application control or antivirus, or missing)';
     return out;
@@ -236,6 +275,8 @@ export function productionLauncher(target: string): HelperLauncher {
 }
 
 export function testVariantLauncher(target: string, descriptor: TestVariantOptions['descriptor'], fault: TestVariantOptions['fault']): HelperLauncher {
+  // A-025-03: the null-DACL variant is excluded from native execution; there is no option that enables it.
+  if (!(NATIVE_DESCRIPTORS as readonly string[]).includes(descriptor)) throw new Error(`the ${descriptor} variant is excluded from native execution (A-025-03); it stays simulation-only`);
   const l = createTestVariantHelperLauncher(target, { descriptor, fault, tempRoot: os.tmpdir() }, process.env);
   if (!l.ok) throw new Error(`test-variant helper not usable: ${l.reason}`);
   return l.launcher;
@@ -281,21 +322,38 @@ export async function prepareWorld(base: FixtureBase): Promise<FixtureWorld> {
   const lad = base.abs(LAYOUT.lad);
   const l = journalLocationAt(lad, profile, 'win32');
   if (!l.ok) throw new Error(`fixture journal location refused: ${l.reason}`);
+  const location = l.location;
+  // A-025-06: helpers a writer of this world recorded (also those a test-owned child started) are settled before cleanup.
+  currentLedger().discover(() => journalHelperProcesses({ location }));
   return { base, workRoot: base.abs(LAYOUT.workRoot), env: { USERPROFILE: profile, LOCALAPPDATA: lad, SystemRoot: systemRoot() }, location: l.location, lockDigest: randomBytes(32).toString('hex'), userSidDigest: sha256Hex(token.userSid) };
 }
 
-/** Write io that checks the boundary before each C5/C6 write and registers the result. */
-export function guardedWriteIo(base: FixtureBase, inner: WorkRootWriteIo = NODE_WORK_ROOT_WRITE_IO): WorkRootWriteIo {
+/**
+ * Write io that checks the boundary before each C5/C6 write and registers
+ * the result. A-025-02: the marker is created here exactly as
+ * NODE_WORK_ROOT_WRITE_IO creates it (exclusive open, whole write, flush,
+ * the descriptor's own fstat), except that the creating descriptor's
+ * identity is registered as creation evidence before anything is written;
+ * `content` replaces the write-and-flush step only (S3-W12 during-marker).
+ */
+export function guardedWriteIo(base: FixtureBase, o: { mkdirExclusive?: (p: string) => void; content?: (fd: number, bytes: Uint8Array) => void } = {}): WorkRootWriteIo {
   const rel = (p: string): string => path.win32.relative(base.path, p);
+  const mkdirExclusive = o.mkdirExclusive ?? NODE_WORK_ROOT_WRITE_IO.mkdirExclusive;
+  const content =
+    o.content ??
+    ((fd: number, bytes: Uint8Array) => {
+      writeAll(fd, bytes);
+      fs.fsyncSync(fd);
+    });
   return {
     mkdirExclusive: (p) => {
-      const r = base.mkdir(rel(p), { mkdir: (x) => inner.mkdirExclusive(x) });
+      const r = base.mkdir(rel(p), { mkdir: (x) => mkdirExclusive(x) });
       if (!r.ok) throw Object.assign(new Error(r.reason), { code: r.reason.includes('EEXIST') ? 'EEXIST' : 'EBOUNDARY' });
     },
     createExclusiveFile: (p, bytes) => {
-      const holder: { stats: ReturnType<WorkRootWriteIo['createExclusiveFile']> | null } = { stats: null };
-      const r = base.createFile(rel(p), (abs) => {
-        holder.stats = inner.createExclusiveFile(abs, bytes);
+      const holder: { stats: fs.BigIntStats | null } = { stats: null };
+      const r = base.createFile(rel(p), (abs, created) => {
+        holder.stats = exclusiveCreate(abs, created, (fd) => content(fd, bytes));
       });
       if (!r.ok || holder.stats === null) throw Object.assign(new Error(r.ok ? 'no stats' : r.reason), { code: !r.ok && r.reason.includes('EEXIST') ? 'EEXIST' : 'EBOUNDARY' });
       return holder.stats;
@@ -314,11 +372,17 @@ export function guardedJournalFs(base: FixtureBase, inner: JournalFsOps = NODE_J
     },
     open: (p, flags, mode) => {
       if ((flags & fs.constants.O_CREAT) === 0) return inner.open(p, flags, mode);
+      // A-025-02: a fixture file is only ever created exclusively; the creating descriptor's identity is the evidence.
+      if ((flags & fs.constants.O_EXCL) === 0) throw Object.assign(new Error('a fixture file is created only exclusively (O_EXCL)'), { code: 'EBOUNDARY' });
       const holder = { fd: -1 };
-      const r = base.createFile(rel(p), (abs) => {
+      const r = base.createFile(rel(p), (abs, created) => {
         holder.fd = inner.open(abs, flags, mode);
+        created(identityOfStats(inner.fstat(holder.fd)));
       });
-      if (!r.ok) throw Object.assign(new Error(r.reason), { code: r.reason.includes('EEXIST') ? 'EEXIST' : 'EBOUNDARY' });
+      if (!r.ok) {
+        if (holder.fd !== -1) inner.close(holder.fd);
+        throw Object.assign(new Error(r.reason), { code: r.reason.includes('EEXIST') ? 'EEXIST' : 'EBOUNDARY' });
+      }
       return holder.fd;
     },
   };
@@ -326,6 +390,8 @@ export function guardedJournalFs(base: FixtureBase, inner: JournalFsOps = NODE_J
 
 /** The S3.3 ports for a fixture world (real probe, real helper, real named pipe under a fixture-only name, real file journal). */
 export function worldPorts(w: FixtureWorld, helper: HelperLauncher, helperC0: Parameters<typeof buildWorkRootPorts>[0]['helperC0'], o: { checkpoint?: WorkRootPorts['checkpoint']; journalFs?: JournalFsOps; write?: WorkRootWriteIo } = {}): WorkRootPorts {
+  // A-025-06: the routine's helper is registered with the run's process ledger at its start.
+  helper = trackedLauncher(helper, `helper (${path.win32.basename(w.workRoot)})`);
   const probe: MetadataProbe = createWindowsProbe({ systemRoot: systemRoot(), parentEnv: process.env });
   const store = new FileJournalStore({ location: w.location, chainVerdict: () => probeContractJ(probe, w.location), mayCreateFolders: true, fsOps: o.journalFs ?? guardedJournalFs(w.base) });
   const ports = buildWorkRootPorts({
@@ -355,15 +421,39 @@ export const WRITER_CHILD = path.join(HERE, '..', 'children', 'writer-child.ts')
 
 export interface OwnChild {
   child: ChildProcess;
-  /** Resolves with the first stdout line. */
+  /** Resolves with the first stdout line that is not an evidence line. */
   firstLine: Promise<string | null>;
   /** Resolves when the process has exited (positive observation). */
   exited: Promise<number | null>;
   ended: () => boolean;
+  /** A-025-02: creation evidence lines the child printed right after each of its own exclusive creations. */
+  evidence: ChildEvidence[];
+}
+
+export interface ChildEvidence {
+  rel: string;
+  kind: 'dir' | 'file' | 'helper-dir';
+  identity: Identity;
+}
+
+/** Parses one child evidence line ({"evidence":{rel,kind,identity}}); null for any other line. */
+export function parseEvidenceLine(line: string): ChildEvidence | null {
+  let o: unknown;
+  try {
+    o = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof o !== 'object' || o === null || Object.keys(o).length !== 1 || !('evidence' in o)) return null;
+  const e = (o as { evidence: unknown }).evidence as { rel?: unknown; kind?: unknown; identity?: unknown } | null;
+  if (e === null || typeof e !== 'object' || typeof e.rel !== 'string' || typeof e.identity !== 'string') return null;
+  if (e.kind !== 'dir' && e.kind !== 'file' && e.kind !== 'helper-dir') return null;
+  const id = parseIdentityText(e.identity);
+  return id === null ? null : { rel: e.rel, kind: e.kind, identity: id };
 }
 
 /** Starts a test-owned Node child (no shell). The run token ties it to this run's gate file. */
-export function startOwnChild(args: object): OwnChild {
+export function startOwnChild(args: object, role = 'writer child'): OwnChild {
   const child = spawn(process.execPath, [WRITER_CHILD, JSON.stringify(args)], { stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true, cwd: REPO_ROOT });
   rememberOwnPid(child.pid);
   let done = false;
@@ -371,17 +461,26 @@ export function startOwnChild(args: object): OwnChild {
     done = true;
     r(code);
   }));
+  const evidence: ChildEvidence[] = [];
   const firstLine = new Promise<string | null>((r) => {
     let buf = '';
     child.stdout!.on('data', (d: Buffer) => {
       buf += d.toString('utf8');
-      const i = buf.indexOf('\n');
-      if (i !== -1) r(buf.slice(0, i));
+      for (let i = buf.indexOf('\n'); i !== -1; i = buf.indexOf('\n')) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        const ev = parseEvidenceLine(line);
+        if (ev !== null) evidence.push(ev);
+        else r(line);
+      }
     });
     child.once('exit', () => r(buf.length > 0 ? buf : null));
   });
   child.stderr!.resume();
-  return { child, firstLine, exited, ended: () => done };
+  const own: OwnChild = { child, firstLine, exited, ended: () => done, evidence };
+  // A-025-06: registered at its start; only its own handle can end it.
+  currentLedger().track(childProcessTracked(role, child, exited, () => done));
+  return own;
 }
 
 /** Ends a child this run started, by its own handle; resolves when its exit was observed (or false after the bound). */
@@ -436,6 +535,27 @@ export function journalBytes(w: FixtureWorld): Buffer | null {
   }
 }
 
+/** Every helper this world's fixture journal records, as a queried-only process (A-025-06). */
+export function journalHelperProcesses(w: Pick<FixtureWorld, 'location'>): TrackedProcess[] {
+  let b: Buffer;
+  try {
+    b = fs.readFileSync(w.location.file);
+  } catch {
+    return [];
+  }
+  const out: TrackedProcess[] = [];
+  let start = 0;
+  for (let i = b.indexOf(0x0a); i !== -1; i = b.indexOf(0x0a, start)) {
+    const r = parseLine(b.subarray(start, i));
+    start = i + 1;
+    if (r.ok && r.record.kind === 'workroot-helper') {
+      rememberOwnPid(r.record.pid);
+      out.push(oracleTracked(`helper pid recorded in the fixture journal (${r.record.rootId.slice(0, 8)})`, r.record.pid, r.record.creationTime, TEST_PROCESS_ORACLE));
+    }
+  }
+  return out;
+}
+
 /** Helper process IDs recorded in this world's own fixture journal: processes started by a process this run started. */
 export function rememberJournalHelperPids(w: FixtureWorld): number[] {
   const b = journalBytes(w);
@@ -455,12 +575,69 @@ export function rememberJournalHelperPids(w: FixtureWorld): number[] {
   return out;
 }
 
-/** Registers every object of the fixed world layout a child or the routine may have created (each from this process's own lstat). */
-export function adoptWorldObjects(w: FixtureWorld, workRootNames: readonly string[] = [path.win32.basename(w.workRoot)]): void {
+/** The complete, digest-valid records of a world's fixture journal (a torn tail is ignored). */
+function journalRecords(w: FixtureWorld): JournalRecord[] {
+  const b = journalBytes(w);
+  if (b === null) return [];
+  const out: JournalRecord[] = [];
+  let start = 0;
+  for (let i = b.indexOf(0x0a); i !== -1; i = b.indexOf(0x0a, start)) {
+    const r = parseLine(b.subarray(start, i));
+    if (r.ok) out.push(r.record);
+    start = i + 1;
+  }
+  return out;
+}
+
+/**
+ * A-025-02: creation evidence for a work-root object from this world's own
+ * fixture journal, written by this run's writer: the identity the helper
+ * returned (workroot-created), or the creating descriptor's identity of
+ * the marker (workroot-marker) or the attempts folder (workroot-ready),
+ * for the transactions whose intent names this path. Ambiguous or missing
+ * records give no evidence. The identity must still equal the object at
+ * the path when it is registered (FixtureBase.record).
+ */
+export function journalEvidenceFor(w: FixtureWorld, rel: string): CreationEvidence | null {
+  const parts = rel.split('\\');
+  const digest = workRootPathDigest(w.base.abs(parts[0]!), 'win32');
+  if (digest === null || parts.length > 2) return null;
+  const recs = journalRecords(w);
+  const ids = new Set(recs.filter((r) => r.kind === 'workroot-intent' && r.pathDigest === digest).map((r) => r.rootId));
+  const sub = parts[1] ?? '';
+  const found: { kind: string; rootId: string; identity: FileIdentity }[] = [];
+  for (const r of recs) {
+    if (!ids.has(r.rootId)) continue;
+    if (sub === '' && r.kind === 'workroot-created') found.push({ kind: r.kind, rootId: r.rootId, identity: r.identity });
+    if (sub === 'boardroom-work-root.json' && r.kind === 'workroot-marker') found.push({ kind: r.kind, rootId: r.rootId, identity: r.markerIdentity });
+    if (sub === 'attempts' && r.kind === 'workroot-ready') found.push({ kind: r.kind, rootId: r.rootId, identity: r.attemptsIdentity });
+  }
+  if (found.length === 0 || found.some((f) => !identityEquals(f.identity, found[0]!.identity))) return null;
+  const id = identityFromFileIdentity(found[0]!.identity);
+  return id === null ? null : { kind: 'journal-record', record: `${found[0]!.kind} ${found[0]!.rootId.slice(0, 8)}`, identity: id };
+}
+
+/** Registers a work root the writer routine's helper created, with the journal's evidence (checkpoints and after a transaction). */
+export function registerJournaledRoot(w: FixtureWorld, name: string, descriptor: string): void {
+  if (w.base.registered().some((o) => o.rel.toLowerCase() === name.toLowerCase())) return;
+  w.base.adopt(name, 'helper-dir', journalEvidenceFor(w, name), { why: 'no workroot-created record of this run names it', descriptor });
+}
+
+/**
+ * Registers every object of the fixed world layout a child or the routine
+ * may have created. A-025-02: each one with the best creation evidence this
+ * run has (the creating child's evidence line, else this world's journal);
+ * anything present without evidence is registered as observed and is
+ * never removed automatically.
+ */
+export function adoptWorldObjects(w: FixtureWorld, workRootNames: readonly string[] = [path.win32.basename(w.workRoot)], children: readonly OwnChild[] = []): void {
   const rel = (p: string) => path.win32.relative(w.base.path, p);
   const known = w.base.registered().map((o) => o.rel.toLowerCase());
   const tryAdopt = (r: string, kind: 'dir' | 'file' | 'helper-dir') => {
-    if (!known.includes(r.toLowerCase())) w.base.adopt(r, kind);
+    if (known.includes(r.toLowerCase())) return;
+    const fromChild = children.flatMap((c) => c.evidence).find((e) => e.rel.toLowerCase() === r.toLowerCase() && e.kind === kind);
+    const ev: CreationEvidence | null = fromChild !== undefined ? { kind: 'child-record', identity: fromChild.identity } : journalEvidenceFor(w, r);
+    w.base.adopt(r, kind, ev, { why: 'present, but no creation evidence from this run names it' });
   };
   for (const f of w.location.folders) tryAdopt(rel(f), 'dir');
   tryAdopt(rel(w.location.file), 'file');

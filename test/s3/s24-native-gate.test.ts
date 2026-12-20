@@ -38,7 +38,7 @@ const FP = '0123456789abcdef';
 const OTHER_FP = 'fedcba9876543210';
 
 function gate(argv: string[], over: Partial<GateInput> = {}) {
-  return evaluateGate({ platform: 'win32', argv, env: { npm_lifecycle_event: 'native:s3' }, fingerprint: FP, stageCPassed: () => true, ...over });
+  return evaluateGate({ platform: 'win32', argv, env: { npm_lifecycle_event: 'native:s3' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), ...over });
 }
 function refused(argv: string[], re: RegExp, over: Partial<GateInput> = {}): void {
   const g = gate(argv, over);
@@ -72,11 +72,11 @@ test('gate: stage selection, options, platform and confirmations', () => {
   refused(['--stage', 'C', `--confirm-native-run=${OTHER_FP}`], /not the fingerprint of the code that is running/);
   refused(['--stage', 'D', `--confirm-native-run=${FP}`], /needs --e2ii-approved/);
   refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${OTHER_FP}`], /names another fingerprint/);
-  refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], /stage C report for this fingerprint/, { stageCPassed: () => false });
-  refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], /stage C report/, { stageCPassed: undefined });
+  refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], /latest stage C run to be a complete pass.*newer failure/, { stageCPassed: () => ({ ok: false, reason: 'newer failure' }) });
+  refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], /latest stage C run/, { stageCPassed: undefined });
   refused(['--stage', 'A'], /fingerprint could not be computed/, { fingerprint: 'unknown' });
   const seen: string[] = [];
-  gate(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], { stageCPassed: (f) => (seen.push(f), true) });
+  gate(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], { stageCPassed: (f) => (seen.push(f), { ok: true }) });
   assert.deepEqual(seen, [FP], 'the stage C prerequisite is checked for the running fingerprint');
 });
 
@@ -90,9 +90,11 @@ test('gate: the accepted forms and their tiers', () => {
   ok(['--stage', 'B', '--confirm-read-only'], 'ec1');
   ok(['--stage', 'C', `--confirm-native-run=${FP}`], 'ec3a');
   ok(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`, '--keep-going'], 'ec3b');
-  const wn = gate(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`, '--without-null-dacl']);
-  assert.ok(wn.ok && !wn.list && wn.options.withoutNullDacl && !wn.options.keepGoing, 'the null-DACL exclusion option reaches the run');
-  refused(['--stage', 'C', `--confirm-native-run=${FP}`, '--without-null-dacl'], /does not apply to stage C/);
+  const d = gate(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`]);
+  assert.ok(d.ok && !d.list);
+  assert.deepEqual(d.options, { keepGoing: false }, 'A-025-03: no run option concerns the null DACL; its absence enables nothing');
+  // A-025-03: the 005B.3E exclusion flag no longer exists, and nothing can opt in to a native null DACL.
+  for (const o of ['--without-null-dacl', '--with-null-dacl', '--null-dacl', '--include-null-dacl', '--allow-null-dacl']) refused(['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`, o], /unknown option/);
   ok(['--stage', 'E'], 'read-only');
   assert.deepEqual(gate(['--list'], { platform: 'linux' }), { ok: true, list: true });
   assert.deepEqual(STAGE_TIER, { A: 'read-only', B: 'ec1', C: 'ec3a', D: 'ec3b', E: 'read-only' });
@@ -106,7 +108,7 @@ test('case bodies refuse an authorization the gate did not issue, and one of ano
   assert.ok(c.ok && !c.list);
   assert.throws(() => requireTier(c.auth, 'ec3b'), /tier ec3b called under ec3a/, 'an EC-3a authorization never runs an EC-3b body');
   assert.throws(() => requireTier({ ...c.auth } as NativeAuthorization, 'ec3a'), /without an authorization issued/, 'a copy is not the issued object');
-  const ctx = { auth: forged, runDir: os.tmpdir(), token: 'x'.repeat(32), withoutNullDacl: false, note: () => undefined, process: () => undefined };
+  const ctx = { auth: forged, runDir: os.tmpdir(), token: 'x'.repeat(32), note: () => undefined, process: () => undefined, excluded: () => undefined };
   let n = 0;
   for (const cases of Object.values(STAGE_CASES)) {
     for (const k of cases) {
@@ -144,6 +146,10 @@ test('inventory: S3-W01 to S3-W30 exactly once, reconciled counts, every case in
   const used = new Set(INVENTORY.flatMap((r) => r.obligations.map((o) => o.split(' ')[0]!)));
   for (const k of Object.keys(OBLIGATIONS)) if (k !== 'J1' && k !== 'J2' && k !== 'J5') assert.ok(used.has(k), `obligation ${k} is carried by a row`);
   assert.match(listInventory(), /30 rows: 27 required, 1 optional, 1 simulation only, 1 not testable/);
+  // A-025-03: W10 is required but only partly native; its null-DACL assertion is excluded and reported separately.
+  assert.deepEqual({ full: c.requiredFullyNative, partial: c.requiredPartlyNative, excluded: c.excludedAssertions }, { full: 26, partial: 1, excluded: 1 });
+  assert.deepEqual(INVENTORY.filter((r) => (r.excludedAssertions ?? []).length > 0).map((r) => r.id), ['S3-W10']);
+  assert.match(listInventory(), /26 fully native, 1 partly native; 1 assertion excluded from native execution \(A-025-03\): S3-W10: null-DACL/);
 });
 
 test('descriptors: the eight shapes and the strict evaluator agree on every expectation', () => {

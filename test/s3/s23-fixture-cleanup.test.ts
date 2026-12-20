@@ -15,8 +15,9 @@ import { createFixtureBase, type FixtureBase, NO_LEDGER, verifyTemp } from '../n
 import { cleanupBase, type RemovePorts, runWithBase } from '../native-s3/support/cleanup.ts';
 import { FileLedger, unfinishedBasesFromLedgers } from '../native-s3/support/evidence.ts';
 import { type Call, errno, fakeTemp, faults, posixPorts, removeTemp } from './support/native-fixture-ports.ts';
+import { exclusiveWrite } from '../native-s3/support/exclusive-file.ts';
 
-const ALLOWED_CLEANUP_OPS = new Set(['lstat', 'attributes', 'rmdir', 'unlink']);
+const ALLOWED_CLEANUP_OPS = new Set(['lstat', 'attributes', 'linkFacts', 'rmdir', 'unlink']);
 
 async function world(): Promise<{ b: FixtureBase; f: ReturnType<typeof faults>; calls: Call[]; io: ReturnType<typeof posixPorts>; temp: string; done: () => void }> {
   const temp = fakeTemp();
@@ -35,9 +36,9 @@ function populate(b: FixtureBase): void {
   const mk = (rel: string) => assert.equal(b.mkdir(rel).ok, true, rel);
   mk('wr');
   mk('wr/attempts');
-  assert.equal(b.createFile('wr/attempts/a.txt', (p) => fs.writeFileSync(p, 'a', { flag: 'wx' })).ok, true);
+  assert.equal(b.createFile('wr/attempts/a.txt', exclusiveWrite('a')).ok, true);
   mk('sib');
-  assert.equal(b.createFile('sib/keep.txt', (p) => fs.writeFileSync(p, 'k', { flag: 'wx' })).ok, true);
+  assert.equal(b.createFile('sib/keep.txt', exclusiveWrite('k')).ok, true);
   assert.equal(b.junction('j', 'sib', (t, l) => fs.symlinkSync(t, l, 'dir')).ok, true);
 }
 
@@ -58,7 +59,7 @@ test('S3-L40 complete cleanup: registry only, deepest then newest first, one non
       ['unlink wr/attempts/a.txt', 'unlink sib/keep.txt', 'rmdir wr/attempts', 'rmdir j', 'rmdir sib', 'rmdir wr'],
     );
     const ops = cleanupOps(w.calls, mark);
-    assert.ok(ops.every((c) => ALLOWED_CLEANUP_OPS.has(c.op)), `only lstat, probe attributes, rmdir and unlink: ${[...new Set(ops.map((c) => c.op))].join(',')}`);
+    assert.ok(ops.every((c) => ALLOWED_CLEANUP_OPS.has(c.op)), `only lstat, probe attributes, link facts, rmdir and unlink: ${[...new Set(ops.map((c) => c.op))].join(',')}`);
     assert.equal(ops.at(-1)!.op, 'rmdir');
     assert.equal(ops.at(-1)!.path, w.b.path, 'the base is removed last');
     assert.equal(fs.existsSync(w.b.path), false);
@@ -153,9 +154,12 @@ test('S3-L40 unexpected reparse points: never followed, entered or removed (eith
       fs.rmSync(w.b.abs('wr/attempts/a.txt'));
       fs.rmdirSync(w.b.abs('wr/attempts'));
       fs.symlinkSync(outside, w.b.abs('wr/attempts'), 'dir');
+      const mark = w.calls.length;
       const r = await cleanupBase(w.b, w.io);
-      assert.match(r.left.find((l) => l.rel === 'wr/attempts')!.reason, /unexpected reparse point; never followed or entered/);
-      assert.ok(r.vanished.includes('wr/attempts/a.txt'), 'the file is reported as gone, not looked for through the link');
+      assert.match(r.left.find((l) => l.rel === 'wr/attempts')!.reason, /unexpected link or reparse point; never followed or entered/);
+      // A-025-01: nothing registered beneath an unverified parent is inspected (not even lstat through the link).
+      assert.match(r.left.find((l) => l.rel === 'wr/attempts/a.txt')!.reason, /not inspected: its parent was not verified/);
+      assert.ok(!w.calls.slice(mark).some((c) => c.path === w.b.abs('wr/attempts/a.txt')), 'the registered child is not looked for through the link');
       assert.equal(fs.readFileSync(path.join(outside, 'canary'), 'utf8'), 'c');
       assert.ok(!w.calls.some((c) => c.path.startsWith(outside)), 'nothing beyond the link is touched');
       fs.unlinkSync(w.b.abs('wr/attempts'));
@@ -184,7 +188,7 @@ test('S3-L40 unexpected reparse points: never followed, entered or removed (eith
       fs.unlinkSync(w.b.abs('j'));
       fs.mkdirSync(w.b.abs('j'));
       const r = await cleanupBase(w.b, w.io);
-      assert.match(r.left.find((l) => l.rel === 'j')!.reason, /registered as a junction but neither detection/);
+      assert.match(r.left.find((l) => l.rel === 'j')!.reason, /a junction must be a link by lstat/);
     } finally {
       w.done();
     }
@@ -208,7 +212,7 @@ test('S3-L40 an object without a recorded identity is never removed; a vanished 
     populate(w.b);
     fs.mkdirSync(w.b.abs('noid'));
     w.f.lstatError.set(w.b.abs('noid'), 'EACCES');
-    w.b.registerHelperResult('noid', 'empty-dacl'); // cannot be inspected: registered without identity
+    w.b.registerHelperResult('noid', 'empty-dacl', null); // cannot be inspected: registered without identity
     w.f.lstatError.clear();
     fs.unlinkSync(w.b.abs('sib/keep.txt'));
     const r = await cleanupBase(w.b, w.io);

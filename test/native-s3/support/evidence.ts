@@ -31,17 +31,27 @@ import type { Stage, Tier } from './gate.ts';
 import type { LedgerEvent } from './boundary.ts';
 
 export const NATIVE_SUITE_TOOL = 'boardroom-s3-native-suite';
-export const NATIVE_SUITE_VERSION = '0.1.0';
-export const NATIVE_SUITE_ASSIGNMENT = '005B.3E';
-export const NATIVE_SUITE_SCHEMA = 1;
+export const NATIVE_SUITE_VERSION = '0.2.0';
+export const NATIVE_SUITE_ASSIGNMENT = '005B.3E.1';
+export const NATIVE_SUITE_SCHEMA = 2;
 
 export type CaseOutcome = 'PASS' | 'FAIL' | 'SKIP' | 'NOT_TESTABLE' | 'BLOCKED' | 'HARNESS_ERROR';
+
+/** One object left in place. `declared`: the case declares it may be preserved (helper output without creation evidence, A-025-02). */
+export interface LeftItem {
+  base: string;
+  rel: string;
+  reason: string;
+  descriptor?: string;
+  provenance?: string;
+  declared?: boolean;
+}
 
 export interface FixtureAccounting {
   basesCreated: number;
   objectsCreated: number;
   removed: number;
-  left: { base: string; rel: string; reason: string; descriptor?: string }[];
+  left: LeftItem[];
   vanished: number;
 }
 
@@ -58,8 +68,14 @@ export interface CaseRecord {
   bodyError: string | null;
   cleanupError: string | null;
   fixtures: FixtureAccounting;
-  /** Processes this case started and whether each was positively observed to end. */
+  /** Processes this case started and whether each was positively observed to end (the body's own account). */
   processes: { role: string; ended: boolean }[];
+  /** A-025-06: the process ledger's settlement before cleanup (authoritative). */
+  settlement: { role: string; outcome: 'ended' | 'terminated' | 'unresolved'; how: string }[];
+  /** A-025-06: why cleanup was not started (an unresolved process), or null. */
+  cleanupSkipped: string | null;
+  /** A-025-03: assertions of this row excluded from native execution (reported, never counted as native coverage). */
+  excluded: string[];
   durationMs: number;
 }
 
@@ -81,6 +97,10 @@ export interface NativeReport {
   /** %TEMP%\br-s3-* names present before and after the run (names are random; counts matter). */
   leftovers: { before: string[]; after: string[] };
   unresolvedProcesses: string[];
+  /** Why the remaining cases were not run, or null. */
+  stop: string | null;
+  /** A-025-03: assertions excluded from native execution in this run (by row). */
+  excludedAssertions: string[];
   exitCode: number;
   sanitization: { status: 'PASS' | 'FAIL'; findings: string[] };
   notice: string[];
@@ -97,10 +117,17 @@ export function totalsOf(cases: readonly CaseRecord[]): Record<CaseOutcome, numb
 }
 
 /** Exit code: 0 only when nothing failed, nothing was blocked, no harness error and nothing was left behind. */
+/**
+ * 0 all passed, nothing left; 1 a failure or harness error; 3 something
+ * left that no case declared, or a process not observed to end; 4 blocked;
+ * 6 passed, but objects a case declared it may preserve (helper output
+ * without creation evidence, A-025-02) were left for manual removal.
+ */
 export function exitCodeOf(r: Pick<NativeReport, 'totals' | 'fixtures' | 'unresolvedProcesses'>): number {
   if (r.totals.FAIL > 0 || r.totals.HARNESS_ERROR > 0) return 1;
-  if (r.fixtures.left.length > 0 || r.unresolvedProcesses.length > 0) return 3;
+  if (r.fixtures.left.some((l) => l.declared !== true) || r.unresolvedProcesses.length > 0) return 3;
   if (r.totals.BLOCKED > 0) return 4;
+  if (r.fixtures.left.length > 0) return 6;
   return 0;
 }
 
@@ -253,16 +280,18 @@ export function renderMarkdown(r: NativeReport): string {
   lines.push(`| Fixtures | bases ${r.fixtures.basesCreated}, objects ${r.fixtures.objectsCreated}, removed ${r.fixtures.removed}, left ${r.fixtures.left.length}, vanished ${r.fixtures.vanished} |`);
   lines.push(`| %TEMP%\\br-s3-* before / after | ${r.leftovers.before.length} / ${r.leftovers.after.length} |`);
   lines.push(`| Unresolved processes | ${r.unresolvedProcesses.length === 0 ? 'none' : r.unresolvedProcesses.join('; ')} |`);
+  lines.push(`| Excluded from native execution | ${r.excludedAssertions.length === 0 ? 'none' : r.excludedAssertions.join('; ').replace(/\|/g, '\\|')} |`);
+  lines.push(`| Stopped early | ${r.stop ?? 'no'} |`);
   lines.push(`| Sanitization | ${r.sanitization.status}${r.sanitization.findings.length > 0 ? ` (${r.sanitization.findings.join(', ')})` : ''} |`);
   lines.push(`| Exit code | ${r.exitCode} |`, '');
   lines.push('## Cases', '', '| Id | Evidence | Outcome | Expected | Observed |', '|---|---|---|---|---|');
   for (const c of r.cases) {
-    const obs = [...c.detail, ...(c.bodyError !== null ? [`test failure: ${c.bodyError}`] : []), ...(c.cleanupError !== null ? [`cleanup: ${c.cleanupError}`] : [])].join('<br>').replace(/\|/g, '\\|');
+    const obs = [...c.detail, ...c.excluded.map((x) => `EXCLUDED (not native evidence): ${x}`), ...c.settlement.filter((p) => p.outcome !== 'ended').map((p) => `process ${p.role}: ${p.outcome} (${p.how})`), ...(c.bodyError !== null ? [`test failure: ${c.bodyError}`] : []), ...(c.cleanupError !== null ? [`cleanup: ${c.cleanupError}`] : [])].join('<br>').replace(/\|/g, '\\|');
     lines.push(`| ${c.id} | ${c.evidence} | ${c.outcome} | ${c.expected.replace(/\|/g, '\\|')} | ${obs} |`);
   }
   if (r.fixtures.left.length > 0) {
     lines.push('', '## Left in place (see the guide, stage E, for the manual steps)', '');
-    for (const l of r.fixtures.left) lines.push(`- ${l.base}${l.rel === '' ? '' : `\\${l.rel}`}${l.descriptor !== undefined ? ` (descriptor ${l.descriptor})` : ''}: ${l.reason}`);
+    for (const l of r.fixtures.left) lines.push(`- ${l.base}${l.rel === '' ? '' : `\\${l.rel}`}${l.descriptor !== undefined ? ` (descriptor ${l.descriptor})` : ''}${l.declared === true ? ' [declared by the case: preserved helper output]' : ''}: ${l.reason}`);
   }
   lines.push('', '## Notice', '', ...r.notice.map((n) => `- ${n}`), '');
   return lines.join('\n');

@@ -14,6 +14,12 @@
  * read-only hash check (stage A); W06, W07, W16 and W17 send `go` to a
  * binary that is able to create a folder with a descriptor, so they run
  * only under EC-3b (stage D) even though the expected outcome is a refusal.
+ *
+ * 005B.3E.1 (A-025-03): S3-W10 stays a required row, but its null-DACL
+ * assertion is excluded from native execution (never created natively; no
+ * option enables it) and remains simulation-only (S3-L25, s24). Native
+ * coverage of W10 is therefore partial: 27 required rows, 26 fully native,
+ * 1 (W10) partly native, 1 excluded native assertion.
  */
 import type { Stage } from './support/gate.ts';
 
@@ -36,6 +42,8 @@ export interface InventoryRow {
   simulated: string[];
   /** Where it is implemented: a case module, or the guide for operator commands. */
   where: string;
+  /** A-025-03: assertions of the row excluded from native execution (simulation-only); never counted as native coverage. */
+  excludedAssertions?: string[];
 }
 
 export const INVENTORY: readonly InventoryRow[] = [
@@ -48,7 +56,7 @@ export const INVENTORY: readonly InventoryRow[] = [
   { id: 'S3-W07', title: 'Parent is a junction to a sibling folder in the same fixture base', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3a', requirement: 'required', expected: 'refused ancestor-reparse; the sibling stays empty; the junction removed as an entry', obligations: ['N4'], simulated: ['S3-L29', 'S3-L30'], where: 'cases/stage-d-helper.ts' },
   { id: 'S3-W08', title: 'Elevated token, low integrity, AppContainer', stage: '-', cls: 'none', matrixClass: '—', requirement: 'simulation-only', expected: 'Not testable natively (elevation prohibited, no standard low-integrity or AppContainer start); simulated only', obligations: ['N3 (elevated part)'], simulated: ['S3-L02', 'S3-L36'], where: 'not run' },
   { id: 'S3-W09', title: 'Test variants extra-users-read and not-protected', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'contract A not met (verify-failed or created-unverifiable); probe: not private; children fail B and C', obligations: ['N11'], simulated: ['S3-L25'], where: 'cases/stage-d-helper.ts' },
-  { id: 'S3-W10', title: 'Test variants null-dacl and empty-dacl, then removal', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'probe shows NO_ACCESS_CONTROL and an empty protected list; not private / not usable; both removed non-recursively through the base\'s delete-child right', obligations: ['N11'], simulated: ['S3-L25', 'S3-L40'], where: 'cases/stage-d-helper.ts' },
+  { id: 'S3-W10', title: 'Test variant empty-dacl, then removal (null-dacl excluded from native execution, A-025-03)', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'probe shows an empty protected list; private but not usable; removed non-recursively through the base\'s delete-child right. The null-DACL read-back (NO_ACCESS_CONTROL, not private) is not run natively: simulation only', obligations: ['N11'], simulated: ['S3-L25', 'S3-L40'], where: 'cases/stage-d-helper.ts', excludedAssertions: ['null-DACL creation and read-back (NO_ACCESS_CONTROL): simulation-only, S3-L25'] },
   { id: 'S3-W11', title: 'Test variants deny-user-ea, owner-rights, no-user-entry', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'UNCERTAIN, INVALID and not usable as RW-L33; removal through the base\'s delete-child right', obligations: ['N11'], simulated: ['S3-L25'], where: 'cases/stage-d-helper.ts' },
   { id: 'S3-W12', title: 'Interruptions: exit-after-create; writer crash after C1, after C3, during C5, after C5', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'R2; R1; R3a (verification unknown, blocked); D7 partial marker (never overwritten, blocked); R4 (resume C6 allowed)', obligations: ['N11'], simulated: ['S3-L07', 'S3-L08', 'S3-L09', 'S3-L10', 'S3-L11'], where: 'cases/stage-d-routine.ts' },
   { id: 'S3-W13', title: 'Identity replacement after R6 (rename, then an unjournaled replacement by the production helper)', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'readiness for the path: R5 INVALID; nothing removed by Boardroom', obligations: [], simulated: ['S3-L15'], where: 'cases/stage-d-routine.ts' },
@@ -95,7 +103,7 @@ export const OBLIGATIONS: Readonly<Record<string, string>> = {
   J5: 'named-pipe exclusivity, busy, presence probe and writer death (S3-W22 to S3-W27); other-session and pipe access control: not testable without another account',
 };
 
-export function inventoryCounts(): { total: number; required: number; optional: number; simulationOnly: number; notTestable: number; byStage: Record<string, number> } {
+export function inventoryCounts(): { total: number; required: number; optional: number; simulationOnly: number; notTestable: number; requiredFullyNative: number; requiredPartlyNative: number; excludedAssertions: number; byStage: Record<string, number> } {
   const byStage: Record<string, number> = {};
   for (const r of INVENTORY) byStage[r.stage] = (byStage[r.stage] ?? 0) + 1;
   return {
@@ -104,6 +112,9 @@ export function inventoryCounts(): { total: number; required: number; optional: 
     optional: INVENTORY.filter((r) => r.requirement === 'optional').length,
     simulationOnly: INVENTORY.filter((r) => r.requirement === 'simulation-only').length,
     notTestable: INVENTORY.filter((r) => r.requirement === 'not-testable').length,
+    requiredFullyNative: INVENTORY.filter((r) => r.requirement === 'required' && (r.excludedAssertions ?? []).length === 0).length,
+    requiredPartlyNative: INVENTORY.filter((r) => r.requirement === 'required' && (r.excludedAssertions ?? []).length > 0).length,
+    excludedAssertions: INVENTORY.reduce((n, r) => n + (r.excludedAssertions ?? []).length, 0),
     byStage,
   };
 }

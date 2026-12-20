@@ -8,6 +8,59 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3E.1 — Native fixture safety corrections following Architect and Grok Review 025 (PR #13)
+
+#### Recorded
+- Grok Review 025 (as relayed by Eric; full text not supplied): approves
+  the general S3.4 preparation; recommends excluding null-DACL creation
+  by default (F-3E-N1); no native binary executed. Architect: six
+  required corrections A-025-01 to A-025-06; dispositions of F-3E-1 to
+  F-3E-9. Record: `docs/reviews/M0B-prep/005B.3E-S3.4-review-record.md`.
+
+#### Changed
+- A-025-01 `test/native-s3/support/cleanup.ts`: boundary (temp chain and
+  base) re-verified before any descendant; inspection root to leaf only
+  beneath parents verified in the same cleanup; per-level probe requests;
+  object and parent re-checked immediately before each single removal.
+- A-025-02 `support/boundary.ts`: provenance (`created`, `observed`,
+  `unknown`) and creation evidence for every object; only proven-created
+  objects are removed; `registerHelperResult` takes the helper result;
+  `adopt` takes evidence; exclusive files report the creating
+  descriptor's identity first (`support/exclusive-file.ts`); journal and
+  child evidence (`journalEvidenceFor`, child evidence lines); cases may
+  declare helper output without evidence (`mayPreserve`; S3-W12, W14,
+  W24), reported for manual removal with the new exit code 6.
+- A-025-03: native null-DACL creation removed: `--without-null-dacl`
+  withdrawn (now an unknown option), `testVariantLauncher` refuses
+  descriptors outside `NATIVE_DESCRIPTORS`, S3-W10 creates only
+  `empty-dacl` and reports the excluded assertion; inventory counts 26
+  fully native and 1 partly native required rows.
+- A-025-04: junction removal needs lstat, probe and link type
+  (`RemovePorts.linkFacts`) to agree, with the registered target and
+  identity.
+- A-025-05: `support/stage-c-evidence.ts`; stage D accepts only the latest
+  stage C run as a complete clean pass for the same fingerprint and
+  binaries (no fallback).
+- A-025-06: `support/processes.ts` process ledger; every process
+  registered at its start; settled before cleanup (also after a thrown
+  body); unresolved processes preserve the fixture and stop the stage
+  regardless of `--keep-going` (`run.ts` `stopReason`).
+- Native suite report tool 0.2.0, schema 2, assignment 005B.3E.1.
+- Guide, owner decision package (E-2 (ii) text: six test descriptors,
+  never a null DACL; **not approved**), matrix, implementation record
+  section 15, PROJECT_STATUS, CLAUDE.md.
+
+#### Tests
+- New `test/s3/s25` (29), `s26` (16), `s27` (38); s22 to s24 updated.
+  S3 700/700; M0A 196/196; readiness 300/294/0/6; `test:all` exit 0;
+  both `build.sh --check` byte-identical; fingerprint `09cc0fbd40f88c0b`
+  (194 files). The new tests fail on `8c23bdd` as the findings state.
+
+#### Not changed
+- No native helper, launcher or production source change; no Windows
+  program executed. E-2 (ii), E-2 (i), E-1 not approved; S3.5, S4, S5 and
+  M0B not authorized.
+
 ### Assignment 005B.3E — S3.4 native Windows fixture preparation and verification guide (new PR)
 
 #### Recorded

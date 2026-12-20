@@ -13,6 +13,7 @@ import test from 'node:test';
 import { BASE_PREFIX, createFixtureBase, folderPrivacy, helperTargetInsideBase, type LedgerEvent, restoreFixtureBase, verifyTemp, type VerifiedTemp } from '../native-s3/support/boundary.ts';
 import { cleanupBase } from '../native-s3/support/cleanup.ts';
 import { type Call, fakeTemp, faults, FOREIGN_SDDL, posixPorts, removeTemp, SHARED_SDDL, TOKEN } from './support/native-fixture-ports.ts';
+import { exclusiveWrite } from '../native-s3/support/exclusive-file.ts';
 
 async function setup(mod: (f: ReturnType<typeof faults>, temp: string) => void = () => undefined) {
   const temp = fakeTemp();
@@ -284,9 +285,9 @@ test('S3-L39 runtime check before every mutation: names, registered parents, ide
     }));
   await t.test('files: exclusive creation, registered with identity', () =>
     withBase(async (b) => {
-      const r = b.createFile('f.txt', (p) => fs.writeFileSync(p, 'x', { flag: 'wx' }));
+      const r = b.createFile('f.txt', exclusiveWrite('x'));
       assert.equal(r.ok, true);
-      const again = b.createFile('f.txt', (p) => fs.writeFileSync(p, 'y', { flag: 'wx' }));
+      const again = b.createFile('f.txt', exclusiveWrite('y'));
       assert.equal(again.ok, false);
       assert.equal(fs.readFileSync(b.abs('f.txt'), 'utf8'), 'x');
     }));
@@ -316,9 +317,9 @@ test('S3-L39 helper targets: direct children with the native name rule; the Node
     assert.equal(helperTargetInsideBase(b, (r as { target: string }).target), true);
     assert.equal(helperTargetInsideBase(b, path.join(b.path, 'x', 'wr')), false);
     assert.equal(helperTargetInsideBase(b, path.join(path.dirname(b.path), 'wr')), false);
-    assert.equal(b.registerHelperResult('wr', 'private'), null, 'nothing created: nothing registered');
+    assert.equal(b.registerHelperResult('wr', 'private', null), null, 'nothing created: nothing registered');
     fs.mkdirSync(b.abs('wr'));
-    assert.equal(b.registerHelperResult('wr', 'null-dacl')?.descriptor, 'null-dacl');
+    assert.equal(b.registerHelperResult('wr', 'empty-dacl', null)?.descriptor, 'empty-dacl');
   }));
 
 test('S3-L39 test-owned child processes re-apply the same checks from a snapshot', () =>

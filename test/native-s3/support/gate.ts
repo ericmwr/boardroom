@@ -16,9 +16,11 @@
  *   D  permission-setting fixtures (EC-3b; Windows): needs
  *      --confirm-native-run=<fp> AND --e2ii-approved=<fp>, both equal to
  *      the fingerprint of the code that is running, AND a Stage C report
- *      for the same fingerprint whose overall result is PASS;
- *      --without-null-dacl leaves out the null-DACL variant (E-2 (ii)
- *      exclusion option)
+ *      for the same fingerprint that is the latest stage C evidence and
+ *      passed completely (stage-c-evidence.ts, A-025-05). The null-DACL
+ *      variant is never created natively (A-025-03): no option exists that
+ *      could enable it, and the suite refuses it below the gate as well
+ *      (native-env.ts testVariantLauncher)
  *   E  read-only cleanup verification and report sanitization
  *
  * Refused in every stage: a run started by Node's test runner
@@ -54,14 +56,18 @@ export interface GateInput {
   env: Readonly<Record<string, string | undefined>>;
   /** The source fingerprint of the running code (16 hex). */
   fingerprint: string;
-  /** Stage D only: is there a Stage C report for this fingerprint with overall PASS? */
-  stageCPassed?: (fingerprint: string) => boolean;
+  /** Stage D only (A-025-05): is the latest stage C evidence a complete pass for this fingerprint and the current binaries? */
+  stageCPassed?: (fingerprint: string) => { ok: true } | { ok: false; reason: string };
 }
 
-/** Run options. withoutNullDacl: stage D never creates the null-DACL variant (the E-2 (ii) exclusion option). */
+/**
+ * Run options. keepGoing continues past a FAIL, BLOCKED or harness error
+ * of one case, never past an unresolved process, an unsafe fixture
+ * boundary, a skipped or failed cleanup or an unexpected leftover
+ * (A-025-06; run.ts stopReason).
+ */
 export interface RunOptions {
   keepGoing: boolean;
-  withoutNullDacl: boolean;
 }
 
 export type GateResult =
@@ -69,7 +75,7 @@ export type GateResult =
   | { ok: true; list: true }
   | { ok: false; reason: string };
 
-const KNOWN = new Set(['--stage', '--confirm-read-only', '--confirm-native-run', '--e2ii-approved', '--list', '--keep-going', '--without-null-dacl']);
+const KNOWN = new Set(['--stage', '--confirm-read-only', '--confirm-native-run', '--e2ii-approved', '--list', '--keep-going']);
 const FP = /^[0-9a-f]{16}$/;
 
 function parse(argv: readonly string[]): { ok: true; opts: Map<string, string | true> } | { ok: false; reason: string } {
@@ -110,7 +116,7 @@ export function evaluateGate(i: GateInput): GateResult {
     A: ['--stage'],
     B: ['--stage', '--confirm-read-only'],
     C: ['--stage', '--confirm-native-run', '--keep-going'],
-    D: ['--stage', '--confirm-native-run', '--e2ii-approved', '--keep-going', '--without-null-dacl'],
+    D: ['--stage', '--confirm-native-run', '--e2ii-approved', '--keep-going'],
     E: ['--stage'],
   };
   for (const k of o.keys()) if (!allowed[stage].includes(k)) return { ok: false, reason: `${k} does not apply to stage ${stage}` };
@@ -125,11 +131,12 @@ export function evaluateGate(i: GateInput): GateResult {
     const e = o.get('--e2ii-approved');
     if (typeof e !== 'string' || !FP.test(e)) return { ok: false, reason: 'stage D needs --e2ii-approved=<fingerprint>, given only after Eric approved E-2 (ii) and the native run for this revision' };
     if (e !== i.fingerprint) return { ok: false, reason: 'the E-2 (ii) confirmation names another fingerprint; nothing was run' };
-    if (i.stageCPassed === undefined || !i.stageCPassed(i.fingerprint)) return { ok: false, reason: 'stage D needs a stage C report for this fingerprint with overall PASS (run stage C first)' };
+    const c = i.stageCPassed === undefined ? { ok: false as const, reason: 'no stage C evidence check' } : i.stageCPassed(i.fingerprint);
+    if (!c.ok) return { ok: false, reason: `stage D needs the latest stage C run to be a complete pass for this fingerprint and these binaries (${c.reason}); nothing was run` };
   }
   const auth = Object.freeze({ stage, tier: STAGE_TIER[stage], fingerprint: i.fingerprint }) as NativeAuthorization;
   ISSUED.add(auth);
-  return { ok: true, auth, list: false, options: { keepGoing: o.get('--keep-going') === true, withoutNullDacl: o.get('--without-null-dacl') === true } };
+  return { ok: true, auth, list: false, options: { keepGoing: o.get('--keep-going') === true } };
 }
 
 /** Authorizations issued by evaluateGate in this process (a cast object is never one of them). */

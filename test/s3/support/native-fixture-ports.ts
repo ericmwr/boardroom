@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AttributeFact, BoundaryPorts, SecurityFact, StatFact } from '../../native-s3/support/boundary.ts';
-import type { RemovePorts } from '../../native-s3/support/cleanup.ts';
+import type { LinkFact, RemovePorts } from '../../native-s3/support/cleanup.ts';
 import { removeFixtureSafely } from '../../readiness/helpers.ts';
 
 export const USER = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
@@ -46,6 +46,8 @@ export function removeTemp(p: string): void {
 export interface PortFaults {
   /** Paths whose probe attributes report a reparse point. */
   reparse: Set<string>;
+  /** Paths whose probe attributes report NO reparse point even for a link (detections disagree). */
+  noReparse: Set<string>;
   /** Paths whose probe attributes cannot be read (null). */
   noAttributes: Set<string>;
   /** Owner / access list per path (default PRIVATE_SDDL). */
@@ -56,6 +58,12 @@ export interface PortFaults {
   realpathOverride: Map<string, string>;
   /** mkdir throws this code for these paths. */
   mkdirError: Map<string, string>;
+  /** Link facts (A-025-04): the reparse type reported for a path (default: 'junction' for a POSIX directory symlink, the stand-in, else 'none'). */
+  linkType: Map<string, LinkFact['type']>;
+  /** Paths whose link facts cannot be read (null). */
+  noLinkFacts: Set<string>;
+  /** Link target reported for a path instead of readlink's. */
+  linkTarget: Map<string, string | null>;
   token: typeof TOKEN | null;
   env: Record<string, string | undefined>;
   suffix: () => string;
@@ -65,11 +73,15 @@ export function faults(): PortFaults {
   let n = 0;
   return {
     reparse: new Set(),
+    noReparse: new Set(),
     noAttributes: new Set(),
     sddl: new Map(),
     lstatError: new Map(),
     realpathOverride: new Map(),
     mkdirError: new Map(),
+    linkType: new Map(),
+    noLinkFacts: new Set(),
+    linkTarget: new Map(),
     token: TOKEN,
     env: {},
     suffix: () => `sim${String(++n).padStart(3, '0')}${'x'.repeat(18)}`,
@@ -84,7 +96,7 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
     if (f.noAttributes.has(p)) return null;
     try {
       const s = fs.lstatSync(p);
-      return { directory: s.isDirectory(), reparsePoint: s.isSymbolicLink() || f.reparse.has(p) };
+      return { directory: s.isDirectory(), reparsePoint: !f.noReparse.has(p) && (s.isSymbolicLink() || f.reparse.has(p)) };
     } catch {
       return null;
     }
@@ -118,6 +130,22 @@ export function posixPorts(temp: string, f: PortFaults, calls: Call[] = []): Bou
       fs.mkdirSync(p); // never recursive
     },
     randomSuffix: () => f.suffix(),
+    linkFacts: async (ps) => {
+      for (const p of ps) calls.push({ op: 'linkFacts', path: p });
+      return ps.map((p): LinkFact | null => {
+        if (f.noLinkFacts.has(p)) return null;
+        let target: string | null;
+        let isLink = false;
+        try {
+          isLink = fs.lstatSync(p).isSymbolicLink();
+          target = isLink ? fs.readlinkSync(p) : null;
+        } catch {
+          return null;
+        }
+        if (f.linkTarget.has(p)) target = f.linkTarget.get(p)!;
+        return { type: f.linkType.get(p) ?? (isLink ? 'junction' : 'none'), target };
+      });
+    },
     rmdir: (p) => {
       calls.push({ op: 'rmdir', path: p });
       // Windows RemoveDirectoryW removes a directory junction itself (never its target); POSIX rmdir

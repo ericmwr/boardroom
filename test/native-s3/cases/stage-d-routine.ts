@@ -23,7 +23,7 @@ import { runWorkRootTransaction, type TransactionResult } from '../../../src/wor
 import { createProductionHelperLauncher, createTestVariantHelperLauncher, type TestVariantOptions } from '../../../src/workroot/helper-native.ts';
 import { Blocked, type CaseContext, expect, type NativeCase } from '../support/case.ts';
 import { requireTier } from '../support/gate.ts';
-import { adoptWorldObjects, childWorld, endOwnChild, type FixtureWorld, fixtureReadiness, journalBytes, prepareWorld, rememberJournalHelperPids, sibling, sleep, startOwnChild, worldPorts } from '../support/native-env.ts';
+import { adoptWorldObjects, childWorld, registerJournaledRoot, endOwnChild, type FixtureWorld, fixtureReadiness, journalBytes, prepareWorld, rememberJournalHelperPids, sibling, sleep, startOwnChild, worldPorts } from '../support/native-env.ts';
 import { childArgs, childLine } from './stage-c.ts';
 
 type Variant = { variant: 'production' } | { variant: 'test'; descriptor: 'private'; fault: TestVariantOptions['fault'] };
@@ -35,7 +35,8 @@ async function transaction(w: FixtureWorld, v: Variant = { variant: 'production'
   if (!l.ok) throw new Error(`helper not usable: ${l.reason}`);
   const ports = worldPorts(w, l.launcher, l.c0, {
     checkpoint: (n) => {
-      if (n === 'after-created' || n === 'after-result') w.base.registerHelperResult(name, 'private');
+      // A-025-02: the work root is registered with the journal's workroot-created identity (the helper's own result).
+      if (n === 'after-created' || n === 'after-result') registerJournaledRoot(w, name, 'private');
     },
   });
   const digest = workRootPathDigest(w.workRoot, 'win32');
@@ -43,7 +44,7 @@ async function transaction(w: FixtureWorld, v: Variant = { variant: 'production'
   try {
     return await runWorkRootTransaction(ports, { pathDigest: digest });
   } finally {
-    w.base.registerHelperResult(name, 'private');
+    registerJournaledRoot(w, name, 'private');
     adoptWorldObjects(w, [name]);
   }
 }
@@ -97,7 +98,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const [oa, ob] = [childLine(await a.firstLine), childLine(await b.firstLine)];
       ctx.process('writer A', await a.exited.then(() => true));
       ctx.process('writer B', await b.exited.then(() => true));
-      adoptWorldObjects(w);
+      adoptWorldObjects(w, undefined, [a, b]);
       ctx.note(`A: ${String(oa.outcome)} ${String(oa.refusal)} (T6 ${String(oa.r)}); B: ${String(ob.outcome)} ${String(ob.refusal)} (T6 ${String(ob.r)})`);
       for (const o of [oa, ob]) if (o.outcome === 'refused' && typeof o.refusal === 'string' && o.refusal.startsWith('c0-') && o.refusal !== 'c0-target-exists') throw new Blocked(`C0 preflight refused (${o.refusal}); see stage B`);
       const rec = records(w);
@@ -116,6 +117,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
     id: 'S3-W12',
     stage: 'D',
     needsBase: true,
+    mayPreserve: ['w12a'],
     body: async (ctx, base) => {
       requireTier(ctx.auth, 'ec3b');
       const w = await prepareWorld(base!);
@@ -139,7 +141,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         const c = startOwnChild(childArgs(ctx, base!, { mode: 'crash', at, world: childWorld(ws) }));
         const o = childLine(await c.firstLine);
         ctx.process(`writer stopping at ${at}`, await c.exited.then(() => true));
-        adoptWorldObjects(ws, [name]);
+        adoptWorldObjects(ws, [name], [c]);
         if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
         const rd = await fixtureReadiness(ws);
         ctx.note(`${at}: child ${String(o.crashed ?? o.outcome)}; readiness ${rd.status} ${rd.r ?? '-'}${rd.d !== null ? ` ${rd.d}` : ''}`);
@@ -179,7 +181,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const t = base!.helperTarget('wr');
       if (!t.ok) throw new Error(t.reason);
       const run = await runHelperDirect(productionLauncher(t.target), chainIdentities(base!.path));
-      base!.registerHelperResult('wr', 'private');
+      base!.registerHelperResult('wr', 'private', run.result);
       if (run.blocked !== null) throw new Blocked(run.blocked);
       expect(run.result?.outcome === 'created', 'the replacement was not created');
       const rd = await fixtureReadiness(w);
@@ -193,6 +195,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
     id: 'S3-W14',
     stage: 'D',
     needsBase: true,
+    mayPreserve: ['wr'],
     body: async (ctx, base) => {
       requireTier(ctx.auth, 'ec3b');
       const w = await prepareWorld(base!);
@@ -210,6 +213,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
     id: 'S3-W24',
     stage: 'D',
     needsBase: true,
+    mayPreserve: ['w24b'],
     body: async (ctx, base) => {
       requireTier(ctx.auth, 'ec3b');
       const w = await prepareWorld(base!);
@@ -222,6 +226,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         const pids = rememberJournalHelperPids(ws);
         const ended = await endOwnChild(c);
         ctx.process(`writer ended by the test at ${at}`, ended);
+        adoptWorldObjects(ws, [name], [c]);
         // Immediately: a fresh writer for the same path (it queries the helper's process through the test-only oracle).
         const first = await transaction(ws);
         ctx.note(`${at}: helper pids ${pids.length}; fresh writer at once: ${summary(first)}`);
@@ -251,7 +256,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const o = childLine(await c.firstLine);
       if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
       expect(o.waiting === 'after-intent', 'the writer did not reach the open transaction');
-      adoptWorldObjects(w, []);
+      adoptWorldObjects(w, [], [c]);
       const snap = (): string => JSON.stringify(base!.registered().map((x) => x.rel).sort()) + sha(journalBytes(w));
       const before = snap();
       const listing = (): string => JSON.stringify([fs.readdirSync(base!.path), fs.readdirSync(w.location.stateDir)]);
@@ -277,7 +282,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const [oa, ob] = [childLine(await a.firstLine), childLine(await b.firstLine)];
       ctx.process('writer wr', await a.exited.then(() => true));
       ctx.process('writer wr2', await b.exited.then(() => true));
-      adoptWorldObjects(w, ['wr', 'wr2']);
+      adoptWorldObjects(w, ['wr', 'wr2'], [a, b]);
       for (const o of [oa, ob]) if (o.outcome === 'refused' && typeof o.refusal === 'string' && o.refusal.startsWith('c0-')) throw new Blocked(`C0 preflight refused (${o.refusal}); see stage B`);
       ctx.note(`wr: ${String(oa.outcome)} ${String(oa.refusal)}; wr2: ${String(ob.outcome)} ${String(ob.refusal)}`);
       // writer-busy is allowed for one of them if the other's transaction outlasted the 5-second bound; then it is retried once.
@@ -302,6 +307,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const c = startOwnChild(childArgs(ctx, base!, { mode: 'torn', world: childWorld(sibling(w, 'w28torn')) }));
       const o = childLine(await c.firstLine);
       ctx.process('writer that tears its append', await c.exited.then(() => true));
+      adoptWorldObjects(sibling(w, 'w28torn'), ['w28torn'], [c]);
       expect(o.crashed === 'torn-append', 'the writer did not tear an append');
       const h0 = sha(journalBytes(w));
       for (let i = 1; i <= 3; i++) {
@@ -328,7 +334,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         const c = startOwnChild(childArgs(ctx, base!, { mode: 'crash', at, world: childWorld(ws) }));
         const o = childLine(await c.firstLine);
         ctx.process(`writer stopping at ${at}`, await c.exited.then(() => true));
-        adoptWorldObjects(ws, [name]);
+        adoptWorldObjects(ws, [name], [c]);
         if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
         expect(o.crashed === at, `the writer did not stop at ${at}`);
         const rd = await fixtureReadiness(ws);

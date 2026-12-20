@@ -25,12 +25,11 @@ import { createWindowsProbe } from '../../../src/readiness/metadata-probe.ts';
 import { workRootPathDigest } from '../../../src/readiness/work-root.ts';
 import { runWorkRootTransaction, type Checkpoint } from '../../../src/workroot/creation.ts';
 import { createProductionHelperLauncher, createTestVariantHelperLauncher } from '../../../src/workroot/helper-native.ts';
-import { NODE_WORK_ROOT_WRITE_IO } from '../../../src/workroot/integration.ts';
 import { FileJournalStore, NODE_JOURNAL_FS } from '../../../src/workroot/journal-file.ts';
 import { journalLocationAt } from '../../../src/workroot/journal-location.ts';
 import { acquireBounded, NamedPipeWriterLock } from '../../../src/workroot/writer-lock.ts';
-import { type BaseSnapshot, restoreFixtureBase } from '../support/boundary.ts';
-import { guardedJournalFs, guardedWriteIo, REPO_ROOT, windowsBoundaryPorts, worldPorts, type FixtureWorld } from '../support/native-env.ts';
+import { type BaseSnapshot, type Ledger, restoreFixtureBase } from '../support/boundary.ts';
+import { guardedJournalFs, guardedWriteIo, registerJournaledRoot, REPO_ROOT, windowsBoundaryPorts, worldPorts, type FixtureWorld } from '../support/native-env.ts';
 
 interface Request {
   runDir: string;
@@ -45,7 +44,7 @@ interface Request {
 }
 
 function refuse(why: string): never {
-  process.stdout.write(`${JSON.stringify({ refused: why })}\n`);
+  fs.writeSync(1, `${JSON.stringify({ refused: why })}\n`);
   process.exit(9);
 }
 
@@ -70,12 +69,23 @@ try {
 if (typeof gate.token !== 'string' || gate.token.length < 32 || gate.token !== req.token) refuse('run token mismatch');
 
 const ports = windowsBoundaryPorts();
-const restored = restoreFixtureBase(req.base, ports);
+/**
+ * A-025-02: right after each object this child proves it created (its own
+ * exclusive creation, or the helper identity in its journal), one evidence
+ * line goes to the parent synchronously, before anything else happens, so
+ * the evidence survives a crash or termination that follows.
+ */
+const evidenceLedger: Ledger = {
+  append: (e) => {
+    if (e.event === 'object-registered' && e.provenance === 'created' && e.kind !== 'junction') fs.writeSync(1, `${JSON.stringify({ evidence: { rel: e.rel, kind: e.kind, identity: e.identity } })}\n`);
+  },
+};
+const restored = restoreFixtureBase(req.base, ports, evidenceLedger);
 if (!restored.ok) refuse(`fixture base check failed: ${restored.reason}`);
 const base = restored.base;
 const created = (): { rel: string; kind: string }[] => base.registered().filter((o) => !req.base.objects.some((x) => x.rel === o.rel)).map((o) => ({ rel: o.rel, kind: o.kind }));
 const say = (o: object): void => {
-  process.stdout.write(`${JSON.stringify({ ...o, created: created() })}\n`);
+  fs.writeSync(1, `${JSON.stringify({ ...o, created: created() })}\n`);
 };
 const waitForever = (): void => {
   setInterval(() => undefined, 60_000);
@@ -126,19 +136,18 @@ if (req.mode === 'hold') {
   const h = req.helper ?? { variant: 'production' as const };
   const launched = h.variant === 'production' ? createProductionHelperLauncher(target, process.env) : createTestVariantHelperLauncher(target, { descriptor: h.descriptor, fault: h.fault, tempRoot: path.dirname(base.path) }, process.env);
   if (!launched.ok) refuse(`helper not usable: ${launched.reason}`);
-  // Registers the helper's folder as soon as it exists, so C5/C6 writes pass the boundary's parent check.
+  // Registers the helper's folder as soon as it exists (with the journal's workroot-created identity, A-025-02),
+  // so C5/C6 writes pass the boundary's parent check.
   const register = (name: Checkpoint): void => {
-    if (name === 'after-created' || name === 'after-result') base.registerHelperResult(path.win32.basename(target), h.variant === 'production' ? 'private' : h.descriptor);
+    if (name === 'after-created' || name === 'after-result') registerJournaledRoot(world, path.win32.basename(target), h.variant === 'production' ? 'private' : h.descriptor);
   };
   let writeIo = guardedWriteIo(base);
   if (req.mode === 'crash' && req.at === 'during-marker') {
+    // The marker is opened exclusively and its identity reported (evidence line) before half of it is written.
     writeIo = guardedWriteIo(base, {
-      ...NODE_WORK_ROOT_WRITE_IO,
-      createExclusiveFile: (p, bytes) => {
-        const fd = fs.openSync(p, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+      content: (fd, bytes) => {
         fs.writeSync(fd, bytes, 0, Math.floor(bytes.length / 2));
         fs.fsyncSync(fd);
-        fs.closeSync(fd);
         say({ crashed: 'during-marker' });
         process.exit(70);
       },

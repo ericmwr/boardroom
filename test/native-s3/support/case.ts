@@ -14,10 +14,10 @@ export interface CaseContext {
   token: string;
   /** Detail lines for the report (sanitized before sharing). */
   note(line: string): void;
-  /** Stage D: never create the null-DACL variant (E-2 (ii) exclusion option). */
-  withoutNullDacl: boolean;
   /** A process this case started, and whether its end was positively observed. */
   process(role: string, ended: boolean): void;
+  /** A-025-03: an assertion of this row that is excluded from native execution (reported separately, never native coverage). */
+  excluded(assertion: string): void;
 }
 
 export interface CaseVerdict {
@@ -31,6 +31,14 @@ export interface NativeCase {
   needsBase: boolean;
   /** Bodies that create weakened descriptors (refused unless the base and %TEMP% are private). */
   weakDescriptors?: boolean;
+  /**
+   * A-025-02: direct children of the base that this case's helper may leave
+   * without creation evidence by design (a fault variant that exits or
+   * answers malformed output after CreateDirectoryW). They are preserved
+   * and reported for manual removal (exit code 6), never removed
+   * automatically, and do not stop the stage. Anything else left stops it.
+   */
+  mayPreserve?: readonly string[];
   body(ctx: CaseContext, base: FixtureBase | null): Promise<CaseVerdict>;
 }
 

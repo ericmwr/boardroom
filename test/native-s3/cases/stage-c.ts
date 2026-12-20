@@ -103,7 +103,7 @@ export const STAGE_C_CASES: readonly NativeCase[] = [
       const [oa, ob] = [childLine(await a.firstLine), childLine(await b.firstLine)];
       ctx.process('writer A (bootstrap)', await a.exited.then(() => true));
       ctx.process('writer B (bootstrap)', await b.exited.then(() => true));
-      adoptWorldObjects(w, []);
+      adoptWorldObjects(w, [], [a, b]);
       ctx.note(`A: ${String(oa.outcome)} (contract J ${String(oa.contractJ)}); B: ${String(ob.outcome)} (contract J ${String(ob.contractJ)})`);
       const outcomes = [oa.outcome, ob.outcome].sort();
       if (outcomes.some((x) => typeof x === 'string' && x.startsWith('error: contract J'))) throw new Blocked('contract J does not hold on the fixture chain; see stage B');
@@ -130,7 +130,7 @@ export const STAGE_C_CASES: readonly NativeCase[] = [
           live = await TEST_PROCESS_ORACLE.query(pid);
         },
       });
-      base!.registerHelperResult('w30', 'private');
+      base!.registerHelperResult('w30', 'private', run.result);
       if (run.blocked !== null) throw new Blocked(run.blocked);
       ctx.process('test-variant helper (released without go)', run.exitCode !== null);
       const l = live as Awaited<ReturnType<typeof TEST_PROCESS_ORACLE.query>> | null;

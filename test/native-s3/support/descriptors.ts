@@ -33,18 +33,29 @@ export interface DescriptorSpec {
   othersAccess: string;
   /** Can the current user list it (and therefore could anything ever be placed in it by the test)? The tests never populate weakened fixtures. */
   userCanList: boolean;
+  /**
+   * A-025-03: may the native suite create it? 'excluded' (null-dacl only):
+   * never created natively, outside the proposed E-2 (ii) authorization,
+   * its verdict stays simulation-only (S3-L25, s24); using it natively
+   * would need a separate explicit authorization and a distinct opt-in
+   * that does not exist in this suite.
+   */
+  native: 'included' | 'excluded';
 }
 
 export const DESCRIPTORS: readonly DescriptorSpec[] = [
-  { name: 'private', sddl: 'O:<user>D:PAI(A;OICI;FA;;;<user>)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', row: 'S3-W02 to W06, W12 to W14, W16, W24 to W29', weakened: false, contractA: 'MET', confidentiality: 'PRIVATE', usability: 'USABLE', othersAccess: 'none', userCanList: true },
-  { name: 'extra-users-read', sddl: 'private + (A;OICI;0x1200a9;;;BU)', row: 'S3-W09', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'USABLE', othersAccess: 'Users: read and list (no write, no delete)', userCanList: true },
-  { name: 'not-protected', sddl: 'private without P (the base\'s inheritable entries flow in)', row: 'S3-W09', weakened: true, contractA: 'NOT_MET', confidentiality: 'not-asserted', usability: 'not-asserted', othersAccess: 'only what the private base passes down (none when the base is private)', userCanList: true },
-  { name: 'null-dacl', sddl: 'O:<user>D:NO_ACCESS_CONTROL', row: 'S3-W10', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'NOT_EVALUATED', othersAccess: 'EVERYONE, every right including write, delete, change permissions and take ownership (by full path; see the residual exposure)', userCanList: true },
-  { name: 'empty-dacl', sddl: 'O:<user>D:P (no entries)', row: 'S3-W10', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none (nobody; the owner keeps only the implicit read-control and change-permissions rights)', userCanList: false },
-  { name: 'deny-user-ea', sddl: 'private + (D;;0x10;;;<user>) (deny write extended attributes only)', row: 'S3-W11', weakened: true, contractA: 'UNCERTAIN', confidentiality: 'UNCERTAIN', usability: 'UNCERTAIN', othersAccess: 'none', userCanList: true },
-  { name: 'owner-rights', sddl: 'private + (A;;0x1200a9;;;OW)', row: 'S3-W11', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'USABLE', othersAccess: 'none beyond the owner (OWNER RIGHTS limits the owner itself; counted as another principal by the strict rule)', userCanList: true },
-  { name: 'no-user-entry', sddl: 'O:<user>D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', row: 'S3-W11', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none', userCanList: false },
+  { name: 'private', sddl: 'O:<user>D:PAI(A;OICI;FA;;;<user>)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', row: 'S3-W02 to W06, W12 to W14, W16, W24 to W29', weakened: false, contractA: 'MET', confidentiality: 'PRIVATE', usability: 'USABLE', othersAccess: 'none', userCanList: true, native: 'included' },
+  { name: 'extra-users-read', sddl: 'private + (A;OICI;0x1200a9;;;BU)', row: 'S3-W09', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'USABLE', othersAccess: 'Users: read and list (no write, no delete)', userCanList: true, native: 'included' },
+  { name: 'not-protected', sddl: 'private without P (the base\'s inheritable entries flow in)', row: 'S3-W09', weakened: true, contractA: 'NOT_MET', confidentiality: 'not-asserted', usability: 'not-asserted', othersAccess: 'only what the private base passes down (none when the base is private)', userCanList: true, native: 'included' },
+  { name: 'null-dacl', sddl: 'O:<user>D:NO_ACCESS_CONTROL', row: 'S3-W10', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'NOT_EVALUATED', othersAccess: 'EVERYONE, every right including write, delete, change permissions and take ownership (by full path; see the residual exposure)', userCanList: true, native: 'excluded' },
+  { name: 'empty-dacl', sddl: 'O:<user>D:P (no entries)', row: 'S3-W10', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none (nobody; the owner keeps only the implicit read-control and change-permissions rights)', userCanList: false, native: 'included' },
+  { name: 'deny-user-ea', sddl: 'private + (D;;0x10;;;<user>) (deny write extended attributes only)', row: 'S3-W11', weakened: true, contractA: 'UNCERTAIN', confidentiality: 'UNCERTAIN', usability: 'UNCERTAIN', othersAccess: 'none', userCanList: true, native: 'included' },
+  { name: 'owner-rights', sddl: 'private + (A;;0x1200a9;;;OW)', row: 'S3-W11', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'USABLE', othersAccess: 'none beyond the owner (OWNER RIGHTS limits the owner itself; counted as another principal by the strict rule)', userCanList: true, native: 'included' },
+  { name: 'no-user-entry', sddl: 'O:<user>D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', row: 'S3-W11', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none', userCanList: false, native: 'included' },
 ];
+
+/** The descriptors the native suite may create (A-025-03: never null-dacl). */
+export const NATIVE_DESCRIPTORS: readonly DescriptorName[] = DESCRIPTORS.filter((d) => d.native === 'included').map((d) => d.name);
 
 export function descriptor(name: DescriptorName): DescriptorSpec {
   const d = DESCRIPTORS.find((x) => x.name === name);

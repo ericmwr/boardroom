@@ -7,8 +7,9 @@
  * starts; the test-variant helper also refuses natively anything that is
  * not <temp>\br-s3-<base>\<name>. Weakened descriptors are created only
  * when the base and %TEMP% are both private (FixtureBase.privateForWeakFixtures),
- * are never populated, and the null-DACL fixture is created last and kept
- * only for one probe read.
+ * are never populated. The null-DACL variant is never created natively
+ * (A-025-03): S3-W10 creates only the empty DACL and reports the null-DACL
+ * assertion as excluded (simulation-only, S3-L25).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +22,7 @@ import type { AncestorIdentity } from '../../../src/workroot/journal-schema.ts';
 import type { FixtureBase } from '../support/boundary.ts';
 import { Blocked, type CaseContext, expect, type NativeCase } from '../support/case.ts';
 import { type DescriptorName, descriptor } from '../support/descriptors.ts';
+import { exclusiveWrite } from '../support/exclusive-file.ts';
 import { requireTier } from '../support/gate.ts';
 import { chainIdentities, currentToken, type DirectRun, productionLauncher, runHelperDirect, runProbe, sleep, testVariantLauncher } from '../support/native-env.ts';
 
@@ -48,7 +50,7 @@ async function createVariant(base: FixtureBase, name: string, d: DescriptorName)
   const t = base.helperTarget(name);
   if (!t.ok) throw new Error(t.reason);
   const run = await runHelperDirect(testVariantLauncher(t.target, d, 'none'), chainIdentities(base.path));
-  base.registerHelperResult(name, d);
+  base.registerHelperResult(name, d, run.result);
   blockedIfNotStarted(run);
   return run;
 }
@@ -86,7 +88,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const t = b.helperTarget('w02');
       if (!t.ok) throw new Error(t.reason);
       const run = await runHelperDirect(productionLauncher(t.target), chainIdentities(b.path));
-      b.registerHelperResult('w02', 'private');
+      b.registerHelperResult('w02', 'private', run.result);
       blockedIfNotStarted(run);
       ctx.note(`helper: ${describe(run)}`);
       ctx.process('production helper', run.exitCode !== null);
@@ -101,7 +103,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       expect(helperA.outcome === 'MET' && probeA.outcome === 'MET', 'contract A not met on real NTFS');
       const at = b.mkdir('w02\\attempts');
       if (!at.ok) throw new Error(`attempts\\: ${at.reason}`);
-      const f = b.createFile('w02\\attempts\\usability-check.txt', (p) => fs.writeFileSync(p, 'usability check\n', { flag: 'wx' }));
+      const f = b.createFile('w02\\attempts\\usability-check.txt', exclusiveWrite('usability check\n'));
       if (!f.ok) throw new Error(`file: ${f.reason}`);
       const bAt = evaluateInheritedContract('B', (await sddlOf(b.abs('w02\\attempts'))).sddl, { token });
       const cFile = evaluateInheritedContract('C', (await sddlOf(b.abs('w02\\attempts\\usability-check.txt'), true)).sddl, { token });
@@ -122,7 +124,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       if (!t.ok) throw new Error(t.reason);
       const chain = chainIdentities(b.path);
       const run = await runHelperDirect(productionLauncher(t.target), chain);
-      b.registerHelperResult('w03', 'private');
+      b.registerHelperResult('w03', 'private', run.result);
       blockedIfNotStarted(run);
       expect(run.result?.outcome === 'created', `the helper did not create (${describe(run)})`);
       const node = fileIdentityFromStats(fs.lstatSync(t.target, { bigint: true }));
@@ -217,7 +219,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
         await evaluateVariant(ctx, b, name, d, run, token);
         const at = b.mkdir(`${name}\\attempts`);
         if (!at.ok) throw new Error(at.reason);
-        const f = b.createFile(`${name}\\attempts\\f.txt`, (p) => fs.writeFileSync(p, 'x', { flag: 'wx' }));
+        const f = b.createFile(`${name}\\attempts\\f.txt`, exclusiveWrite('x'));
         if (!f.ok) throw new Error(f.reason);
         const cb = evaluateInheritedContract('B', (await sddlOf(b.abs(`${name}\\attempts`))).sddl, { token });
         const cc = evaluateInheritedContract('C', (await sddlOf(b.abs(`${name}\\attempts\\f.txt`), true)).sddl, { token });
@@ -237,15 +239,11 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const b = base!;
       const token = await currentToken();
       if (token === null) throw new Blocked('the probe did not report the token');
-      // Empty DACL first; the null DACL (the only variant that grants other accounts anything writable) last and shortest.
-      for (const [name, d] of [['w10empty', 'empty-dacl'], ['w10null', 'null-dacl']] as const) {
-        if (d === 'null-dacl' && ctx.withoutNullDacl) {
-          ctx.note('null-dacl: not created (--without-null-dacl, the E-2 (ii) exclusion option); its verdict stays simulation-only (S3-L25)');
-          continue;
-        }
-        const run = await createVariant(b, name, d);
-        await evaluateVariant(ctx, b, name, d, run, token);
-      }
+      // A-025-03: only the empty DACL is created natively. The null-DACL assertion is excluded from native
+      // execution (never created; no option enables it) and stays simulation-only (S3-L25, s24).
+      const run = await createVariant(b, 'w10empty', 'empty-dacl');
+      await evaluateVariant(ctx, b, 'w10empty', 'empty-dacl', run, token);
+      ctx.excluded('null-DACL read-back (NO_ACCESS_CONTROL): excluded from native execution by A-025-03; simulation-only (S3-L25)');
       ctx.note('removal: by the registry cleanup after this body, non-recursively, through the base\'s delete-child right (reported in the fixture accounting)');
       return { outcome: 'PASS' };
     },
@@ -299,7 +297,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
           }
         },
       });
-      b.registerHelperResult('w16', 'private');
+      b.registerHelperResult('w16', 'private', run.result);
       blockedIfNotStarted(run);
       ctx.note(`rename of the pinned parent: ${renameResult}; helper ${describe(run)}`);
       expect(!renamed, 'a pinned ancestor could be renamed (N7)');
@@ -311,7 +309,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const chain = chainIdentities(b.path);
       chain[chain.length - 1] = chainIdentities(b.abs('w16other')).at(-1)!; // as if the base had been swapped after C0
       const run2 = await runHelperDirect(testVariantLauncher(t2.target, 'private', 'none'), chain);
-      b.registerHelperResult('w16b', 'private');
+      b.registerHelperResult('w16b', 'private', run2.result);
       blockedIfNotStarted(run2);
       ctx.note(`swapped-ancestor authorization: ${describe(run2)}`);
       expect(run2.result?.outcome === 'refused' && run2.result.reason === 'ancestor-identity-mismatch', 'an authorization with a different ancestor identity was not refused (N14)');
@@ -350,7 +348,7 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
         return { outcome: 'PASS' };
       }
       const run = await runHelperDirect(l.launcher, chainIdentities(b.path));
-      b.registerHelperResult('w17', 'private');
+      b.registerHelperResult('w17', 'private', run.result);
       blockedIfNotStarted(run);
       ctx.note(`helper: ${describe(run)}`);
       expect(run.result?.outcome === 'refused' && run.result.reason === 'path-not-canonical', 'the short form was not refused as path-not-canonical');
