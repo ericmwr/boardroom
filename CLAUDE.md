@@ -372,6 +372,12 @@ M0A/readiness fixtures are not removed (separate maintenance issue).
 Production contract J, G9, the journal location and readiness are
 unchanged by design R; the contract J amendment (D-3) is separate.
 D-7 (stage C) and D-8 (E-2 (ii), stage D) are not approved.
+Legacy `%TEMP%` entries and Windows CI (005B.3F.3C, proposals only): never
+acknowledge, inspect or remove a legacy entry by prefix; any change to the
+native inventory classification needs its own authorized assignment; never
+add a `.github/workflows` file, start a workflow or change billing settings
+without Eric's authorization, never run `native:s3` or a provider in CI, and
+never report a CI result as native evidence.
 
 Target runtime is Node.js 24 LTS (native TypeScript type stripping, no
 build step). When an assignment changes the harness or the tools, update
