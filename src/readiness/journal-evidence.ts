@@ -19,8 +19,10 @@
  *   3. contract J is evaluated from the probe's access lists and Node's
  *      metadata (owner classes for the ancestors above the profile, A-3A-1;
  *      contract D shape from the profile down to state\ and on the file);
- *   4. only when contract J holds are the journal's bytes read (verified,
- *      bounded, same device and file ID before and after opening);
+ *   4. only when contract J holds are the journal's bytes read, through the
+ *      shared opened-file validation (005B.3D.1, A-024-03): the opened file
+ *      itself must be regular, single-link, within the bound, the same
+ *      object lstat named, read completely and unchanged by the read;
  *   5. G1 to G6 (readiness-view.ts) wrap the read and the work-root
  *      inspection; the work root's marker is read only after its identity
  *      matched the trusted records (work-root.ts, A-019-02).
@@ -265,7 +267,7 @@ export async function evaluateJournalEvidence(i: JournalEvidenceInputs): Promise
     },
     readJournal: async (): Promise<JournalRead> => {
       if (chain.file === 'absent') return { kind: 'absent' };
-      const got = readVerifiedBytes(guardFor(), loc.file, MAX_JOURNAL_BYTES, io);
+      const got = readVerifiedBytes(guardFor(), loc.file, MAX_JOURNAL_BYTES, io, { singleLink: true });
       if (got.reason === 'ok' && got.bytes !== null) {
         bytes = got.bytes;
         return { kind: 'bytes', bytes: got.bytes };

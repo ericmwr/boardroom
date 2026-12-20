@@ -34,8 +34,11 @@ export function filetimeFromUnixNs(ns: bigint): string {
   return (ft < 0n ? 0n : ft).toString();
 }
 
-/** The identity of an object from its bigint lstat (never from a followed link). */
-export function fileIdentityFromStats(st: fs.BigIntStats): FileIdentity {
+/** The fields an identity needs (bigint lstat, or an opened file's bigint fstat). */
+export type IdentityStats = Pick<fs.BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>;
+
+/** The identity of an object from its bigint lstat or its opened descriptor's fstat (never from a followed link). */
+export function fileIdentityFromStats(st: IdentityStats): FileIdentity {
   return { volumeSerial: st.dev.toString(16), fileId: st.ino.toString(16), creationTime: filetimeFromUnixNs(st.birthtimeNs) };
 }
 

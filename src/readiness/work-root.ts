@@ -37,6 +37,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvView } from './env-access.ts';
+import type { OpenedFileOps } from '../workroot/opened-file.ts';
 import { FsGuard, NATIVE_VERIFIED_BYTES_IO, NATIVE_VERIFIED_READ_IO, readVerifiedBytes, readVerifiedFile, type GuardVerdict, type ProbeNode, type ProbeTarget, type VerifiedReadIo } from './fs-guard.ts';
 import { ancestorIdentityFromStats, fileIdentityFromStats } from '../workroot/file-identity.ts';
 import { type AncestorIdentity, ancestorsEqual, identityEquals, MAX_MARKER_BYTES, pathDigestOf, sha256Hex } from '../workroot/journal-schema.ts';
@@ -89,8 +90,13 @@ export interface WorkRootIo extends VerifiedReadIo {
    * it can never establish journal ownership (UNCERTAIN).
    */
   bigStat?(p: string): fs.BigIntStats | null;
-  /** 005B.3D: verified byte read of the marker (see readVerifiedBytes). An io without it never reads the marker. */
-  openReadBytes?(p: string, max: number): { bytes: Uint8Array; identity: string; size: number } | null;
+  /**
+   * 005B.3D.1 (A-024-02): the opened-file operations of the verified marker
+   * read (readVerifiedBytes, opened-file.ts). The marker's identity comes
+   * from the same opened file as its bytes. An io without it never reads
+   * the marker.
+   */
+  openedFile?: OpenedFileOps;
 }
 
 export const NATIVE_WORK_ROOT_IO: WorkRootIo = {
@@ -114,7 +120,7 @@ export const NATIVE_WORK_ROOT_IO: WorkRootIo = {
       return null;
     }
   },
-  openReadBytes: NATIVE_VERIFIED_BYTES_IO.openReadBytes,
+  openedFile: NATIVE_VERIFIED_BYTES_IO.openedFile,
 };
 
 /**
@@ -390,6 +396,13 @@ export interface JournalMergeBasis {
   contractB: 'MET' | 'NOT_MET' | 'UNCERTAIN' | 'NOT_EVALUATED';
   /** The marker as read after the identity matched (strict S2 validation), or not read. */
   marker: { state: MarkerState; reason: string } | null;
+  /**
+   * 005B.3D.1 (A-024-01): where the root-to-leaf walk definitely failed
+   * (a link, reparse point, wrong type or missing component), or null.
+   * Tells the writer's C4 a refuted identity from an unverified one
+   * without any further file-system access.
+   */
+  walkFailure: 'work-root' | 'ancestor' | 'attempts' | null;
 }
 
 export interface PreparedWorkRoot {
@@ -569,6 +582,7 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
   let wVerdict: GuardVerdict | null = null;
   let reachedW = false;
   let missingBelow = false; // the walk stopped at a missing folder: every existing ancestor was scanned
+  let walkFailure: JournalMergeBasis['walkFailure'] = null;
   const depthOf = (idx: number): number => chain.length - 1 - idx;
   const detected = (v: GuardVerdict): string => (v.state === 'link' ? 'a symbolic link or junction (lstat); Boardroom does not follow links' : 'a reparse point (the probe reports the ReparsePoint attribute, which lstat did not report); nothing beneath it was inspected');
   for (let idx = 0; idx < chain.length; idx++) {
@@ -580,8 +594,13 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
       wVerdict = v;
       if (v.state === 'directory') wExists = true;
       else if (v.state === 'absent') wExists = false;
-      else if (v.state === 'link' || v.state === 'reparse-point') rules.set('V7', 'FAIL', `The work root is ${detected(v)}.`);
-      else if (v.state === 'not-a-directory') rules.set('V7', 'FAIL', 'A file exists where the work root should be.');
+      else if (v.state === 'link' || v.state === 'reparse-point') {
+        rules.set('V7', 'FAIL', `The work root is ${detected(v)}.`);
+        walkFailure = 'work-root';
+      } else if (v.state === 'not-a-directory') {
+        rules.set('V7', 'FAIL', 'A file exists where the work root should be.');
+        walkFailure = 'work-root';
+      }
       else rules.set('V7', 'UNCERTAIN', `The work root could not be verified: ${v.reason}`);
       break;
     }
@@ -602,6 +621,7 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
       continue;
     }
     if (v.state === 'absent') missingBelow = true;
+    if (v.state === 'absent' || v.state === 'link' || v.state === 'reparse-point' || v.state === 'not-a-directory') walkFailure = 'ancestor';
     if (v.state === 'absent') rules.set('V9', 'FAIL', idx === chain.length - 2 ? 'The parent folder of the work root does not exist (at most one level may be missing).' : 'More than one level of the work root path is missing.');
     else if (v.state === 'link' || v.state === 'reparse-point') {
       rules.set('V7', 'FAIL', `An ancestor of the work root is ${detected(v)}.`);
@@ -618,7 +638,10 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
     attemptsVerdict = guard.dir(P.join(w, ATTEMPTS_DIR_NAME));
     const st = attemptsVerdict.state;
     attemptsState = st === 'directory' ? 'directory' : st === 'absent' ? 'absent' : st === 'link' ? 'link' : st === 'reparse-point' ? 'reparse-point' : st === 'not-a-directory' ? 'not-a-directory' : 'not-inspected';
-    if (st === 'link' || st === 'reparse-point') rules.set('V7', 'FAIL', `attempts\\ is ${detected(attemptsVerdict)}.`);
+    if (st === 'link' || st === 'reparse-point') {
+      rules.set('V7', 'FAIL', `attempts\\ is ${detected(attemptsVerdict)}.`);
+      walkFailure = 'attempts';
+    }
     else if (attemptsState === 'not-inspected') rules.set('V7', 'UNCERTAIN', `attempts\\ could not be verified: ${attemptsVerdict.reason}`);
   }
 
@@ -636,7 +659,7 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
   if (walkFailed) {
     r.rules = rules.list();
     const first = rules.firstWith('FAIL')!;
-    const journal: JournalMergeBasis | null = s.journal === null ? null : { disk: { path: 'uncertain', reason: 'the path failed the S2 rules' }, rulesInvalid: true, uncertain: null, existence: null, ancestorOwners: 'not-evaluated', contractA: 'NOT_EVALUATED', contractB: 'NOT_EVALUATED', marker: null };
+    const journal: JournalMergeBasis | null = s.journal === null ? null : { disk: { path: 'uncertain', reason: 'the path failed the S2 rules' }, rulesInvalid: true, uncertain: null, existence: null, ancestorOwners: 'not-evaluated', contractA: 'NOT_EVALUATED', contractB: 'NOT_EVALUATED', marker: null, walkFailure };
     return { report: { ...r, status: 'INVALID', reason: `${first.id}: ${first.detail}` }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow, journal };
   }
 
@@ -816,6 +839,7 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
       contractA: r.contractA?.outcome ?? 'NOT_EVALUATED',
       contractB: r.attempts.contract?.outcome ?? 'NOT_EVALUATED',
       marker: journalMarker,
+      walkFailure,
     };
   }
   return { report: { ...r, status, reason }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow, journal: basis };
@@ -870,13 +894,14 @@ function journalDiskObservation(x: {
   if (x.entries.includes(WORK_ROOT_MARKER_FILE)) {
     const sel = x.selection;
     const matches = sel.kind === 'live' && sel.root.created !== null && identityEquals(identity, sel.root.created.identity) && ancestorsEqual(ancestors, sel.root.intent.ancestorIdentities);
-    if (!matches || x.io.openReadBytes === undefined) {
+    if (!matches || x.io.openedFile === undefined) {
       // Not read: the identity did not match a live rootId (the classification never consults the marker then).
       marker = { state: 'unproven', reason: 'not-plain' };
     } else {
       const mp = x.P.join(x.w, WORK_ROOT_MARKER_FILE);
-      const got = readVerifiedBytes(x.guard, mp, MAX_MARKER_BYTES, { leafIdentity: x.io.leafIdentity, openReadBytes: x.io.openReadBytes });
-      const mst = got.bytes === null ? null : x.io.bigStat(mp);
+      // A-024-02: bytes and identity from the same opened file (single link, bounded, unchanged during the read).
+      const got = readVerifiedBytes(x.guard, mp, MAX_MARKER_BYTES, { openedFile: x.io.openedFile }, { singleLink: true });
+      const mst = got.stats;
       if (got.bytes === null || mst === null) {
         marker = { state: 'unproven', reason: got.verdict.state === 'file' ? 'partial' : 'not-plain' };
         report = { state: 'malformed', reason: `The marker is not a verified regular file of at most ${MAX_MARKER_BYTES} bytes; it was not read.` };

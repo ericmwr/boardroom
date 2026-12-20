@@ -18,7 +18,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const SRC = path.join(REPO, 'src', 'workroot');
 const sources = fs.readdirSync(SRC).filter((f) => f.endsWith('.ts')).map((f) => ({ f, text: fs.readFileSync(path.join(SRC, f), 'utf8') }));
 
-const PURE = ['creation.ts', 'helper-protocol.ts', 'journal-schema.ts', 'journal.ts', 'readiness-view.ts', 'replay.ts'];
+const PURE = ['creation.ts', 'helper-protocol.ts', 'journal-schema.ts', 'journal.ts', 'opened-file.ts', 'readiness-view.ts', 'replay.ts'];
 
 test('S3.1 boundaries (updated 005B.3D): the journal, replay and creation logic never touches the file system or starts a process', () => {
   assert.deepEqual(sources.map((s) => s.f).sort(), [...PURE, 'file-identity.ts', 'helper-native.ts', 'integration.ts', 'journal-file.ts', 'journal-location.ts', 'writer-lock.ts'].sort());
@@ -70,12 +70,12 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   }
 });
 
-test('S3.1 boundaries (updated 005B.3D): no new dependency; readiness tool 0.4.0, schema 4; only readiness modules use the S3 modules', () => {
+test('S3.1 boundaries (updated 005B.3D.1): no new dependency; readiness tool 0.4.1, schema 4; only readiness modules use the S3 modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
-  assert.equal(READINESS_TOOL_VERSION, '0.4.0');
-  assert.equal(READINESS_ASSIGNMENT_ID, '005B.3D');
+  assert.equal(READINESS_TOOL_VERSION, '0.4.1');
+  assert.equal(READINESS_ASSIGNMENT_ID, '005B.3D.1');
   assert.equal(READINESS_SCHEMA_VERSION, 4);
   const users = new Map<string, string[]>();
   for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {
@@ -86,7 +86,8 @@ test('S3.1 boundaries (updated 005B.3D): no new dependency; readiness tool 0.4.0
   }
   assert.deepEqual(Object.fromEntries(users), {
     'src/readiness/journal-evidence.ts': ['journal', 'journal-location', 'journal-schema', 'readiness-view', 'replay', 'writer-lock'],
-    'src/readiness/work-root.ts': ['file-identity', 'journal-schema', 'replay'],
+    'src/readiness/work-root.ts': ['file-identity', 'journal-schema', 'opened-file', 'replay'],
+    'src/readiness/fs-guard.ts': ['opened-file'],
     'src/readiness/assess.ts': ['writer-lock'],
     'tools/readiness/run.ts': ['writer-lock'],
   });

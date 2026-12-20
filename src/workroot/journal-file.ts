@@ -18,9 +18,12 @@
  *     production) and, as the second detection, Node's lstat of every
  *     existing component (plain folder, not a link) and of the file
  *     (regular, not a link, one link, at most 1 MiB);
- *   - bounded reads: at most MAX_JOURNAL_BYTES + 1 bytes are read; the
- *     opened file must be the object lstat named (device and file ID) and
- *     the bytes read must equal its size;
+ *   - bounded reads (005B.3D.1, A-024-03): through the shared opened-file
+ *     validation (opened-file.ts), the same rules readiness uses: the
+ *     opened descriptor itself must be a regular file with one link,
+ *     within MAX_JOURNAL_BYTES, the object lstat named (volume, file ID,
+ *     creation time), read completely, and unchanged after the read; a
+ *     journal over the bound is refused before any byte is read;
  *   - file identity: the identity read at T3 is pinned; every append opens
  *     the file again and refuses unless it is the same object, still has
  *     one link and still has exactly the size this writer expects
@@ -40,6 +43,7 @@ import type { JournalStore } from './creation.ts';
 import type { ContractJEvidence } from './journal.ts';
 import type { JournalLocation } from './journal-location.ts';
 import { MAX_JOURNAL_BYTES, MAX_RECORD_BYTES } from './journal-schema.ts';
+import { type OpenedFileOps, type OpenedReadRefusal, readOpenedFile } from './opened-file.ts';
 
 /** File operations the store uses (injected by fault tests; production uses node:fs). */
 export interface JournalFsOps {
@@ -77,6 +81,10 @@ export type JournalStoreErrorCode =
   | 'state-folder-not-plain'
   | 'journal-not-regular'
   | 'journal-hard-linked'
+  | 'journal-link-count-unavailable'
+  | 'journal-identity-unavailable'
+  | 'journal-over-bound'
+  | 'journal-open-failed'
   | 'journal-changed'
   | 'journal-short-read'
   | 'journal-not-read'
@@ -110,12 +118,25 @@ export interface FileJournalStoreOptions {
   fsOps?: JournalFsOps;
 }
 
+/** Opened-file refusals as store error codes (absent is not an error: the journal does not exist). */
+const STORE_CODE: Record<Exclude<OpenedReadRefusal, 'absent'>, JournalStoreErrorCode> = {
+  'not-regular': 'journal-not-regular',
+  'identity-unavailable': 'journal-identity-unavailable',
+  'link-count-unavailable': 'journal-link-count-unavailable',
+  'hard-linked': 'journal-hard-linked',
+  'over-bound': 'journal-over-bound',
+  'open-failed': 'journal-open-failed',
+  'changed-before-open': 'journal-changed',
+  'changed-during-read': 'journal-changed',
+  'short-read': 'journal-short-read',
+};
+
 export class FileJournalStore implements JournalStore {
   private readonly loc: JournalLocation;
   private readonly fsx: JournalFsOps;
   private readonly chainVerdict: () => Promise<ContractJEvidence>;
   private readonly mayCreateFolders: boolean;
-  private pinned: { dev: bigint; ino: bigint } | null = null;
+  private pinned: { dev: bigint; ino: bigint; birthtimeNs: bigint } | null = null;
   private expectedSize = 0n;
   private fd: number | null = null;
   /** Every file-system operation, in order (for ordering tests; never contains content). */
@@ -170,6 +191,7 @@ export class FileJournalStore implements JournalStore {
     if (f.isSymbolicLink()) return { status: 'fails', reason: 'reparse-point' };
     if (!f.isFile()) return { status: 'fails', reason: 'not-regular-file' };
     if (f.nlink !== 1n) return { status: 'fails', reason: 'hard-link' };
+    if (f.size > BigInt(MAX_JOURNAL_BYTES)) return { status: 'fails', reason: 'oversize' };
     return { status: 'holds' };
   }
 
@@ -193,35 +215,46 @@ export class FileJournalStore implements JournalStore {
     }
   }
 
-  /** T3: bounded, identity-checked read of the whole journal; null when it does not exist. Pins the identity. */
+  /** The store's file operations as the shared opened-file validation needs them (every call logged). */
+  private openedOps(): OpenedFileOps {
+    return {
+      lstat: (p) => {
+        this.log.push(`lstat ${p}`);
+        return this.fsx.lstat(p);
+      },
+      openRead: (p) => {
+        this.log.push(`open-read ${p}`);
+        return this.fsx.open(p, READ_FLAGS);
+      },
+      fstat: (fd) => {
+        this.log.push('fstat');
+        return this.fsx.fstat(fd);
+      },
+      read: (fd, buf, offset, length, position) => {
+        this.log.push('read');
+        return this.fsx.read(fd, buf, offset, length, position);
+      },
+      close: (fd) => {
+        this.log.push('close');
+        this.fsx.close(fd);
+      },
+    };
+  }
+
+  /**
+   * T3: bounded, identity-checked read of the whole journal; null when it
+   * does not exist. Pins the opened file's identity and size (A-024-03).
+   */
   async read(): Promise<Uint8Array | null> {
-    const st = this.lstatOrNull(this.loc.file);
-    if (st === null) {
+    const r = readOpenedFile(this.openedOps(), this.loc.file, { max: MAX_JOURNAL_BYTES, singleLink: true });
+    if (!r.ok) {
       this.pinned = null;
-      return null;
+      if (r.reason === 'absent') return null;
+      throw new JournalStoreError(STORE_CODE[r.reason]);
     }
-    if (st.isSymbolicLink() || !st.isFile()) throw new JournalStoreError('journal-not-regular');
-    if (st.nlink !== 1n) throw new JournalStoreError('journal-hard-linked');
-    this.log.push(`open-read ${this.loc.file}`);
-    const fd = this.fsx.open(this.loc.file, READ_FLAGS);
-    try {
-      const fst = this.fsx.fstat(fd);
-      if (fst.dev !== st.dev || fst.ino !== st.ino || !fst.isFile()) throw new JournalStoreError('journal-changed');
-      const want = fst.size > BigInt(MAX_JOURNAL_BYTES) ? MAX_JOURNAL_BYTES + 1 : Number(fst.size);
-      const buf = new Uint8Array(want);
-      let off = 0;
-      while (off < want) {
-        const n = this.fsx.read(fd, buf, off, want - off, off);
-        if (n === 0) break;
-        off += n;
-      }
-      if (off !== want) throw new JournalStoreError('journal-short-read');
-      this.pinned = { dev: fst.dev, ino: fst.ino };
-      this.expectedSize = BigInt(want);
-      return buf;
-    } finally {
-      this.fsx.close(fd);
-    }
+    this.pinned = { dev: r.stats.dev, ino: r.stats.ino, birthtimeNs: r.stats.birthtimeNs };
+    this.expectedSize = r.stats.size;
+    return r.bytes;
   }
 
   /** T2: the empty journal, created exclusively; flushed before it is used. */
@@ -244,7 +277,7 @@ export class FileJournalStore implements JournalStore {
     const fd = this.fsx.open(this.loc.file, APPEND_FLAGS);
     try {
       const fst = this.fsx.fstat(fd);
-      if (fst.dev !== this.pinned.dev || fst.ino !== this.pinned.ino || !fst.isFile()) throw new JournalStoreError('journal-changed');
+      if (fst.dev !== this.pinned.dev || fst.ino !== this.pinned.ino || fst.birthtimeNs !== this.pinned.birthtimeNs || !fst.isFile()) throw new JournalStoreError('journal-changed');
       if (fst.nlink !== 1n) throw new JournalStoreError('journal-hard-linked');
       if (fst.size !== this.expectedSize) throw new JournalStoreError('journal-changed');
       let off = 0;

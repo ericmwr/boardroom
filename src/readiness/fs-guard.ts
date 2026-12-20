@@ -25,6 +25,7 @@
  */
 import fs from 'node:fs';
 import type path from 'node:path';
+import { type OpenedFileOps, type OpenedReadRefusal, type OpenedStats, readOpenedFile } from '../workroot/opened-file.ts';
 import { ATTRIBUTE_DIRECTORY, ATTRIBUTE_REPARSE_POINT, type SecurityPathResult, type SecurityProbeResult } from './metadata-probe.ts';
 
 type PathApi = typeof path.posix;
@@ -313,52 +314,40 @@ export function readVerifiedFile(guard: FsGuard, p: string, max: number, io: Ver
 
 /** File operations of a verified byte read (injectable for confined tests). */
 export interface VerifiedBytesIo {
-  /** "dev:ino" of the path itself (not following a link) when it is a regular file, or null. */
-  leafIdentity(p: string): string | null;
-  /** Opens and reads at most `max` bytes; returns the bytes, the opened file's own "dev:ino" and its size, or null. */
-  openReadBytes(p: string, max: number): { bytes: Uint8Array; identity: string; size: number } | null;
+  /** 005B.3D.1: the opened-file operations of the shared validation (opened-file.ts). */
+  openedFile: OpenedFileOps;
 }
 
-export const NATIVE_VERIFIED_BYTES_IO: VerifiedBytesIo = {
-  leafIdentity: NATIVE_VERIFIED_READ_IO.leafIdentity,
-  openReadBytes: (p, max) => {
-    let fd: number | null = null;
-    try {
-      fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-      const st = fs.fstatSync(fd, { bigint: true });
-      if (!st.isFile() || st.size > BigInt(max)) return null;
-      const buf = Buffer.alloc(Number(st.size));
-      let off = 0;
-      while (off < buf.length) {
-        const n = fs.readSync(fd, buf, off, buf.length - off, off);
-        if (n === 0) break;
-        off += n;
-      }
-      return { bytes: buf.subarray(0, off), identity: `${st.dev}:${st.ino}`, size: Number(st.size) };
-    } catch {
-      return null;
-    } finally {
-      if (fd !== null) fs.closeSync(fd);
-    }
-  },
+/** node:fs for the shared opened-file validation (bigint stats; no final link followed where supported). */
+export const NATIVE_OPENED_FILE_OPS: OpenedFileOps = {
+  lstat: (p) => fs.lstatSync(p, { bigint: true }),
+  openRead: (p) => fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)),
+  fstat: (fd) => fs.fstatSync(fd, { bigint: true }),
+  read: (fd, buf, offset, length, position) => fs.readSync(fd, buf, offset, length, position),
+  close: (fd) => fs.closeSync(fd),
 };
 
+export const NATIVE_VERIFIED_BYTES_IO: VerifiedBytesIo = { openedFile: NATIVE_OPENED_FILE_OPS };
+
+export type VerifiedBytesReason = 'ok' | 'not-a-verified-file' | OpenedReadRefusal;
+
 /**
- * 005B.3D: the bytes of a file, read only after the guard established it as
- * a regular file that passed every detection, and only when the opened file
- * is the same object (device and file ID before and after opening), within
- * the bound, and read completely (bytes read equal its size). Used for the
- * work-root journal (G3); nothing else.
+ * 005B.3D (journal) and 005B.3D.1 (marker; A-024-02, A-024-03): the bytes
+ * of a file, read only after the guard established it as a regular file
+ * that passed every detection (its parent first, root to leaf), and only
+ * through the shared opened-file validation: the opened descriptor must be
+ * the same object (volume, file ID, creation time), a regular file, single
+ * link where required, within the bound, read completely and unchanged
+ * after the read. The returned stats are the opened file's own: the
+ * identity of the bytes returned. Nothing is opened when the guard or the
+ * path's own metadata already refuses.
  */
-export function readVerifiedBytes(guard: FsGuard, p: string, max: number, io: VerifiedBytesIo): { verdict: GuardVerdict; bytes: Uint8Array | null; reason: 'ok' | 'not-a-verified-file' | 'over-bound' | 'identity' | 'short-read' } {
+export function readVerifiedBytes(guard: FsGuard, p: string, max: number, io: VerifiedBytesIo, o: { singleLink: boolean }): { verdict: GuardVerdict; bytes: Uint8Array | null; stats: OpenedStats | null; reason: VerifiedBytesReason } {
   const verdict = guard.leaf(p);
-  if (verdict.state !== 'file' || verdict.stats === null) return { verdict, bytes: null, reason: 'not-a-verified-file' };
-  if (verdict.stats.size > max) return { verdict, bytes: null, reason: 'over-bound' };
-  const before = io.leafIdentity(p);
-  if (before === null) return { verdict, bytes: null, reason: 'identity' };
-  const got = io.openReadBytes(p, max);
-  if (got === null) return { verdict, bytes: null, reason: 'identity' };
-  if (got.identity !== before) return { verdict, bytes: null, reason: 'identity' };
-  if (got.bytes.length !== got.size) return { verdict, bytes: null, reason: 'short-read' };
-  return { verdict, bytes: got.bytes, reason: 'ok' };
+  if (verdict.state !== 'file' || verdict.stats === null) return { verdict, bytes: null, stats: null, reason: 'not-a-verified-file' };
+  if (verdict.stats.size > max) return { verdict, bytes: null, stats: null, reason: 'over-bound' };
+  if (o.singleLink && verdict.stats.nlink !== 1) return { verdict, bytes: null, stats: null, reason: 'hard-linked' };
+  const got = readOpenedFile(io.openedFile, p, { max, singleLink: o.singleLink });
+  if (!got.ok) return { verdict, bytes: null, stats: null, reason: got.reason };
+  return { verdict, bytes: got.bytes, stats: got.stats, reason: 'ok' };
 }

@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import { assessReadiness } from '../../../src/readiness/assess.ts';
 import { createEnvView } from '../../../src/readiness/env-access.ts';
 import { probeContractJ } from '../../../src/readiness/journal-evidence.ts';
-import { workRootPathDigest } from '../../../src/readiness/work-root.ts';
+import type { MetadataProbe } from '../../../src/readiness/metadata-probe.ts';
+import { type WorkRootIo, workRootPathDigest } from '../../../src/readiness/work-root.ts';
 import { runWorkRootTransaction, type TransactionResult, type WorkRootPorts } from '../../../src/workroot/creation.ts';
 import { createProductionHelperLauncher, type SpawnFunction } from '../../../src/workroot/helper-native.ts';
 import { buildWorkRootPorts, NODE_WORK_ROOT_WRITE_IO, type WorkRootWriteIo } from '../../../src/workroot/integration.ts';
@@ -42,7 +43,19 @@ export interface World {
 }
 
 /** A complete integration world inside one disposable fixture. */
-export function world(prefix: string, o: { security?: SecurityFixtureOptions; helperSddl?: string; workRoot?: string; helperChain?: (w: FakeWindows) => string[]; shareWith?: World; rootId?: string } = {}): World {
+/**
+ * 005B.3D.1: hooks that wrap the ports' read-only file-system access, probe
+ * and writes (operation recording and fault injection). `after()` is true
+ * once the helper process has been started (post-creation observations).
+ * The journal store keeps the unwrapped probe.
+ */
+export interface WorldWrap {
+  io?: (io: WorkRootIo, after: () => boolean) => WorkRootIo;
+  probe?: (probe: MetadataProbe, after: () => boolean) => MetadataProbe;
+  write?: (write: WorkRootWriteIo, after: () => boolean) => WorkRootWriteIo;
+}
+
+export function world(prefix: string, o: { security?: SecurityFixtureOptions; helperSddl?: string; workRoot?: string; helperChain?: (w: FakeWindows) => string[]; shareWith?: World; rootId?: string; wrap?: WorldWrap } = {}): World {
   const w = o.shareWith?.w ?? fakeWindows(prefix);
   const drive = driveOf(w);
   const workRoot = o.workRoot ?? WORK_ROOT;
@@ -63,8 +76,8 @@ export function world(prefix: string, o: { security?: SecurityFixtureOptions; he
   const write: WorkRootWriteIo = {
     mkdirExclusive: (p) => NODE_WORK_ROOT_WRITE_IO.mkdirExclusive(drive.hostOf(p)),
     createExclusiveFile: (p, b) => NODE_WORK_ROOT_WRITE_IO.createExclusiveFile(drive.hostOf(p), b),
-    readBack: (p, max) => NODE_WORK_ROOT_WRITE_IO.readBack(drive.hostOf(p), max),
   };
+  const after = () => spawned.count > 0;
   const ports = buildWorkRootPorts({
     workRoot,
     env: createEnvView(w.env, 'win32'),
@@ -72,9 +85,9 @@ export function world(prefix: string, o: { security?: SecurityFixtureOptions; he
     repoRoot: REPO_ROOT,
     providersRoot: null,
     homePaths: [],
-    probe,
-    io: drive,
-    write,
+    probe: o.wrap?.probe?.(probe, after) ?? probe,
+    io: o.wrap?.io?.(drive, after) ?? drive,
+    write: o.wrap?.write?.(write, after) ?? write,
     store,
     lock: locks.provider('writer'),
     helper: launcher.launcher,

@@ -400,12 +400,13 @@ export function fixtureDriveIo(base: string): WorkRootIo & { hostOf: (p: string)
         return null;
       }
     },
-    openReadBytes: (p, max) => {
-      try {
-        return NATIVE_VERIFIED_BYTES_IO.openReadBytes(hostOf(p), max);
-      } catch {
-        return null;
-      }
+    // 005B.3D.1: the shared opened-file validation, on the simulated drive only.
+    openedFile: {
+      lstat: (p) => NATIVE_VERIFIED_BYTES_IO.openedFile.lstat(hostOf(p)),
+      openRead: (p) => NATIVE_VERIFIED_BYTES_IO.openedFile.openRead(hostOf(p)),
+      fstat: (fd) => NATIVE_VERIFIED_BYTES_IO.openedFile.fstat(fd),
+      read: (fd, buf, off, len, pos) => NATIVE_VERIFIED_BYTES_IO.openedFile.read(fd, buf, off, len, pos),
+      close: (fd) => NATIVE_VERIFIED_BYTES_IO.openedFile.close(fd),
     },
   };
 }
