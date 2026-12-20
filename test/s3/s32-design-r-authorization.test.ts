@@ -14,6 +14,7 @@ import { NATIVE_DESCRIPTORS } from '../native-s3/support/descriptors.ts';
 import { activateDescriptorPolicy, guardDescriptor, resetDescriptorPolicy, STAGE_DESCRIPTORS } from '../native-s3/support/descriptor-guard.ts';
 import { evaluateGate, type NativeAuthorization } from '../native-s3/support/gate.ts';
 import { testVariantLauncher } from '../native-s3/support/native-env.ts';
+import { hostPathOf, listRepoFiles, toRepoPath } from './support/repo-paths.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..', '..');
 const FP = '0123456789abcdef';
@@ -22,7 +23,7 @@ const ALL = ['private', 'extra-users-read', 'not-protected', 'null-dacl', 'empty
 
 function auth(stage: 'A' | 'B' | 'C' | 'D' | 'E'): NativeAuthorization {
   const argv = { A: ['--stage', 'A'], B: ['--stage', 'B', '--confirm-read-only'], C: ['--stage', 'C', `--confirm-native-run=${FP}`, `--stage-c-private-creation-approved=${FP}:${HP}`], D: ['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`], E: ['--stage', 'E'] }[stage];
-  const g = evaluateGate({ platform: 'win32', argv, env: { npm_lifecycle_event: 'native:s3' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), testHelper: { sha256Prefix: HP, pinMatches: true } });
+  const g = evaluateGate({ platform: 'win32', argv, env: { npm_lifecycle_event: 'native:s3', npm_lifecycle_script: 'node tools/native-s3/run.ts' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), testHelper: { sha256Prefix: HP, pinMatches: true } });
   assert.ok(g.ok && !g.list, stage);
   return g.auth;
 }
@@ -62,7 +63,7 @@ test('T-13 the null DACL is never selectable natively: no stage policy, no launc
   } finally {
     resetDescriptorPolicy();
   }
-  const g = evaluateGate({ platform: 'win32', argv: ['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`, '--null-dacl'], env: { npm_lifecycle_event: 'native:s3', BOARDROOM_NULL_DACL: '1' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), testHelper: { sha256Prefix: HP, pinMatches: true } });
+  const g = evaluateGate({ platform: 'win32', argv: ['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`, '--null-dacl'], env: { npm_lifecycle_event: 'native:s3', npm_lifecycle_script: 'node tools/native-s3/run.ts', BOARDROOM_NULL_DACL: '1' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), testHelper: { sha256Prefix: HP, pinMatches: true } });
   assert.equal(g.ok, false);
   for (const f of fs.readdirSync(path.join(REPO, 'test', 'native-s3'), { recursive: true }) as string[]) {
     if (!f.endsWith('.ts')) continue;
@@ -76,8 +77,9 @@ test('stages A, B and E never create a run container or a case base; only the ru
     const t = fs.readFileSync(path.join(dir, f), 'utf8');
     assert.doesNotMatch(t, /createRunContainer|createCaseBase|createPrivate\(|windowsContainerRemovePorts|mkdirSync|rmdirSync/, f);
   }
-  const users = (fs.readdirSync(path.join(REPO, 'test'), { recursive: true }) as string[]).concat((fs.readdirSync(path.join(REPO, 'tools'), { recursive: true }) as string[]).map((x) => `../tools/${x}`)).filter((f) => f.endsWith('.ts') && !f.startsWith('s3/') && !f.includes('support/container.ts'));
-  const creators = users.filter((f) => /createRunContainer\(|createCaseBase\(/.test(fs.readFileSync(path.join(REPO, 'test', f), 'utf8')));
+  // 005B.3F.3A (A-028-04): entries are normalized to '/' before any comparison (Node lists them with the host separator).
+  const users = listRepoFiles(path.join(REPO, 'test')).concat(listRepoFiles(path.join(REPO, 'tools')).map((x) => `../tools/${x}`)).filter((f) => f.endsWith('.ts') && !f.startsWith('s3/') && !f.includes('support/container.ts'));
+  const creators = users.filter((f) => /createRunContainer\(|createCaseBase\(/.test(fs.readFileSync(hostPathOf(path.join(REPO, 'test'), f), 'utf8')));
   assert.deepEqual(creators.sort(), ['../tools/native-s3/run.ts'], 'outside the cloud simulations, only the native runner creates fixtures');
   const run = fs.readFileSync(path.join(REPO, 'tools', 'native-s3', 'run.ts'), 'utf8');
   assert.match(run, /if \(stop === null && createsFixtures\) \{/, 'the container is prepared only for stages C and D');
@@ -90,7 +92,7 @@ test('the stage C approval is a separate, explicit confirmation bound to the fin
   const c = auth('C');
   assert.deepEqual({ ...c.stageCPrivateCreation }, { fingerprint: FP, testHelperSha256Prefix: HP });
   assert.equal(auth('D').stageCPrivateCreation, undefined);
-  const base = { platform: 'win32' as const, env: { npm_lifecycle_event: 'native:s3' }, fingerprint: FP, stageCPassed: () => ({ ok: true as const }), testHelper: { sha256Prefix: HP, pinMatches: true } };
+  const base = { platform: 'win32' as const, env: { npm_lifecycle_event: 'native:s3', npm_lifecycle_script: 'node tools/native-s3/run.ts' }, fingerprint: FP, stageCPassed: () => ({ ok: true as const }), testHelper: { sha256Prefix: HP, pinMatches: true } };
   // The native-run confirmation alone is not enough, and the approval alone is not enough.
   assert.equal(evaluateGate({ ...base, argv: ['--stage', 'C', `--confirm-native-run=${FP}`] }).ok, false);
   assert.equal(evaluateGate({ ...base, argv: ['--stage', 'C', `--stage-c-private-creation-approved=${FP}:${HP}`] }).ok, false);
@@ -98,4 +100,21 @@ test('the stage C approval is a separate, explicit confirmation bound to the fin
   const g = evaluateGate({ ...base, argv: ['--stage', 'C', `--confirm-native-run=${FP}`, `--stage-c-private-creation-approved=${FP}:${HP}`], testHelper: { sha256Prefix: '9999888877776666', pinMatches: true } });
   assert.equal(g.ok, false);
   assert.match((g as { reason: string }).reason, /another test-variant helper/);
+});
+
+test('A-028-04 repository paths: both separator styles normalize to one form before matching', () => {
+  for (const [given, want] of [
+    ['s3\\s33-review-027.test.ts', 's3/s33-review-027.test.ts'],
+    ['s3/s33-review-027.test.ts', 's3/s33-review-027.test.ts'],
+    ['native-s3\\support\\container.ts', 'native-s3/support/container.ts'],
+    ['../tools/native-s3\\run.ts', '../tools/native-s3/run.ts'],
+    ['.\\s3\\x.ts', 's3/x.ts'],
+    ['s3//x.ts', 's3/x.ts'],
+  ] as const) assert.equal(toRepoPath(given), want, given);
+  // The exact entries Native Windows Regression Run 1 reported as unexpected now match the filters.
+  const windowsListing = ['s3\\s31-design-r-container.test.ts', 's3\\s33-review-027.test.ts', 'native-s3\\support\\container.ts', 'native-s3\\cases\\stage-c.ts'].map(toRepoPath);
+  assert.deepEqual(windowsListing.filter((f) => !f.startsWith('s3/') && !f.includes('support/container.ts')), ['native-s3/cases/stage-c.ts']);
+  assert.equal(toRepoPath(`..${'\\'}tools${'\\'}native-s3${'\\'}run.ts`), '../tools/native-s3/run.ts');
+  // The listing helper itself returns '/' form on this host.
+  for (const f of listRepoFiles(path.join(REPO, 'test', 'native-s3'))) assert.doesNotMatch(f, /\\/, f);
 });

@@ -7,13 +7,17 @@
  * `npm run native:s3` after their authorization).
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import hostFs from 'node:fs';
+import nodePath from 'node:path';
 import test from 'node:test';
 import { BASE_PREFIX, createFixtureBase, folderPrivacy, helperTargetInsideBase, type LedgerEvent, restoreFixtureBase, verifyTemp, type VerifiedTemp } from '../native-s3/support/boundary.ts';
 import { cleanupBase } from '../native-s3/support/cleanup.ts';
 import { type Call, fakeTemp, faults, FOREIGN_SDDL, posixPorts, removeTemp, SHARED_SDDL, TOKEN } from './support/native-fixture-ports.ts';
 import { exclusiveWrite } from '../native-s3/support/exclusive-file.ts';
+import { sfs, simCreator } from './support/sim-namespace.ts';
+
+/** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
+const path = nodePath.posix;
 
 async function setup(mod: (f: ReturnType<typeof faults>, temp: string) => void = () => undefined) {
   const temp = fakeTemp();
@@ -70,14 +74,14 @@ test('S3-L39 temporary folder refusals: resolution, links, either detection, own
     const s = await setup();
     try {
       const link = path.join(s.temp, 'lnk');
-      fs.mkdirSync(path.join(s.temp, 'real'));
-      fs.symlinkSync(path.join(s.temp, 'real'), link);
+      sfs.mkdirSync(path.join(s.temp, 'real'));
+      sfs.symlinkSync(path.join(s.temp, 'real'), link);
       const p = posixPorts(link, s.f);
       p.realpath = (x) => x; // even if resolution were fooled, lstat of the component itself refuses
       const v = await verifyTemp(p);
       assert.equal(v.ok, false);
       assert.match((v as { reason: string }).reason, /not a plain directory \(link\)/);
-      fs.unlinkSync(link);
+      sfs.unlinkSync(link);
     } finally {
       s.done();
     }
@@ -140,13 +144,13 @@ test('S3-L39 base: a pre-existing folder of the same name is never used, never e
     const t = await verified(s.ports);
     const name = `${BASE_PREFIX}${'P'.repeat(24)}`;
     s.f.suffix = () => 'P'.repeat(24);
-    fs.mkdirSync(path.join(s.temp, name));
-    fs.writeFileSync(path.join(s.temp, name, 'someone-elses.txt'), 'keep');
+    sfs.mkdirSync(path.join(s.temp, name));
+    sfs.writeFileSync(path.join(s.temp, name, 'someone-elses.txt'), 'keep');
     const r = await createFixtureBase(s.ports, t);
     assert.equal(r.ok, false);
     assert.match((r as { reason: string }).reason, /could not be created exclusively \(EEXIST\)/);
     assert.equal((r as { created: unknown }).created, null, 'nothing is registered for cleanup');
-    assert.equal(fs.readFileSync(path.join(s.temp, name, 'someone-elses.txt'), 'utf8'), 'keep');
+    assert.equal(sfs.readFileSync(path.join(s.temp, name, 'someone-elses.txt'), 'utf8'), 'keep');
     assert.ok(!s.calls.some((c) => c.path.startsWith(path.join(s.temp, name)) && c.op !== 'mkdir'), 'the existing folder is not inspected or entered');
   } finally {
     s.done();
@@ -175,7 +179,7 @@ test('S3-L39 base refusals after creation: the empty base is registered, refused
         s.f.reparse.clear(); // the probe-only reparse fact was the refusal reason; a real POSIX folder underneath
         const c = await cleanupBase(created, s.ports);
         assert.equal(c.complete, true);
-        assert.equal(fs.existsSync(path.join(s.temp, name)), false);
+        assert.equal(sfs.existsSync(path.join(s.temp, name)), false);
       } finally {
         s.done();
       }
@@ -246,17 +250,17 @@ test('S3-L39 runtime check before every mutation: names, registered parents, ide
   await t.test('the parent must be a registered directory with its registered identity', () =>
     withBase(async (b, s) => {
       assert.match(b.checkBeforeMutation('x/y') ?? '', /not a registered directory/);
-      fs.mkdirSync(path.join(b.path, 'stranger')); // made by someone else: never a parent
+      sfs.mkdirSync(path.join(b.path, 'stranger')); // made by someone else: never a parent
       assert.match(b.checkBeforeMutation('stranger/y') ?? '', /not a registered directory/);
-      fs.rmdirSync(path.join(b.path, 'stranger'));
+      sfs.rmdirSync(path.join(b.path, 'stranger'));
       assert.equal(b.mkdir('d').ok, true);
       assert.equal(b.checkBeforeMutation('d/y'), null);
-      fs.rmdirSync(path.join(b.path, 'd'));
-      fs.mkdirSync(path.join(b.path, 'd')); // replaced: same name, new identity
+      sfs.rmdirSync(path.join(b.path, 'd'));
+      sfs.mkdirSync(path.join(b.path, 'd')); // replaced: same name, new identity
       assert.match(b.checkBeforeMutation('d/y') ?? '', /registered parent identity changed/);
       const r = b.mkdir('d/y');
       assert.equal(r.ok, false, 'no mutation after a failed check');
-      assert.equal(fs.existsSync(path.join(b.path, 'd', 'y')), false);
+      assert.equal(sfs.existsSync(path.join(b.path, 'd', 'y')), false);
       void s;
     }));
   await t.test('a duplicate name is refused', () =>
@@ -273,34 +277,34 @@ test('S3-L39 runtime check before every mutation: names, registered parents, ide
       assert.match(b.mkdir('x').ok ? '' : 'refused', /refused/);
       s.f.lstatError.clear();
       const moved = `${b.path}-moved`;
-      fs.renameSync(b.path, moved);
-      fs.mkdirSync(b.path);
+      sfs.renameSync(b.path, moved);
+      sfs.mkdirSync(b.path);
       assert.match(b.checkBeforeMutation('x') ?? '', /fixture base identity changed/);
-      fs.rmdirSync(b.path);
-      fs.renameSync(moved, b.path);
+      sfs.rmdirSync(b.path);
+      sfs.renameSync(moved, b.path);
       assert.equal(b.checkBeforeMutation('x'), null);
     }));
   await t.test('files: exclusive creation, registered with identity', () =>
     withBase(async (b) => {
-      const r = b.createFile('f.txt', exclusiveWrite('x'));
+      const r = b.createFile('f.txt', simCreator(exclusiveWrite('x')));
       assert.equal(r.ok, true);
-      const again = b.createFile('f.txt', exclusiveWrite('y'));
+      const again = b.createFile('f.txt', simCreator(exclusiveWrite('y')));
       assert.equal(again.ok, false);
-      assert.equal(fs.readFileSync(b.abs('f.txt'), 'utf8'), 'x');
+      assert.equal(sfs.readFileSync(b.abs('f.txt'), 'utf8'), 'x');
     }));
 });
 
 test('S3-L39 links: only to a registered sibling of the same folder (never a volume, drive root or real folder)', () =>
   withBase(async (b) => {
-    const mk = (target: string, link: string) => fs.symlinkSync(target, link, 'dir');
+    const mk = (target: string, link: string) => sfs.symlinkSync(target, link, 'dir');
     assert.match((b.junction('j', 'nothere', mk) as { reason: string }).reason, /not a registered directory/);
     assert.equal(b.mkdir('sib').ok, true);
     assert.equal(b.mkdir('p').ok, true);
     assert.match((b.junction('p/j', 'sib', mk) as { reason: string }).reason, /only to a sibling/);
     assert.match((b.junction('j', '/', mk) as { reason: string }).reason, /sibling|not a registered/);
-    fs.mkdirSync(b.abs('unreg'));
+    sfs.mkdirSync(b.abs('unreg'));
     assert.match((b.junction('j', 'unreg', mk) as { reason: string }).reason, /not a registered directory/);
-    fs.rmdirSync(b.abs('unreg'));
+    sfs.rmdirSync(b.abs('unreg'));
     const ok = b.junction('j', 'sib', mk);
     assert.equal(ok.ok, true);
     assert.equal(b.registered().find((o) => o.rel === 'j')?.kind, 'junction');
@@ -315,7 +319,7 @@ test('S3-L39 helper targets: direct children with the native name rule; the Node
     assert.equal(helperTargetInsideBase(b, path.join(b.path, 'x', 'wr')), false);
     assert.equal(helperTargetInsideBase(b, path.join(path.dirname(b.path), 'wr')), false);
     assert.equal(b.registerHelperResult('wr', 'private', null), null, 'nothing created: nothing registered');
-    fs.mkdirSync(b.abs('wr'));
+    sfs.mkdirSync(b.abs('wr'));
     assert.equal(b.registerHelperResult('wr', 'empty-dacl', null)?.descriptor, 'empty-dacl');
   }));
 
@@ -327,7 +331,7 @@ test('S3-L39 test-owned child processes re-apply the same checks from a snapshot
     assert.equal(r.ok, true);
     const child = (r as { ok: true; base: import('../native-s3/support/boundary.ts').FixtureBase }).base;
     assert.equal(child.mkdir('d/e').ok, true);
-    fs.rmdirSync(child.abs('d/e'));
+    sfs.rmdirSync(child.abs('d/e'));
     assert.equal(restoreFixtureBase({ ...snap, path: path.join(s.temp, 'not-a-base') }, s.ports).ok, false);
     const changed = { ...snap, identity: { ...snap.identity, ino: '1' } };
     const r2 = restoreFixtureBase(changed, s.ports);

@@ -30,7 +30,7 @@ import { SUITES } from '../../tools/test-all/run.ts';
 import { listInventory, STAGE_CASES } from '../../tools/native-s3/run.ts';
 import { INVENTORY, inventoryCounts, OBLIGATIONS } from '../native-s3/inventory.ts';
 import { DESCRIPTORS, syntheticSddl } from '../native-s3/support/descriptors.ts';
-import { evaluateGate, type GateInput, type NativeAuthorization, requireTier, STAGE_TIER } from '../native-s3/support/gate.ts';
+import { evaluateGate, type GateInput, NATIVE_COMMAND, NATIVE_SCRIPT, type NativeAuthorization, requireTier, STAGE_TIER } from '../native-s3/support/gate.ts';
 import { TOKEN, USER } from './support/native-fixture-ports.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..', '..');
@@ -39,9 +39,11 @@ const OTHER_FP = 'fedcba9876543210';
 /** 005B.3F.2: the test-variant helper identity the gate sees (16-character prefix) and the stage C private-creation approval for it. */
 const HP = '1111222233334444';
 const C_OK = `--stage-c-private-creation-approved=${FP}:${HP}`;
+/** npm's evidence of `npm run native:s3` (005B.3F.3A); only ever given to the pure gate here, never to a started process. */
+const NATIVE_ENV = { npm_lifecycle_event: NATIVE_SCRIPT, npm_lifecycle_script: NATIVE_COMMAND };
 
 function gate(argv: string[], over: Partial<GateInput> = {}) {
-  return evaluateGate({ platform: 'win32', argv, env: { npm_lifecycle_event: 'native:s3' }, fingerprint: FP, stageCPassed: () => ({ ok: true }), testHelper: { sha256Prefix: HP, pinMatches: true }, ...over });
+  return evaluateGate({ platform: 'win32', argv, env: NATIVE_ENV, fingerprint: FP, stageCPassed: () => ({ ok: true }), testHelper: { sha256Prefix: HP, pinMatches: true }, ...over });
 }
 function refused(argv: string[], re: RegExp, over: Partial<GateInput> = {}): void {
   const g = gate(argv, over);
@@ -100,7 +102,7 @@ test('gate: the accepted forms and their tiers', () => {
     assert.equal(g.ok, true, argv.join(' '));
     assert.equal((g as { auth: NativeAuthorization }).auth.tier, tier);
   };
-  ok(['--stage', 'A'], 'read-only', { platform: 'linux', env: {} });
+  ok(['--stage', 'A'], 'read-only', { platform: 'linux' });
   ok(['--stage', 'B', '--confirm-read-only'], 'ec1');
   ok(['--stage', 'C', `--confirm-native-run=${FP}`, C_OK], 'ec3a');
   const cg = gate(['--stage', 'C', `--confirm-native-run=${FP}`, C_OK]);
@@ -227,31 +229,70 @@ const cleanEnv = (): NodeJS.ProcessEnv => {
   const e = { ...process.env };
   delete e.NODE_TEST_CONTEXT;
   delete e.npm_lifecycle_event;
+  delete e.npm_lifecycle_script;
   return e;
 };
 
-test('the runner refuses under the test runner and every other script; refusal exit 2, nothing created', () => {
+/**
+ * Starts the real runner as a child. 005B.3F.3A (A-028-03): a test may
+ * never hand a started runner npm's native:s3 evidence, so on EVERY host
+ * (Windows included) the gate refuses before any stage, report or fixture.
+ * Native Windows Regression Run 1 showed the earlier version of this test
+ * relying on the platform check: on Windows stage E passed the gate and ran.
+ */
+function startRunner(args: string[], env: NodeJS.ProcessEnv) {
+  assert.ok(!(env.npm_lifecycle_event === NATIVE_SCRIPT && env.npm_lifecycle_script === NATIVE_COMMAND), 'a test never gives a started runner the native:s3 evidence');
+  return spawnSync(process.execPath, [path.join(REPO, 'tools', 'native-s3', 'run.ts'), ...args], { cwd: REPO, env, encoding: 'utf8', timeout: 60_000 });
+}
+
+test('the runner refuses under the test runner, every other script and without npm evidence; refusal exit 2, nothing created, on every host', () => {
   const before = { bases: baseNames(), runs: outputRuns() };
-  const run = (args: string[], env: NodeJS.ProcessEnv) => spawnSync(process.execPath, [path.join(REPO, 'tools', 'native-s3', 'run.ts'), ...args], { cwd: REPO, env, encoding: 'utf8', timeout: 60_000 });
   const fpArgs = ['--stage', 'D', `--confirm-native-run=${FP}`, `--e2ii-approved=${FP}`];
-  const inherited = run(fpArgs, { ...cleanEnv(), NODE_TEST_CONTEXT: 'child-v8' });
+  const inherited = startRunner(fpArgs, { ...cleanEnv(), NODE_TEST_CONTEXT: 'child-v8' });
   assert.equal(inherited.status, 2);
   assert.match(inherited.stdout, /never runs under the Node.js test runner[\s\S]*Nothing was run/);
   for (const life of ['test', 'test:all', 'test:s3', 'postinstall']) {
-    const r = run(['--stage', 'A'], { ...cleanEnv(), npm_lifecycle_event: life });
+    const r = startRunner(['--stage', 'A'], { ...cleanEnv(), npm_lifecycle_event: life });
     assert.equal(r.status, 2, life);
     assert.match(r.stdout, /runs only from "npm run native:s3"/);
   }
-  for (const s of ['B', 'C', 'D', 'E']) {
-    const r = run(s === 'D' ? fpArgs : ['--stage', s], cleanEnv());
-    assert.equal(r.status, 2, s);
-    assert.match(r.stdout, process.platform === 'win32' ? /Refused/ : /runs on Windows only/);
+  // Every stage, the read-only A and E included, with every confirmation it takes: refused for missing npm evidence, not for the platform.
+  const all: string[][] = [
+    ['--stage', 'A'],
+    ['--stage', 'B', '--confirm-read-only'],
+    ['--stage', 'C', `--confirm-native-run=${FP}`, `--stage-c-private-creation-approved=${FP}:${HP}`],
+    fpArgs,
+    ['--stage', 'E'],
+  ];
+  for (const args of all) {
+    for (const env of [cleanEnv(), { ...cleanEnv(), npm_lifecycle_event: NATIVE_SCRIPT }, { ...cleanEnv(), npm_lifecycle_script: NATIVE_COMMAND }, { ...cleanEnv(), npm_lifecycle_event: NATIVE_SCRIPT, npm_lifecycle_script: 'node tools/native-s3/run.ts --stage E' }]) {
+      const r = startRunner(args, env);
+      assert.equal(r.status, 2, `${args.join(' ')}: ${r.stdout.slice(0, 200)}`);
+      assert.match(r.stdout, /^Refused: the native suite runs only from "npm run native:s3"[\s\S]*Nothing was run/, args.join(' '));
+      assert.doesNotMatch(r.stdout, /Boardroom S3 native suite, stage|Reports:/, 'no stage started, no report written');
+    }
   }
-  const list = run(['--list'], cleanEnv());
+  const list = startRunner(['--list'], cleanEnv());
   assert.equal(list.status, 0);
   assert.match(list.stdout, /S3-W30[\s\S]*30 rows: 27 required/);
   assert.deepEqual(baseNames(), before.bases, 'no fixture base was created');
-  assert.deepEqual(outputRuns(), before.runs, 'no run folder was created');
+  assert.deepEqual(outputRuns(), before.runs, 'no run folder (evidence report) was created');
+});
+
+test('A-028-03 only s24 starts the native runner, and only through startRunner; no test or script hands it the native:s3 evidence', () => {
+  const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const starters: string[] = [];
+  for (const f of walk(path.join(REPO, 'test')).concat(walk(path.join(REPO, 'tools'))).filter((x) => x.endsWith('.ts'))) {
+    const rel = path.relative(REPO, f).split(path.sep).join('/');
+    const text = fs.readFileSync(f, 'utf8');
+    if (rel.startsWith('test/native-s3/') || rel === 'tools/native-s3/run.ts') continue;
+    if (/\b(spawn|spawnSync|execFile|execFileSync|fork)\([^;]{0,200}(?:'native-s3',\s*'run\.ts'|native-s3\/run\.ts)/.test(text)) starters.push(rel);
+    // npm's script evidence appears only in pure gate evaluations: never in a file that starts a process (s24 hands it only to evaluateGate, never to startRunner).
+    if (rel !== 'test/s3/s24-native-gate.test.ts' && /npm_lifecycle_script|NATIVE_COMMAND/.test(text)) assert.doesNotMatch(text, /\b(spawn|spawnSync|exec|execFile|execSync|execFileSync|fork)\(/, `${rel}: holds npm's native:s3 evidence and starts a process`);
+  }
+  assert.deepEqual(starters, ['test/s3/s24-native-gate.test.ts'], 'the only test that starts the runner is this file');
+  const src = fs.readFileSync(path.join(REPO, 'test', 's3', 's24-native-gate.test.ts'), 'utf8');
+  assert.equal((src.match(/spawnSync\(process\.execPath, \[path\.join\(REPO, 'tools', 'native-s3', 'run\.ts'\)/g) ?? []).length, 1, 'one start site, inside startRunner');
 });
 
 test('every module of test/native-s3 started directly, or discovered by node --test, runs nothing and creates nothing', () => {

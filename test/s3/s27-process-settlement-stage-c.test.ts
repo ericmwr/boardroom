@@ -10,8 +10,8 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
+import hostFs from 'node:fs';
+import nodePath from 'node:path';
 import test from 'node:test';
 import { markDeclared, stageCPassed, stopReason } from '../../tools/native-s3/run.ts';
 import { binaryFacts } from '../native-s3/cases/stage-a.ts';
@@ -22,6 +22,11 @@ import { reconcileInventory } from '../native-s3/support/completion.ts';
 import { type CaseRecord, emptyAccounting, exitCodeOf, type NativeReport, NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL } from '../native-s3/support/evidence.ts';
 import { childProcessTracked, helperSessionTracked, oracleTracked, ProcessLedger, type TrackedProcess } from '../native-s3/support/processes.ts';
 import { type Call, fakeTemp, faults, posixPorts, removeTemp } from './support/native-fixture-ports.ts';
+import { OwnedTree } from './support/owned-tree.ts';
+import { sfs } from './support/sim-namespace.ts';
+
+/** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
+const path = nodePath.posix;
 
 const FAST = { waitMs: 200, terminateWaitMs: 2_000 };
 
@@ -178,7 +183,7 @@ test('A-025-06 runWithBase: no fixture operation while a process is unresolved, 
         assert.match(r.cleanupError ?? '', /^cleanup not started: unresolved process/);
         assert.deepEqual(w.calls.slice(mark), [], 'not one lstat, probe, rmdir or unlink on the fixture');
         assert.deepEqual(r.preserved.map((p) => p.rel), ['wr', 'wr/attempts', '']);
-        assert.ok(fs.existsSync(w.b.abs('wr/attempts')));
+        assert.ok(sfs.existsSync(w.b.abs('wr/attempts')));
       } finally {
         w.done();
       }
@@ -193,7 +198,7 @@ test('A-025-06 runWithBase: no fixture operation while a process is unresolved, 
         },
       });
       assert.match(r.cleanupSkipped ?? '', /process settlement failed: ledger broken/);
-      assert.ok(fs.existsSync(w.b.path), 'the base is preserved');
+      assert.ok(sfs.existsSync(w.b.path), 'the base is preserved');
     } finally {
       w.done();
     }
@@ -281,26 +286,31 @@ function passingReport(started: string, over: Partial<NativeReport> = {}): Nativ
   };
 }
 
+/** Run folders are host evidence read by the runner's own file code: a host scratch tree (A-028-01, A-028-05). */
+const EVIDENCE = new Map<string, OwnedTree>();
 function writeRun(root: string, name: string, o: { report?: NativeReport | string | null; complete?: boolean; gateFp?: string; auth?: object | null } = {}): void {
-  const dir = path.join(root, name);
-  fs.mkdirSync(dir);
+  const t = EVIDENCE.get(root)!;
+  const dir = nodePath.join(root, name);
+  t.mkdir(dir);
   // 005B.3F.2: a design R stage C run records its private-creation authorization in gate.json.
-  fs.writeFileSync(path.join(dir, 'gate.json'), `${JSON.stringify({ stage: 'C', fingerprint: o.gateFp ?? FP, token: 'x', at: name, ...(o.auth === null ? {} : { stageCPrivateCreation: o.auth ?? { fingerprint: o.gateFp ?? FP, testHelperSha256Prefix: binaryFacts().testVariantHelper } }) })}\n`);
-  fs.writeFileSync(path.join(dir, 'ledger.jsonl'), `${JSON.stringify({ event: 'base-intent', base: 'br-s3-x' })}\n${o.complete === false ? '' : `${JSON.stringify({ event: 'run-complete' })}\n`}`);
+  t.writeFile(nodePath.join(dir, 'gate.json'), `${JSON.stringify({ stage: 'C', fingerprint: o.gateFp ?? FP, token: 'x', at: name, ...(o.auth === null ? {} : { stageCPrivateCreation: o.auth ?? { fingerprint: o.gateFp ?? FP, testHelperSha256Prefix: binaryFacts().testVariantHelper } }) })}\n`);
+  t.writeFile(nodePath.join(dir, 'ledger.jsonl'), `${JSON.stringify({ event: 'base-intent', base: 'br-s3-x' })}\n${o.complete === false ? '' : `${JSON.stringify({ event: 'run-complete' })}\n`}`);
   const r = o.report === undefined ? passingReport(name) : o.report;
   if (r === null) return;
   const text = typeof r === 'string' ? r : `${JSON.stringify(r, null, 2)}\n`;
-  fs.writeFileSync(path.join(dir, 'local-detail.json'), text);
-  fs.writeFileSync(path.join(dir, 'report.json'), text);
+  t.writeFile(nodePath.join(dir, 'local-detail.json'), text);
+  t.writeFile(nodePath.join(dir, 'report.json'), text);
 }
 
 async function withRoot(body: (root: string) => void): Promise<void> {
-  const root = fakeTemp();
+  const t = OwnedTree.create('br-s3ev-');
+  EVIDENCE.set(t.root, t);
   try {
-    body(root);
+    body(t.root);
   } finally {
-    // Synthetic run folders only (files and one level of folders), removed with the shared safe remover.
-    removeTemp(root);
+    // Synthetic run folders only, each recorded at its creation; removed by proven identity (never listed).
+    EVIDENCE.delete(t.root);
+    t.disposeOrThrow();
   }
 }
 
@@ -354,11 +364,11 @@ test('A-025-05 stage C evidence: only the latest run counts, and only a complete
     }, /BLOCKED/],
     ['sanitization failed (no shareable report)', (root) => {
       writeRun(root, NEW, { report: passingReport(NEW, { sanitization: { status: 'FAIL', findings: ['user name'] } }) });
-      fs.unlinkSync(path.join(root, NEW, 'report.json'));
+      hostFs.unlinkSync(nodePath.join(root, NEW, 'report.json'));
     }, /report.json missing/],
     ['stopped early', (root) => writeRun(root, NEW, { report: passingReport(NEW, { stop: 'S3-W22: a process was not observed to end' }) }), /stopped early/],
     ['another suite schema', (root) => writeRun(root, NEW, { report: passingReport(NEW, { schemaVersion: 1 }) }), /another suite version/],
-    ['an ambiguous folder name', (root) => (writeRun(root, OLD), fs.mkdirSync(path.join(root, 'C-latest'))), /unexpected name/],
+    ['an ambiguous folder name', (root) => (writeRun(root, OLD), EVIDENCE.get(root)!.mkdir(nodePath.join(root, 'C-latest'))), /unexpected name/],
     ['no stage C run at all', () => undefined, /no stage C run found/],
   ];
   for (const [name, setup, re] of refusedWhen) {

@@ -23,7 +23,7 @@ const exit = (code: number): void => {
   process.stdout.end(() => process.exit(code));
 };
 
-if (scenario === 'never-exit') process.on('SIGTERM', () => undefined); // models a helper whose exit is never observed
+if (scenario === 'never-exit') process.on('SIGTERM', () => undefined); // POSIX only: models a helper whose exit is never observed. On Windows kill() is TerminateProcess and cannot be ignored (A-028-02)
 
 const ready = readyLine({
   pid: scenario === 'wrong-pid' ? process.pid + 1 : process.pid,

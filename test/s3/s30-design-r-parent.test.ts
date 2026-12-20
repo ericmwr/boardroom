@@ -8,15 +8,19 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import hostFs from 'node:fs';
+import nodePath from 'node:path';
 import test from 'node:test';
 import { journalLocationAt } from '../../src/workroot/journal-location.ts';
 import { CONTAINER_UNITS, CASE_BASE_UNITS, layoutLengths, LONGEST_CASE_TARGET, MAX_TARGET_UNITS, resolveLocal, verifyLocalParent } from '../native-s3/support/container.ts';
 import { evaluateCreationRights } from '../native-s3/support/g10.ts';
 import { type Call, containerSim, fakeTemp, faults, OTHER, posixContainerPorts, PRIVATE_SDDL, removeTemp, TOKEN, USER } from './support/native-fixture-ports.ts';
+import { sfs } from './support/sim-namespace.ts';
 
-const REPO = path.resolve(import.meta.dirname, '..', '..');
+/** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
+const path = nodePath.posix;
+
+const REPO = nodePath.resolve(import.meta.dirname, '..', '..');
 const ctx = { token: TOKEN };
 const local = (aces: string, owner = 'SY') => `O:${owner}D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;${USER})${aces}`;
 const CODEX = 'S-1-5-21-4444444444-5555555555-6666666666-1010'; // stands in for CodexSandboxUsers: just another principal
@@ -83,7 +87,7 @@ test('Local from two sources: both required, plain, and naming the same folder (
 async function chainSetup(mod: (f: ReturnType<typeof faults>, local: string, root: string) => void = () => undefined) {
   const root = fakeTemp();
   const L = path.join(root, 'L');
-  fs.mkdirSync(L);
+  sfs.mkdirSync(L);
   const f = faults();
   const sim = containerSim();
   mod(f, L, root);
@@ -97,7 +101,7 @@ async function chainSetup(mod: (f: ReturnType<typeof faults>, local: string, roo
     ports,
     calls,
     done: () => {
-      fs.rmdirSync(L);
+      sfs.rmdirSync(L);
       removeTemp(root);
     },
   };
@@ -177,7 +181,7 @@ test('path budget: container L+31, base L+58, longest target L+67 within 100 uni
   assert.equal(layoutLengths(34).fits, false, 'one over');
   // Every fixed name below a base in stage C and D cases is within the budget.
   for (const f of ['stage-c.ts', 'stage-d-helper.ts', 'stage-d-routine.ts']) {
-    const text = fs.readFileSync(path.join(REPO, 'test', 'native-s3', 'cases', f), 'utf8');
+    const text = hostFs.readFileSync(nodePath.join(REPO, 'test', 'native-s3', 'cases', f), 'utf8');
     for (const m of text.matchAll(/b\.abs\('([^']+)'\)/g)) {
       const rel = m[1]!.replace(/\\\\/g, '\\');
       if (/attempts|usability/.test(rel)) continue; // inside a created work root, never a helper target
@@ -189,13 +193,13 @@ test('path budget: container L+31, base L+58, longest target L+67 within 100 uni
 test('T-12 production contract J, G9, the journal location and the readiness classifications are unchanged by design R', () => {
   // Byte identity of the production modules as merged in PR #14 (05f637c): design R adds G10 for fixtures only.
   for (const [f, want] of Object.entries(JOURNAL_PINS)) {
-    const got = crypto.createHash('sha256').update(fs.readFileSync(path.join(REPO, f))).digest('hex');
+    const got = crypto.createHash('sha256').update(hostFs.readFileSync(nodePath.join(REPO, f))).digest('hex');
     assert.equal(got, want, `${f} changed`);
   }
   for (const dir of ['src', 'tools/readiness']) {
-    for (const f of fs.readdirSync(path.join(REPO, dir), { recursive: true }) as string[]) {
+    for (const f of hostFs.readdirSync(nodePath.join(REPO, dir), { recursive: true }) as string[]) {
       if (!f.endsWith('.ts')) continue;
-      const t = fs.readFileSync(path.join(REPO, dir, f), 'utf8');
+      const t = hostFs.readFileSync(nodePath.join(REPO, dir, f), 'utf8');
       assert.doesNotMatch(t, /evaluateCreationRights|native-s3\/support\/g10|\bG10\b/, `${dir}/${f}: G10 is fixture-only`);
     }
   }

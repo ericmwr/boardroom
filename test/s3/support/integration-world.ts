@@ -11,6 +11,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
+import { after } from 'node:test';
 import { assessReadiness } from '../../../src/readiness/assess.ts';
 import { createEnvView } from '../../../src/readiness/env-access.ts';
 import { probeContractJ } from '../../../src/readiness/journal-evidence.ts';
@@ -23,7 +24,7 @@ import { FileJournalStore } from '../../../src/workroot/journal-file.ts';
 import { journalLocationAt, type JournalLocation } from '../../../src/workroot/journal-location.ts';
 import { sha256Hex } from '../../../src/workroot/journal-schema.ts';
 import { FakeLockRegistry } from '../../../src/workroot/writer-lock.ts';
-import { bindDrive, driveOf, emulatedProbe, fakeOpts, fakeWindows, type FakeWindows, REPO_ROOT, SDDL_A, SID, type SecurityFixtureOptions, WORK_ROOT } from '../../readiness/helpers.ts';
+import { bindDrive, driveOf, emulatedProbe, fakeOpts, fakeWindows, type FakeWindows, removeFixtureSafely, REPO_ROOT, SDDL_A, SID, type SecurityFixtureOptions, WORK_ROOT } from '../../readiness/helpers.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FAKE_MKDIR_HELPER = path.join(HERE, 'fake-mkdir-helper.ts');
@@ -55,8 +56,50 @@ export interface WorldWrap {
   write?: (write: WorkRootWriteIo, after: () => boolean) => WorkRootWriteIo;
 }
 
+/**
+ * 005B.3F.3A (A-028-05): the integration worlds of s18, s19 and s21 had no
+ * teardown (on Linux every run left about 60 br-ready-s18/s19/s21-* folders
+ * in the temporary folder; on Eric's PC the same is inferred, not
+ * observed). Each world root this process created (mkdtemp, registered by
+ * tempDir) is recorded with its identity at creation; after the file's
+ * tests the journal stores are closed and each root whose identity is
+ * unchanged is removed with the readiness suite's existing safe remover
+ * (removeFixtureSafely: non-recursive removals, never through a link or
+ * junction, a link removed as itself, nothing outside the root, anything
+ * it cannot remove left and reported). A failure to remove fails the file.
+ */
+const WORLD_ROOTS = new Map<string, string>();
+const WORLD_STORES: FileJournalStore[] = [];
+const rootIdentity = (p: string): string => {
+  const s = fs.lstatSync(p, { bigint: true });
+  return `${s.dev}:${s.ino}:${s.birthtimeNs}`;
+};
+after(() => {
+  for (const s of WORLD_STORES) s.close();
+  const left: string[] = [];
+  for (const [root, id] of WORLD_ROOTS) {
+    let now: string;
+    try {
+      now = rootIdentity(root);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      left.push(`${path.basename(root)}: not inspected`);
+      continue;
+    }
+    if (now !== id) {
+      left.push(`${path.basename(root)}: not removed: not the folder this test created (identity differs)`);
+      continue;
+    }
+    const r = removeFixtureSafely(root);
+    if (!r.removed) left.push(...r.left.map((l) => `${path.basename(root)}: ${l.reason}`));
+  }
+  WORLD_ROOTS.clear();
+  if (left.length > 0) throw new Error(`integration world fixtures left in place:\n  ${left.join('\n  ')}`);
+});
+
 export function world(prefix: string, o: { security?: SecurityFixtureOptions; helperSddl?: string; workRoot?: string; helperChain?: (w: FakeWindows) => string[]; shareWith?: World; rootId?: string; wrap?: WorldWrap } = {}): World {
   const w = o.shareWith?.w ?? fakeWindows(prefix);
+  if (o.shareWith === undefined) WORLD_ROOTS.set(w.root, rootIdentity(w.root));
   const drive = driveOf(w);
   const workRoot = o.workRoot ?? WORK_ROOT;
   const probe = bindDrive(emulatedProbe({ ...(o.security ?? {}), workRootPath: workRoot }), drive);
@@ -64,6 +107,7 @@ export function world(prefix: string, o: { security?: SecurityFixtureOptions; he
   assert.ok(l.ok);
   const loc = l.location;
   const store = new FileJournalStore({ location: loc, chainVerdict: () => probeContractJ(probe, loc), mayCreateFolders: true });
+  WORLD_STORES.push(store);
   const spawned = { count: 0 };
   const locks = o.shareWith?.locks ?? new FakeLockRegistry();
   const hostChain = o.helperChain?.(w) ?? [drive.hostOf('C:\\')];

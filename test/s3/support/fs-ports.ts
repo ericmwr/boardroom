@@ -25,7 +25,8 @@ import { createdLine, readyLine, refusedLine } from './protocol-lines.ts';
 import type { DiskObservation, MarkerObservation, AttemptsObservation } from '../../../src/workroot/replay.ts';
 import type { LockProvider } from '../../../src/workroot/writer-lock.ts';
 
-export const FIXTURE_PREFIX = 'br-s3-';
+/** 005B.3F.3A: br-s3t- (cloud test fixture), never the native suite's br-s3- prefix, which stage E counts as a legacy fixture. */
+export const FIXTURE_PREFIX = 'br-s3t-';
 const MARKER = 'boardroom-work-root.json';
 
 /** Refuses any fixture that is not a br-s3- folder directly inside the temporary folder. */

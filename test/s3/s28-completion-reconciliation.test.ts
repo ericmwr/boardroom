@@ -3,18 +3,17 @@
  * CONDITIONAL_COMPLETION_REVIEW_REQUIRED) and A-025-07 final inventory
  * reconciliation. Pure decisions over synthetic case records and synthetic
  * inventories; the stage E classification reads synthetic run folders in a
- * private simulation folder. Nothing native runs.
+ * private host scratch folder (proven-ownership teardown, 005B.3F.3A). Nothing native runs.
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import nodePath from 'node:path';
 import test from 'node:test';
 import { markDeclared } from '../../tools/native-s3/run.ts';
 import { classifyLeftovers, localFixtureInventory } from '../native-s3/cases/stage-e.ts';
 import { type FakeWinNode, fakeWinInventory, winChain } from './support/native-fixture-ports.ts';
 import { type BaseAccount, conditionalBlockers, decideCompletion, type InventoryResult, reconcileInventory } from '../native-s3/support/completion.ts';
 import { type CaseRecord, emptyAccounting, type LeftItem, type NativeReport, renderMarkdown, sanitizeContext, sanitizeValue } from '../native-s3/support/evidence.ts';
-import { fakeTemp, removeTemp } from './support/native-fixture-ports.ts';
+import { OwnedTree } from './support/owned-tree.ts';
 
 const T = 'C:\\Users\\someone\\AppData\\Local\\Temp';
 const NOT_PROVEN = 'not removed: not proven created by this run (observed: the helper gave no usable result)';
@@ -181,19 +180,15 @@ test('stage E keeps reporting earlier runs\' bases without claiming them; histor
   const gone = reconcileInventory({ createsFixtures: false, before: collected('br-s3-old'), after: collected(), bases: [], left: [], vanished: 0 });
   assert.match(gone.problems.join(' '), /historical fixture base br-s3-old disappeared/);
 
-  const root = fakeTemp();
-  const made: string[] = [];
+  // Run folders are host evidence read by the runner's own file code: a host scratch tree (A-028-01, A-028-05).
+  const t = OwnedTree.create('br-s3ev-');
+  const root = t.root;
   try {
     const run = (name: string, ledger: object[], local: object | null) => {
-      const dir = path.join(root, name);
-      fs.mkdirSync(dir);
-      made.push(dir);
-      fs.writeFileSync(path.join(dir, 'ledger.jsonl'), ledger.map((e) => `${JSON.stringify(e)}\n`).join(''));
-      made.push(path.join(dir, 'ledger.jsonl'));
-      if (local !== null) {
-        fs.writeFileSync(path.join(dir, 'local-detail.json'), JSON.stringify(local));
-        made.push(path.join(dir, 'local-detail.json'));
-      }
+      const dir = nodePath.join(root, name);
+      t.mkdir(dir);
+      t.writeFile(nodePath.join(dir, 'ledger.jsonl'), ledger.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      if (local !== null) t.writeFile(nodePath.join(dir, 'local-detail.json'), JSON.stringify(local));
     };
     run('D-20261220T100000Z', [{ event: 'base-intent', base: 'br-s3-dec' }], { exitCode: 6, fixtures: { left: [{ base: 'br-s3-dec', rel: 'w24b', declared: true }, { base: 'br-s3-dec', rel: '', declared: true }] } });
     run('D-20261220T110000Z', [{ event: 'base-intent', base: 'br-s3-lft' }], { exitCode: 3, fixtures: { left: [{ base: 'br-s3-lft', rel: 'x', declared: false }] } });
@@ -204,11 +199,7 @@ test('stage E keeps reporting earlier runs\' bases without claiming them; histor
       ['br-s3-unk', 'unrecorded', null],
     ]);
   } finally {
-    for (const p of made.reverse()) {
-      if (p.endsWith('.json') || p.endsWith('.jsonl')) fs.unlinkSync(p);
-      else fs.rmdirSync(p);
-    }
-    removeTemp(root);
+    t.disposeOrThrow();
   }
 });
 

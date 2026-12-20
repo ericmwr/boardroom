@@ -3,8 +3,19 @@
  * task sections 2, 7 and 9).
  *
  * The native suite runs only from its own command
- * (`npm run native:s3 -- --stage <A|B|C|D|E> ...`, or the same file with
- * node directly) and only after this gate. Nothing in it runs on import:
+ * (`npm run native:s3 -- --stage <A|B|C|D|E> ...`) and only after this gate.
+ * 005B.3F.3A (A-028-03): every stage, read-only ones included, needs
+ * POSITIVE evidence of that command: npm's lifecycle variables naming the
+ * native:s3 script and its exact command line. Missing evidence refuses
+ * (it never authorizes): Native Windows Regression Run 1 executed stage E
+ * from inside `npm run test:all` because a test started the runner with
+ * the lifecycle variable removed and the gate refused only a PRESENT,
+ * different lifecycle event. Starting the file with node directly is no
+ * longer a way to run a stage. Only `--list` (prints the inventory, runs
+ * nothing, reads nothing of the environment) works without that evidence.
+ * These checks keep ordinary tests and scripts from starting the suite by
+ * accident; they are not a security boundary against code running as the
+ * same user, which can set any variable it likes. Nothing in it runs on import:
  * the case modules export data and functions; the runner calls them only
  * with a `NativeAuthorization`, which only `evaluateGate` creates.
  *
@@ -35,8 +46,11 @@
  *
  * Refused in every stage: a run started by Node's test runner
  * (NODE_TEST_CONTEXT), by any npm script other than `native:s3`
- * (npm_lifecycle_event), with an unknown or repeated option, or (stages
- * B to E) on a platform other than Windows. Binding the confirmations to
+ * (npm_lifecycle_event), WITHOUT npm's evidence of the native:s3 script
+ * (npm_lifecycle_event and npm_lifecycle_script both absent, either
+ * missing, or the script line not exactly NATIVE_COMMAND; 005B.3F.3A), with
+ * an unknown or repeated option, or (stages B to E) on a platform other
+ * than Windows. Binding the confirmations to
  * the source fingerprint means an approval given for one reviewed
  * revision never carries over to different code.
  *
@@ -50,6 +64,22 @@ export const STAGE_TIER: Readonly<Record<Stage, Tier>> = { A: 'read-only', B: 'e
 
 /** The only npm script allowed to start the runner. */
 export const NATIVE_SCRIPT = 'native:s3';
+/** That script's command line in package.json (npm passes it as npm_lifecycle_script). */
+export const NATIVE_COMMAND = 'node tools/native-s3/run.ts';
+
+/**
+ * 005B.3F.3A (A-028-03): positive evidence that `npm run native:s3` started
+ * this process. Returns null when present, else the refusal reason. Absent
+ * evidence is a refusal, never a pass.
+ */
+export function nativeInvocationRefusal(env: Readonly<Record<string, string | undefined>>): string | null {
+  const life = env.npm_lifecycle_event;
+  const script = env.npm_lifecycle_script;
+  if (life === undefined && script === undefined) return `the native suite runs only from "npm run ${NATIVE_SCRIPT}"; this process was not started by npm (no npm lifecycle evidence), and a stage never runs without it`;
+  if (life !== NATIVE_SCRIPT) return `the native suite runs only from "npm run ${NATIVE_SCRIPT}" (started from "${String(life ?? '(no lifecycle event)').slice(0, 40)}")`;
+  if (script !== NATIVE_COMMAND) return `the native suite runs only from "npm run ${NATIVE_SCRIPT}": npm's script line is ${script === undefined ? 'missing' : 'not the native:s3 command'}`;
+  return null;
+}
 
 declare const AUTH: unique symbol;
 /** Proof that the gate passed for one stage and one fingerprint. Only evaluateGate creates it. */
@@ -120,9 +150,13 @@ export function evaluateGate(i: GateInput): GateResult {
   if (!p.ok) return p;
   const o = p.opts;
   if (o.has('--list')) {
+    // Non-executing: prints the inventory definitions only (no stage, no report, no environment read).
     if (o.size !== 1) return { ok: false, reason: '--list takes no other option' };
     return { ok: true, list: true };
   }
+  // A-028-03: every executable stage, A and E included, needs npm's positive evidence of native:s3.
+  const inv = nativeInvocationRefusal(i.env);
+  if (inv !== null) return { ok: false, reason: inv };
   const s = o.get('--stage');
   if (s !== 'A' && s !== 'B' && s !== 'C' && s !== 'D' && s !== 'E') return { ok: false, reason: 'choose exactly one stage: --stage A, B, C, D or E' };
   const stage: Stage = s;
