@@ -226,15 +226,16 @@ test('L-10: no file operation targets an individual acknowledged entry (operatio
 
 // ---------------------------------------------------------------- A-029-01 location separation
 
-test('A-029-01: identical, case-variant, aliased, subst, same-identity and container-internal %TEMP% locations refuse the exception', async () => {
+test('A-029-01 (A-030-01 since 005B.3F.3D.1): identical, case-variant, aliased, subst, same-identity and container-internal %TEMP% locations refuse before any listing', async () => {
   const lid = 500n;
   const base = () => winChain(L, { entries: [], id: lid });
+  // 005B.3F.3D.1 (A-030-01): a refused separation is an unavailable inventory, decided before any listing.
   const refuse = async (nodes: Record<string, FakeWinNode>, temp: string, what: string) => {
-    const r = collected(await inv(nodes, temp));
-    assert.equal(r.separation?.separated, false, what);
-    assert.deepEqual(r.acknowledged, [], what);
-    assert.ok(r.blocking!.filter((b) => b.listing === 'legacy-temp').every((b) => b.cls === 'LOCATION_NOT_SEPARATED'), what);
-    assert.ok(r.names.length >= ACK.length, `${what}: every legacy name blocks`);
+    const calls: Call[] = [];
+    const r = await inv(nodes, temp, calls);
+    assert.equal(r.status, 'unavailable', what);
+    assert.match((r as { reason: string }).reason, /historical exception refused: |never listed/, what);
+    assert.deepEqual(calls.filter((c) => c.op === 'readdir'), [], `${what}: nothing listed`);
     return r;
   };
   // Identical path: the same folder is both listings.
@@ -437,6 +438,6 @@ test('L-14: the frozen names and the exception live only in legacy-names.ts and 
   for (const f of ['cleanup.ts', 'boundary.ts', 'descriptor-guard.ts', 'g10.ts', 'exclusive-file.ts', 'processes.ts']) assert.doesNotMatch(read('test', 'native-s3', 'support', f), /legacy-names/, f);
   // container.ts uses only the case-insensitive selection and the separation verdict.
   const c = read('test', 'native-s3', 'support', 'container.ts');
-  assert.match(c, /import \{ isCandidate, locationSeparation, type Separation \} from '\.\/legacy-names\.ts';/);
+  assert.match(c, /import \{ isCandidate, lexicallyProhibited, locationSeparation, type Separation \} from '\.\/legacy-names\.ts';/);
   assert.doesNotMatch(c, /startsWith\(BASE_PREFIX\)\)\.sort\(\)/, 'no case-sensitive selection remains in the inventory');
 });

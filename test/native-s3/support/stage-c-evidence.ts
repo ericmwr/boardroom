@@ -41,7 +41,7 @@
 import path from 'node:path';
 import type { NativeReport } from './evidence.ts';
 import { NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL } from './evidence.ts';
-import { isAcknowledgedHistorical } from './legacy-names.ts';
+import { validateAcknowledgedRecord } from './legacy-names.ts';
 
 export const STAGE_C_FOLDER = /^C-\d{8}T\d{6}Z$/;
 
@@ -146,9 +146,10 @@ export function latestStageCEvidence(i: StageCEvidenceInput): StageCEvidence {
 
   // 005B.3F.3D (proposal 6.3; checked after every earlier reason so their wording is kept): acknowledged historical names after the run only as a subset of the frozen set, unchanged across the run; every other %TEMP% name is a blocking leftover above.
   const ah = local.acknowledgedHistorical;
-  if (ah === undefined || ah === null || !Array.isArray(ah.before) || !Array.isArray(ah.after)) return fail('the acknowledged historical account is missing');
-  if (!ah.after.every((n) => typeof n === 'string' && isAcknowledgedHistorical(n))) return fail('a name reported as acknowledged is not in the recorded set');
-  if (ah.before.length !== ah.after.length || !ah.before.every((n) => ah.after!.includes(n))) return fail('the acknowledged historical names changed during the run');
+  if (obj(ah) === null) return fail('the acknowledged historical account is missing');
+  // A-030-02 (005B.3F.3D.1): both lists validated independently (strings, frozen names, no duplicates or case-fold duplicates), then exactly equal membership.
+  const v = validateAcknowledgedRecord((ah as Record<string, unknown>).before, (ah as Record<string, unknown>).after);
+  if (!v.ok) return fail(v.reason);
 
   return { ok: true, run };
 }

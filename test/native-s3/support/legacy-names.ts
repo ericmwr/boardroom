@@ -257,6 +257,30 @@ export function locationSeparation(platform: 'win32' | 'posix', local: ListingLo
   return { separated: true };
 }
 
+/**
+ * A-030-01 (005B.3F.3D.1): lexical eligibility of the legacy %TEMP%
+ * listing, decided before anything is probed, inspected or listed. Refuses
+ * (returns why) when %TEMP% is Local itself, or lies lexically at or
+ * inside a direct child of Local whose name is a fixture candidate (a
+ * Design R run container or an unknown br-s3-* entry, in any case). The
+ * ordinary %TEMP% = Local\Temp is eligible. Aliased spellings that this
+ * lexical view cannot see are caught after both detections by
+ * `locationSeparation` (identity), still before any listing.
+ */
+export function lexicallyProhibited(platform: 'win32' | 'posix', local: string, temp: string): string | null {
+  const P = platform === 'win32' ? path.win32 : path.posix;
+  const f = (s: string): string => (platform === 'win32' ? s.toLowerCase() : s);
+  const l = f(P.normalize(local));
+  const t = f(P.normalize(temp));
+  if (t === l) return 'historical exception refused: %TEMP% and %LOCALAPPDATA% are the same path';
+  const sep = platform === 'win32' ? '\\' : '/';
+  const prefix = l.endsWith(sep) ? l : `${l}${sep}`;
+  if (!t.startsWith(prefix)) return null;
+  const first = P.normalize(temp).slice(prefix.length).split(sep)[0] ?? '';
+  if (isCandidate(first)) return 'historical exception refused: %TEMP% lies at or inside a %LOCALAPPDATA%\\br-s3-* (Design R) entry';
+  return null;
+}
+
 // ---------------------------------------------------------------- O-L3 before/after reconciliation
 
 /**
@@ -266,8 +290,52 @@ export function locationSeparation(platform: 'win32' | 'posix', local: ListingLo
  */
 export function reconcileAcknowledged(before: readonly string[], after: readonly string[]): string[] {
   const out: string[] = [];
+  for (const [when, list] of [['before', before], ['after', after]] as const) {
+    const problem = acknowledgedListProblem(list);
+    if (problem !== null) out.push(`the acknowledged historical names ${when} the run are not a valid record (${problem})`);
+  }
   for (const n of after) if (!before.includes(n)) out.push(`acknowledged historical name ${n} appeared in the legacy %TEMP% listing during the run (unexplained; never touched)`);
   for (const n of before) if (!after.includes(n)) out.push(`acknowledged historical name ${n} disappeared from the legacy %TEMP% listing during the run (this run never touches %TEMP%; unexplained)`);
-  for (const n of after) if (!isAcknowledgedHistorical(n)) out.push(`a name reported as acknowledged is not in the recorded set (${n})`);
   return out;
+}
+
+// ---------------------------------------------------------------- A-030-02 exact record validation
+
+/**
+ * Why one recorded list of acknowledged names is not valid (null when it
+ * is): it must be an array of strings, each an exact frozen name in the
+ * grammar, without duplicates, also after ASCII folding or Unicode
+ * upper-casing. Never normalizes: malformed evidence stays malformed.
+ */
+export function acknowledgedListProblem(list: unknown): string | null {
+  if (!Array.isArray(list)) return 'not a list';
+  const seen = new Set<string>();
+  const seenFold = new Set<string>();
+  for (const n of list as unknown[]) {
+    if (typeof n !== 'string') return 'an element is not a name';
+    if (!isAcknowledgedHistorical(n)) return 'a name is not in the recorded set';
+    if (seen.has(n)) return 'a name occurs twice';
+    if (seenFold.has(asciiFold(n)) || seenFold.has(n.toUpperCase())) return 'two names differ only in case';
+    seen.add(n);
+    seenFold.add(asciiFold(n));
+    seenFold.add(n.toUpperCase());
+  }
+  return null;
+}
+
+/**
+ * A-030-02 (005B.3F.3D.1): the acknowledged account of a report (stage C
+ * evidence for stage D). Both lists validated independently, then exactly
+ * the same membership; order alone may differ; empty lists and subsets of
+ * the frozen set are valid.
+ */
+export function validateAcknowledgedRecord(before: unknown, after: unknown): { ok: true } | { ok: false; reason: string } {
+  const pb = acknowledgedListProblem(before);
+  if (pb !== null) return { ok: false, reason: `the acknowledged names before the run are not a valid record (${pb})` };
+  const pa = acknowledgedListProblem(after);
+  if (pa !== null) return { ok: false, reason: `the acknowledged names after the run are not a valid record (${pa})` };
+  const b = before as string[];
+  const a = after as string[];
+  if (b.length !== a.length || !b.every((n) => a.includes(n)) || !a.every((n) => b.includes(n))) return { ok: false, reason: 'the acknowledged historical names changed during the run' };
+  return { ok: true };
 }

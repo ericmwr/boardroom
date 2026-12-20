@@ -66,7 +66,7 @@ import { ancestorOwnerClass, evaluateAncestorRights, evaluateContractA, evaluate
 import { createdContradiction, type HelperReady, type HelperResult, readyContradiction } from '../../../src/workroot/helper-protocol.ts';
 import { fixtureLocalOk } from '../../../src/workroot/helper-native.ts';
 import { type AncestorIdentity, ancestorsEqual } from '../../../src/workroot/journal-schema.ts';
-import { isCandidate, locationSeparation, type Separation } from './legacy-names.ts';
+import { isCandidate, lexicallyProhibited, locationSeparation, type Separation } from './legacy-names.ts';
 import { api, type AttributeFact, BASE_PREFIX, BASE_SUFFIX, type BoundaryPorts, CASE_BASE_PREFIX, codeOf, componentsOf, FixtureBase, fold, type Identity, identityFromFileIdentity, identityText, lexicallyPlain, type Ledger, NO_LEDGER, type Provenance, type Refusal, sameIdentity, type SecurityFact, type StatFact, type VerifiedParent } from './boundary.ts';
 import { evaluateCreationRights } from './g10.ts';
 
@@ -649,46 +649,68 @@ export interface InventoryPorts extends ListingPorts {
 export type FolderListing = { status: 'collected'; names: string[] } | { status: 'unavailable'; reason: string };
 
 /**
- * One guarded, read-only listing of `<folder>\br-s3-*` after `folder` and
- * its whole chain passed both detections parent first (already in `est`),
- * its real path equals its lexical path, and (when recorded) every identity
- * is unchanged. Only fixture candidate names are kept, selected without
- * regard to case (F-3F3C-1, 005B.3F.3D: it can only select more). Nothing
- * beneath the folder is opened, resolved or inspected: only the names the
- * listing returns are used.
- * Listing is not permission to create or remove: G9, owner and privacy are
- * not required here (they gate creation, not accounting), so the known
- * %TEMP% G9 failure never blocks the legacy accounting by itself.
+ * 005B.3F.3D.1 (A-030-01): establishment and canonicalization of one
+ * listing folder, separated from its listing. After the folder and its
+ * whole chain passed both detections parent first (already in `est`), its
+ * real path is resolved and must equal its lexical path. Nothing beneath
+ * the folder is touched here.
  */
-function listFolder(ports: InventoryPorts, folder: string, est: ChainOutcome, what: string): FolderListing & { real?: string } {
-  if (!est.ok) return { status: 'unavailable', reason: `${what}: ${est.reason}; never listed` };
+function resolveListingFolder(ports: InventoryPorts, folder: string, est: ChainOutcome, what: string): { ok: true; real: string; stats: StatFact[] } | { ok: false; reason: string } {
+  if (!est.ok) return { ok: false, reason: `${what}: ${est.reason}; never listed` };
   let real: string;
   try {
     real = ports.realpath(folder);
   } catch (e) {
-    return { status: 'unavailable', reason: `${what} cannot be resolved (${codeOf(e)}); never listed` };
+    return { ok: false, reason: `${what} cannot be resolved (${codeOf(e)}); never listed` };
   }
-  if (fold(ports, real) !== fold(ports, folder)) return { status: 'unavailable', reason: `${what} is reached through a link, junction, subst drive or short name; never listed` };
+  if (fold(ports, real) !== fold(ports, folder)) return { ok: false, reason: `${what} is reached through a link, junction, subst drive or short name; never listed` };
+  return { ok: true, real, stats: est.stats };
+}
+
+/**
+ * One read-only listing of a folder that was already established,
+ * canonicalized and found eligible (A-030-01). Only fixture candidate
+ * names are kept, selected without regard to case (F-3F3C-1, 005B.3F.3D:
+ * it can only select more). Nothing beneath the folder is opened, resolved
+ * or inspected: only the names the listing returns are used.
+ * Listing is not permission to create or remove: G9, owner and privacy are
+ * not required here (they gate creation, not accounting), so the known
+ * %TEMP% G9 failure never blocks the legacy accounting by itself.
+ */
+function listEstablished(ports: InventoryPorts, folder: string, what: string): FolderListing {
   try {
-    return { status: 'collected', names: ports.readdir(folder).filter((n) => isCandidate(n)).sort(), real };
+    return { status: 'collected', names: ports.readdir(folder).filter((n) => isCandidate(n)).sort() };
   } catch (e) {
     return { status: 'unavailable', reason: `${what}: listing failed (${codeOf(e)})` };
   }
 }
 
-/** The guarded inventory's raw result: candidate names of both listings and the A-029-01 separation verdict. */
+/** The guarded inventory's raw result: candidate names of both listings and the A-029-01 separation verdict (always separated when collected, since 005B.3F.3D.1). */
 export type GuardedInventory = { status: 'collected'; local: string[]; legacy: string[]; separation: Separation } | { status: 'unavailable'; reason: string };
 
 /**
  * The read-only fixture inventory: %LOCALAPPDATA%\br-s3-* (Local from both
  * sources, which must agree) and, as historical accounting, the legacy
- * %TEMP%\br-s3-* names. Both chains are established together (one probe
- * run). `priorLocal` (root first, Local last), when the run verified Local
- * earlier, adds identity continuity for the final inventory. Any failure
- * makes the whole inventory unavailable, never empty. 005B.3F.3D (A-029-01):
- * the verdict whether the two listing folders are reliably distinct comes
- * only from facts already established here (both chains' lstat identities
- * and both real paths); nothing more is observed for it.
+ * %TEMP%\br-s3-* names. Any failure makes the whole inventory unavailable,
+ * never empty. `priorLocal` (root first, Local last), when the run verified
+ * Local earlier, adds identity continuity for the final inventory.
+ *
+ * Order (005B.3F.3D.1, A-030-01): nothing is listed before both locations
+ * are established and shown to be separate.
+ *   1. Lexical eligibility: %TEMP% equal to Local, or lexically inside a
+ *      %LOCALAPPDATA%\br-s3-* (Design R) entry, refuses before anything is
+ *      probed, inspected or listed (`lexicallyProhibited`).
+ *   2. Both chains are established together (one probe run, then lstat
+ *      root to leaf; both reparse detections; establishChains).
+ *   3. Chain-identity separation (A-029-01) from those facts alone:
+ *      complete identities, distinct folders, no alias or contradictory
+ *      observation, %TEMP% not below a candidate entry of Local by
+ *      identity. Refusal: unavailable, nothing resolved or listed.
+ *   4. Canonicalization: each folder's real path, which must equal its
+ *      lexical path; separation re-checked with the real paths.
+ *   5. Only then: one listing of Local and one of %TEMP%.
+ * A failed separation is never an empty or successful inventory: it is
+ * unavailable (stages C and D refuse; stage E fails S3-W18).
  */
 export async function guardedInventory(ports: InventoryPorts, priorLocal: readonly Identity[] | null = null): Promise<GuardedInventory> {
   let known: string | null;
@@ -703,6 +725,8 @@ export async function guardedInventory(ports: InventoryPorts, priorLocal: readon
   const P = api(ports);
   if (!lexicallyPlain(r.local, ports) || r.local === P.parse(r.local).root) return { status: 'unavailable', reason: 'Local folder: not a plain absolute path' };
   if (!lexicallyPlain(temp, ports) || temp === P.parse(temp).root) return { status: 'unavailable', reason: 'legacy %TEMP%: not a plain absolute path' };
+  const prohibited = lexicallyProhibited(ports.platform, r.local, temp);
+  if (prohibited !== null) return { status: 'unavailable', reason: `legacy %TEMP%: ${prohibited}; nothing was inspected or listed` };
   const localComps = componentsOf(r.local, ports.platform);
   if (priorLocal !== null && priorLocal.length !== localComps.length) return { status: 'unavailable', reason: 'Local folder: the chain differs from the one verified earlier in this run' };
   const tempComps = componentsOf(temp, ports.platform);
@@ -710,12 +734,24 @@ export async function guardedInventory(ports: InventoryPorts, priorLocal: readon
     { comps: localComps, ...(priorLocal !== null ? { prior: priorLocal } : {}), label: localLabel },
     { comps: tempComps, label: (i, n) => (i === n - 1 ? 'the legacy %TEMP% folder' : i === 0 ? 'the drive root' : `a %TEMP% ancestor ${i}`) },
   ]);
-  const local = listFolder(ports, r.local, le!, 'the Local folder');
+  const localWhat = 'the Local folder';
+  const tempWhat = 'legacy %TEMP% (historical accounting only)';
+  if (!le!.ok) return { status: 'unavailable', reason: `${localWhat}: ${le!.reason}; never listed` };
+  if (!te!.ok) return { status: 'unavailable', reason: `${tempWhat}: ${te!.reason}; never listed` };
+  // Step 3: separation from the established chain identities only (real paths not resolved yet).
+  const pre = locationSeparation(ports.platform, { path: r.local, real: r.local, comps: localComps, stats: le!.stats }, { path: temp, real: temp, comps: tempComps, stats: te!.stats });
+  if (!pre.separated) return { status: 'unavailable', reason: `${tempWhat}: ${pre.reason}; nothing was resolved or listed` };
+  // Step 4: canonicalization, each folder only after its own chain passed.
+  const lr = resolveListingFolder(ports, r.local, le!, localWhat);
+  if (!lr.ok) return { status: 'unavailable', reason: lr.reason };
+  const tr = resolveListingFolder(ports, temp, te!, tempWhat);
+  if (!tr.ok) return { status: 'unavailable', reason: tr.reason };
+  const separation = locationSeparation(ports.platform, { path: r.local, real: lr.real, comps: localComps, stats: lr.stats }, { path: temp, real: tr.real, comps: tempComps, stats: tr.stats });
+  if (!separation.separated) return { status: 'unavailable', reason: `${tempWhat}: ${separation.reason}; never listed` };
+  // Step 5: the listings.
+  const local = listEstablished(ports, r.local, localWhat);
   if (local.status !== 'collected') return local;
-  const legacy = listFolder(ports, temp, te!, 'legacy %TEMP% (historical accounting only)');
+  const legacy = listEstablished(ports, temp, tempWhat);
   if (legacy.status !== 'collected') return legacy;
-  const separation = le!.ok && te!.ok && local.real !== undefined && legacy.real !== undefined
-    ? locationSeparation(ports.platform, { path: r.local, real: local.real, comps: localComps, stats: le!.stats }, { path: temp, real: legacy.real, comps: tempComps, stats: te!.stats })
-    : { separated: false as const, reason: 'historical exception refused: the listing folders were not established' };
   return { status: 'collected', local: local.names, legacy: legacy.names, separation };
 }

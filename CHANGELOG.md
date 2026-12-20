@@ -8,6 +8,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3D.1 — Legacy classification, Architect Review 030 corrections (same PR #18)
+
+Recorded: Grok Review 030 (approved; no material findings; did not
+review these corrections) and the Architect findings A-030-01 and
+A-030-02, both confirmed on `ec4d8b1`
+(`docs/reviews/M0B-prep/005B.3F.3D-review-030-record.md`).
+
+Changed:
+- A-030-01: `guardedInventory` decides eligibility and separation before
+  any listing: `lexicallyProhibited` before any operation (`%TEMP%` equal
+  to Local or inside a `br-s3-` entry of Local), chain-identity
+  separation before any `realpath`, then canonicalization, then the two
+  listings; a refused separation is an unavailable inventory, never
+  listed.
+- A-030-02: `acknowledgedListProblem` / `validateAcknowledgedRecord`
+  validate both acknowledged lists exactly (strings, frozen names, no
+  duplicates or case-fold duplicates, equal membership); used by stage C
+  evidence and the run reconciliation.
+- Native suite tool 0.5.1 (schema 5 unchanged).
+
+Added: `test/s3/s37-review-030.test.ts` (10 tests; before/after evidence
+in the implementation record, section 14). s36 adjusted to the
+unavailable-on-refusal behaviour.
+
 ### Assignment 005B.3F.3D — Legacy regression fixture classification (cloud implementation, new PR)
 
 Recorded: PR #17 (005B.3F.3C proposals) merged by Eric on 2026-12-20
