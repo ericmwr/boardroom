@@ -112,14 +112,13 @@ test('file store: ordered append and flush, bounded records, identity pinned acr
   await s.flush();
   assert.equal(fs.readFileSync(file, 'utf8'), 'one\ntwo\n');
   // Another writer appended behind the store's back: the expected size no longer matches.
-  fs.appendFileSync(file, 'sneaky\n');
+  f.tree.appendOwned(file, 'sneaky\n');
   await assert.rejects(s.append(Buffer.from('three\n')), (e) => code(e) === 'journal-changed');
   assert.equal(fs.readFileSync(file, 'utf8'), 'one\ntwo\nsneaky\n', 'nothing written after the change');
   // Replaced file (new identity): refused, never adopted.
   await s.read();
-  fs.renameSync(file, path.join(f.root, 'old.jsonl'));
-  f.tree.moved(file, path.join(f.root, 'old.jsonl'));
-  f.tree.writeFile(file, 'one\ntwo\nsneaky\n');
+  f.tree.rename(file, path.join(f.root, 'old.jsonl')); // a deliberate rename of a registered file: its identity moves with it
+  f.tree.createFile(file, 'one\ntwo\nsneaky\n');
   await assert.rejects(s.append(Buffer.from('three\n')), (e) => code(e) === 'journal-changed');
 });
 
@@ -127,15 +126,13 @@ test('file store: links, hard links and non-regular journals are refused before 
   const f = fixture();
   const { s, file, stateDir } = store(f.local, f.profile, { mayCreateFolders: true });
   await s.ensureFolders();
-  f.tree.writeFile(path.join(f.root, 'elsewhere.jsonl'), '');
-  fs.symlinkSync(path.join(f.root, 'elsewhere.jsonl'), file);
-  f.tree.record(file);
+  f.tree.createFile(path.join(f.root, 'elsewhere.jsonl'), '');
+  f.tree.symlink(path.join(f.root, 'elsewhere.jsonl'), file); // the link object itself is registered, never its target
   assert.equal((await s.contractJ()).status, 'fails');
   await assert.rejects(s.read(), (e) => code(e) === 'journal-not-regular');
-  fs.unlinkSync(file);
-  f.tree.writeFile(file, '');
-  fs.linkSync(file, path.join(stateDir, 'second-name'));
-  f.tree.record(path.join(stateDir, 'second-name'));
+  f.tree.remove(file);
+  f.tree.createFile(file, '');
+  f.tree.hardlink(file, path.join(stateDir, 'second-name'));
   assert.deepEqual(await s.contractJ(), { status: 'fails', reason: 'hard-link' });
   await assert.rejects(s.read(), (e) => code(e) === 'journal-hard-linked');
   const u = store(f.local, f.profile);
@@ -151,7 +148,7 @@ test('file store: a short read, a short write and a failed flush are explicit ou
   const a = store(f.local, f.profile, { mayCreateFolders: true, fsOps: shortRead });
   await a.s.ensureFolders();
   await a.s.createExclusive();
-  f.tree.writeFile(a.file, 'abc\n');
+  f.tree.writeOwned(a.file, 'abc\n'); // created exclusively by the store (registered from its descriptor)
   await assert.rejects(a.s.read(), (e) => code(e) === 'journal-short-read');
   const shortWrite: JournalFsOps = { ...NODE_JOURNAL_FS, write: () => 0 };
   const b = store(f.local, f.profile, { fsOps: shortWrite });

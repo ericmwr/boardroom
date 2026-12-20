@@ -283,15 +283,16 @@ test('S3-L40 interrupted run: the next run reports the earlier base from the led
   try {
     ev.mkdir(nodePath.join(out, 'C-1'));
     ev.mkdir(nodePath.join(out, 'C-2'));
+    // The ledger files are created exclusively by the test (creation evidence); the ledger only appends to them.
+    ev.createFile(nodePath.join(out, 'C-1', 'ledger.jsonl'));
     const l1 = new FileLedger(nodePath.join(out, 'C-1', 'ledger.jsonl'));
     l1.append({ event: 'base-intent', base: w.b.name });
-    ev.record(l1.file);
     l1.append({ event: 'base-registered', base: w.b.name, identity: 'x' });
-    hostFs.appendFileSync(l1.file, '{"event":"object-int'); // torn last line: the run was killed mid-write
+    ev.appendOwned(l1.file, '{"event":"object-int'); // torn last line: the run was killed mid-write
     assert.equal(w.b.mkdir('wr').ok, true);
+    ev.createFile(nodePath.join(out, 'C-2', 'ledger.jsonl'));
     const l2 = new FileLedger(nodePath.join(out, 'C-2', 'ledger.jsonl'));
     l2.append({ event: 'base-intent', base: 'br-s3-cleanedupcleanedupclean' });
-    ev.record(l2.file);
     l2.append({ event: 'cleanup', base: 'br-s3-cleanedupcleanedupclean', removed: 3, left: 0 });
     l2.append({ event: 'base-intent', base: 'br-s3-leftleftleftleftleftle' });
     l2.append({ event: 'cleanup', base: 'br-s3-leftleftleftleftleftle', removed: 1, left: 2 });
@@ -302,7 +303,7 @@ test('S3-L40 interrupted run: the next run reports the earlier base from the led
     assert.ok(sfs.existsSync(w.b.abs('wr')), 'an interrupted run\'s objects stay in place for the operator');
     assert.equal((await cleanupBase(w.b, w.io)).complete, true);
   } finally {
-    ev.disposeOrThrow();
+    ev.settle();
     w.done();
   }
 });

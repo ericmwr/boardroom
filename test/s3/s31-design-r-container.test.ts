@@ -336,11 +336,11 @@ test('stage E classification: earlier containers and their records are reported,
   try {
     const run = nodePath.join(out, 'C-20261220T000000Z');
     t.mkdir(run);
-    t.writeFile(nodePath.join(run, 'ledger.jsonl'), `${JSON.stringify({ event: 'container-intent', container: C })}\n${JSON.stringify({ event: 'base-intent', base: B, container: C })}\n`);
-    t.writeFile(nodePath.join(run, 'local-detail.json'), JSON.stringify({ exitCode: 6, fixtures: { left: [{ base: B, container: C, rel: 'w12a', declared: true }], runLeft: [{ base: C, container: C, rel: '', declared: true }] } }));
+    t.createFile(nodePath.join(run, 'ledger.jsonl'), `${JSON.stringify({ event: 'container-intent', container: C })}\n${JSON.stringify({ event: 'base-intent', base: B, container: C })}\n`);
+    t.createFile(nodePath.join(run, 'local-detail.json'), JSON.stringify({ exitCode: 6, fixtures: { left: [{ base: B, container: C, rel: 'w12a', declared: true }], runLeft: [{ base: C, container: C, rel: '', declared: true }] } }));
     const legacy = nodePath.join(out, 'D-20261219T000000Z');
     t.mkdir(legacy);
-    t.writeFile(nodePath.join(legacy, 'ledger.jsonl'), `${JSON.stringify({ event: 'base-intent', base: 'br-s3-legacy' })}\n`);
+    t.createFile(nodePath.join(legacy, 'ledger.jsonl'), `${JSON.stringify({ event: 'base-intent', base: 'br-s3-legacy' })}\n`);
     const got = classifyLeftovers([C, `${LEGACY_TEMP_MARK}br-s3-legacy`, 'br-s3-unknown'], out, null);
     assert.deepEqual(got, [
       { name: C, account: 'declared', run: 'C-20261220T000000Z' },
@@ -348,6 +348,6 @@ test('stage E classification: earlier containers and their records are reported,
       { name: 'br-s3-unknown', account: 'unrecorded', run: null },
     ]);
   } finally {
-    t.disposeOrThrow();
+    t.settle();
   }
 });

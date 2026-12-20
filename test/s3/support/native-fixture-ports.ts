@@ -56,15 +56,17 @@ export function fakeTemp(): string {
 }
 
 /**
- * Test teardown (005B.3F.3A, A-028-05): removes only the objects the world
- * recorded at their creation, proven by identity, deepest first, one
- * non-recursive removal each; fails on anything left and on a namespace leak.
+ * Test teardown (005B.3F.3A, A-028-05; 005B.3F.3B, A-028-06/07): removes
+ * only the objects the world registered with creation evidence, proven by
+ * kind and identity beneath re-established parents, deepest first, one
+ * non-recursive removal each. Never throws (it runs in a `finally`): a leak
+ * or anything left is returned and fails the file afterwards.
  */
-export function removeTemp(p: string): void {
+export function removeTemp(p: string): string[] {
   const w = WORLD_OF.get(p);
-  if (w === undefined) throw new Error('not a simulation world root (refused)');
+  if (w === undefined) return [`${JSON.stringify(p)}: not a simulation world root (refused)`];
   WORLD_OF.delete(p);
-  w.dispose();
+  return w.dispose();
 }
 
 export interface PortFaults {

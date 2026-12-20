@@ -37,7 +37,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { OwnedTree } from './owned-tree.ts';
+import type { Identity } from '../../native-s3/support/boundary.ts';
+import { deferProblems, OwnedTree } from './owned-tree.ts';
 
 const P = path.posix;
 export const SIM_ROOT = '/br-sim';
@@ -119,12 +120,18 @@ export class SimWorld {
   sim(hostPath: string): string | null {
     return simPathFor(this.root, this.tree.root, hostPath, HOST);
   }
-  /** Teardown: removes only what the world recorded; throws on a leak or anything left. */
-  dispose(): void {
+  /**
+   * Teardown: removes only what the world registered with creation
+   * evidence. Never throws (it runs in a `finally`, where a throw would
+   * replace the test's own failure): leaks and objects left are returned
+   * and deferred to the file-level report, which fails the file.
+   */
+  dispose(): string[] {
     WORLDS.delete(this.root);
     const r = this.tree.dispose();
     const problems = [...this.leaks.map((l) => `namespace leak: ${l}`), ...r.left];
-    if (problems.length > 0) throw new Error(`simulation world teardown:\n  ${problems.join('\n  ')}`);
+    deferProblems(problems.map((x) => `simulation world ${P.basename(this.root)}: ${x}`));
+    return problems;
   }
 }
 
@@ -152,7 +159,15 @@ function leak(p: string): never {
 /** Host path of a simulated path that must be real storage (ENOENT for an absent one, EACCES for a virtual one when `write`). */
 export function hostOf(p: string, op: string, write = false): string {
   const w = where(p);
-  if (w.kind === 'real') return w.host;
+  if (w.kind === 'real') {
+    // A-028-06: nothing in a world is inspected or changed unless the world's backing root and its host ancestors are established.
+    const why = w.world.tree.establishRoot();
+    if (why !== null) {
+      w.world.leaks.push(`world root not established before ${op}: ${why}`);
+      throw simErr('ESIMROOT', `${op} refused: ${why}`);
+    }
+    return w.host;
+  }
   if (w.kind === 'absent') throw simErr(write ? 'EACCES' : 'ENOENT', `${op} ${p}`);
   throw simErr(write ? 'EACCES' : 'EISDIR', `${op} on a virtual folder ${p}`);
 }
@@ -172,10 +187,6 @@ function worldOf(p: string): SimWorld {
   return w.world;
 }
 
-function recordAt(p: string): void {
-  const w = worldOf(p);
-  w.tree.record(w.host(p));
-}
 
 /**
  * The volume of the virtual folders: the volume of the worlds' backing
@@ -191,15 +202,19 @@ export function virtualStat(ino: bigint): { dev: bigint; ino: bigint; birthtimeN
 
 /**
  * The simulation tests' file-system facade: simulated paths in, simulated
- * paths out. Creations are recorded for the proven-ownership teardown.
- * Only non-recursive operations exist.
+ * paths out. Every mutation goes through the world's OwnedTree (A-028-06,
+ * A-028-07): creation is exclusive and registered from the new object;
+ * writing to an existing object is allowed only for a registered one whose
+ * identity is checked before any byte changes; removal and rename only of
+ * registered objects with their recorded identity. Only non-recursive
+ * operations exist.
  */
 export const sfs = {
   existsSync(p: string): boolean {
     const w = where(p);
     if (w.kind === 'virtual') return true;
     if (w.kind === 'absent') return false;
-    return fs.existsSync(w.host);
+    return fs.existsSync(hostOf(p, 'exists'));
   },
   lstatSync: ((p: string, o?: { bigint?: boolean }) => fs.lstatSync(hostOf(p, 'lstat'), o as { bigint: false })) as {
     (p: string): fs.Stats;
@@ -207,28 +222,32 @@ export const sfs = {
   },
   mkdirSync(p: string, o?: { recursive?: boolean }): void {
     if (o?.recursive === true) throw new Error('recursive mkdir is not available in the simulation');
-    fs.mkdirSync(hostOf(p, 'mkdir', true));
-    recordAt(p);
+    worldOf(p).tree.mkdir(hostOf(p, 'mkdir', true));
   },
   rmdirSync(p: string): void {
-    fs.rmdirSync(hostOf(p, 'rmdir', true));
+    removeRegistered(p, 'rmdir');
   },
   unlinkSync(p: string): void {
-    fs.unlinkSync(hostOf(p, 'unlink', true));
+    removeRegistered(p, 'unlink');
   },
-  /** Removes one file (no options: never recursive, never forced). */
+  /** Removes one registered file (no options: never recursive, never forced). */
   rmSync(p: string): void {
     const h = hostOf(p, 'rm', true);
     if (fs.lstatSync(h).isDirectory()) throw new Error('rmSync of a folder is not available in the simulation');
-    fs.unlinkSync(h);
+    removeRegistered(p, 'rm');
   },
+  /** 'wx' creates exclusively; 'w' and 'a' write a registered file (identity first) or create a new one exclusively; an existing unregistered object is refused untouched. */
   writeFileSync(p: string, data: string | Uint8Array, o?: { flag?: string }): void {
-    fs.writeFileSync(hostOf(p, 'write', true), data, o);
-    recordAt(p);
+    const flag = o?.flag ?? 'w';
+    const h = hostOf(p, 'write', true);
+    const t = worldOf(p).tree;
+    if (flag === 'wx') t.createFile(h, data);
+    else if (flag === 'w') t.registered(h) ? t.writeOwned(h, data) : t.createFile(h, data);
+    else if (flag === 'a') t.registered(h) ? t.appendOwned(h, data) : t.createFile(h, data);
+    else throw new Error(`write flag ${JSON.stringify(flag)} is not available in the simulation`);
   },
   appendFileSync(p: string, data: string | Uint8Array): void {
-    fs.appendFileSync(hostOf(p, 'append', true), data);
-    recordAt(p);
+    sfs.writeFileSync(p, data, { flag: 'a' });
   },
   readFileSync(p: string, enc: BufferEncoding): string {
     return fs.readFileSync(hostOf(p, 'read'), enc);
@@ -237,21 +256,28 @@ export const sfs = {
     const w = where(p);
     if (w.kind === 'virtual') throw simErr('EACCES', `listing a virtual folder ${p}`);
     if (w.kind === 'absent') throw simErr('ENOENT', `readdir ${p}`);
-    return fs.readdirSync(w.host);
+    return fs.readdirSync(hostOf(p, 'readdir'));
   },
+  /** A deliberate rename of a registered object to an absent name in the same world (identity continuity checked). */
   renameSync(from: string, to: string): void {
     const a = hostOf(from, 'rename', true);
     const b = hostOf(to, 'rename', true);
     const wa = worldOf(from);
     if (wa !== worldOf(to)) throw simErr('EXDEV', 'rename across worlds');
-    fs.renameSync(a, b);
-    wa.tree.moved(a, b);
+    wa.tree.rename(a, b);
   },
-  /** A directory link: a junction on a Windows host, a symbolic link elsewhere (the stand-in for a junction). */
+  /**
+   * A directory link: a junction on a Windows host, a symbolic link
+   * elsewhere (the stand-in for a junction). The target must resolve inside
+   * the link's own world (never another world, a virtual folder or the
+   * host); it is always given to the host as an absolute backing path.
+   */
   symlinkSync(target: string, link: string, type?: 'dir' | 'file'): void {
-    const t = P.isAbsolute(target) ? hostOf(target, 'symlink target') : target;
-    fs.symlinkSync(t, hostOf(link, 'symlink', true), process.platform === 'win32' && type !== 'file' ? 'junction' : type);
-    recordAt(link);
+    const lw = worldOf(link);
+    const resolved = P.isAbsolute(target) ? target : P.normalize(P.join(P.dirname(link), target));
+    const tw = isSimForm(resolved) ? where(resolved) : null;
+    if (tw === null || tw.kind !== 'real' || tw.world !== lw) throw simErr('EXDEV', `link target outside the link's own world: ${JSON.stringify(target)}`);
+    lw.tree.symlink(hostOf(resolved, 'symlink target'), hostOf(link, 'symlink', true), process.platform === 'win32' && type !== 'file' ? 'junction' : type);
   },
   readlinkSync(p: string): string {
     const t = fs.readlinkSync(hostOf(p, 'readlink'));
@@ -261,21 +287,71 @@ export const sfs = {
     const w = where(p);
     if (w.kind === 'virtual') return p;
     if (w.kind === 'absent') throw simErr('ENOENT', `realpath ${p}`);
-    return simOf(fs.realpathSync(w.host));
+    return simOf(fs.realpathSync(hostOf(p, 'realpath')));
   },
+  /** 'r' reads; 'wx' creates exclusively (registered from the descriptor); 'w', 'a' and 'r+' open a registered file (identity first) or, for 'w' and 'a', create a new one exclusively. */
   openSync(p: string, flags: string): number {
-    const fd = fs.openSync(hostOf(p, 'open', flags !== 'r'), flags);
-    if (flags !== 'r') recordAt(p);
-    return fd;
+    if (flags === 'r') return fs.openSync(hostOf(p, 'open'), 'r');
+    const h = hostOf(p, 'open', true);
+    const t = worldOf(p).tree;
+    if (flags === 'wx') return t.openCreate(h);
+    if (flags === 'w' || flags === 'a' || flags === 'r+') {
+      if (t.registered(h)) return t.openOwned(h, flags);
+      if (flags !== 'r+') return t.openCreate(h);
+      return t.openOwned(h, flags); // refused: not registered
+    }
+    throw new Error(`open flags ${JSON.stringify(flags)} are not available in the simulation`);
   },
   fstatSync: fs.fstatSync,
   closeSync: fs.closeSync,
 };
 
-/** Wraps a host-path creator (exclusiveWrite and the like) so it can be given a simulated path. */
-export function simCreator<A extends unknown[]>(fn: (abs: string, ...rest: A) => void): (abs: string, ...rest: A) => void {
-  return (abs, ...rest) => {
-    fn(hostOf(abs, 'create', true), ...rest);
-    if (sfs.existsSync(abs)) recordAt(abs);
+/**
+ * Removes a registered object (identity and kind checked, one rmdir or
+ * unlink, a link as itself). An absent name fails like the host call
+ * (ENOENT); a present object this world did not register is refused and
+ * kept.
+ */
+function removeRegistered(p: string, op: string): void {
+  const h = hostOf(p, op, true);
+  const t = worldOf(p).tree;
+  t.requireParent(h);
+  if (!t.registered(h)) {
+    fs.lstatSync(h); // ENOENT for an absent name, as the host call would report
+    throw simErr('EPERM', `${op} refused: not an object this world created (kept)`);
+  }
+  t.remove(h);
+}
+
+/**
+ * Wraps a creator that reports the identity of its own creating descriptor
+ * (FixtureBase creators such as exclusiveWrite) so it can be given a
+ * simulated path. The object is registered ONLY from that reported
+ * identity, checked against the object now at the name; a creator that
+ * returns without reporting registers nothing, whatever exists afterwards.
+ * The parent chain is established before the creator runs.
+ */
+export function simCreator(fn: (abs: string, created: (id: Identity) => void) => void): (abs: string, created: (id: Identity) => void) => void {
+  return (abs, created) => {
+    const h = hostOf(abs, 'create', true);
+    const t = worldOf(abs).tree;
+    t.requireParent(h);
+    let reported: Identity | null = null;
+    let ok = false;
+    try {
+      fn(h, (id) => {
+        reported = id;
+        created(id);
+      });
+      ok = true;
+    } finally {
+      if (reported !== null) {
+        try {
+          t.recordCreatorEvidence(h, reported);
+        } catch (e) {
+          if (ok) throw e; // never replace the creator's own failure
+        }
+      }
+    }
   };
 }

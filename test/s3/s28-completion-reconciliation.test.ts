@@ -187,8 +187,8 @@ test('stage E keeps reporting earlier runs\' bases without claiming them; histor
     const run = (name: string, ledger: object[], local: object | null) => {
       const dir = nodePath.join(root, name);
       t.mkdir(dir);
-      t.writeFile(nodePath.join(dir, 'ledger.jsonl'), ledger.map((e) => `${JSON.stringify(e)}\n`).join(''));
-      if (local !== null) t.writeFile(nodePath.join(dir, 'local-detail.json'), JSON.stringify(local));
+      t.createFile(nodePath.join(dir, 'ledger.jsonl'), ledger.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      if (local !== null) t.createFile(nodePath.join(dir, 'local-detail.json'), JSON.stringify(local));
     };
     run('D-20261220T100000Z', [{ event: 'base-intent', base: 'br-s3-dec' }], { exitCode: 6, fixtures: { left: [{ base: 'br-s3-dec', rel: 'w24b', declared: true }, { base: 'br-s3-dec', rel: '', declared: true }] } });
     run('D-20261220T110000Z', [{ event: 'base-intent', base: 'br-s3-lft' }], { exitCode: 3, fixtures: { left: [{ base: 'br-s3-lft', rel: 'x', declared: false }] } });
@@ -199,7 +199,7 @@ test('stage E keeps reporting earlier runs\' bases without claiming them; histor
       ['br-s3-unk', 'unrecorded', null],
     ]);
   } finally {
-    t.disposeOrThrow();
+    t.settle();
   }
 });
 

@@ -16,7 +16,7 @@ import { verifyTemp } from '../native-s3/support/boundary.ts';
 import { resolveLocal, verifyLocalParent } from '../native-s3/support/container.ts';
 import { evaluateGate, NATIVE_COMMAND, NATIVE_SCRIPT, nativeInvocationRefusal } from '../native-s3/support/gate.ts';
 import { containerSim, fakeTemp, faults, posixContainerPorts, posixPorts, removeTemp } from './support/native-fixture-ports.ts';
-import { OwnedTree } from './support/owned-tree.ts';
+import { OwnedTree, takeDeferredProblems } from './support/owned-tree.ts';
 import { hostPathFor, isSimForm, SIM_ROOT, sfs, simPathFor } from './support/sim-namespace.ts';
 
 const path = nodePath.posix;
@@ -80,7 +80,9 @@ test('A-028-01 namespace leaks are refused and fail the world: host paths, Windo
       assert.throws(() => posixPorts(t, faults()).lstat(bad), (e: NodeJS.ErrnoException) => e.code === 'ESIMLEAK', bad);
     }
   } finally {
-    assert.throws(() => removeTemp(t), /namespace leak/, 'the world teardown fails the test after a leak');
+    // 005B.3F.3B: the teardown never throws in a finally; it returns the leak and defers it to the file-level report.
+    assert.ok(removeTemp(t).some((x) => /namespace leak/.test(x)), 'the world teardown reports the leak');
+    assert.ok(takeDeferredProblems().some((x) => /namespace leak/.test(x)), 'and the file would fail with it (taken here: provoked on purpose)');
   }
 });
 
@@ -163,13 +165,13 @@ test('A-028-05 proven-ownership teardown: only recorded objects with their recor
   const t = OwnedTree.create('br-s3t-s34-');
   const a = nodePath.join(t.root, 'a');
   t.mkdir(a);
-  t.writeFile(nodePath.join(a, 'f.txt'), 'x');
+  t.createFile(nodePath.join(a, 'f.txt'), 'x');
   // An object this test did not record (made by "someone else"): kept, and its folder too.
   hostFs.writeFileSync(nodePath.join(a, 'stranger.txt'), 'not ours');
   const r = t.dispose();
   assert.deepEqual(r.removed, [`${nodePath.basename(t.root)}/a/f.txt`]);
   assert.equal(r.left.length, 2, r.left.join('; '));
-  assert.match(r.left[0]!, /a: not removed \((ENOTEMPTY|EEXIST): contains objects this test did not record\)/);
+  assert.match(r.left[0]!, /a: not removed \((ENOTEMPTY|EEXIST): contains objects this test did not create\)/);
   assert.ok(hostFs.existsSync(nodePath.join(a, 'stranger.txt')), 'never removed');
   // Clean up the stand-in stranger by hand (this test made it), then the rest by a fresh tree record.
   hostFs.unlinkSync(nodePath.join(a, 'stranger.txt'));
@@ -180,11 +182,11 @@ test('A-028-05 proven-ownership teardown: only recorded objects with their recor
 test('A-028-05 a replaced object (same name, new identity) is never removed', () => {
   const t = OwnedTree.create('br-s3t-s34-');
   const f = nodePath.join(t.root, 'f.txt');
-  t.writeFile(f, 'ours');
+  t.createFile(f, 'ours');
   hostFs.unlinkSync(f);
   hostFs.writeFileSync(f, 'replacement'); // not recorded
   const r = t.dispose();
-  assert.ok(r.left.some((l) => /f\.txt: not removed: the object there is not one this test created/.test(l)), r.left.join('; '));
+  assert.ok(r.left.some((l) => /f\.txt: not removed: the object there is not the one this test created/.test(l)), r.left.join('; '));
   assert.equal(hostFs.readFileSync(f, 'utf8'), 'replacement');
   hostFs.unlinkSync(f);
   hostFs.rmdirSync(t.root);
@@ -194,10 +196,9 @@ test('A-028-05 a link is removed as itself, never followed', () => {
   const t = OwnedTree.create('br-s3t-s34-');
   const outside = OwnedTree.create('br-s3t-s34-');
   const keep = nodePath.join(outside.root, 'keep.txt');
-  outside.writeFile(keep, 'k');
+  outside.createFile(keep, 'k');
   const link = nodePath.join(t.root, 'j');
-  hostFs.symlinkSync(outside.root, link, process.platform === 'win32' ? 'junction' : 'dir');
-  t.record(link);
+  t.symlink(outside.root, link, process.platform === 'win32' ? 'junction' : 'dir');
   assert.deepEqual(t.dispose().left, []);
   assert.equal(hostFs.readFileSync(keep, 'utf8'), 'k', 'the target and its content are untouched');
   assert.deepEqual(outside.dispose().left, []);

@@ -293,13 +293,13 @@ function writeRun(root: string, name: string, o: { report?: NativeReport | strin
   const dir = nodePath.join(root, name);
   t.mkdir(dir);
   // 005B.3F.2: a design R stage C run records its private-creation authorization in gate.json.
-  t.writeFile(nodePath.join(dir, 'gate.json'), `${JSON.stringify({ stage: 'C', fingerprint: o.gateFp ?? FP, token: 'x', at: name, ...(o.auth === null ? {} : { stageCPrivateCreation: o.auth ?? { fingerprint: o.gateFp ?? FP, testHelperSha256Prefix: binaryFacts().testVariantHelper } }) })}\n`);
-  t.writeFile(nodePath.join(dir, 'ledger.jsonl'), `${JSON.stringify({ event: 'base-intent', base: 'br-s3-x' })}\n${o.complete === false ? '' : `${JSON.stringify({ event: 'run-complete' })}\n`}`);
+  t.createFile(nodePath.join(dir, 'gate.json'), `${JSON.stringify({ stage: 'C', fingerprint: o.gateFp ?? FP, token: 'x', at: name, ...(o.auth === null ? {} : { stageCPrivateCreation: o.auth ?? { fingerprint: o.gateFp ?? FP, testHelperSha256Prefix: binaryFacts().testVariantHelper } }) })}\n`);
+  t.createFile(nodePath.join(dir, 'ledger.jsonl'), `${JSON.stringify({ event: 'base-intent', base: 'br-s3-x' })}\n${o.complete === false ? '' : `${JSON.stringify({ event: 'run-complete' })}\n`}`);
   const r = o.report === undefined ? passingReport(name) : o.report;
   if (r === null) return;
   const text = typeof r === 'string' ? r : `${JSON.stringify(r, null, 2)}\n`;
-  t.writeFile(nodePath.join(dir, 'local-detail.json'), text);
-  t.writeFile(nodePath.join(dir, 'report.json'), text);
+  t.createFile(nodePath.join(dir, 'local-detail.json'), text);
+  t.createFile(nodePath.join(dir, 'report.json'), text);
 }
 
 async function withRoot(body: (root: string) => void): Promise<void> {
@@ -310,7 +310,7 @@ async function withRoot(body: (root: string) => void): Promise<void> {
   } finally {
     // Synthetic run folders only, each recorded at its creation; removed by proven identity (never listed).
     EVIDENCE.delete(t.root);
-    t.disposeOrThrow();
+    t.settle();
   }
 }
 

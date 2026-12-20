@@ -8,6 +8,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3B — Regression fixture ownership, cleanup and recovery corrections (PR #16, cloud only)
+
+#### Recorded
+- [Review 028 record](docs/reviews/M0B-prep/005B.3F.3A-review-028-record.md):
+  Grok approved the 005B.3F.3A implementation, cleanup design and phase 1
+  recovery proposal (summary; directly inspected `owned-tree.ts`,
+  `sim-namespace.ts`, `gate.ts`, the investigation record and the recovery
+  proposal). The Architect's separate findings A-028-06 to A-028-08 were
+  each confirmed by Claude and demonstrated against `c63971a`.
+
+#### Fixed (cloud test support and tests only)
+- A-028-06: `OwnedTree` establishes the chain from the file-system root to
+  every object's parent (lstat kind and identity, then realpath) before any
+  inspection, mutation or removal; the simulated namespace establishes the
+  world's root before every host access; unknown types and redirecting
+  folders are never entered or removed.
+- A-028-07: only exclusive creation (bound to the created object by its
+  descriptor or an immediate lstat) or a creator's own reported identity
+  registers an object; writes and appends need a registered object whose
+  identity is checked on the descriptor before any change; renames keep
+  identity continuity; identity reuse drops stale registrations; simulated
+  link targets stay inside their own world.
+- Teardown in `finally` no longer throws (`settle()`, `removeTemp`); problems
+  fail the file afterwards, never replacing the original failure.
+- Integration-world listing-based teardown withdrawn (F-3F3B-1).
+
+#### Changed
+- A-028-08: the legacy `%TEMP%` recovery document's executable script is
+  withdrawn and replaced with phase 1 requirements, an assessment that
+  PowerShell 5.1 cannot meet them dependably, alternatives P1-A to P1-C,
+  a conceptual phase 2, explicit permission to leave the folders untouched,
+  and an exact historical-inventory classification proposal (not
+  implemented).
+- Windows guide: stage C is expected to refuse (exit 5) while the 20 legacy
+  entries exist (F-3F3B-3).
+
+#### Added
+- `test/s3/s35-fixture-ownership-provenance.test.ts` (17 tests, operation
+  traces). S3 845/845; fingerprint `350ec0929c2e61c0` (210 files).
+
 ### Assignment 005B.3F.3A — Native Windows Regression Run 1: investigation and corrections (new PR, cloud only)
 
 #### Recorded

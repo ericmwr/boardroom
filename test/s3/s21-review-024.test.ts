@@ -330,7 +330,7 @@ function journalFixture(): { file: string; local: string; profile: string; tree:
   const local = path.join(profile, 'AppData', 'Local');
   tree.mkdirChain(path.join(local, 'Boardroom', 'state'));
   const file = path.join(local, 'Boardroom', 'state', 'work-root.jsonl');
-  tree.writeFile(file, '{"a":1}\n', 'wx');
+  tree.createFile(file, '{"a":1}\n');
   return { file, local, profile, tree };
 }
 
@@ -406,8 +406,7 @@ test('A-024-03: the opened journal file itself is validated before any content i
   });
   await t.test('a path-level second hard link is refused by both before anything is opened', async () => {
     const fx = journalFixture();
-    fs.linkSync(fx.file, `${fx.file}.second`);
-    fx.tree.record(`${fx.file}.second`);
+    fx.tree.hardlink(fx.file, `${fx.file}.second`);
     const s = writerStore(fx, NODE_JOURNAL_FS);
     await assert.rejects(s.read(), (e) => code(e) === 'journal-hard-linked');
     assert.ok(!s.log.some((l) => l.startsWith('open')));
