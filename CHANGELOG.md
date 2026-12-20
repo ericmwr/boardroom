@@ -8,6 +8,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3D.1 — S3.3 corrections after Review 024 (PR #12)
+
+#### Recorded
+- Grok Review 024 (as relayed by Eric; full text not supplied): approves
+  the implementation, S3.4 preparation and future native verification
+  subject to the authorization gates; direct inspection of
+  `journal-evidence.ts`, `journal-file.ts`, `writer-lock.ts`,
+  `report.ts` and the record; no test execution reported. Architect
+  retained A-024-01 to A-024-03 and accepted F-3D-1 to F-3D-7.
+  `docs/reviews/M0B-prep/005B.3D-S3.3-review-record.md`.
+
+#### Changed
+- A-024-01: C4 verification and `attempts\` take every fact from the
+  guarded observation (`walkFailure`, disk facts); an unverified
+  observation stops with `verification-unknown` and no C4 record.
+- A-024-02: the marker's journaled identity is the creating descriptor's;
+  read-back and readiness take bytes and identity from one opened file.
+- A-024-03: new shared `src/workroot/opened-file.ts`: the opened journal
+  (writer store and readiness) and marker must be regular, single-link,
+  within the bound, the same object, read completely and unchanged after
+  the read; the writer's contract J refuses an oversize journal.
+- Readiness tool 0.4.1 (`READINESS_ASSIGNMENT_ID` 005B.3D.1); schema 4
+  unchanged.
+- Tests: `test/s3/s21` (38); S3 563/563, readiness 300/294/0/6, M0A
+  196/196; both `build.sh --check` byte-identical.
+
 ### Assignment 005B.3D — S3.3 work-root integration and readiness schema 4 (new PR)
 
 #### Recorded

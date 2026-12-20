@@ -135,7 +135,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`) and S3 suite (`npm run test:s3`, since 005B.3B); all always run; non-zero exit if any fails. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R33 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20). Never executes a Windows binary |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1). Never executes a Windows binary |
 | `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
@@ -245,7 +245,13 @@ before any content is read. `src/workroot/integration.ts` and
 `journal-file.ts` serve the writer side and must not be imported by
 `src/readiness/` or `tools/` until S4 is authorized. Tests supply writer
 presence only through `fakeOpts` / `RunDeps.journalWriterPresence`;
-production code must never set it. The named-pipe lock is unverified on
+production code must never set it. Every verified read of the journal or
+the marker goes through the shared opened-file validation
+(`src/workroot/opened-file.ts`, 005B.3D.1): identity, single link, bound
+and change checks on the opened file itself, and an identity recorded for
+bytes always comes from the same opened file; after creation, every fact
+comes from the guarded observation, never from a direct call made after
+it (A-024-01 to A-024-03). The named-pipe lock is unverified on
 Windows (S3-W22 to S3-W27); never infer Windows guarantees from the
 Linux abstract-socket tests.
 
