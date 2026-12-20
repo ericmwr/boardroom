@@ -8,6 +8,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3G — Windows CI Run 1: investigation and corrections (new PR from `6fc51e2`)
+
+Recorded: PR #19 merged by Eric (2026-12-20, `6fc51e2`); the manual
+Windows offline regression workflow is accepted. Windows CI Run 1 (run
+`50680241630`, GitHub-hosted, elevated): infrastructure, preflight,
+install, typecheck and postconditions passed; readiness 5 and S3 2
+failures (six assertions plus the R12 parent). Record:
+`docs/milestones/005B.3F.3G-windows-ci-run-1-investigation.md`.
+
+Fixed:
+- A-032-01: the readiness JSON report no longer writes a candidate's
+  real-path de-duplication key (`canonical`), which escaped root
+  tokenization when the real path differs from its environment form
+  (8.3 short name or link); readiness tool 0.4.2, assignment 005B.3F.3G,
+  schema 4. Regressions R34 (injected hosted-runner observation and an
+  end-to-end link alias; both fail before the fix).
+- A-032-03: S3-L40 (s23) and the `s15` path-budget check inspect source
+  text with LF line endings (`test/s3/support/source-text.ts`), so a
+  CRLF checkout reads the same; every prohibited-operation assertion
+  unchanged.
+- A-032-04: T-12 (s30) hashes the pinned production modules with CRLF
+  normalized to LF (the source fingerprint's convention); pins
+  unchanged; binary files are refused by the helper. Regressions s38.
+
+Added (diagnostic instrumentation, awaiting a hosted run):
+- A-032-02: `test/readiness/sddl-diagnostic.ts`; R30 RW-W10 prints the
+  sanitized rejection category, principal tokens, elevation and a
+  RID-500 yes/no; the assertion is unchanged and still fails on a
+  rejection. R34 prints whether the temporary folder has an 8.3
+  component and whether its real path differs (yes/no only).
+
+Unchanged: the workflow, the strict SDDL parser and every permission
+contract, all binaries (both `build.sh --check` byte-identical). Source
+fingerprint `2db040ce22eabdef` (220 files).
+
 ### Assignment 005B.3F.3E.1 — Windows CI, Architect Review 031 corrections (same PR #19)
 
 Recorded: Grok Review 031 (approved; no material findings; its numbered
