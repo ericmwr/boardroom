@@ -37,7 +37,13 @@ import { analyzeJournal, type ContractJEvidence } from './journal.ts';
 import { type Classification, classifyPath, type DiskObservation, type ProcessOracle, selectPath, type WorkRootStatus, type ReadinessEffect } from './replay.ts';
 import type { Presence } from './writer-lock.ts';
 
-export type Generation = { kind: 'present'; dev: string; ino: string; size: number; mtimeNs: string } | { kind: 'absent' } | { kind: 'error'; code: string };
+/**
+ * 'not-observed' (005B.3D): the journal is not read in this run because its
+ * chain does not hold contract J (or the journal is absent); no journal
+ * content is used, so there is no generation to compare. It equals only
+ * itself.
+ */
+export type Generation = { kind: 'present'; dev: string; ino: string; size: number; mtimeNs: string } | { kind: 'absent' } | { kind: 'not-observed' } | { kind: 'error'; code: string };
 export type JournalRead = { kind: 'bytes'; bytes: Uint8Array } | { kind: 'absent' } | { kind: 'error'; code: string };
 
 export interface ReadinessObserver {
@@ -71,6 +77,7 @@ const uncertain = (reason: ViewReason, rounds: number): ReadinessView => ({ stat
 
 function sameGeneration(a: Generation, b: Generation): boolean {
   if (a.kind === 'absent' && b.kind === 'absent') return true;
+  if (a.kind === 'not-observed' && b.kind === 'not-observed') return true;
   if (a.kind === 'present' && b.kind === 'present') return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs;
   return false;
 }

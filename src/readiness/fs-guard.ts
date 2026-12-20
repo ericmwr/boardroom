@@ -25,6 +25,7 @@
  */
 import fs from 'node:fs';
 import type path from 'node:path';
+import { type OpenedFileOps, type OpenedReadRefusal, type OpenedStats, readOpenedFile } from '../workroot/opened-file.ts';
 import { ATTRIBUTE_DIRECTORY, ATTRIBUTE_REPARSE_POINT, type SecurityPathResult, type SecurityProbeResult } from './metadata-probe.ts';
 
 type PathApi = typeof path.posix;
@@ -36,6 +37,8 @@ export interface ProbeNode {
   parent: number;
   /** Read the access list (a plain directory only). Only where a rule needs it: the work-root chain, attempts\\ and the homes. */
   acl: boolean;
+  /** 005B.3D: read the access list of a plain file (contract J: the work-root journal only). */
+  fileAcl?: boolean;
 }
 
 /** Root-to-leaf components of an absolute path ("C:\\", "C:\\a", "C:\\a\\b"). */
@@ -57,6 +60,8 @@ export interface ProbeTarget {
   caseInsensitive: boolean;
   /** Which access lists are needed: every component (chain), the target itself (leaf), or none (attributes only). */
   acl: 'chain' | 'leaf' | 'none';
+  /** 005B.3D: the target is a file whose own access list is needed (contract J). */
+  fileAcl?: boolean;
 }
 
 function keyOf(p: string, caseInsensitive: boolean): string {
@@ -77,11 +82,15 @@ export function buildProbeTree(targets: readonly ProbeTarget[]): ProbeNode[] {
       const acl = t.acl === 'chain' || (t.acl === 'leaf' && j === comps.length - 1);
       const k = keyOf(c, t.caseInsensitive);
       let i = index.get(k);
+      const fileAcl = t.fileAcl === true && j === comps.length - 1;
       if (i === undefined) {
         i = nodes.length;
-        nodes.push({ path: c, parent, acl });
+        nodes.push(fileAcl ? { path: c, parent, acl, fileAcl } : { path: c, parent, acl });
         index.set(k, i);
-      } else if (acl) nodes[i]!.acl = true;
+      } else {
+        if (acl) nodes[i]!.acl = true;
+        if (fileAcl) nodes[i]!.fileAcl = true;
+      }
       parent = i;
     });
   }
@@ -301,4 +310,44 @@ export function readVerifiedFile(guard: FsGuard, p: string, max: number, io: Ver
   const got = io.openRead(p, max);
   if (got === null || got.identity !== before) return { verdict, text: null };
   return { verdict, text: got.text };
+}
+
+/** File operations of a verified byte read (injectable for confined tests). */
+export interface VerifiedBytesIo {
+  /** 005B.3D.1: the opened-file operations of the shared validation (opened-file.ts). */
+  openedFile: OpenedFileOps;
+}
+
+/** node:fs for the shared opened-file validation (bigint stats; no final link followed where supported). */
+export const NATIVE_OPENED_FILE_OPS: OpenedFileOps = {
+  lstat: (p) => fs.lstatSync(p, { bigint: true }),
+  openRead: (p) => fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)),
+  fstat: (fd) => fs.fstatSync(fd, { bigint: true }),
+  read: (fd, buf, offset, length, position) => fs.readSync(fd, buf, offset, length, position),
+  close: (fd) => fs.closeSync(fd),
+};
+
+export const NATIVE_VERIFIED_BYTES_IO: VerifiedBytesIo = { openedFile: NATIVE_OPENED_FILE_OPS };
+
+export type VerifiedBytesReason = 'ok' | 'not-a-verified-file' | OpenedReadRefusal;
+
+/**
+ * 005B.3D (journal) and 005B.3D.1 (marker; A-024-02, A-024-03): the bytes
+ * of a file, read only after the guard established it as a regular file
+ * that passed every detection (its parent first, root to leaf), and only
+ * through the shared opened-file validation: the opened descriptor must be
+ * the same object (volume, file ID, creation time), a regular file, single
+ * link where required, within the bound, read completely and unchanged
+ * after the read. The returned stats are the opened file's own: the
+ * identity of the bytes returned. Nothing is opened when the guard or the
+ * path's own metadata already refuses.
+ */
+export function readVerifiedBytes(guard: FsGuard, p: string, max: number, io: VerifiedBytesIo, o: { singleLink: boolean }): { verdict: GuardVerdict; bytes: Uint8Array | null; stats: OpenedStats | null; reason: VerifiedBytesReason } {
+  const verdict = guard.leaf(p);
+  if (verdict.state !== 'file' || verdict.stats === null) return { verdict, bytes: null, stats: null, reason: 'not-a-verified-file' };
+  if (verdict.stats.size > max) return { verdict, bytes: null, stats: null, reason: 'over-bound' };
+  if (o.singleLink && verdict.stats.nlink !== 1) return { verdict, bytes: null, stats: null, reason: 'hard-linked' };
+  const got = readOpenedFile(io.openedFile, p, { max, singleLink: o.singleLink });
+  if (!got.ok) return { verdict, bytes: null, stats: null, reason: got.reason };
+  return { verdict, bytes: got.bytes, stats: got.stats, reason: 'ok' };
 }

@@ -23,10 +23,10 @@ import { LAUNCH_REQUIREMENTS, shortHash, TEMPLATES } from '../../src/readiness/t
 import { READINESS_PROVIDERS, type Fact, type InitResult, type ReadinessAssessment } from '../../src/readiness/types.ts';
 import { selfCheck } from '../diagnostics/report.ts';
 
-export const READINESS_SCHEMA_VERSION = 3;
+export const READINESS_SCHEMA_VERSION = 4;
 export const READINESS_TOOL_NAME = 'boardroom-provider-readiness';
-export const READINESS_TOOL_VERSION = '0.3.1';
-export const READINESS_ASSIGNMENT_ID = '005B.2C';
+export const READINESS_TOOL_VERSION = '0.4.1';
+export const READINESS_ASSIGNMENT_ID = '005B.3D.1';
 
 /**
  * Fields never written to a report: full SHA-256 values (reports carry the
@@ -137,11 +137,21 @@ export function summarize(a: ReadinessAssessment): ReadinessReport['summary'] {
 /** A security identifier (S-1-...). Reports carry principal classes only (005B.2B). */
 export const SID_PATTERN = /\bS-1-\d+(?:-\d+)+/;
 
+/** A full UUID (a journal rootId is reported by its first 8 hex characters only; 005B.3D). */
+export const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+/** A run of 32 or more hex characters (full digests, identities); reports carry 16-character prefixes at most. */
+export const LONG_HEX_PATTERN = /[0-9a-f]{32,}/i;
+/** Journal record fields: a report never carries journal content (schema 4, 005B.3D). */
+export const JOURNAL_CONTENT_PATTERN = /"?(pathDigest|userSidDigest|parentIdentity|ancestorIdentities|helperSha256Prefix|volumeSerial|fileId|creationTime|workroot-intent|workroot-helper|workroot-created|workroot-verified|workroot-marker|workroot-ready|workroot-refused)"?\s*[:=]/;
+
 /** Scan finished texts; returns finding ids (never the matching text). */
 export function readinessSelfCheck(texts: readonly string[], literals: readonly string[] = []): string[] {
   const findings = selfCheck(texts, literals);
   if (texts.some((t) => SID_PATTERN.test(t))) findings.push('security-identifier (raw SID)');
-  return findings.sort();
+  if (texts.some((t) => UUID_PATTERN.test(t))) findings.push('full-uuid (journal rootId)');
+  if (texts.some((t) => LONG_HEX_PATTERN.test(t))) findings.push('long-hex (digest or identity)');
+  if (texts.some((t) => JOURNAL_CONTENT_PATTERN.test(t))) findings.push('journal-record-content');
+  return [...new Set(findings)].sort();
 }
 
 function f<T>(x: Fact<T>): string {
@@ -233,7 +243,7 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   L.push(`| Providers root | ${env.providersRoot.status}: ${cell(env.providersRoot.path ?? 'unavailable')} (${env.providersRoot.source}; ${cell(env.providersRoot.reason)}) |`);
   const wr = env.workRoot;
   L.push('', '## Runtime work root', '');
-  L.push('Configured only with --work-root; no default, no environment variable, no configuration file. Read-only: this tool never creates, changes, adopts or repairs a work root (ADR-007, step S2).', '');
+  L.push('Configured only with --work-root; no default, no environment variable, no configuration file. Read-only: this tool never creates, changes, adopts or repairs a work root, and never writes the work-root journal (ADR-007, steps S2 and S3.3). Work-root OK alone grants no authority to run a provider.', '');
   L.push('| Item | Value |', '|---|---|');
   L.push(`| Status | **${wr.status}** — ${cell(wr.reason)} |`);
   L.push(`| Path | ${wr.path === null ? 'not configured' : cell(wr.path)} |`);
@@ -242,7 +252,7 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   L.push(`| Owner verdict | ${wr.owner} |`);
   L.push(`| Confidentiality / usability | ${wr.confidentiality} / ${wr.usability} |`);
   L.push(`| Running elevated | ${wr.elevated === null ? 'unknown' : wr.elevated ? 'yes (I-2: owner and access not evaluated)' : 'no'} |`);
-  L.push(`| Ownership evidence | ${wr.ownershipEvidence === 'none' ? 'none (no work-root journal before step S3; an existing folder is never adopted)' : 'SYNTHETIC TEST EVIDENCE (never in a real run)'} |`);
+  L.push(`| Ownership evidence | ${wr.ownershipEvidence === 'none' ? 'none (no trusted work-root journal record for this folder; an existing folder is never adopted)' : wr.ownershipEvidence === 'journal' ? 'trusted work-root journal (R6 verified now)' : 'SYNTHETIC TEST EVIDENCE (never in a real run)'} |`);
   L.push(`| Marker | ${wr.marker.state} — ${cell(wr.marker.reason)} |`);
   L.push(`| attempts\\ | ${wr.attempts.state}${wr.attempts.contract !== null ? ` (contract B ${wr.attempts.contract.outcome})` : ''} |`, '');
   L.push('| Rule | Result | Detail |', '|---|---|---|');
@@ -259,6 +269,23 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   }
   L.push('', 'Limitations:');
   for (const lm of wr.limitations) L.push(`- ${lm}`);
+  const j = env.workRootJournal;
+  L.push('', '## Work-root journal', '');
+  L.push('Read-only: this tool never creates the journal or its folder, never appends, truncates, seals, rotates or repairs it, and never reports its content (schema 4, step S3.3).', '');
+  L.push('| Item | Value |', '|---|---|');
+  L.push(`| Evaluation | ${j.evaluation} |`);
+  L.push(`| Location | ${cell(j.location)} |`);
+  L.push(`| Contract J | **${j.chain.status}** — ${cell(j.chain.reason)} |`);
+  L.push(`| Trust state | **${j.trust}**${j.trustReason === null ? '' : ` (${cell(j.trustReason)})`} |`);
+  L.push(`| Records | ${j.recordCount === null ? 'not read' : j.recordCount}${j.tail === null ? '' : `; tail ${j.tail}`} |`);
+  L.push(`| Root ID (prefix) | ${j.rootIdPrefix ?? '—'} |`);
+  L.push(`| Consistent view (G1 to G6) | ${cell(j.view.reason)}; rounds ${j.view.rounds} |`);
+  L.push(`| Recovery classification | ${j.recovery === null ? '—' : `${j.recovery.r}${j.recovery.d === null ? '' : ` (${j.recovery.d})`}; ${j.recovery.status}; ${j.recovery.readiness}; finding ${j.recovery.finding}; verification ${j.recovery.verification}; continuation ${j.recovery.continuation} (never run by this tool); history ${j.recovery.history.refused} refused, ${j.recovery.history.dangling} interrupted`} |`);
+  L.push(`| Next action | ${cell(j.nextAction)} |`);
+  if (j.findings.length > 0) {
+    L.push('', 'Journal findings:');
+    for (const fd of j.findings) L.push(`- ${fd}`);
+  }
   const wd = env.workingDirectory;
   L.push('', '## Working directory and parent-folder isolation', '');
   L.push('Providers will run in a fresh attempts\\a-<id> folder below the runtime work root (step S5). Nothing is derived from the providers root.', '');

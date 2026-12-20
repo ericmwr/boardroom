@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import type { ReadinessOptions } from '../../src/readiness/assess.ts';
 import { type FileProbeResult, type MetadataProbe, type SecurityPathResult, type SecurityProbeRequest, type SecurityProbeResult, type SystemProbeResult } from '../../src/readiness/metadata-probe.ts';
 import type { WorkRootIo, WorkRootOwnershipEvidence } from '../../src/readiness/work-root.ts';
-import { NATIVE_VERIFIED_READ_IO, type FsGuard } from '../../src/readiness/fs-guard.ts';
+import { NATIVE_VERIFIED_BYTES_IO, NATIVE_VERIFIED_READ_IO, type FsGuard } from '../../src/readiness/fs-guard.ts';
 import { homesGuard } from '../../src/readiness/homes.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -234,6 +234,9 @@ export const SDDL_DEFAULT_INHERITED = `O:${SID.user}G:${SID.user}D:AI(A;ID;FA;;;
 /** A dedicated home inheriting the profile's permissions (contract D met). */
 export const SDDL_HOME = `O:${SID.user}G:${SID.user}D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;${SID.user})`;
 
+/** A file inheriting a private folder's permissions (contract J on the work-root journal; 005B.3D). */
+export const SDDL_PRIVATE_FILE = `O:${SID.user}G:${SID.user}D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${SID.user})`;
+
 export const TOKEN = { userSid: SID.user, groupSids: [SID.users, SID.authenticatedUsers, SID.everyone], elevated: false };
 
 export interface SecurityFixtureOptions {
@@ -247,6 +250,14 @@ export interface SecurityFixtureOptions {
   workRoot?: string;
   attempts?: string;
   home?: string;
+  /**
+   * 005B.3D: physical folders at or below the fake profile (segments
+   * Users\tester) answer with this access list (default SDDL_HOME: private
+   * to the user, contract J), and files requested with fileAcl with
+   * privateFile (default SDDL_PRIVATE_FILE).
+   */
+  private?: string;
+  privateFile?: string;
   /** The simulated work root, so the fixture can tell it from its ancestors (default C:\\BoardroomRuntime). */
   workRootPath?: string;
   /** Physical fixture roots (default: every folder tempDir() created; 005B.2E). */
@@ -310,11 +321,13 @@ export function securityFixture(o: SecurityFixtureOptions = {}): SecurityAnswer 
         const sep = isDrive ? '\\' : '/';
         const segs = lp.split(/[\\/]+/).filter((x) => x.length > 0);
         const isHome = cls.kind === 'physical' && segs.length >= 2 && HOME_NAMES.has(segs[segs.length - 1]!) && segs[segs.length - 2] === 'providers';
-        const role = n.parent === -1 ? (o.driveRoot ?? SDDL_DRIVE_ROOT) : lp === wr ? (o.workRoot ?? SDDL_A) : lp === `${wr}${sep}attempts` ? (o.attempts ?? SDDL_B) : isHome ? (o.home ?? SDDL_HOME) : (o.ancestor ?? SDDL_DRIVE_ROOT);
+        const ui = segs.findIndex((x, k) => x === 'users' && segs[k + 1] === 'tester');
+        const inProfile = cls.kind === 'physical' && ui >= 0 && segs.length >= ui + 2;
+        const role = n.parent === -1 ? (o.driveRoot ?? SDDL_DRIVE_ROOT) : lp === wr ? (o.workRoot ?? SDDL_A) : lp === `${wr}${sep}attempts` ? (o.attempts ?? SDDL_B) : isHome ? (o.home ?? SDDL_HOME) : inProfile ? (o.private ?? SDDL_HOME) : (o.ancestor ?? SDDL_DRIVE_ROOT);
         if (st === null) res = { attributes: null, sddl: null, error: code === 'ENOENT' || code === 'ENOTDIR' ? 'not-found' : 'attributes-unavailable' };
         else if (st.isSymbolicLink()) res = { ...(REPARSE as SecurityPathResult) };
         else if (st.isDirectory()) res = { attributes: 0x10, sddl: n.acl ? role : null, error: null };
-        else res = { attributes: 0x20, sddl: null, error: null };
+        else res = { attributes: 0x20, sddl: n.fileAcl === true ? (o.privateFile ?? SDDL_PRIVATE_FILE) : null, error: null };
       }
       const key = Object.keys(o.paths ?? {}).find((x) => x.toLowerCase() === n.path.toLowerCase());
       if (key !== undefined) {
@@ -378,6 +391,22 @@ export function fixtureDriveIo(base: string): WorkRootIo & { hostOf: (p: string)
       } catch {
         return null;
       }
+    },
+    // 005B.3D: identities (dev:ino:birthtime) and verified marker bytes, from the simulated drive only.
+    bigStat: (p) => {
+      try {
+        return fs.lstatSync(hostOf(p), { bigint: true });
+      } catch {
+        return null;
+      }
+    },
+    // 005B.3D.1: the shared opened-file validation, on the simulated drive only.
+    openedFile: {
+      lstat: (p) => NATIVE_VERIFIED_BYTES_IO.openedFile.lstat(hostOf(p)),
+      openRead: (p) => NATIVE_VERIFIED_BYTES_IO.openedFile.openRead(hostOf(p)),
+      fstat: (fd) => NATIVE_VERIFIED_BYTES_IO.openedFile.fstat(fd),
+      read: (fd, buf, off, len, pos) => NATIVE_VERIFIED_BYTES_IO.openedFile.read(fd, buf, off, len, pos),
+      close: (fd) => NATIVE_VERIFIED_BYTES_IO.openedFile.close(fd),
     },
   };
 }
@@ -475,7 +504,8 @@ export function makeDirLink(target: string, link: string): void {
  * production code never supplies workRootIo.
  */
 export function fakeOpts(w: FakeWindows, extra: Partial<ReadinessOptions> = {}): ReadinessOptions {
-  const o: ReadinessOptions = { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe(), workRootIo: simulatedDrive(w.root), ...extra };
+  // 005B.3D: writer presence is answered by the test (no writer), never by a real pipe or socket.
+  const o: ReadinessOptions = { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe(), workRootIo: simulatedDrive(w.root), journalWriterPresence: async () => ({ kind: 'none' }), ...extra };
   bindDrive(o.probe, o.workRootIo);
   return o;
 }

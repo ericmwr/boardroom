@@ -197,6 +197,16 @@ export interface C4Observation {
   contractAHelper: 'pass' | 'fail';
   contractAProbe: 'pass' | 'fail' | 'unknown';
   entries: number;
+  /**
+   * 005B.3D.1 (A-024-01): what the guarded observation established. Absent
+   * means verified (simulated observations are complete by construction).
+   * `refuted`: the ordered walk proved the object differs (a link, reparse
+   * point, wrong type or missing component) and names the failed check;
+   * `unverified`: the walk could not establish the facts (no probe answer,
+   * unverified parent, access denied, uncertain rule), so nothing else was
+   * inspected and nothing is recorded: verification stays unknown.
+   */
+  inspection?: { kind: 'verified' } | { kind: 'refuted'; check: 'identity-differs' | 'ancestor-differs' | 'not-empty' } | { kind: 'unverified'; reason: string };
 }
 export type MarkerWrite = { ok: true; identity: FileIdentity; digest: string; size: number } | { ok: false; reason: 'exists' | 'write-failed' | 'readback-mismatch' };
 export type AttemptsCreate = { ok: true; identity: FileIdentity; contractB: 'pass' } | { ok: false; reason: 'exists' | 'mkdir-failed' | 'contract-b-failed' };
@@ -628,7 +638,10 @@ async function create(ports: WorkRootPorts, intent: IntentRecord, c0: C0Observat
   const obs = await ports.verify({ helperIdentity: outcome.identity, helperSddl: outcome.sddl });
   await cp('after-c4');
   let failed: VerifyFailedCheck | null = null;
+  const inspection = obs.inspection ?? { kind: 'verified' };
   if (!ancestorsEqual(outcome.ancestorIdentities, c0.ancestorIdentities)) failed = 'helper-ancestor-differs';
+  else if (inspection.kind === 'unverified') return stop(result, 'verification-unknown', 'workroot-created', inspection.reason, 'INCOMPLETE');
+  else if (inspection.kind === 'refuted') failed = inspection.check;
   else if (obs.identity === null || !identityEquals(obs.identity, outcome.identity)) failed = 'identity-differs';
   else if (!ancestorsEqual(obs.ancestors, c0.ancestorIdentities)) failed = 'ancestor-differs';
   else if (obs.contractAHelper !== 'pass') failed = 'contract-a-helper';

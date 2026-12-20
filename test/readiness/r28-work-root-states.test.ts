@@ -242,7 +242,7 @@ test('R28 nothing is created implicitly; initialization never plans the work roo
   assert.deepEqual(fs.readdirSync(drive.hostOf('C:\\')), [], 'nothing written on the simulated drive');
 });
 
-test('R28 schema 3 report: work-root section, consistent JSON and Markdown, sanitized', async () => {
+test('R28 schema 4 report: work-root and journal sections, consistent JSON and Markdown, sanitized', async () => {
   const w = fakeWindows('r28-report');
   installFakeClaudeNpm(w);
   const drive = driveOf(w);
@@ -251,15 +251,19 @@ test('R28 schema 3 report: work-root section, consistent JSON and Markdown, sani
   const out = tempDir('r28-report-out');
   const lines: string[] = [];
   const io = { stdout: (s: string) => lines.push(s), stderr: (s: string) => lines.push(s) };
-  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID, null, securityFixture({ workRootPath: wr })), drive), workRootIo: drive };
+  const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID, null, securityFixture({ workRootPath: wr })), drive), workRootIo: drive, journalWriterPresence: async () => ({ kind: 'none' as const }) };
   assert.equal(await runReadiness(['--work-root', wr, '--out', out], io, deps), 0);
   const files = fs.readdirSync(out);
   const md = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.md'))!), 'utf8');
   const jsonText = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.json'))!), 'utf8');
-  const json = JSON.parse(jsonText) as { schemaVersion: number; toolVersion: string; assignment: string; selfCheck: { status: string }; summary: { workRoot: string; homePermissions: string }[]; assessment: { environment: { workRoot: { status: string; path: string } } } };
-  assert.equal(json.schemaVersion, 3);
-  assert.equal(json.toolVersion, '0.3.1');
-  assert.equal(json.assignment, '005B.2C');
+  const json = JSON.parse(jsonText) as { schemaVersion: number; toolVersion: string; assignment: string; selfCheck: { status: string }; summary: { workRoot: string; homePermissions: string }[]; assessment: { environment: { workRoot: { status: string; path: string }; workRootJournal: { evaluation: string; trust: string; location: string } } } };
+  assert.equal(json.schemaVersion, 4);
+  assert.equal(json.toolVersion, '0.4.1');
+  assert.equal(json.assignment, '005B.3D.1');
+  assert.equal(json.assessment.environment.workRootJournal.evaluation, 'evaluated');
+  assert.equal(json.assessment.environment.workRootJournal.trust, 'ABSENT', 'no journal: S2 behaviour');
+  assert.equal(json.assessment.environment.workRootJournal.location, '%LOCALAPPDATA%\\Boardroom\\state\\work-root.jsonl');
+  assert.match(md, /## Work-root journal/);
   assert.equal(json.selfCheck.status, 'PASS');
   assert.equal(json.assessment.environment.workRoot.status, 'EXISTS_NOT_OWNED');
   assert.equal(json.assessment.environment.workRoot.path, '<work-root>');

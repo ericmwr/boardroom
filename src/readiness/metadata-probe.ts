@@ -17,8 +17,10 @@
  * skipped and not touched. For an inspected node: first its attributes
  * (Get-Item -Force, which does not follow a link); only for a directory whose
  * ReparsePoint attribute is clear and only when the node asks for it, its
- * security descriptor as SDDL (Get-Acl). Files are never opened and their
- * access lists are not read.
+ * security descriptor as SDDL (Get-Acl). Files are never opened, and their
+ * access lists are read only for a node that sets fileAcl (005B.3D: the
+ * work-root journal, contract J) when it is a plain file and not a reparse
+ * point; Get-Acl reads the security descriptor, never the content.
  * Once per run: the volume type and format of the work root's drive
  * (System.IO.DriveInfo) and the current token's user and group SIDs.
  * Nothing is created, changed, followed or elevated.
@@ -68,8 +70,11 @@ export interface SecurityProbeRequest {
    * a node only when its parent node is a plain directory. acl: read the
    * node's access list when it is a plain directory (only where a rule
    * needs it; parent folders of the homes, for example, give attributes only).
+   * fileAcl (005B.3D, contract J): read the node's access list when it is a
+   * plain file that is not a reparse point (the work-root journal only).
+   * Absent means false; Get-Acl reads the security descriptor, never content.
    */
-  nodes: { path: string; parent: number; acl: boolean }[];
+  nodes: { path: string; parent: number; acl: boolean; fileAcl?: boolean }[];
   /** Drive root of the work root (for example "C:\\"), or null. */
   volumeRoot: string | null;
 }
@@ -143,6 +148,7 @@ export function validateSecurityRequest(r: SecurityProbeRequest): string | null 
     if (typeof n !== 'object' || n === null || !isProbeSafePath(n.path)) return 'a path is not a plain drive-letter absolute path';
     if (!Number.isInteger(n.parent) || n.parent < -1 || n.parent >= i) return 'a node does not follow its parent';
     if (typeof n.acl !== 'boolean') return 'a node does not say whether its access list is needed';
+    if (n.fileAcl !== undefined && typeof n.fileAcl !== 'boolean') return 'a node does not say whether a file access list is needed';
     const isDriveRoot = /^[A-Za-z]:\\$/.test(n.path);
     if (n.parent === -1 ? !isDriveRoot : isDriveRoot) return 'only a drive root may be a root node';
     if (n.parent >= 0 && path.win32.dirname(n.path).toLowerCase() !== r.nodes[n.parent]!.path.toLowerCase()) return 'a node is not a direct child of its parent node';
@@ -249,6 +255,7 @@ export const PROBE_SCRIPT = [
   '          $isDir = $true',
   "          if ($n.acl -eq $true) { try { $r.sddl = [string](Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ([string]$n.path)).Sddl } catch { $r.error = 'acl-unavailable' } }",
   '        }',
+  "        elseif ($n.fileAcl -eq $true) { try { $r.sddl = [string](Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ([string]$n.path)).Sddl } catch { $r.error = 'acl-unavailable' } }",
   '      }',
   '    }',
   '    [void]$sec.paths.Add($r); [void]$okDir.Add($isDir)',
@@ -283,7 +290,7 @@ export function buildProbeInvocation(o: WindowsProbeOptions, files: readonly str
     const v = k === undefined ? undefined : o.parentEnv[k];
     if (v !== undefined && !isDenylistedName(want)) env[want] = v;
   }
-  env[PROBE_INPUT_VARIABLE] = JSON.stringify(security === undefined ? { files } : { files, security: { nodes: security.nodes.map((n) => ({ path: n.path, parent: n.parent, acl: n.acl })), volumeRoot: security.volumeRoot } });
+  env[PROBE_INPUT_VARIABLE] = JSON.stringify(security === undefined ? { files } : { files, security: { nodes: security.nodes.map((n) => (n.fileAcl === true ? { path: n.path, parent: n.parent, acl: n.acl, fileAcl: true } : { path: n.path, parent: n.parent, acl: n.acl })), volumeRoot: security.volumeRoot } });
   const encoded = Buffer.from(PROBE_SCRIPT, 'utf16le').toString('base64');
   return {
     executable: windowsPowerShellPathFor(o.systemRoot),
@@ -313,7 +320,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function parseSecurityPath(v: unknown, aclWanted: boolean): SecurityPathResult | null {
+function parseSecurityPath(v: unknown, aclWanted: boolean, fileAclWanted = false): SecurityPathResult | null {
   if (!isPlainObject(v) || !exactKeys(v, ['attributes', 'sddl', 'error'])) return null;
   const { attributes, sddl, error } = v;
   if (attributes !== null && (typeof attributes !== 'number' || !Number.isInteger(attributes) || attributes < 0 || attributes > 0xffffffff)) return null;
@@ -325,8 +332,10 @@ function parseSecurityPath(v: unknown, aclWanted: boolean): SecurityPathResult |
   if (reparse && (sddl !== null || error !== 'reparse-point')) return null;
   if (error === 'reparse-point' && !reparse) return null;
   if ((error === 'attributes-unavailable' || error === 'skipped-unverified-parent' || error === 'not-found') && (attributes !== null || sddl !== null)) return null;
-  if (error === 'acl-unavailable' && (attributes === null || !dir || sddl !== null || !aclWanted)) return null;
-  if (error === null && (attributes === null || (dir && aclWanted ? sddl === null : sddl !== null))) return null;
+  // 005B.3D: a plain file carries an access list exactly when fileAcl asked for it (contract J); otherwise none.
+  const wanted = dir ? aclWanted : fileAclWanted;
+  if (error === 'acl-unavailable' && (attributes === null || sddl !== null || !wanted)) return null;
+  if (error === null && (attributes === null || (wanted ? sddl === null : sddl !== null))) return null;
   return { attributes: attributes as number | null, sddl: sddl as string | null, error: error as SecurityPathError | null };
 }
 
@@ -336,7 +345,7 @@ function parseSecurityPath(v: unknown, aclWanted: boolean): SecurityPathResult |
  * would not accept make the affected part null; nothing malformed can
  * establish a successful validation.
  */
-export function parseSecuritySection(raw: unknown, pathCount: number, aclWanted: readonly boolean[] = new Array<boolean>(pathCount).fill(true)): SecurityProbeResult | null {
+export function parseSecuritySection(raw: unknown, pathCount: number, aclWanted: readonly boolean[] = new Array<boolean>(pathCount).fill(true), fileAclWanted: readonly boolean[] = new Array<boolean>(pathCount).fill(false)): SecurityProbeResult | null {
   if (!isPlainObject(raw) || !exactKeys(raw, ['token', 'volume', 'paths'])) return null;
   const errors: string[] = [];
   let token: SecurityProbeResult['token'] = null;
@@ -372,14 +381,14 @@ export function parseSecuritySection(raw: unknown, pathCount: number, aclWanted:
     errors.push('path results missing or of the wrong count');
     paths = new Array<null>(pathCount).fill(null);
   } else {
-    paths = list.map((x, i) => parseSecurityPath(x, aclWanted[i] ?? true));
+    paths = list.map((x, i) => parseSecurityPath(x, aclWanted[i] ?? true, fileAclWanted[i] ?? false));
     const bad = paths.filter((x) => x === null).length;
     if (bad > 0) errors.push(`${bad} path result(s) malformed`);
   }
   return { token, volume, paths, error: errors.length > 0 ? errors.join('; ') : null };
 }
 
-export function parseProbeOutput(stdout: string, fileCount: number, securityPathCount: number | null = null, aclWanted?: readonly boolean[]): ProbeOutput {
+export function parseProbeOutput(stdout: string, fileCount: number, securityPathCount: number | null = null, aclWanted?: readonly boolean[], fileAclWanted?: readonly boolean[]): ProbeOutput {
   const sec = (v: SecurityProbeResult | null): Pick<ProbeOutput, 'security'> => (securityPathCount === null ? {} : { security: v });
   let parsed: unknown;
   try {
@@ -422,7 +431,7 @@ export function parseProbeOutput(stdout: string, fileCount: number, securityPath
           displayVersion: str(s.displayVersion),
           editionId: str(s.editionId),
         };
-  return { files, system, ...sec(securityPathCount === null ? null : parseSecuritySection(o.security, securityPathCount, aclWanted)), error: null };
+  return { files, system, ...sec(securityPathCount === null ? null : parseSecuritySection(o.security, securityPathCount, aclWanted, fileAclWanted)), error: null };
 }
 
 export function createWindowsProbe(o: WindowsProbeOptions): MetadataProbe {
@@ -441,7 +450,7 @@ export function createWindowsProbe(o: WindowsProbeOptions): MetadataProbe {
       if (r.timedOut) return nothing('probe timed out');
       if (r.code !== 0) return nothing(`probe exited with code ${String(r.code)}`);
       if (r.stdout.length >= MAX_STDOUT) return nothing('probe output exceeded its bound');
-      const out = parseProbeOutput(r.stdout, files.length, sendSecurity === undefined ? null : sendSecurity.nodes.length, sendSecurity?.nodes.map((n) => n.acl));
+      const out = parseProbeOutput(r.stdout, files.length, sendSecurity === undefined ? null : sendSecurity.nodes.length, sendSecurity?.nodes.map((n) => n.acl), sendSecurity?.nodes.map((n) => n.fileAcl === true));
       if (security !== undefined && sendSecurity === undefined) return { ...out, security: { token: null, volume: null, paths: security.nodes.map(() => null), error: `security request not sent: ${requestProblem}` } };
       return out;
     },

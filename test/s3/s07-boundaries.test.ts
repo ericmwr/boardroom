@@ -1,8 +1,10 @@
 /**
- * S3.1 implementation boundaries (Assignment 005B.3B, sections 4, 5 and 10
- * of the assignment; S3-L41 aggregate participation). Static checks of the
- * new production sources: no file-system access, no process start, no
- * real journal location, no new dependency, readiness tool unchanged.
+ * S3 implementation boundaries (Assignment 005B.3B, sections 4, 5 and 10
+ * of the assignment; S3-L41 aggregate participation; updated by 005B.3D
+ * for S3.3). Static checks: the pure modules stay pure; file access only
+ * in the helper wrapper, the journal store and the creation integration;
+ * no environment read; the integration and the store are wired into no
+ * command; readiness stays read-only; no new dependency.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,27 +12,48 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SUITES } from '../../tools/test-all/run.ts';
-import { READINESS_ASSIGNMENT_ID, READINESS_TOOL_VERSION } from '../../tools/readiness/report.ts';
+import { READINESS_ASSIGNMENT_ID, READINESS_SCHEMA_VERSION, READINESS_TOOL_VERSION } from '../../tools/readiness/report.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SRC = path.join(REPO, 'src', 'workroot');
 const sources = fs.readdirSync(SRC).filter((f) => f.endsWith('.ts')).map((f) => ({ f, text: fs.readFileSync(path.join(SRC, f), 'utf8') }));
 
-test('S3.1 boundaries: the journal, replay and creation logic never touches the file system or starts a process', () => {
-  assert.deepEqual(sources.map((s) => s.f).sort(), ['creation.ts', 'helper-native.ts', 'helper-protocol.ts', 'journal-schema.ts', 'journal.ts', 'readiness-view.ts', 'replay.ts', 'writer-lock.ts']);
-  for (const { f, text } of sources) {
-    if (f === 'helper-native.ts') continue; // 005B.3C: the one module that verifies and starts the helper (next test)
+const PURE = ['creation.ts', 'helper-protocol.ts', 'journal-schema.ts', 'journal.ts', 'opened-file.ts', 'readiness-view.ts', 'replay.ts'];
+
+test('S3.1 boundaries (updated 005B.3D): the journal, replay and creation logic never touches the file system or starts a process', () => {
+  assert.deepEqual(sources.map((s) => s.f).sort(), [...PURE, 'file-identity.ts', 'helper-native.ts', 'integration.ts', 'journal-file.ts', 'journal-location.ts', 'writer-lock.ts'].sort());
+  for (const { f, text } of sources.filter((s) => PURE.includes(s.f))) {
     const imports = [...text.matchAll(/from '([^']+)'/g)].map((m) => m[1]!);
     // 005B.3C: helper-protocol.ts evaluates the helper's SDDL with the pure S2 parser (src/readiness/sddl.ts, no imports).
-    for (const i of imports) assert.ok(i.startsWith('./') || ['node:crypto', 'node:net'].includes(i) || (f === 'helper-protocol.ts' && i === '../readiness/sddl.ts'), `${f} imports only pure modules (got ${i})`);
-    assert.doesNotMatch(text, /node:fs|child_process|LOCALAPPDATA|process\.env|execPath/, `${f}: no file system, process start or environment`);
+    for (const i of imports) assert.ok(i.startsWith('./') || i === 'node:crypto' || (f === 'helper-protocol.ts' && i === '../readiness/sddl.ts'), `${f} imports only pure modules (got ${i})`);
+    assert.doesNotMatch(text, /node:fs|node:net|child_process|LOCALAPPDATA|process\.env|execPath/, `${f}: no file system, process start or environment`);
   }
   assert.deepEqual([...fs.readFileSync(path.join(REPO, 'src', 'readiness', 'sddl.ts'), 'utf8').matchAll(/^import /gm)], [], 'sddl.ts is pure');
-  // node:net only in the Linux test lock (abstract namespace: no file is created).
+  // node:net only in the writer lock (Linux abstract socket for tests; Windows named pipe, 005B.3D).
   assert.deepEqual(sources.filter((s) => s.text.includes("'node:net'")).map((s) => s.f), ['writer-lock.ts']);
-  // Only helper-native.ts may read files or start processes, and nothing in src/workroot imports it (no CLI or readiness wiring in S3.2).
-  assert.deepEqual(sources.filter((s) => /node:fs|child_process/.test(s.text)).map((s) => s.f), ['helper-native.ts']);
+  // File access: the helper wrapper (reads, starts the helper), the journal store, the integration's two writes; file-identity takes types only.
+  assert.deepEqual(sources.filter((s) => /^import (?!type )[^;]*from 'node:fs'|child_process/m.test(s.text)).map((s) => s.f).sort(), ['helper-native.ts', 'integration.ts', 'journal-file.ts']);
+  assert.match(sources.find((s) => s.f === 'file-identity.ts')!.text, /import type fs from 'node:fs'/);
+  // Nothing reads the real environment: the journal location takes injected values (a getter), never process.env.
+  for (const { f, text } of sources) assert.doesNotMatch(text, /process\.env/, f);
+  // Only the integration composes the wrapper with the store; it is not wired into any command (S3.3 has no user-facing creation).
   assert.deepEqual(sources.filter((s) => s.f !== 'helper-native.ts' && /from '[^']*helper-native/.test(s.text)).map((s) => s.f), []);
+  for (const dir of ['src', 'tools']) {
+    for (const f of fs.readdirSync(path.join(REPO, dir), { recursive: true }) as string[]) {
+      if (!f.endsWith('.ts')) continue;
+      const text = fs.readFileSync(path.join(REPO, dir, f), 'utf8');
+      assert.doesNotMatch(text, /from '[^']*workroot\/integration\.ts'|from '\.\/integration\.ts'/, `${dir}/${f}: the creation integration is not wired into any command`);
+      if (!f.endsWith('journal-file.ts')) assert.doesNotMatch(text, /from '[^']*journal-file\.ts'/, `${dir}/${f}: only tests construct the writer's journal store`);
+    }
+  }
+});
+
+test('S3.3 boundaries: readiness is read-only and never takes the lock, starts a process or writes', () => {
+  for (const f of ['journal-evidence.ts', 'work-root.ts', 'assess.ts', 'fs-guard.ts']) {
+    const text = fs.readFileSync(path.join(REPO, 'src', 'readiness', f), 'utf8');
+    assert.doesNotMatch(text, /mkdirSync|writeFileSync|appendFileSync|writeSync|renameSync|unlinkSync|rmSync|rmdirSync|chmodSync|O_CREAT|O_APPEND|O_WRONLY|O_RDWR|tryAcquire|child_process|spawn\(/, `${f}: read-only`);
+    assert.doesNotMatch(text, /journal-file|helper-native|integration\.ts|runWorkRootTransaction/, `${f}: no writer, store, helper or creation`);
+  }
 });
 
 test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no shell, no PATH, no environment beyond the minimum', () => {
@@ -47,15 +70,27 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   }
 });
 
-test('S3.1 boundaries: no new dependency; readiness tool, report schema and CLI unchanged', () => {
+test('S3.1 boundaries (updated 005B.3D.1): no new dependency; readiness tool 0.4.1, schema 4; only readiness modules use the S3 modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
-  assert.equal(READINESS_TOOL_VERSION, '0.3.1');
-  assert.equal(READINESS_ASSIGNMENT_ID, '005B.2C');
+  assert.equal(READINESS_TOOL_VERSION, '0.4.1');
+  assert.equal(READINESS_ASSIGNMENT_ID, '005B.3D.1');
+  assert.equal(READINESS_SCHEMA_VERSION, 4);
+  const users = new Map<string, string[]>();
   for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {
-    for (const f of fs.readdirSync(path.join(REPO, dir))) assert.doesNotMatch(fs.readFileSync(path.join(REPO, dir, f), 'utf8'), /workroot\//, `${dir}/${f} does not use the S3 modules (integration is 005B.3D)`);
+    for (const f of fs.readdirSync(path.join(REPO, dir))) {
+      const uses = [...fs.readFileSync(path.join(REPO, dir, f), 'utf8').matchAll(/from '[^']*workroot\/([a-z-]+)\.ts'/g)].map((m) => m[1]!);
+      if (uses.length > 0) users.set(`${dir}/${f}`, [...new Set(uses)].sort());
+    }
   }
+  assert.deepEqual(Object.fromEntries(users), {
+    'src/readiness/journal-evidence.ts': ['journal', 'journal-location', 'journal-schema', 'readiness-view', 'replay', 'writer-lock'],
+    'src/readiness/work-root.ts': ['file-identity', 'journal-schema', 'opened-file', 'replay'],
+    'src/readiness/fs-guard.ts': ['opened-file'],
+    'src/readiness/assess.ts': ['writer-lock'],
+    'tools/readiness/run.ts': ['writer-lock'],
+  });
 });
 
 test('S3-L41 the S3 suite participates in npm run test:all', () => {

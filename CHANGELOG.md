@@ -8,6 +8,75 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3D.1 — S3.3 corrections after Review 024 (PR #12)
+
+#### Recorded
+- Grok Review 024 (as relayed by Eric; full text not supplied): approves
+  the implementation, S3.4 preparation and future native verification
+  subject to the authorization gates; direct inspection of
+  `journal-evidence.ts`, `journal-file.ts`, `writer-lock.ts`,
+  `report.ts` and the record; no test execution reported. Architect
+  retained A-024-01 to A-024-03 and accepted F-3D-1 to F-3D-7.
+  `docs/reviews/M0B-prep/005B.3D-S3.3-review-record.md`.
+
+#### Changed
+- A-024-01: C4 verification and `attempts\` take every fact from the
+  guarded observation (`walkFailure`, disk facts); an unverified
+  observation stops with `verification-unknown` and no C4 record.
+- A-024-02: the marker's journaled identity is the creating descriptor's;
+  read-back and readiness take bytes and identity from one opened file.
+- A-024-03: new shared `src/workroot/opened-file.ts`: the opened journal
+  (writer store and readiness) and marker must be regular, single-link,
+  within the bound, the same object, read completely and unchanged after
+  the read; the writer's contract J refuses an oversize journal.
+- Readiness tool 0.4.1 (`READINESS_ASSIGNMENT_ID` 005B.3D.1); schema 4
+  unchanged.
+- Tests: `test/s3/s21` (38); S3 563/563, readiness 300/294/0/6, M0A
+  196/196; both `build.sh --check` byte-identical.
+
+### Assignment 005B.3D — S3.3 work-root integration and readiness schema 4 (new PR)
+
+#### Recorded
+- PR #11 (005B.3C, 005B.3C.1) merged by Eric on 2026-12-20 (`4d520d8`):
+  S3.2 accepted as a cloud implementation. Status documents corrected.
+
+#### Added
+- `src/workroot/journal-location.ts`, `journal-file.ts`,
+  `file-identity.ts`: journal location from an injected anchor
+  (production `%LOCALAPPDATA%\Boardroom\state\work-root.jsonl`); a
+  file store gated by contract J with exclusive non-recursive bootstrap,
+  bounded pinned reads, ordered append and flush, identity checks and
+  typed failures; no adoption, repair, truncation, rotation, sealing or
+  deletion.
+- `src/workroot/writer-lock.ts`: Windows named-pipe writer lock, an
+  explicit unavailable lock and production selection without fallback;
+  the Linux abstract-socket lock is kept.
+- `src/workroot/integration.ts`: S3.1 orchestrator ports from S2
+  observations, the file store and the S3.2 wrapper (tests only; no
+  command uses it).
+- `src/readiness/journal-evidence.ts`: the only producer of production
+  ownership evidence (`journal`): contract J, G1 to G6 with real
+  observations, verified journal read, recovery merge.
+- Readiness report **schema 4** (tool 0.4.0, assignment 005B.3D):
+  sanitized "Work-root journal" section; stronger self-checks (UUID,
+  long hex, journal content).
+- Tests `test/s3/s18` to `s20` and `test/readiness/r33`: S3 525/525,
+  readiness 300/294/0/6, M0A 196/196.
+
+#### Changed
+- The probe walks the journal chain and can read a file's access list;
+  `fs-guard.ts` `readVerifiedBytes`; `sddl.ts` ancestor owner class
+  (TrustedInstaller verified, an unknown owner is not trusted).
+- `work-root.ts`: journal merge (`applyJournalVerdict`); the S2 verdict
+  is kept when the journal has nothing for the path.
+- `s07` boundaries rewritten for S3.3; r19-r22, r24 and r28 expectations
+  updated for schema 4.
+
+#### Not changed
+- Native helper and launcher sources and binaries (both `--check`
+  byte-identical); no dependency; no user-facing creation command;
+  `--init` unchanged; no Windows program executed.
+
 ### Assignment 005B.3C.1 — Native helper corrections after Review 023 (PR #11)
 
 #### Recorded

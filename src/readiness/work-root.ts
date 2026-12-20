@@ -27,19 +27,27 @@
  * On Windows, without a usable probe answer for a component, nothing beneath
  * it is inspected and the result is UNCERTAIN (fail closed).
  *
- * Nothing is created, changed, adopted or repaired. No work-root journal
- * exists before step S3, so an existing folder is EXISTS_NOT_OWNED or
- * FOREIGN and can never be OK on a real PC. Tests may supply synthetic
- * ownership evidence inside confined fixtures; production never does.
+ * Nothing is created, changed, adopted or repaired. Since 005B.3D (S3.3)
+ * an existing folder can be OK only through the trusted work-root journal
+ * (journal-evidence.ts: contract J, G1 to G6, a sole live rootId and a
+ * fully verified R6); without that evidence it is EXISTS_NOT_OWNED or
+ * FOREIGN. Tests may supply synthetic ownership evidence inside confined
+ * fixtures; production never does.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvView } from './env-access.ts';
-import { FsGuard, NATIVE_VERIFIED_READ_IO, readVerifiedFile, type GuardVerdict, type ProbeNode, type ProbeTarget, type VerifiedReadIo } from './fs-guard.ts';
+import type { OpenedFileOps } from '../workroot/opened-file.ts';
+import { FsGuard, NATIVE_VERIFIED_BYTES_IO, NATIVE_VERIFIED_READ_IO, readVerifiedBytes, readVerifiedFile, type GuardVerdict, type ProbeNode, type ProbeTarget, type VerifiedReadIo } from './fs-guard.ts';
+import { ancestorIdentityFromStats, fileIdentityFromStats } from '../workroot/file-identity.ts';
+import { type AncestorIdentity, ancestorsEqual, identityEquals, MAX_MARKER_BYTES, pathDigestOf, sha256Hex } from '../workroot/journal-schema.ts';
+import type { AttemptsObservation, Classification, DiskObservation, MarkerObservation, PathSelection } from '../workroot/replay.ts';
 import { scanDirectory } from './isolation.ts';
 import type { SecurityPathResult, SecurityProbeResult } from './metadata-probe.ts';
 import {
+  ancestorOwnerClass,
   evaluateAncestorRights,
+  ownerClassAllowed,
   evaluateContractA,
   evaluateInheritedContract,
   type ConfidentialityVerdict,
@@ -58,9 +66,10 @@ const MARKER_READ_LIMIT = 64 * 1024;
 export const WORK_ROOT_LIMITATIONS: readonly string[] = [
   'Access lists are read strictly, entry by entry. This is not a complete effective-access calculation: privileges (backup, restore, take ownership), group membership, integrity labels, central access policies (the SACL is not read) and grants outside the DACL are not evaluated (ADR-007 section 5.5).',
   'G9 does not cover the implicit rights of an ancestor\'s owner; ancestor owners are reported by class for review.',
-  'No work-root journal exists before step S3: an existing folder cannot be proven Boardroom-created and is never adopted.',
+  'Ownership of an existing folder is recognized only from the trusted work-root journal (005B.3D): contract J on the journal chain, a clean and valid journal, a sole live rootId for this path, and the folder\'s identity, ancestors, contract A, marker and attempts\\ matching its records now. Without that evidence an existing folder is never adopted.',
   'Inspection is ordered root to leaf: the probe reads attributes before access lists and skips everything beneath a folder it cannot establish as a plain directory; Node then inspects a component only below components that passed both detections (A-019-01).',
-  'The work-root marker\'s content is read only with trusted ownership evidence; before step S3 there is none, so only its presence is reported (A-019-02).',
+  'The work-root marker\'s content is read only after the folder\'s identity and ancestors matched the trusted journal (A-019-02); otherwise only its presence is reported.',
+  'Readiness never queries processes: a creation request whose helper process has not been shown to have ended is reported as creation-unresolved (fail closed).',
 ];
 
 // ---------------------------------------------------------------------------
@@ -74,6 +83,20 @@ export interface WorkRootIo extends VerifiedReadIo {
   identity(p: string): string | null;
   realpath(p: string): string;
   readdir(p: string): string[];
+  /**
+   * 005B.3D: bigint lstat of the path itself (never following a link), or
+   * null. Used only for objects that already passed every detection, to
+   * compare identities with the journal (dev:ino:birthtime). An io without
+   * it can never establish journal ownership (UNCERTAIN).
+   */
+  bigStat?(p: string): fs.BigIntStats | null;
+  /**
+   * 005B.3D.1 (A-024-02): the opened-file operations of the verified marker
+   * read (readVerifiedBytes, opened-file.ts). The marker's identity comes
+   * from the same opened file as its bytes. An io without it never reads
+   * the marker.
+   */
+  openedFile?: OpenedFileOps;
 }
 
 export const NATIVE_WORK_ROOT_IO: WorkRootIo = {
@@ -90,16 +113,43 @@ export const NATIVE_WORK_ROOT_IO: WorkRootIo = {
   readdir: (p) => fs.readdirSync(p),
   leafIdentity: NATIVE_VERIFIED_READ_IO.leafIdentity,
   openRead: NATIVE_VERIFIED_READ_IO.openRead,
+  bigStat: (p) => {
+    try {
+      return fs.lstatSync(p, { bigint: true });
+    } catch {
+      return null;
+    }
+  },
+  openedFile: NATIVE_VERIFIED_BYTES_IO.openedFile,
 };
 
 /**
- * Evidence that Boardroom's own exclusive creation call created a folder.
- * The real source (the work-root journal, state R6) arrives with step S3.
- * Only confined test fixtures construct this, with kind 'synthetic-test-only'.
+ * Synthetic evidence that Boardroom's own exclusive creation call created a
+ * folder. Only confined test fixtures construct this (kind
+ * 'synthetic-test-only'); it reaches the validation only through the test
+ * hook of ReadinessOptions. Production ownership evidence is journal-derived
+ * only (005B.3D, proposal section 10 item 1): it never travels through this
+ * type or any option; assess.ts passes the trusted journal reader's path
+ * selection to finish() directly (JournalSelectionInput).
  */
 export interface WorkRootOwnershipEvidence {
   readonly kind: 'synthetic-test-only';
   provesCreation(canonicalPath: string, identity: string | null): boolean;
+}
+
+/**
+ * The trusted journal reader's verdict for this path (005B.3D): the path
+ * selection of a journal read under contract J and G1 to G3, or the
+ * selection that carries no evidence. Supplied by journal-evidence.ts only.
+ */
+export interface JournalSelectionInput {
+  selection: PathSelection;
+}
+
+/** SHA-256 of the canonical, case-folded work-root path: the journal's pathDigest for --work-root (writer and readiness use this one function). */
+export function workRootPathDigest(w: string, platform: NodeJS.Platform): string | null {
+  const f = cmpForm(w, platform);
+  return f === null ? null : pathDigestOf(f);
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +349,7 @@ export interface WorkRootInputs extends SeparationInputs {
   configured: string | undefined;
   /** Test hook (confined fixtures only). Production uses NATIVE_WORK_ROOT_IO. */
   io?: WorkRootIo;
-  /** Test hook (confined fixtures only). Production has none before step S3. */
+  /** Test hook (confined fixtures only). Production evidence is journal-derived only (finish's second argument; 005B.3D). */
   ownershipEvidence?: WorkRootOwnershipEvidence;
 }
 
@@ -323,6 +373,36 @@ export interface WorkRootOutcome {
   ancestorsInspected: number;
   /** True when every ancestor of the work root was scanned (the walk reached the work root). */
   ancestorsComplete: boolean;
+  /**
+   * 005B.3D: what the journal classification needs from the S2 inspection
+   * (null without a journal input): the disk observation (G4) and the S2
+   * verdicts that do not depend on ownership.
+   */
+  journal: JournalMergeBasis | null;
+}
+
+/** The S2 part of a work-root result, separated from the ownership question (005B.3D). */
+export interface JournalMergeBasis {
+  disk: DiskObservation;
+  /** S2 refused the path on its own rules (V1 to V9, G9): INVALID whatever the journal says. */
+  rulesInvalid: boolean;
+  /** Something other than ownership is uncertain (rules, G9, elevated token, no probe answer). */
+  uncertain: string | null;
+  /** S2's verdict on an existing folder without evidence (FOREIGN or EXISTS_NOT_OWNED), ABSENT, or null. */
+  existence: 'FOREIGN' | 'EXISTS_NOT_OWNED' | 'ABSENT' | null;
+  /** A-3A-1 owner rule over the work root's ancestors (applied only before a journal-derived OK). */
+  ancestorOwners: 'allowed' | 'outside-allowed-set' | 'unknown' | 'not-evaluated';
+  contractA: 'MET' | 'NOT_MET' | 'UNCERTAIN' | 'NOT_EVALUATED';
+  contractB: 'MET' | 'NOT_MET' | 'UNCERTAIN' | 'NOT_EVALUATED';
+  /** The marker as read after the identity matched (strict S2 validation), or not read. */
+  marker: { state: MarkerState; reason: string } | null;
+  /**
+   * 005B.3D.1 (A-024-01): where the root-to-leaf walk definitely failed
+   * (a link, reparse point, wrong type or missing component), or null.
+   * Tells the writer's C4 a refuted identity from an unverified one
+   * without any further file-system access.
+   */
+  walkFailure: 'work-root' | 'ancestor' | 'attempts' | null;
 }
 
 export interface PreparedWorkRoot {
@@ -330,9 +410,10 @@ export interface PreparedWorkRoot {
   needs: WorkRootProbeNeeds | null;
   /**
    * Completes the validation after the probe. On Windows a missing answer
-   * (null) leaves every component unverified: nothing is inspected.
+   * (null) leaves every component unverified: nothing is inspected. The
+   * journal input (005B.3D) comes only from the trusted journal reader.
    */
-  finish(probe: ProbeAnswer | null): WorkRootOutcome;
+  finish(probe: ProbeAnswer | null, journal?: JournalSelectionInput | null): WorkRootOutcome;
 }
 
 const RULE_IDS: readonly RuleId[] = ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12'];
@@ -355,6 +436,12 @@ class Rules {
   }
   firstWith(result: RuleResult): WorkRootRule | undefined {
     return this.list().find((r) => r.result === result);
+  }
+  /** 005B.3D: finish() may run more than once (G1 to G6 repeat); each run starts from the phase-1 rules. */
+  clone(): Rules {
+    const c = new Rules();
+    for (const [k, v] of this.m) c.m.set(k, { ...v });
+    return c;
   }
 }
 
@@ -394,11 +481,13 @@ function baseReport(configured: string | undefined): WorkRootReport {
  */
 export function prepareWorkRoot(i: WorkRootInputs): PreparedWorkRoot {
   const r = baseReport(i.configured);
-  r.ownershipEvidence = i.ownershipEvidence !== undefined ? 'synthetic-test-only' : 'none';
+  // Only synthetic test evidence travels through the inputs; anything else offered there is ignored (R24).
+  const synthetic = i.ownershipEvidence !== undefined && i.ownershipEvidence.kind === 'synthetic-test-only' ? i.ownershipEvidence : undefined;
+  r.ownershipEvidence = synthetic !== undefined ? 'synthetic-test-only' : 'none';
   const rules = new Rules();
   const done = (status: WorkRootStatus, reason: string): PreparedWorkRoot => {
     const report: WorkRootReport = { ...r, status, reason, rules: rules.list() };
-    return { needs: null, finish: () => ({ report, findings: [], ancestorsInspected: 0, ancestorsComplete: false }) };
+    return { needs: null, finish: () => ({ report, findings: [], ancestorsInspected: 0, ancestorsComplete: false, journal: null }) };
   };
 
   if (i.configured === undefined) {
@@ -427,7 +516,7 @@ export function prepareWorkRoot(i: WorkRootInputs): PreparedWorkRoot {
         volumeRoot: lex.chain[0]!,
       }
     : null;
-  return { needs, finish: (probe) => evaluateWorkRoot({ i, r, rules, w, chain: lex.chain, probe }) };
+  return { needs, finish: (probe, journal) => evaluateWorkRoot({ i: { ...i, ownershipEvidence: synthetic }, r: { ...r, rules: [], ancestors: [] }, rules: rules.clone(), w, chain: lex.chain, probe, journal: synthetic === undefined ? (journal ?? null) : null }) };
 }
 
 interface EvaluateState {
@@ -437,6 +526,7 @@ interface EvaluateState {
   w: string;
   chain: string[];
   probe: ProbeAnswer | null;
+  journal: JournalSelectionInput | null;
 }
 
 function combineConfidentiality(vs: readonly ConfidentialityVerdict[]): ConfidentialityVerdict {
@@ -486,12 +576,13 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
   // Root-to-leaf walk. Each component's own metadata only after its parent
   // passed both detections; the name scan inside it only after it passed.
   const findings: AncestorFinding[] = [];
-  const passed: { entry: WorkRootAncestor; probe: SecurityPathResult | null }[] = []; // drive root first
+  const passed: { entry: WorkRootAncestor; probe: SecurityPathResult | null; path: string }[] = []; // drive root first
   let inspected = 0;
   let wExists: boolean | null = null;
   let wVerdict: GuardVerdict | null = null;
   let reachedW = false;
   let missingBelow = false; // the walk stopped at a missing folder: every existing ancestor was scanned
+  let walkFailure: JournalMergeBasis['walkFailure'] = null;
   const depthOf = (idx: number): number => chain.length - 1 - idx;
   const detected = (v: GuardVerdict): string => (v.state === 'link' ? 'a symbolic link or junction (lstat); Boardroom does not follow links' : 'a reparse point (the probe reports the ReparsePoint attribute, which lstat did not report); nothing beneath it was inspected');
   for (let idx = 0; idx < chain.length; idx++) {
@@ -503,15 +594,20 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
       wVerdict = v;
       if (v.state === 'directory') wExists = true;
       else if (v.state === 'absent') wExists = false;
-      else if (v.state === 'link' || v.state === 'reparse-point') rules.set('V7', 'FAIL', `The work root is ${detected(v)}.`);
-      else if (v.state === 'not-a-directory') rules.set('V7', 'FAIL', 'A file exists where the work root should be.');
+      else if (v.state === 'link' || v.state === 'reparse-point') {
+        rules.set('V7', 'FAIL', `The work root is ${detected(v)}.`);
+        walkFailure = 'work-root';
+      } else if (v.state === 'not-a-directory') {
+        rules.set('V7', 'FAIL', 'A file exists where the work root should be.');
+        walkFailure = 'work-root';
+      }
       else rules.set('V7', 'UNCERTAIN', `The work root could not be verified: ${v.reason}`);
       break;
     }
     const label = labelFor(depthOf(idx), i.platform);
     if (v.state === 'directory') {
       const entry: WorkRootAncestor = { label, driveRoot: idx === 0, nodeLink: false, reparse: guard.usesProbe ? 'none' : 'unknown', rights: 'NOT_EVALUATED', owner: null, findings: [] };
-      passed.push({ entry, probe: v.probe });
+      passed.push({ entry, probe: v.probe, path: c });
       // Presence-only name scan (V8) inside a component that passed. Outside the profile every listed name is contamination.
       inspected += 1;
       findings.push(
@@ -525,10 +621,11 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
       continue;
     }
     if (v.state === 'absent') missingBelow = true;
+    if (v.state === 'absent' || v.state === 'link' || v.state === 'reparse-point' || v.state === 'not-a-directory') walkFailure = 'ancestor';
     if (v.state === 'absent') rules.set('V9', 'FAIL', idx === chain.length - 2 ? 'The parent folder of the work root does not exist (at most one level may be missing).' : 'More than one level of the work root path is missing.');
     else if (v.state === 'link' || v.state === 'reparse-point') {
       rules.set('V7', 'FAIL', `An ancestor of the work root is ${detected(v)}.`);
-      passed.push({ entry: { label, driveRoot: idx === 0, nodeLink: v.state === 'link', reparse: v.probe?.error === 'reparse-point' ? 'reparse-point' : 'unknown', rights: 'NOT_EVALUATED', owner: null, findings: [v.state === 'link' ? 'Link or junction (lstat).' : 'ReparsePoint attribute (probe).'] }, probe: null });
+      passed.push({ entry: { label, driveRoot: idx === 0, nodeLink: v.state === 'link', reparse: v.probe?.error === 'reparse-point' ? 'reparse-point' : 'unknown', rights: 'NOT_EVALUATED', owner: null, findings: [v.state === 'link' ? 'Link or junction (lstat).' : 'ReparsePoint attribute (probe).'] }, probe: null, path: c });
     } else if (v.state === 'not-a-directory') rules.set('V7', 'FAIL', 'An ancestor of the work root is not a directory.');
     else rules.set('V7', 'UNCERTAIN', `${idx === 0 ? 'The drive root' : 'An ancestor'} could not be verified, so nothing beneath it was inspected: ${v.reason}`);
     break;
@@ -541,7 +638,10 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
     attemptsVerdict = guard.dir(P.join(w, ATTEMPTS_DIR_NAME));
     const st = attemptsVerdict.state;
     attemptsState = st === 'directory' ? 'directory' : st === 'absent' ? 'absent' : st === 'link' ? 'link' : st === 'reparse-point' ? 'reparse-point' : st === 'not-a-directory' ? 'not-a-directory' : 'not-inspected';
-    if (st === 'link' || st === 'reparse-point') rules.set('V7', 'FAIL', `attempts\\ is ${detected(attemptsVerdict)}.`);
+    if (st === 'link' || st === 'reparse-point') {
+      rules.set('V7', 'FAIL', `attempts\\ is ${detected(attemptsVerdict)}.`);
+      walkFailure = 'attempts';
+    }
     else if (attemptsState === 'not-inspected') rules.set('V7', 'UNCERTAIN', `attempts\\ could not be verified: ${attemptsVerdict.reason}`);
   }
 
@@ -559,7 +659,8 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
   if (walkFailed) {
     r.rules = rules.list();
     const first = rules.firstWith('FAIL')!;
-    return { report: { ...r, status: 'INVALID', reason: `${first.id}: ${first.detail}` }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow };
+    const journal: JournalMergeBasis | null = s.journal === null ? null : { disk: { path: 'uncertain', reason: 'the path failed the S2 rules' }, rulesInvalid: true, uncertain: null, existence: null, ancestorOwners: 'not-evaluated', contractA: 'NOT_EVALUATED', contractB: 'NOT_EVALUATED', marker: null, walkFailure };
+    return { report: { ...r, status: 'INVALID', reason: `${first.id}: ${first.detail}` }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow, journal };
   }
 
   // Both detections cleared every component (Windows only).
@@ -578,6 +679,7 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
   const verdictsU: UsabilityVerdict[] = [];
   let g9Fail: string | null = null;
   let g9Uncertain: string | null = null;
+  let ancestorOwners: JournalMergeBasis['ancestorOwners'] = 'not-evaluated';
   if (chainVerified) {
     const nearest = wExists === true ? w : P.dirname(w);
     try {
@@ -587,6 +689,9 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
     } catch (e) {
       rules.set('V6', 'UNCERTAIN', `The real path could not be determined (${(e as NodeJS.ErrnoException).code ?? 'error'}).`);
     }
+    // A-3A-1 (005B.3D): the owner class of every ancestor, applied only before a journal-derived OK.
+    const classes = passed.map((a) => ownerClassAllowed(ancestorOwnerClass(a.probe?.sddl ?? null, ctx)));
+    ancestorOwners = classes.includes('outside-allowed-set') ? 'outside-allowed-set' : classes.includes('unknown') || classes.length === 0 ? 'unknown' : 'allowed';
     for (const a of passed) {
       const g = evaluateAncestorRights(a.probe?.sddl ?? null, ctx);
       a.entry.rights = g.verdict;
@@ -601,6 +706,8 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
   // Existing work root: identity, listing and contracts only when verified; never adopted (V10 to V12).
   let existence: WorkRootStatus | null = null;
   let existenceReason = '';
+  let disk: DiskObservation = wExists === false ? { path: 'absent' } : { path: 'uncertain', reason: 'The work root was not verified by both reparse-point detections.' };
+  let journalMarker: JournalMergeBasis['marker'] = null;
   if (wExists === true) {
     let proves = false;
     let entries: string[] | null = null;
@@ -616,6 +723,11 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
       r.marker = markerFor(entries, proves, guard, P.join(w, WORK_ROOT_MARKER_FILE), io);
       r.contractA = evaluateContractA(wVerdict?.probe?.sddl ?? null, ctx);
       if (attemptsState === 'directory') r.attempts = { state: 'directory', contract: evaluateInheritedContract('B', attemptsVerdict?.probe?.sddl ?? null, ctx) };
+      if (s.journal !== null) {
+        const j = journalDiskObservation({ io, guard, w, P, entries, passed: passed.map((x) => x.path), attemptsState, contractA: r.contractA, contractB: r.attempts.contract, selection: s.journal.selection });
+        disk = j.disk;
+        journalMarker = j.marker;
+      }
     } else {
       r.marker = { state: 'not-inspected', reason: 'Not inspected: the folder was not cleared by both reparse-point detections.' };
     }
@@ -630,12 +742,12 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
     }
     const markerNamed = entries !== null && entries.includes(WORK_ROOT_MARKER_FILE);
     if (!proves) {
-      rules.set('V10', 'NOT_APPLICABLE', 'No work-root journal proves that Boardroom created this folder (the journal arrives with step S3).');
+      rules.set('V10', 'NOT_APPLICABLE', 'No trusted work-root journal record proves that Boardroom created this folder.');
       rules.set('V11', 'FAIL', 'The folder exists, but Boardroom cannot prove it created it; it is never adopted, whatever its content or permissions.');
       const nonEmptyUnmarked = entries !== null && entries.length > 0 && !markerNamed;
       rules.set('V12', nonEmptyUnmarked ? 'FAIL' : 'PASS', nonEmptyUnmarked ? 'Unmarked and not empty; nothing inside is named or read.' : entries === null ? 'Not listed.' : markerNamed ? 'A file with the marker\'s name is present (presence only; its content was not read).' : 'Empty.');
       existence = nonEmptyUnmarked ? 'FOREIGN' : 'EXISTS_NOT_OWNED';
-      existenceReason = nonEmptyUnmarked ? 'V12: the folder exists, holds content and carries no Boardroom marker. Nothing inside is named, read or changed.' : 'V11: the folder already exists and Boardroom cannot prove it created it (no work-root journal before step S3). It is never adopted, and nothing inside it is read.';
+      existenceReason = nonEmptyUnmarked ? 'V12: the folder exists, holds content and carries no Boardroom marker. Nothing inside is named, read or changed.' : 'V11: the folder already exists and Boardroom cannot prove it created it (no trusted work-root journal record for this folder). It is never adopted, and nothing inside it is read.';
     } else {
       rules.set('V11', 'PASS', 'Synthetic ownership evidence (test fixture only).');
       const own = new Set([WORK_ROOT_MARKER_FILE, ATTEMPTS_DIR_NAME]);
@@ -701,7 +813,204 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
     status = 'OK';
     reason = 'Created by Boardroom (synthetic test evidence only), every rule V1 to V12 and contracts A and B passed.';
   }
-  return { report: { ...r, status, reason }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow };
+  let basis: JournalMergeBasis | null = null;
+  if (s.journal !== null) {
+    const rulesInvalid = firstRealFail !== undefined || g9Fail !== null;
+    const uncertainCause =
+      r.elevated === true
+        ? 'I-2: the diagnostic runs elevated; owner and access were not evaluated.'
+        : r.rules.some((x) => x.result === 'UNCERTAIN' && !['V10', 'V11', 'V12'].includes(x.id))
+          ? `${r.rules.find((x) => x.result === 'UNCERTAIN')!.id}: ${r.rules.find((x) => x.result === 'UNCERTAIN')!.detail}`
+          : g9Uncertain !== null
+            ? `G9: ${g9Uncertain}`
+            : win && sec === null
+              ? 'The probe was unavailable, failed or timed out.'
+              : wExists === null
+                ? 'The work root could not be verified.'
+                : r.rules.some((x) => x.result === 'NOT_EVALUATED' && ['V4', 'V6', 'V7'].includes(x.id))
+                  ? 'A reparse-point or canonical-path check was not evaluated.'
+                  : null;
+    basis = {
+      disk,
+      rulesInvalid,
+      uncertain: uncertainCause,
+      existence: existence === 'FOREIGN' || existence === 'EXISTS_NOT_OWNED' ? existence : wExists === false ? 'ABSENT' : null,
+      ancestorOwners,
+      contractA: r.contractA?.outcome ?? 'NOT_EVALUATED',
+      contractB: r.attempts.contract?.outcome ?? 'NOT_EVALUATED',
+      marker: journalMarker,
+      walkFailure,
+    };
+  }
+  return { report: { ...r, status, reason }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow, journal: basis };
+}
+
+const MARKER_ID_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * G4 for the journal classification (005B.3D, proposal section 10 item 2):
+ * the disk observation of a work root that passed both detections. Node
+ * takes the folder's own identity (bigint lstat), the ancestors' identities
+ * and attempts\'s identity; the access-list verdicts come from the probe.
+ * The marker's content is read only when the folder's identity and its
+ * ancestors match the sole live rootId's records (A-019-02 order), and then
+ * only as a verified regular file within MAX_MARKER_BYTES.
+ */
+function journalDiskObservation(x: {
+  io: WorkRootIo;
+  guard: FsGuard;
+  w: string;
+  P: typeof path.posix;
+  entries: string[] | null;
+  passed: string[];
+  attemptsState: WorkRootReport['attempts']['state'];
+  contractA: ContractResult | null;
+  contractB: ContractResult | null;
+  selection: PathSelection;
+}): { disk: DiskObservation; marker: JournalMergeBasis['marker'] } {
+  const uncertain = (reason: string): { disk: DiskObservation; marker: null } => ({ disk: { path: 'uncertain', reason }, marker: null });
+  if (x.io.bigStat === undefined) return uncertain('The file-system access in use cannot read identities.');
+  if (x.entries === null) return uncertain('The work root could not be listed.');
+  const own = x.io.bigStat(x.w);
+  if (own === null || own.isSymbolicLink() || !own.isDirectory()) return uncertain('The work root\'s identity could not be read.');
+  const identity = fileIdentityFromStats(own);
+  const ancestors: AncestorIdentity[] = [];
+  for (const a of x.passed) {
+    const st = x.io.bigStat(a);
+    if (st === null || st.isSymbolicLink() || !st.isDirectory()) return uncertain('An ancestor\'s identity could not be read.');
+    ancestors.push(ancestorIdentityFromStats(st));
+  }
+  const verdict = (c: ContractResult | null): 'pass' | 'fail' | 'unknown' => (c === null ? 'unknown' : c.outcome === 'MET' ? 'pass' : c.outcome === 'NOT_MET' ? 'fail' : 'unknown');
+  let attempts: AttemptsObservation = { state: 'absent' };
+  if (x.attemptsState === 'directory') {
+    const st = x.io.bigStat(x.P.join(x.w, ATTEMPTS_DIR_NAME));
+    if (st === null) return uncertain('attempts\\ identity could not be read.');
+    // attempts\ is never listed by readiness; `empty` is not used by the classification.
+    attempts = { state: 'present', identity: fileIdentityFromStats(st), plainDirectory: st.isDirectory() && !st.isSymbolicLink(), empty: false, contractB: verdict(x.contractB) };
+  } else if (x.attemptsState !== 'absent') return uncertain('attempts\\ could not be verified.');
+  const otherEntries = x.entries.filter((e) => e !== WORK_ROOT_MARKER_FILE && e !== ATTEMPTS_DIR_NAME).length;
+  let marker: MarkerObservation = { state: 'absent' };
+  let report: JournalMergeBasis['marker'] = null;
+  if (x.entries.includes(WORK_ROOT_MARKER_FILE)) {
+    const sel = x.selection;
+    const matches = sel.kind === 'live' && sel.root.created !== null && identityEquals(identity, sel.root.created.identity) && ancestorsEqual(ancestors, sel.root.intent.ancestorIdentities);
+    if (!matches || x.io.openedFile === undefined) {
+      // Not read: the identity did not match a live rootId (the classification never consults the marker then).
+      marker = { state: 'unproven', reason: 'not-plain' };
+    } else {
+      const mp = x.P.join(x.w, WORK_ROOT_MARKER_FILE);
+      // A-024-02: bytes and identity from the same opened file (single link, bounded, unchanged during the read).
+      const got = readVerifiedBytes(x.guard, mp, MAX_MARKER_BYTES, { openedFile: x.io.openedFile }, { singleLink: true });
+      const mst = got.stats;
+      if (got.bytes === null || mst === null) {
+        marker = { state: 'unproven', reason: got.verdict.state === 'file' ? 'partial' : 'not-plain' };
+        report = { state: 'malformed', reason: `The marker is not a verified regular file of at most ${MAX_MARKER_BYTES} bytes; it was not read.` };
+      } else {
+        const text = Buffer.from(got.bytes).toString('utf8');
+        report = validateWorkRootMarker(text);
+        let rootId: string | null = null;
+        if (report.state === 'valid') {
+          const id = (JSON.parse(text) as { rootId: string }).rootId;
+          rootId = MARKER_ID_UUID.test(id) ? id : null;
+        }
+        marker = rootId === null ? { state: 'unproven', reason: 'invalid' } : { state: 'complete', identity: fileIdentityFromStats(mst), digest: sha256Hex(got.bytes), size: got.bytes.length, rootId };
+      }
+    }
+  }
+  return { disk: { path: 'present', identity, ancestors, contractA: verdict(x.contractA), marker, attempts, otherEntries }, marker: report };
+}
+
+/** The deciding outcome of the journal-consistent view (005B.3D, proposal sections 10 and 25). */
+export interface JournalVerdict {
+  /** The classification of a consistent view, or null when the view itself is UNCERTAIN. */
+  classification: Classification | null;
+  /** 'consistent', or why the view is UNCERTAIN (writer active, journal changed during inspection...). */
+  viewReason: string;
+}
+
+const STATUS_RANK: Readonly<Record<WorkRootStatus, number>> = { INVALID: 6, FOREIGN: 5, EXISTS_NOT_OWNED: 4, INCOMPLETE: 3, UNCERTAIN: 2, ABSENT: 1, OK: 0, NOT_CONFIGURED: 7 };
+
+/**
+ * Merges the journal classification into an S2 work-root result (005B.3D,
+ * proposal section 10 items 4 and 5; section 7 table; I-1, I-2, I-3).
+ *
+ *   - S2's own refusals (V1 to V9, G9) stay INVALID whatever the journal says.
+ *   - An inconsistent view (writer active, journal changed, any unexpected
+ *     error) is UNCERTAIN: never OK and never a transient BLOCKED.
+ *   - With a sole live rootId, the classification decides existence:
+ *     R6 -> OK only when nothing else is uncertain, the ancestors' owners are
+ *     in the accepted set (A-3A-1), contracts A and B are MET and the marker
+ *     is strictly valid; R3a, R3b, R4 -> INCOMPLETE; R5 -> INVALID;
+ *     R7 -> ABSENT with its finding; UNCERTAIN -> UNCERTAIN.
+ *   - Without a live rootId, FOREIGN and EXISTS_NOT_OWNED stay exactly as S2
+ *     decides them (item 5); ABSENT stays ABSENT; a journal that cannot be
+ *     evaluated, or a creation whose helper is unresolved with the path
+ *     absent, is UNCERTAIN.
+ * Precedence is S2's: INVALID > FOREIGN > EXISTS_NOT_OWNED > INCOMPLETE >
+ * UNCERTAIN > ABSENT / OK. Work-root OK grants nothing by itself.
+ */
+export function applyJournalVerdict(outcome: WorkRootOutcome, v: JournalVerdict): WorkRootReport {
+  const r = outcome.report;
+  const b = outcome.journal;
+  if (b === null || r.status === 'NOT_CONFIGURED') return r;
+  const rules = new Map(r.rules.map((x) => [x.id, x] as const));
+  const setRule = (id: RuleId, result: RuleResult, detail: string): void => {
+    rules.set(id, { id, result, detail });
+  };
+  const finish = (status: WorkRootStatus, reason: string, evidence: WorkRootReport['ownershipEvidence'], marker?: WorkRootReport['marker']): WorkRootReport => ({
+    ...r,
+    status,
+    reason,
+    ownershipEvidence: evidence,
+    ...(marker !== undefined ? { marker } : {}),
+    rules: RULE_IDS.map((id) => rules.get(id) ?? { id, result: 'NOT_EVALUATED' as const, detail: 'Not evaluated (an earlier result decided the status).' }),
+  });
+  if (b.rulesInvalid) return finish('INVALID', r.reason, 'none');
+  if (v.classification === null) return finish('UNCERTAIN', `Work-root journal: ${v.viewReason}. Ownership cannot be established from an inconsistent or incomplete observation; nothing was changed.`, 'none');
+  const c = v.classification;
+  const live = c.rootIdPrefix !== null;
+  const tag = `R-state ${c.r}${c.d === null ? '' : ` (${c.d})`}, finding ${c.finding}`;
+  let existence: WorkRootStatus;
+  let existenceReason: string;
+  let evidence: WorkRootReport['ownershipEvidence'] = 'none';
+  let marker: WorkRootReport['marker'] | undefined;
+  if (live) {
+    evidence = 'journal';
+    if (b.marker !== null) marker = b.marker;
+    setRule('V11', 'PASS', `The trusted work-root journal records Boardroom's creation of this path (rootId ${c.rootIdPrefix}); the folder's identity is compared with it.`);
+    setRule('V12', 'PASS', 'Created and journaled by Boardroom.');
+    if (c.status === 'OK') {
+      const blockers: string[] = [];
+      if (b.uncertain !== null) blockers.push(b.uncertain);
+      if (b.ancestorOwners !== 'allowed') blockers.push(`A-3A-1: an ancestor's owner is ${b.ancestorOwners === 'outside-allowed-set' ? 'outside the accepted set (current user, SYSTEM, Administrators, TrustedInstaller)' : 'not established'}`);
+      if (b.contractA !== 'MET') blockers.push(`contract A ${b.contractA}`);
+      if (b.contractB !== 'MET') blockers.push(`contract B ${b.contractB}`);
+      if (b.marker === null || b.marker.state !== 'valid') blockers.push('marker not strictly valid');
+      if (blockers.length === 0) {
+        setRule('V10', 'PASS', `Journal R6: identity, ancestors, contract A, marker and attempts\\ match the trusted records (rootId ${c.rootIdPrefix}).`);
+        return finish('OK', `Created by Boardroom and verified now against the trusted work-root journal (rootId ${c.rootIdPrefix}, R6): identity, ancestors, contracts A and B, marker and attempts\\ match. This grants no authority to run a provider.`, 'journal', marker);
+      }
+      setRule('V10', 'UNCERTAIN', `Journal R6, but: ${blockers.join('; ')}.`);
+      return finish('UNCERTAIN', `The journal records a completed creation (R6), but ${blockers.join('; ')}. The work root is not confirmed.`, 'journal', marker);
+    }
+    existence = c.status;
+    existenceReason = `Work-root journal (rootId ${c.rootIdPrefix}): ${tag}.`;
+    setRule('V10', c.status === 'INVALID' ? 'FAIL' : c.status === 'INCOMPLETE' ? 'FAIL' : c.status === 'ABSENT' ? 'NOT_APPLICABLE' : 'UNCERTAIN', existenceReason);
+  } else {
+    // No live rootId (item 5): S2's own verdict stands (FOREIGN, EXISTS_NOT_OWNED, ABSENT, or its own
+    // UNCERTAIN with its own reason). Only a journal finding that is itself unresolved (a creation whose
+    // helper is not shown to have ended, an uncertain journal) turns ABSENT or EXISTS_NOT_OWNED into
+    // UNCERTAIN; the folder's identity alone decides nothing without a live rootId.
+    const journalUnresolved = c.status === 'UNCERTAIN' && c.finding !== 'inspection-uncertain';
+    if (journalUnresolved && (r.status === 'ABSENT' || r.status === 'EXISTS_NOT_OWNED')) {
+      return finish('UNCERTAIN', `Work-root journal: ${tag}. Ownership cannot be decided until this is resolved.`, 'none');
+    }
+    const s2Reason = c.finding === 'none' ? r.reason : `${r.reason} Work-root journal: ${tag}.`;
+    return finish(r.status === 'OK' ? 'UNCERTAIN' : r.status, s2Reason, 'none');
+  }
+  if (STATUS_RANK[existence] >= STATUS_RANK.INCOMPLETE) return finish(existence, existenceReason, evidence, marker);
+  if (b.uncertain !== null || existence === 'UNCERTAIN') return finish('UNCERTAIN', existence === 'UNCERTAIN' ? existenceReason : b.uncertain ?? existenceReason, evidence, marker);
+  return finish(existence, existenceReason, evidence, marker);
 }
 
 /**
