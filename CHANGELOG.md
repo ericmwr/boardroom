@@ -8,6 +8,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3H.1 — Review 033 corrections (PR #21, from `5f405c8`)
+
+Recorded: Grok Review 033 approved (no material findings; R30 kept
+unresolved pending Windows evidence); it did not review these
+corrections. Record: `docs/reviews/M0B-prep/005B.3F.3H-review-033-record.md`.
+
+Fixed:
+- A-033-02: the descriptor cross-check compares the whole ACE flag byte
+  exactly, by entry type (SA 0x40 and FA 0x80 only on audit and alarm
+  types; TP, CR, SA/FA on access types and repeated tokens make the
+  descriptor inconsistent). Previously only inheritance flags were exact.
+- A-033-03: numeric SIDs of the probe's view (owner, group, entries) are
+  validated at the view reader and in the resolver: revision 1, decimal
+  authority, 1 to 15 sub-authorities, canonical decimal, each value at
+  most 4294967295 (defensive; no trust decision was reachable).
+- Readiness tool 0.4.4, assignment 005B.3F.3H.1. Probe script and
+  `sddl.ts` unchanged.
+
+Tests: new R36 (5; 4 fail on `5f405c8`); R35 synthetic machine SID made
+valid (it was out of range). Cloud: M0A 196/196, readiness 320/314/0/6,
+S3 878/878, CI 14/14, `test:all` exit 0, both rebuild checks identical;
+fingerprint `49b827fffc38c161` (224 files).
+
 ### Assignment 005B.3F.3H — Windows CI Run 2: evidence and the R30 numeric SID correction (new PR from `9d5b95f`)
 
 Recorded: PR #20 merged by Eric (2026-12-20, `9d5b95f`); 005B.3F.3G

@@ -36,7 +36,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { isDenylistedName } from '../m0/billing-guard.ts';
-import { resolveDescriptorSids, type DescriptorView } from './sddl-resolution.ts';
+import { isValidNumericSid, resolveDescriptorSids, type DescriptorView } from './sddl-resolution.ts';
 
 export interface FileProbeResult {
   signatureStatus: string | null;
@@ -360,7 +360,8 @@ export function parseDescriptorView(v: unknown): DescriptorView | null {
   if (!isPlainObject(v) || !exactKeys(v, ['control', 'owner', 'group', 'aces'])) return null;
   const { control, owner, group } = v;
   if (typeof control !== 'number' || !Number.isInteger(control) || control < 0 || control > 0xffff) return null;
-  for (const s of [owner, group]) if (s !== null && (typeof s !== 'string' || !SID_STRING.test(s))) return null;
+  // A-033-03: numeric SIDs of the view are structurally valid (32-bit values, canonical decimal); the token's own reading is unchanged.
+  for (const s of [owner, group]) if (s !== null && !isValidNumericSid(s)) return null;
   let list: unknown = v.aces;
   if (isPlainObject(list)) list = [list]; // PowerShell 5.1 one-element unwrapping, as tolerated elsewhere
   let aces: DescriptorView['aces'] = null;
@@ -374,7 +375,7 @@ export function parseDescriptorView(v: unknown): DescriptorView | null {
       if (typeof flags !== 'number' || !Number.isInteger(flags) || flags < 0 || flags > 0xff) return null;
       // AccessMask is a signed 32-bit integer in .NET; either form is accepted and read as unsigned.
       if (mask !== null && (typeof mask !== 'number' || !Number.isInteger(mask) || mask < -0x80000000 || mask > 0xffffffff)) return null;
-      if (sid !== null && (typeof sid !== 'string' || !SID_STRING.test(sid))) return null;
+      if (sid !== null && !isValidNumericSid(sid)) return null;
       if ((mask === null) !== (sid === null)) return null;
       aces.push({ type, flags, mask: mask === null ? null : (mask as number) >>> 0, sid: sid as string | null });
     }

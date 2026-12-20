@@ -67,7 +67,29 @@ export const RELATIVE_SID_ALIASES: Readonly<Record<string, number>> = {
   EK: 527,
 };
 
-const DOMAIN_RELATIVE_SID = /^S-1-5-21-(\d{1,10})-(\d{1,10})-(\d{1,10})-(\d{1,10})$/;
+const UINT32_MAX = 4294967295;
+/** Canonical decimal: 0, or no leading zero; at most 10 digits (the value is checked separately). */
+const NUMERIC_SID = /^S-1-(0|[1-9]\d{0,9})((?:-(?:0|[1-9]\d{0,9})){1,15})$/;
+
+/**
+ * A structurally valid numeric SID (005B.3F.3H.1, A-033-03): revision 1;
+ * the identifier authority in decimal form (Windows writes an authority of
+ * 2^32 or more in hexadecimal, which is refused here); 1 to 15
+ * sub-authorities (SID_MAX_SUB_AUTHORITIES); every value in canonical
+ * decimal (no sign, no leading zero) within the unsigned 32-bit range.
+ * Applied to every numeric SID of the view (owner, group, entries) at this
+ * boundary; the strict parser's own SID reading is unchanged.
+ */
+export function isValidNumericSid(s: unknown): s is string {
+  if (typeof s !== 'string') return false;
+  const m = NUMERIC_SID.exec(s);
+  if (m === null) return false;
+  const values = [m[1]!, ...m[2]!.slice(1).split('-')];
+  return values.every((v) => Number(v) <= UINT32_MAX);
+}
+
+/** S-1-5-21-a-b-c-RID: a valid numeric SID with exactly three domain sub-authorities and a RID. */
+const DOMAIN_RELATIVE_SID = /^S-1-5-21-(\d+)-(\d+)-(\d+)-(\d+)$/;
 
 /** Binary ACE type numbers for the SDDL type tokens the cross-check accepts. */
 const ACE_TYPE_NUMBERS: Readonly<Record<string, number>> = {
@@ -81,8 +103,23 @@ const ACE_TYPE_NUMBERS: Readonly<Record<string, number>> = {
   OL: 8,
 };
 
-/** OBJECT_INHERIT, CONTAINER_INHERIT, NO_PROPAGATE_INHERIT, INHERIT_ONLY, INHERITED. */
+/** OBJECT_INHERIT, CONTAINER_INHERIT, NO_PROPAGATE_INHERIT, INHERIT_ONLY, INHERITED (winnt.h; valid on every type here). */
 const ACE_FLAG_BITS = { OI: 0x01, CI: 0x02, NP: 0x04, IO: 0x08, ID: 0x10 } as const;
+
+/** Binary types of system-audit and system-alarm entries (AU, AL, OU, OL). */
+const AUDIT_TYPES: ReadonlySet<number> = new Set([2, 3, 7, 8]);
+
+/**
+ * The remaining SDDL ACE flag tokens whose bit can be established exactly
+ * (005B.3F.3H.1, A-033-02), by entry type. SUCCESSFUL_ACCESS_ACE_FLAG
+ * (SA, 0x40) and FAILED_ACCESS_ACE_FLAG (FA, 0x80) are defined for
+ * system-audit entries (ACE_HEADER), so they are accepted only on audit and
+ * alarm types. TP (TRUST_PROTECTED_FILTER_ACE_FLAG) shares bit 0x40 with SA
+ * and belongs to access-filter entries, which are not accepted; CR
+ * (CRITICAL_ACE_FLAG, 0x20) has no type applicability established here.
+ * Any other token, or any of these on another type, is never matched.
+ */
+const AUDIT_FLAG_BITS: Readonly<Record<string, number>> = { SA: 0x40, FA: 0x80 };
 
 export type SidResolution =
   /** The SDDL (relative aliases replaced by the descriptor's numeric SIDs) agrees with the numeric view in every part. */
@@ -119,7 +156,7 @@ function substituteRelativeAliases(text: string, view: DescriptorView): { text: 
     const rid = RELATIVE_SID_ALIASES[tok];
     if (rid === undefined) return tok;
     if (typeof numeric !== 'string') return { problem: `alias ${tok} has no numeric SID in the descriptor` };
-    const m = DOMAIN_RELATIVE_SID.exec(numeric);
+    const m = isValidNumericSid(numeric) ? DOMAIN_RELATIVE_SID.exec(numeric) : null;
     if (m === null || Number(m[4]) !== rid) return { problem: `alias ${tok} does not match the descriptor's SID at its position` };
     resolved += 1;
     return numeric;
@@ -163,8 +200,28 @@ function flagBits(a: Ace): number {
   return (a.flags.OI ? ACE_FLAG_BITS.OI : 0) | (a.flags.CI ? ACE_FLAG_BITS.CI : 0) | (a.flags.NP ? ACE_FLAG_BITS.NP : 0) | (a.flags.IO ? ACE_FLAG_BITS.IO : 0) | (a.flags.ID ? ACE_FLAG_BITS.ID : 0);
 }
 
+/**
+ * The exact flag byte the text's tokens stand for on an entry of this binary
+ * type, or null when it cannot be established safely: a token not defined
+ * for the type (TP, CR, SA or FA outside audit entries) or a token written
+ * twice.
+ */
+function exactFlagByte(a: Ace, type: number): number | null {
+  let bits = flagBits(a);
+  const seen = new Set<string>();
+  for (const t of a.flags.other) {
+    const bit = AUDIT_TYPES.has(type) ? AUDIT_FLAG_BITS[t] : undefined;
+    if (bit === undefined || seen.has(t)) return null;
+    seen.add(t);
+    bits |= bit;
+  }
+  return bits;
+}
+
 /** Every part of the parsed descriptor against the numeric view; the first disagreement, or null. */
 function disagreement(sd: ParsedSecurityDescriptor, view: DescriptorView): string | null {
+  // A-033-03: every numeric SID of the view is structurally valid, wherever it stands.
+  for (const sid of [view.owner, view.group, ...(view.aces ?? []).map((a) => a.sid)]) if (sid !== null && !isValidNumericSid(sid)) return 'a numeric SID of the descriptor is not valid';
   if (sd.owner !== view.owner) return 'owner differs';
   if (sd.group !== view.group) return 'group differs';
   const present = (view.control & CONTROL.DACL_PRESENT) !== 0;
@@ -186,7 +243,10 @@ function disagreement(sd: ParsedSecurityDescriptor, view: DescriptorView): strin
     if (a.mask !== v.mask >>> 0) return `${n}: access mask differs`;
     if (a.sid !== v.sid) return `${n}: SID differs`;
     if (flagBits(a) !== (v.flags & 0x1f)) return `${n}: inheritance flags differ`;
-    if ((a.flags.other.length > 0) !== ((v.flags & 0xe0) !== 0)) return `${n}: other entry flags differ`;
+    // A-033-02: every flag exactly, by type; never matched by presence alone.
+    const exact = exactFlagByte(a, v.type);
+    if (exact === null) return `${n}: an entry flag is not established for this entry type`;
+    if (exact !== v.flags) return `${n}: entry flags differ`;
   }
   return null;
 }

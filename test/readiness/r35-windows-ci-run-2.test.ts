@@ -30,7 +30,7 @@ import { CONTROL, RELATIVE_SID_ALIASES, resolveDescriptorSids, type DescriptorVi
 import { viewOf, wirePath } from './descriptor-view.ts';
 import { SDDL_A, SDDL_B, SDDL_DRIVE_ROOT, SDDL_HOME, SID } from './helpers.ts';
 
-const MACHINE = 'S-1-5-21-4444444444-5555555555-6666666666';
+const MACHINE = 'S-1-5-21-1444444444-1555555555-1666666666';
 const LA_SID = `${MACHINE}-500`;
 const NONE_GROUP = `${MACHINE}-513`;
 /** Illustrative hosted-runner shape: owner BA, numeric group, inherited allow entries for BA, SY and LA (entry 3 of 3). */
@@ -153,7 +153,7 @@ test('R35 A-033-01 semantic preservation: every part of the descriptor must agre
     ['entry order', mutate((v) => ([v.aces![0], v.aces![1]] = [v.aces![1]!, v.aces![0]!])), /entry 1 of 3: SID differs/],
     ['inheritance flags', mutate((v) => (v.aces![0]!.flags &= ~0x10)), /inheritance flags differ/],
     ['inherit-only', mutate((v) => (v.aces![1]!.flags |= 0x08)), /inheritance flags differ/],
-    ['other flags', mutate((v) => (v.aces![1]!.flags |= 0x80)), /other entry flags differ/],
+    ['other flags', mutate((v) => (v.aces![1]!.flags |= 0x80)), /entry flags differ/],
     ['access mask', mutate((v) => (v.aces![2]!.mask = 0x1200a9)), /access mask differs/],
     ['type', mutate((v) => (v.aces![2]!.type = 1)), /type differs/],
     ['unsupported type', mutate((v) => (v.aces![0]!.type = 17)), /type differs/],
@@ -255,7 +255,7 @@ test('R35 A-033-01 privacy: reports and verdicts on a resolved descriptor carry 
   if (r.status !== 'consistent') return;
   const token = { userSid: SID.user, groupSids: [], elevated: false };
   const all = JSON.stringify([evaluateContractA(r.sddl, { token }), evaluateContractD(r.sddl, { token }), evaluateAncestorRights(r.sddl, { token })]);
-  assert.doesNotMatch(all, /S-1-|4444444444|LA_SID/);
+  assert.doesNotMatch(all, /S-1-|1444444444|LA_SID/);
 });
 
 test('R35 A-033-01 probe script: one Get-Acl per read, both parts from that one object, PowerShell 5.1 forms, ordering unchanged', () => {
