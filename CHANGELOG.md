@@ -8,6 +8,55 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.1A — Windows compatibility: Architect Review 026 corrections (PR #14, documentation only)
+
+#### Recorded
+- Architect disposition (planning only): Option E preferred; accepted in
+  principle the integrity/confidentiality separation, strict privacy for
+  Boardroom-owned state, journals and homes, the existing trusted-owner
+  set, G10 beside G9, fixture relocation out of `%TEMP%`, and deferring
+  per-attempt `TEMP`/`TMP` to S5. Eric approved none of D-2, D-3,
+  E-2 (ii), E-2 (i), a work-root location or any native execution.
+- Architect's direct inspection of stage B report `B-20261220T041451Z`:
+  `C:\Users` owner SYSTEM, G9 PASS; profile foreign `0x1200a9` and
+  capability `0x100020`; `AppData` foreign `0x1200a9` `[OICI]`; `Local`
+  foreign `0x1200a9` `[OICIID]`, no foreign creation or replacement
+  rights; `%TEMP%` three foreign `0x1301ff` `[OICI]` and one `0x1200a9`
+  `[OICIID]`. F-2, F-3, F-3b answered; G10 appears satisfied by the
+  snapshot (no G10 implementation run).
+- Grok Review 026 (summary; direct inspection of investigation,
+  amendments and options only): documentation merge, Option E, fixture
+  relocation (subject to authorization) and production contract J
+  amendment APPROVE; no further diagnostics; native execution
+  conditional. F-3F-1 and F-3F-2 dispositioned.
+
+#### Added
+- `docs/milestones/005B.3F.1A-fixture-relocation-and-authorization-plan.md`:
+  container provenance terms and rules, designs P/R/B compared (design R,
+  per-run private `%LOCALAPPDATA%\br-s3-<random>`, recommended); stage C
+  and stage D authorization scopes, future gate changes and draft owner
+  wording (A-026-01); contract J on relocated fixtures without any
+  production change (A-026-03); revised sequence (005B.3F.2 fixtures only;
+  later production contract J assignment); regressions T-01 to T-14.
+- `docs/reviews/M0B-prep/005B.3F-review-026-record.md`: both reviews,
+  dispositions, disagreements, correction traceability.
+
+#### Changed
+- Investigation: unconditional "stage C is safe" statements and the
+  exploratory-run option withdrawn (A-026-04); stage B entry detail
+  E13 to E18; sequence and decisions revised (D-4 settled, D-5 not
+  needed, new D-7 and D-8).
+- Amendments: AM-3 fixed container withdrawn in favour of design R;
+  AM-1 scoped to production only; G10 evidence noted.
+- Options: Option C revised; the claim that fixtures need AM-1 corrected.
+- Evidence plan: deferred and conditional. Evidence record: section 1b.
+- `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/reviews/M0B-prep/README.md`.
+
+#### Not changed
+- No source, test, dependency, binary or permission change; source
+  fingerprint `140ee8464f622fcb`; nothing run natively. ADR-005 and
+  ADR-007 remain Proposed; `Boardroom-v0.2.md` untouched.
+
 ### Assignment 005B.3F.1 — Windows environment compatibility and trust-boundary investigation (documentation only)
 
 #### Recorded
