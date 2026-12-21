@@ -33,9 +33,18 @@ import { evaluateInheritedFile } from '../native-s3/support/file-inheritance.ts'
 import { NOT_AUTHORIZED_REASONS, parseNotAuthorizedLine, runHelperDirect, runProbe } from '../native-s3/support/native-env.ts';
 import { describeProbeEntry, parseNativeProbeSection, probeExpectations, readProbeEntry } from '../native-s3/support/probe-entry.ts';
 import { viewOf, wirePath } from '../readiness/descriptor-view.ts';
+import { toRepoPath } from './support/repo-paths.ts';
 import { readSourceText } from './support/source-text.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..', '..');
+
+/**
+ * A-035-01 (005B.3F.4B.1): the repository-relative path of a walked file, in
+ * the one '/'-separated form that the membership literals use, whichever path
+ * semantics (`path.win32` or `path.posix`) produced it. `path.relative` alone
+ * gives host separators, so the literals never matched on Windows.
+ */
+const repoRelative = (api: path.PlatformPath, repo: string, f: string): string => toRepoPath(api.relative(repo, f));
 const USER = 'S-1-5-21-1000000001-1000000002-1000000003-1001';
 const OTHER = 'S-1-5-21-1000000001-1000000002-1000000003-1002';
 const TOKEN = { userSid: USER, groupSids: ['S-1-5-32-545', 'S-1-5-11', 'S-1-1-0'], elevated: false };
@@ -235,24 +244,66 @@ test('s39 every probe parse in the repository passes the file expectations with 
       if (!/\bparseProbeOutput\(/.test(line) || /export function parseProbeOutput/.test(line)) continue;
       // A call that hands per-node directory expectations must hand the per-node file expectations too.
       if (/\.map\(\(?n\)? => n\.acl\)/.test(line)) {
-        sites.push(path.relative(REPO, f));
-        assert.match(line, /\.map\(\(?n\)? => n\.fileAcl === true\)/, `${path.relative(REPO, f)}: directory expectations without file expectations`);
+        sites.push(repoRelative(path, REPO, f));
+        assert.match(line, /\.map\(\(?n\)? => n\.fileAcl === true\)/, `${repoRelative(path, REPO, f)}: directory expectations without file expectations`);
       }
     }
   }
+  // Every recorded site is in the '/' form the literals below use (A-035-01).
+  for (const s of sites) assert.doesNotMatch(s, /\\/, s);
   assert.ok(sites.includes('src/readiness/metadata-probe.ts'));
   assert.ok(sites.includes('test/native-s3/support/probe-entry.ts') === false, 'probe-entry passes the arrays through probeExpectations');
   assert.ok(sites.includes('test/readiness/r30-native-work-root.test.ts'));
   // The native suite parses probe output only through parseNativeProbeSection.
-  for (const f of files.filter((x) => x.includes(`${path.sep}native-s3${path.sep}`))) {
+  const native = files.filter((x) => repoRelative(path, REPO, x).includes('/native-s3/'));
+  assert.ok(native.some((f) => repoRelative(path, REPO, f) === 'test/native-s3/support/probe-entry.ts'), 'the native suite files are found');
+  for (const f of native) {
     const text = readSourceText(f);
-    if (f.endsWith(`${path.sep}probe-entry.ts`)) assert.equal(text.match(/parseProbeOutput\(stdout, 0, nodes\.length, e\.acl, e\.fileAcl\)/g)?.length, 1);
-    else assert.doesNotMatch(text, /\bparseProbeOutput\(|\bparseSecuritySection\(/, path.relative(REPO, f));
+    if (repoRelative(path, REPO, f).endsWith('/probe-entry.ts')) assert.equal(text.match(/parseProbeOutput\(stdout, 0, nodes\.length, e\.acl, e\.fileAcl\)/g)?.length, 1);
+    else assert.doesNotMatch(text, /\bparseProbeOutput\(|\bparseSecuritySection\(/, repoRelative(path, REPO, f));
   }
   // And the stage D cases judge files only by the file rule, never by the folder rule.
   const d = readSourceText(path.join(REPO, 'test', 'native-s3', 'cases', 'stage-d-helper.ts'));
   assert.doesNotMatch(d, /evaluateInheritedContract\('C'/);
   assert.equal(d.match(/evaluateInheritedFile\(fileProbe\.sddl, \{ token \}\)/g)?.length, 2, 'S3-W02 and S3-W09');
+});
+
+test('s39 A-035-01: site paths compare in one form under Windows and POSIX path semantics; the pre-fix form fails under Windows semantics', () => {
+  const pushed = ['src/readiness/metadata-probe.ts', 'test/readiness/r30-native-work-root.test.ts'];
+  const notPushed = 'test/native-s3/support/probe-entry.ts';
+  const all = [...pushed, notPushed];
+  for (const [name, api, repo] of [
+    ['win32', path.win32, 'C:\\Users\\dev\\boardroom'],
+    ['posix', path.posix, '/home/dev/boardroom'],
+  ] as const) {
+    const abs = (rel: string): string => api.join(repo, ...rel.split('/'));
+    // The corrected form: exactly the literals, under either semantics.
+    assert.deepEqual(all.map((r) => repoRelative(api, repo, abs(r))), all, name);
+    const sites = pushed.map((r) => repoRelative(api, repo, abs(r)));
+    for (const r of pushed) assert.ok(sites.includes(r), `${name}: positive membership ${r}`);
+    assert.ok(sites.includes(notPushed) === false, `${name}: negative membership`);
+    // The negative check is effective: a site that were recorded would be seen.
+    assert.ok([...sites, repoRelative(api, repo, abs(notPushed))].includes(notPushed), `${name}: negative check can fail`);
+    // The native-suite filter and the probe-entry selection agree with the host-separator form they replace.
+    const nativeRel = all.map(abs).filter((f) => repoRelative(api, repo, f).includes('/native-s3/'));
+    assert.deepEqual(nativeRel, all.map(abs).filter((f) => f.includes(`${api.sep}native-s3${api.sep}`)), `${name}: native filter`);
+    assert.deepEqual(nativeRel.filter((f) => repoRelative(api, repo, f).endsWith('/probe-entry.ts')), [abs(notPushed)], `${name}: probe-entry selection`);
+    // The pre-fix expression (api.relative alone).
+    const before = pushed.map((r) => api.relative(repo, abs(r)));
+    if (name === 'posix') {
+      assert.deepEqual(before, pushed, 'POSIX semantics hid the defect');
+    } else {
+      assert.deepEqual(before, ['src\\readiness\\metadata-probe.ts', 'test\\readiness\\r30-native-work-root.test.ts']);
+      // Exactly the native C1 failure (s39 line 243): the positive membership check fails.
+      assert.equal(before.includes('src/readiness/metadata-probe.ts'), false);
+      assert.equal(before.includes('test/readiness/r30-native-work-root.test.ts'), false);
+      // And the negative check could never fail: a recorded probe-entry site was invisible to it.
+      assert.equal([...before, api.relative(repo, abs(notPushed))].includes(notPushed), false);
+    }
+  }
+  // Mixed or doubled separators still give the one form; no backslash survives.
+  assert.equal(toRepoPath('src\\readiness/metadata-probe.ts'), 'src/readiness/metadata-probe.ts');
+  assert.equal(toRepoPath('.\\test\\\\native-s3\\support\\probe-entry.ts'), notPushed);
 });
 
 // ---------------------------------------------------------------- F-3F4A-1: the file rule

@@ -8,6 +8,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4B.1 — Native Run 3 C1 portability correction (new PR from `39345a3`)
+
+Recorded: PR #23 merged by Eric (2026-12-21, `39345a3`; fingerprint
+`05a3474058616d5a`). Native Run 3 on that fingerprint (Eric's
+non-elevated PC; Architect-supplied, local logs not inspected by Claude):
+stages A and B and the design R preflight PASS; C1 FAIL, exit 1 (S3 874
+total, 866 passed, 1 failed, 7 skipped; other suites passed); inventory
+unchanged; stages C and D not run. Records:
+`docs/milestones/005B.3F.4B.1-native-run-3-c1-portability-correction.md`,
+`docs/reviews/M0B-prep/005B.3F.4B-native-run-3-evidence-record.md`.
+
+Fixed (tests only):
+- A-035-01: s39 recorded probe-parse call sites with `path.relative`
+  (host separators) and compared them with '/' literals, so both positive
+  membership checks failed on Windows and the negative check could not
+  fail there. Sites, the native-suite filter and the `probe-entry.ts`
+  selection now use the existing `toRepoPath` ('/' form); recorded sites
+  must contain no backslash and the native filter must find
+  `probe-entry.ts`. Every existing assertion kept.
+
+Added: s39 regression under `path.win32` and `path.posix` semantics that
+also asserts the pre-fix expression's failure under Windows semantics
+(s39 16 tests). CLAUDE.md rule: repository-relative paths in
+source-inspection tests go through `toRepoPath` before comparison with
+'/' literals (recurrence of A-028-04).
+
+Changed: native guide identities, commands, C1 expectation (S3 875) and
+history for fingerprint `eb87528b14a1811e`; D-7 and D-8 texts for
+`05a3474058616d5a` marked lapsed (never given) and re-issued for the new
+fingerprint (not approved); PROJECT_STATUS (also records PR #23 merged),
+ROADMAP, CLAUDE.md, review index.
+
+Tests (Node 24.24.0): typecheck clean; M0A 196/196; readiness
+320/314/0/6; S3 894/894; CI 14/14; `test:all` exit 0; both
+`build.sh --check` byte-identical. Source fingerprint `eb87528b14a1811e`
+(227 files). No production, helper, launcher, pin, workflow or permission
+change; no Windows execution.
+
 ### Assignment 005B.3F.4A — Native Windows Stage D Run 1 investigation and correction (new PR from `f30ba91`)
 
 Recorded: PR #22 merged by Eric (2026-12-21 00:38 UTC, `f30ba91`;
