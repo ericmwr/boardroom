@@ -8,6 +8,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4C.1 — Review 036 documentation corrections (same PR #25, from `f1e54a3`)
+
+Grok Review 036 received and reconciled by the Architect (full Grok text
+not supplied to Claude). Base `main` `fc4cd60` and reviewed head
+`f1e54a3` verified unchanged (no drift). Documentation only; source
+fingerprint unchanged `eb87528b14a1811e` (227 files).
+
+Added:
+- `docs/reviews/M0B-prep/005B.3F.4C-review-036-record.md`: the
+  Architect's reconciliation and its dispositions.
+- Investigation record sections 12 to 19: Review 036 reconciliation;
+  W10/W11 coverage with observed error 5, inferred `SYNCHRONIZE` cause
+  and hypothetical removal kept apart (W10 Run 2 read-back preserved, no
+  removal credited, nothing transferred to W11); cloud-only structural
+  cleanability precondition design (4C-3; not implemented, not Windows
+  verification); A-036-07 W24 assessment (no proportionate alternative
+  without a new binary, protocol or infrastructure) and P-b in full;
+  E1 case list and dependency comparison classes; minimum remaining
+  evidence matrix with inventory discrepancies; 4C-7 deferred; new
+  findings F-3F4C-9 (no helper process ID or creation time persisted)
+  and F-3F4C-10 (W19 skipped after a W18 failure).
+
+Changed:
+- Recovery decision package, revision 2 (F-4C-1 / A-036-06): evidence
+  availability table by source class; R1-1 requires only recorded
+  evidence; old R1-10 timing comparison and R1-11 historical process
+  query removed (no process-name search substituted); continuity since
+  registration distinguished from creation provenance; empty DACL
+  distinguished from empty directory; removal methods conceptual only, no
+  command examples, no assumed outcome, no automatic escalation; six
+  authorization steps RC-1 to RC-6, all open.
+- Investigation record section 4.4: the `cmd /c rmdir` example replaced
+  by conceptual wording.
+- PROJECT_STATUS.md, ROADMAP.md, CLAUDE.md, review index: 4C.1 status,
+  RC-1 to RC-6, Architect positions recorded as recommendations, not
+  approvals.
+
 ### Assignment 005B.3F.4C — Native Stage D Run 2: W10 investigation, recovery planning and test architecture options (new PR from `fc4cd60`)
 
 Recorded: PR #24 merged by Eric (2026-12-21 02:15 UTC, `fc4cd60`;

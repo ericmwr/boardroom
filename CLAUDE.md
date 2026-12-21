@@ -339,8 +339,14 @@ probably cannot be removed by Node's `rmdir`; never assume removal
 "through the parent's delete-child right" without native evidence. The
 container retained by Stage D Run 2 is removed only through the
 [recovery package](docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md)
-after its decisions; never recursively, never by changing permissions,
-taking ownership or elevating as a routine step.
+(revision 2, 005B.3F.4C.1) after its six separate steps RC-1 to RC-6
+(none taken); never recursively, never by changing permissions, taking
+ownership or elevating as a routine step, never with automatic
+escalation; recovery evidence shows continuity since registration at
+most, never suite creation provenance, and no helper process ID or
+timing was ever recorded (F-3F4C-9). The Architect's positions on
+4C-1 to 4C-5 (Review 036) are recommendations pending Eric, not
+approvals.
 Native probe reads (005B.3F.4A, A-034-01): the native suite parses probe
 output only through `support/probe-entry.ts` `parseNativeProbeSection`,
 which always passes both the directory (`acl`) and file (`fileAcl`)
