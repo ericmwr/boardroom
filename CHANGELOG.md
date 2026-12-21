@@ -8,6 +8,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4D.1 — Review 038 corrections (same PR #26, from `80a9a19`)
+
+Grok Review 038 and the Architect reconciliation recorded
+([record](docs/reviews/M0B-prep/005B.3F.4D-review-038-record.md));
+F-3F4D-1, F-3F4D-3, F-3F4D-4 accepted.
+
+- A-038-01: historical confinement mandatory (text separation before any
+  access, whole evidence chain verified and re-checked).
+- A-038-02: `gate.at` equal to `report.startedAt`; settlement schema.
+- A-038-03, A-038-04: operator procedure in two sessions, `npm.cmd run
+  --silent`, shareable output defined, `WITHHELD` stops.
+- s40: six new tests (26). Tool 0.1.1. Fingerprint `d96c5ff59273bdfa`.
+
+### Assignment 005B.3F.4D — Read-only recovery diagnostic preparation (new PR from `87d2883`)
+
+Recorded first: PR #25 merged by Eric (2026-12-21 11:34 UTC, `87d2883`).
+Owner decisions recorded: 4C-1 and 4C-2 Option 3, 4C-3, 4C-4 P-b, 4C-5 E1,
+RC-1 and RC-2 approved; RC-3 to RC-6 unauthorized; 4C-7 deferred.
+
+- Added `tools/recovery-w10/` and `npm run recovery:w10`: read-only,
+  console-only, sanitized diagnostic of the container retained by Stage D
+  Run 2 (R1-1 to R1-10 of the recovery package revision 2); no mutating
+  operation, no file write, no removal option; the one-time base listing
+  only with an explicit gate capability; `w10e` never listed.
+- Added s40 (20 tests) and s41 (1 test), synthetic only.
+- Added the [implementation record](docs/milestones/005B.3F.4D-read-only-recovery-diagnostic.md)
+  and the proposed, not executed,
+  [operator procedure](docs/milestones/005B.3F.4D-recovery-diagnostic-operator-procedure.md).
+- Updated the recovery package (status, section 6), the investigation
+  record (section 21), `CLAUDE.md`, `PROJECT_STATUS.md`.
+- Source fingerprint `fc9d52154231e3ce` (238 files). No native binary,
+  dependency, production, native-suite case or workflow change.
+
 ### Assignment 005B.3F.4C.2 — Review 037 clarifications (same PR #25, from `ba15d43`)
 
 Grok Review 037 approves the 4C.1 documentation and recovery design; the
