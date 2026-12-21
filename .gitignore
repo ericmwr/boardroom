@@ -158,3 +158,6 @@ vite.config.ts.timestamp-*
 
 # Boardroom M0A diagnostic reports (never committed; Eric reviews and shares them manually)
 diagnostics-output/
+
+# Boardroom M1 demo database (local conversation history; never committed)
+data/

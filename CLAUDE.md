@@ -13,10 +13,13 @@ platform. Agents from OpenAI (Codex), Anthropic (Claude Code) and xAI
 supervision, using the human's individual subscriptions through
 official CLIs. Boardroom has no dependency on any other project.
 
-**The application is not yet implemented.** The repository contains the
-M0A offline execution harness, its fake-provider tests and a diagnostic
-utility (Assignment 002); these are feasibility tools, not the
-application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
+**The application is in M1 development.** `src/app/` holds the M1
+conversation engine (Assignment 006A: SQLite persistence, simulated
+provider adapters, coordinator, terminal demo); there is no real
+provider integration and no UI yet. The repository also contains the
+M0A offline execution harness, its fake-provider tests, diagnostic
+utilities and the S3 work-root work; these are feasibility tools, not
+the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
 state.
 
 ## Roles
@@ -127,6 +130,8 @@ becomes the approved baseline only when Eric accepts and merges it.
 | Command | Purpose |
 |---|---|
 | `npm ci` | Install the two pinned development dependencies |
+| `npm run test:app` | M1 application suite (006A, M1-01 to M1-45; 006A.1 M1-33 to M1-35): Ask, Council, context rules, budget, order, commands, failures, cancellation, late results, restart, persistence; simulated adapters only, isolated databases |
+| `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
@@ -533,6 +538,21 @@ build step). When an assignment changes the harness or the tools, update
 `ASSIGNMENT_ID` (and the tool version) in `tools/diagnostics/report.ts`. The harness may only start the fake provider; never add a
 code path that starts a genuine provider CLI without an approved
 assignment and call budget.
+
+M1 application rules (006A, `src/app/`): the application never imports
+`src/m0/`, `src/readiness/`, `src/workroot/` or native code, never reads
+the environment and never starts a process or opens a connection (M1-44);
+the coordinator accepts only adapters marked simulated until a production
+adapter is separately authorized (M2). Every state change is a strict human
+command (`commands.ts`). The attempt row and budget charge are committed
+before an adapter is invoked; a result is accepted only before the
+attempt's and the run's absolute deadlines by the coordinator's clock,
+whatever the timer did (A-039-01); no automatic retry; a required turn is never
+skipped; a reply becomes a message (and later context) only when
+`integrity.ts` finds it eligible and the run is still running; ineligible
+replies stay on the attempt. Simulated integrity evidence never establishes
+real containment; never label it otherwise. Migrations in `schema.ts` are
+append-only. No table may hold credentials or provider configuration.
 
 ## Documentation
 

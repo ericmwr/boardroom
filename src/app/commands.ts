@@ -1,0 +1,102 @@
+/**
+ * Human commands and their strict validation (Assignment 006A, M1).
+ *
+ * Every state change goes through one of these commands. Validation rejects
+ * anything that is not exactly one known shape: unknown kinds, extra fields
+ * (for example an attempt to supply speakers, turn order or budget), a non-human
+ * actor, wrong types or out-of-range values. This is not authentication: the
+ * local session and CSRF protection for browser commands are M3 work.
+ */
+import { isProviderId, type ProviderId } from './providers/contract.ts';
+
+export type Command =
+  | { kind: 'create-channel'; actor: 'human'; name: string }
+  | { kind: 'post-message'; actor: 'human'; requestId: string; channelId: string; text: string }
+  | {
+      kind: 'start-run';
+      actor: 'human';
+      requestId: string;
+      channelId: string;
+      mode: 'ask' | 'council';
+      provider?: ProviderId;
+      question: string;
+      contextMessageIds: string[];
+    }
+  | { kind: 'stop-run'; actor: 'human'; runId: string }
+  | { kind: 'pause-run'; actor: 'human'; runId: string }
+  | { kind: 'resume-run'; actor: 'human'; runId: string }
+  | { kind: 'acknowledge-interrupted'; actor: 'human'; runId: string };
+
+export const MAX_TEXT_CHARS = 16_000;
+export const MAX_CONTEXT_MESSAGES = 50;
+const ID = /^[A-Za-z0-9_-]{8,80}$/;
+const CHANNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,62}$/;
+
+export class CommandError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const SHAPES: Record<string, { required: string[]; optional: string[] }> = {
+  'create-channel': { required: ['kind', 'actor', 'name'], optional: [] },
+  'post-message': { required: ['kind', 'actor', 'requestId', 'channelId', 'text'], optional: [] },
+  'start-run': { required: ['kind', 'actor', 'requestId', 'channelId', 'mode', 'question', 'contextMessageIds'], optional: ['provider'] },
+  'stop-run': { required: ['kind', 'actor', 'runId'], optional: [] },
+  'pause-run': { required: ['kind', 'actor', 'runId'], optional: [] },
+  'resume-run': { required: ['kind', 'actor', 'runId'], optional: [] },
+  'acknowledge-interrupted': { required: ['kind', 'actor', 'runId'], optional: [] },
+};
+
+function fail(message: string): never {
+  throw new CommandError('invalid_command', message);
+}
+
+function id(v: unknown, field: string): string {
+  if (typeof v !== 'string' || !ID.test(v)) fail(`${field} must be an ID of 8 to 80 letters, digits, '-' or '_'`);
+  return v;
+}
+
+function text(v: unknown, field: string): string {
+  if (typeof v !== 'string' || v.trim().length === 0) fail(`${field} must be non-empty text`);
+  if (v.length > MAX_TEXT_CHARS) fail(`${field} exceeds ${MAX_TEXT_CHARS} characters`);
+  if (v.includes('\u0000')) fail(`${field} contains NUL characters`);
+  return v;
+}
+
+export function parseCommand(input: unknown): Command {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) fail('a command must be an object');
+  if (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null) fail('a command must be a plain object');
+  const o = input as Record<string, unknown>;
+  const kind = o.kind;
+  if (typeof kind !== 'string' || !Object.hasOwn(SHAPES, kind)) fail('unknown command kind');
+  const shape = SHAPES[kind]!;
+  for (const k of Object.keys(o)) if (!shape.required.includes(k) && !shape.optional.includes(k)) fail(`unexpected field "${k}"`);
+  for (const k of shape.required) if (!Object.hasOwn(o, k)) fail(`missing field "${k}"`);
+  if (o.actor !== 'human') throw new CommandError('forged_actor', 'only a human can issue commands');
+
+  switch (kind) {
+    case 'create-channel': {
+      if (typeof o.name !== 'string' || !CHANNEL_NAME.test(o.name)) fail('channel name must be 1 to 63 letters, digits, spaces, "-" or "_"');
+      return { kind, actor: 'human', name: o.name };
+    }
+    case 'post-message':
+      return { kind, actor: 'human', requestId: id(o.requestId, 'requestId'), channelId: id(o.channelId, 'channelId'), text: text(o.text, 'text') };
+    case 'start-run': {
+      const mode = o.mode;
+      if (mode !== 'ask' && mode !== 'council') fail('mode must be "ask" or "council"');
+      if (mode === 'ask' && !isProviderId(o.provider)) fail('Ask needs provider "codex", "claude" or "grok"');
+      if (mode === 'council' && Object.hasOwn(o, 'provider')) fail('Council speakers are fixed; provider is not accepted');
+      const ctx = o.contextMessageIds;
+      if (!Array.isArray(ctx) || ctx.length > MAX_CONTEXT_MESSAGES) fail(`contextMessageIds must be a list of at most ${MAX_CONTEXT_MESSAGES} IDs`);
+      const ids = ctx.map((x, i) => id(x, `contextMessageIds[${i}]`));
+      if (new Set(ids).size !== ids.length) fail('contextMessageIds contains duplicates');
+      const base = { kind, actor: 'human' as const, requestId: id(o.requestId, 'requestId'), channelId: id(o.channelId, 'channelId'), question: text(o.question, 'question'), contextMessageIds: ids };
+      return mode === 'ask' ? { ...base, mode, provider: o.provider as ProviderId } : { ...base, mode };
+    }
+    default:
+      return { kind: kind as 'stop-run' | 'pause-run' | 'resume-run' | 'acknowledge-interrupted', actor: 'human', runId: id(o.runId, 'runId') };
+  }
+}
