@@ -6,7 +6,7 @@
 | Base | `main` `2e30fe7` (PR #27 merged) |
 | Branch | `claude/project-thread-r8ncuy` |
 | Environment | Cloud only; simulated providers only |
-| State | Implemented; stopped for Architect review; not merged |
+| State | Implemented; Review 040 accepted the architecture and section 7 decisions; 007A.1 corrections A-040-01/02 made; stopped for final Architect verification; not merged |
 
 ## 1. What was built
 
@@ -20,7 +20,7 @@ simulated adapters.
 | Local server | `src/server/` | `node:http`, loopback only, same origin, JSON commands, Server-Sent Events, static files from `web/dist` |
 | Browser client | `web/` | React 19 + Vite 8, separate npm package with its own lock file |
 | Engine additions | `src/app/` | Instance lease, channel rename and delete, start preview, background error hook, migration 2 |
-| Tests | `test/web/`, `test/e2e/` | Server/security suite (23) and browser suite (7) |
+| Tests | `test/web/`, `test/e2e/` | Server/security suite (25) and browser suite (7) |
 
 Startup on Windows (Node.js 24):
 
@@ -77,8 +77,9 @@ constructed, so restart recovery runs only after ownership is proven.
 ## 4. Engine changes (needed for the UI)
 
 - Commands `rename-channel` and `delete-channel` (exact name
-  confirmation; refused while a discussion is active or adapter work is
-  unsettled in that channel).
+  confirmation; refused while a discussion is active, adapter work is
+  unsettled, or an interrupted discussion is unreviewed in that channel,
+  A-040-02).
 - `previewStart`: read-only preview using the same validation and
   blockers as start, including the exact turn-1 input. Nothing is
   committed.
@@ -114,7 +115,7 @@ desktop, laptop, narrow and phone widths (drawers on narrow screens).
 | Suite | Result | Covers |
 |---|---|---|
 | `npm run test:app` | 35/35 | M1 engine, unchanged behaviour |
-| `npm run test:web` | 23/23 | M3-01..M3-23: loopback/Host, launch and cookie, Origin/CSRF/content type/size, forged actor, CSP headers, commands, preview, SSE, two clients, channel isolation, rename/delete, lease refusal/takeover/lost lease, Markdown safety |
+| `npm run test:web` | 25/25 | M3-01..M3-25: loopback/Host, launch and cookie, Origin/CSRF/content type/size, forged actor, CSP headers, commands, preview, SSE, two clients, channel isolation, rename/delete, lease refusal/takeover/lost lease, Markdown safety |
 | `npm run test:e2e` | 7/7 (cloud Chromium) | E2E-01..E2E-07: launch gate, Council with preview in two tabs, refresh/pause/resume/stop with collapsed inspector, restart and interrupted review, hostile/long/code content and copy, rename/delete, narrow screens |
 | `npm run test:all` | PASS (4 suites) | Existing regressions unchanged |
 | Typecheck | clean | root and `web/` |
@@ -151,3 +152,20 @@ not a dependency.
 - The browser does not open automatically; no Vite dev-server proxy.
 - Real providers, provider status probing and Project Context remain M2
   and 007B work.
+
+## 9. Assignment 007A.1 — Review 040 closeout
+
+- **A-040-01.** The start preview said a failed turn pauses the
+  discussion; M1 ends it as incomplete. It now reads "Up to 6 attempts.
+  If a required turn fails, the discussion ends as incomplete. No
+  automatic retries." (Ask: "One attempt. If the reply fails, the
+  question ends as incomplete. No automatic retries."); the composer's
+  budget tooltip matches. No coordinator change.
+- **A-040-02.** `delete-channel` is refused with `review_required` while
+  the channel holds an unreviewed interrupted discussion (coordinator,
+  after the typed-name check and the active-run check; unsettled-work
+  check unchanged). The delete dialog explains why, disables deletion and
+  offers "Review it"; after Mark reviewed, deletion is available again.
+  Regressions M3-24 (coordinator: refusal, record untouched, unrelated
+  channel unaffected, acknowledgement permits deletion) and M3-25 (same
+  through the local API), plus E2E-04 browser steps.

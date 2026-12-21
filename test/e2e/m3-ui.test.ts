@@ -125,7 +125,8 @@ test('E2E-02 Council with context preview, live timeline, sections and final syn
     const dlg = page.getByRole('dialog', { name: 'Review before starting' });
     await dlg.waitFor();
     assert.match(await dlg.innerText(), /#1 Eric: We are a 3-painter company/);
-    assert.match(await dlg.innerText(), /At most 6 attempts/);
+    assert.match(await dlg.innerText(), /Up to 6 attempts. If a required turn fails, the discussion ends as incomplete. No automatic retries./);
+    assert.doesNotMatch(await dlg.innerText(), /pauses/);
     await dlg.getByRole('button', { name: 'Show the exact input for turn 1' }).click();
     assert.match(await dlg.locator('.pv-input').innerText(), /Question from Eric: Should we hire a fourth painter/);
     await shot(page, '01-preview');
@@ -210,8 +211,26 @@ test('E2E-04 restart: history reappears; an interrupted discussion is shown and 
       assert.match(await page.locator('.composer').innerText(), /needs your review/);
       assert.ok(await page.locator('.send').isDisabled());
       await shot(page, '05-interrupted');
+      // A-040-02: the channel cannot be deleted until the interrupted discussion is reviewed.
+      await page.getByRole('button', { name: 'Channel options for Restart' }).click();
+      await page.getByRole('menuitem', { name: 'Delete…' }).click();
+      const dlg = page.getByRole('dialog', { name: 'Delete #Restart?' });
+      await dlg.getByText(/interrupted discussion that you have not reviewed yet/).waitFor();
+      await dlg.getByLabel('Channel name to confirm').fill('Restart');
+      assert.ok(await dlg.getByRole('button', { name: 'Delete channel' }).isDisabled(), 'deletion is unavailable before the review');
+      await shot(page, '09-delete-needs-review');
+      await dlg.getByRole('button', { name: 'Review it' }).click();
+      await dlg.waitFor({ state: 'detached' });
       await page.getByRole('button', { name: 'Mark interrupted discussion as reviewed' }).click();
       await page.locator('.composer-note').waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: 'Channel options for Restart' }).click();
+      await page.getByRole('menuitem', { name: 'Delete…' }).click();
+      const dlg2 = page.getByRole('dialog', { name: 'Delete #Restart?' });
+      await dlg2.getByLabel('Channel name to confirm').fill('Restart');
+      assert.equal(await dlg2.getByText(/not reviewed yet/).count(), 0);
+      assert.ok(await dlg2.getByRole('button', { name: 'Delete channel' }).isEnabled(), 'available after the review');
+      await dlg2.getByRole('button', { name: 'Cancel' }).click();
+      await dlg2.waitFor({ state: 'detached' });
       await startDiscussion(page, 'After the review', 'Ask', 'Grok');
       await page.getByText('Discussion complete').waitFor();
       assert.equal(b.control.calls.length, 1, 'only the human-started Ask called a (simulated) provider');

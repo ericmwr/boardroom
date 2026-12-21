@@ -134,7 +134,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:app` | M1 application suite (006A, M1-01 to M1-45; 006A.1 M1-33 to M1-35): Ask, Council, context rules, budget, order, commands, failures, cancellation, late results, restart, persistence; simulated adapters only, isolated databases |
 | `npm run boardroom:install` | Install and build the browser client in `web/` (its own package and lock file; `--ignore-scripts`) |
 | `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers only; prints a one-time launch link |
-| `npm run test:web` | M3 server suite M3-01 to M3-23 (security, commands, SSE, lease, deletion, Markdown safety); not in `test:all` |
+| `npm run test:web` | M3 server suite M3-01 to M3-25 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard); not in `test:all` |
 | `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
@@ -569,7 +569,9 @@ transaction (A-039-02). The browser never orchestrates: it sends M1
 commands and re-reads state. Untrusted text is rendered only as React
 text through `web/src/markdown.ts` (no HTML, no `dangerouslySetInnerHTML`;
 M3-23). Channel history is deleted only through `delete-channel` under
-the in-transaction `channel_deletions` marker. Root `package.json` keeps
+the in-transaction `channel_deletions` marker, never while the channel has
+an active discussion, unsettled adapter work or an unreviewed interrupted
+discussion (A-040-02). Root `package.json` keeps
 no runtime dependencies; browser packages live only in `web/`. Project
 Context (007B) has no implementation; never add file access to the
 browser application without that assignment.

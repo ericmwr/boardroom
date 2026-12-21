@@ -74,7 +74,9 @@ export function PreviewDialog({ preview, userName, busy, onCancel, onConfirm }: 
               </li>
             ))}
           </ol>
-          <p className="small">At most <strong>{plural(preview.attemptLimit, 'attempt')}</strong>. A failed turn pauses the discussion; nothing is retried automatically.</p>
+          <p className="small">{preview.mode === 'council'
+            ? <>Up to <strong>{plural(preview.attemptLimit, 'attempt')}</strong>. If a required turn fails, the discussion ends as incomplete. No automatic retries.</>
+            : <>One attempt. If the reply fails, the question ends as incomplete. No automatic retries.</>}</p>
           <p className="small muted">{preview.sharedChars.toLocaleString()} characters of shared text in the first turn (limit {preview.maxInputChars.toLocaleString()}).</p>
         </div>
       </div>
@@ -91,20 +93,27 @@ export function PreviewDialog({ preview, userName, busy, onCancel, onConfirm }: 
   );
 }
 
-export function DeleteDialog({ name, busy, error, onCancel, onConfirm }: { name: string; busy: boolean; error: string | null; onCancel: () => void; onConfirm: (typed: string) => void }) {
+export function DeleteDialog({ name, busy, error, reviewFirst, onCancel, onConfirm }: { name: string; busy: boolean; error: string | null; reviewFirst: { run: () => void } | null; onCancel: () => void; onConfirm: (typed: string) => void }) {
   const [typed, setTyped] = useState('');
+  const blocked = reviewFirst !== null;
   return (
     <Modal title={`Delete #${name}?`} onClose={onCancel}>
       <p>This permanently removes the channel, its messages and every discussion in it from this computer. It cannot be undone.</p>
       <p className="muted small">Deleting local history does not remove copies a provider may keep. A channel with a running or paused discussion cannot be deleted.</p>
+      {blocked && (
+        <div className="form-err delete-blocked" role="alert">
+          <span>This channel has an interrupted discussion that you have not reviewed yet. Review it (Mark reviewed) before deleting the channel.</span>
+          <button type="button" className="btn btn-small" onClick={reviewFirst.run}>Review it</button>
+        </div>
+      )}
       <label className="field">
         <span>Type the channel name to confirm</span>
-        <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} aria-label="Channel name to confirm" data-autofocus onKeyDown={(e) => { if (e.key === 'Enter' && typed === name && !busy) onConfirm(typed); }} />
+        <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} aria-label="Channel name to confirm" data-autofocus onKeyDown={(e) => { if (e.key === 'Enter' && typed === name && !busy && !blocked) onConfirm(typed); }} />
       </label>
       {error !== null && <div className="form-err" role="alert">{error}</div>}
       <div className="modal-actions">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>
-        <button type="button" className="btn btn-danger" disabled={typed !== name || busy} onClick={() => onConfirm(typed)}>Delete channel</button>
+        <button type="button" className="btn btn-danger" disabled={typed !== name || busy || blocked} onClick={() => onConfirm(typed)}>Delete channel</button>
       </div>
     </Modal>
   );

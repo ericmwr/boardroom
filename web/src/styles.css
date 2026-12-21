@@ -87,6 +87,7 @@ code, pre { font-family: var(--mono); }
 .name-form { flex: 1; padding: 3px; }
 .name-form input { width: 100%; background: var(--bg-input); border: 1px solid var(--gold-line); border-radius: 7px; padding: 6px 9px; outline: none; }
 .form-err { color: var(--danger); font-size: 12.5px; padding: 4px 2px 0; }
+.delete-blocked { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 8px 0; }
 .me { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding: 14px 4px 2px; margin-top: 10px; }
 .me-text { display: flex; flex-direction: column; line-height: 1.25; }
 .me-text span { font-weight: 560; font-size: 15.5px; }

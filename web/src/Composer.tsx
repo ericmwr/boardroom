@@ -96,7 +96,7 @@ export function Composer(p: Props) {
             </div>
           )}
           <div className="composer-meta">
-            <span className="budget" title="Each dispatched turn uses one attempt, including failures. Nothing is retried automatically.">{budget}</span>
+            <span className="budget" title="Each dispatched turn uses one attempt, including failures. If a required turn fails, the discussion ends as incomplete. No automatic retries.">{budget}</span>
             <span className={`history ${p.selectedCount > 0 ? 'is-on' : ''}`}>
               {p.selectedCount === 0 ? 'No history shared' : `${plural(p.selectedCount, 'message')} as context`}
               {p.selectedCount > 0 && <button type="button" className="link-button" onClick={p.onClearSelection}>Clear</button>}

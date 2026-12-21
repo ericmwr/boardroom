@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 007A.1 — Review 040 closeout (same PR #28, from `650f00e`)
+
+- A-040-01: start preview and budget text say a failed required turn ends
+  the discussion as incomplete (no automatic retries); no engine change.
+- A-040-02: `delete-channel` refused (`review_required`) while the channel
+  holds an unreviewed interrupted discussion; delete dialog explains and
+  links to the review. Regressions M3-24, M3-25 and E2E-04 steps.
+
 ### Assignment 007A — M3 browser application (new PR, from `2e30fe7`)
 
 - Local browser application: loopback-only `node:http` server

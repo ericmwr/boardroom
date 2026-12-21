@@ -32,7 +32,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
       </div>
       {question !== undefined && <MessageCard message={question} userName={p.userName} {...pick(question)} />}
       {run.attempts.map((a) => {
-        // Section dividers as in the mockup: Critique, Rebuttal and Final synthesis (retries of a turn share one).
+        // Section dividers as in the mockup: Critique, Rebuttal and Final synthesis (one per section).
         const showDivider = run.mode === 'council' && a.role !== 'independent' && a.role !== lastRole;
         lastRole = a.role;
         const msg = a.messageId === null ? undefined : byId.get(a.messageId);

@@ -229,6 +229,9 @@ export class Coordinator {
     const runs = store.runs(this.db, channelId);
     const active = runs.find((r) => (['running', 'paused', 'stopping'] as RunStatus[]).includes(r.status));
     if (active !== undefined) return { ok: false, code: 'run_active', message: 'this channel has an active discussion; stop it before deleting the channel', runId: active.id };
+    // A-040-02: an interrupted discussion must be reviewed (acknowledge-interrupted) before its history can go.
+    const unreviewed = runs.find((r) => r.status === 'interrupted' && r.reviewed_at === null);
+    if (unreviewed !== undefined) return { ok: false, code: 'review_required', message: 'this channel has an interrupted discussion that has not been reviewed; review it before deleting the channel', runId: unreviewed.id };
     const runIds = new Set(runs.map((r) => r.id));
     for (const attemptId of this.unsettled.keys()) {
       const a = store.attempt(this.db, attemptId);

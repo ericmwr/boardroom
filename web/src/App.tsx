@@ -381,6 +381,12 @@ export function App() {
       {deleting !== null && (
         <DeleteDialog
           name={deleting.name} busy={busy} error={deleting.error} onCancel={() => setDeleting(null)}
+          reviewFirst={((): { run: () => void } | null => {
+            // A-040-02: the coordinator refuses deletion while an interrupted discussion here is unreviewed.
+            const pending = state?.reviewRequired.find((r) => r.channelId === deleting.id);
+            if (pending === undefined) return null;
+            return { run: () => { setDeleting(null); if (pending.channelId !== channelRef.current) selectChannel(pending.channelId); setFocusRunId(pending.id); setNewMode(false); setScrollToRun({ runId: pending.id, nonce: Date.now() }); } };
+          })()}
           onConfirm={(typed) => {
             void command({ kind: 'delete-channel', channelId: deleting.id, confirmName: typed }).then((r) => {
               if (r?.ok === true) {
