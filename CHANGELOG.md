@@ -8,6 +8,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4C — Native Stage D Run 2: W10 investigation, recovery planning and test architecture options (new PR from `fc4cd60`)
+
+Recorded: PR #24 merged by Eric (2026-12-21 02:15 UTC, `fc4cd60`;
+fingerprint `eb87528b14a1811e`); A-035-01 resolved. Windows CI Run 4
+(`50713208814`, `fc4cd60`): 1,368 tests, 1,343 passed, 0 failed, 25
+skipped; accepted by the Architect. Native Stage D Run 2 on
+`eb87528b14a1811e` (Architect-supplied; local logs not inspected by
+Claude): A, B, C1 (1,343/0/25), stage E baseline, stage C and post-C
+stage E PASS; stage D `D-20261221T025838Z` exit 3 (W02, W03, W04, W06,
+W07, W09, W10 passed; 12 not run); W10's empty-DACL helper result
+`created-unverifiable` (win32 5), cleanup refused `w10e`, base and run
+container left; stage E `E-20261221T025904Z` exit 1 (W18: one blocking
+run container). D-7 and D-8 for `eb87528b14a1811e` consumed.
+
+Added (documents only):
+- `docs/milestones/005B.3F.4C-stage-d-run-2-w10-investigation.md`:
+  A-036-01 trace of the helper's creation and reopen (the empty DACL
+  leaves the owner only `READ_CONTROL` and `WRITE_DAC`; the reopen asks
+  for `SYNCHRONIZE`, which MS-FSA's access algorithm never supplies from
+  the parent; observed versus inferred kept apart); the cleanup conflict
+  (Node's `rmdir` most probably needs `SYNCHRONIZE` too); A-036-02 options
+  (creation handle through `NtCreateFile`, alternative fixtures,
+  simulation-only, cleanability precondition); A-036-03 audit of the 12
+  unexecuted cases (S3-W11 `no-user-entry` has the same conflict; W12,
+  W14 and W24 preserve folders by design, so every complete stage D
+  needs a recovery); A-036-05 evidence carry-forward and minimum retest
+  scope; findings F-3F4C-1 to F-3F4C-8; decisions 4C-1 to 4C-7.
+- `docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md`
+  (A-036-04): evidence assessment for the retained container, base and
+  `w10e`; read-only investigation design R1; removal options RM-0 to
+  RM-3 for decision only; decisions RC-1 to RC-4. No executable
+  procedure.
+- `docs/reviews/M0B-prep/005B.3F.4C-native-stage-d-run-2-evidence-record.md`.
+
+Changed: PROJECT_STATUS.md, ROADMAP.md, CLAUDE.md (D-7/D-8 consumed;
+restrictive descriptor caution), the S3 owner decision package (the
+`eb87528b14a1811e` texts marked consumed), the M0B-prep review index.
+No source, test, binary, pin, workflow, permission or fixture change;
+fingerprint unchanged. No Windows execution, dispatch or provider
+command.
+
 ### Assignment 005B.3F.4B.1 — Native Run 3 C1 portability correction (new PR from `39345a3`)
 
 Recorded: PR #23 merged by Eric (2026-12-21, `39345a3`; fingerprint

@@ -326,10 +326,21 @@ assignment; D-7 does not cover it. D-7 and D-8 for fingerprint `49b827fffc38c161
 **consumed** by the native run of 2026-12-21 (stage D failed at S3-W02 on
 test-side defects, 005B.3F.4A). Their re-issue for `05a3474058616d5a`
 lapsed when 005B.3F.4B.1 changed a test (native run 3 on that
-fingerprint stopped at C1, A-035-01); they are re-issued for fingerprint
-`eb87528b14a1811e` and the unchanged binary identities in the decision
-package and are **not approved**; any code, test, binary or pin change
-lapses them.
+fingerprint stopped at C1, A-035-01); their re-issue for fingerprint
+`eb87528b14a1811e` was given and **consumed** by Native Stage D Run 2
+(stage D exit 3: W10's empty-DACL fixture `w10e` was left without
+identity and the run container is retained; 005B.3F.4C). No D-7 or D-8
+is currently valid.
+Restrictive fixture descriptors (005B.3F.4C, F-3F4C-1 to F-3F4C-3;
+decisions 4C-1 to 4C-4 pending): a descriptor that withholds
+`SYNCHRONIZE` from the current user (`empty-dacl`, `no-user-entry`)
+cannot be reopened by the helper (`created-unverifiable`) and most
+probably cannot be removed by Node's `rmdir`; never assume removal
+"through the parent's delete-child right" without native evidence. The
+container retained by Stage D Run 2 is removed only through the
+[recovery package](docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md)
+after its decisions; never recursively, never by changing permissions,
+taking ownership or elevating as a routine step.
 Native probe reads (005B.3F.4A, A-034-01): the native suite parses probe
 output only through `support/probe-entry.ts` `parseNativeProbeSection`,
 which always passes both the directory (`acl`) and file (`fileAcl`)
