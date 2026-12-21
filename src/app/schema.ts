@@ -186,4 +186,58 @@ CREATE INDEX messages_channel ON messages (channel_id, seq);
 CREATE INDEX attempts_run ON attempts (run_id, attempt_no);
 `,
   },
+  {
+    // Assignment 007A (M3): application instance lease (A-039-02) and local channel deletion.
+    version: 2,
+    name: 'm3-instance-lease-and-channel-deletion',
+    sql: `
+-- One row at most: the application instance that owns this database (A-039-02).
+-- A live lease (expires_at in the future) held by another instance refuses a
+-- second instance BEFORE it runs restart recovery.
+CREATE TABLE app_instance (
+  slot         INTEGER PRIMARY KEY CHECK (slot = 1),
+  holder       TEXT NOT NULL,
+  label        TEXT NOT NULL,
+  acquired_at  TEXT NOT NULL,
+  heartbeat_at TEXT NOT NULL,
+  expires_at   TEXT NOT NULL
+);
+
+-- Channel deletion marker. A row exists only inside the one transaction that
+-- deletes a channel; every delete below is refused without it, so the
+-- immutability of runs, frozen context, events and messages still holds for
+-- every channel that is not being deleted.
+CREATE TABLE channel_deletions (
+  channel_id TEXT PRIMARY KEY
+);
+
+DROP TRIGGER run_context_no_delete;
+CREATE TRIGGER run_context_no_delete BEFORE DELETE ON run_context
+WHEN NOT EXISTS (SELECT 1 FROM channel_deletions d JOIN runs r ON r.channel_id = d.channel_id WHERE r.id = OLD.run_id)
+BEGIN SELECT RAISE(ABORT, 'frozen context is immutable'); END;
+
+DROP TRIGGER run_events_append_only_d;
+CREATE TRIGGER run_events_append_only_d BEFORE DELETE ON run_events
+WHEN NOT EXISTS (SELECT 1 FROM channel_deletions d JOIN runs r ON r.channel_id = d.channel_id WHERE r.id = OLD.run_id)
+BEGIN SELECT RAISE(ABORT, 'run events are append-only'); END;
+
+CREATE TRIGGER attempts_delete_guard BEFORE DELETE ON attempts
+WHEN OLD.status = 'dispatched'
+  OR NOT EXISTS (SELECT 1 FROM channel_deletions d JOIN runs r ON r.channel_id = d.channel_id WHERE r.id = OLD.run_id)
+BEGIN SELECT RAISE(ABORT, 'attempts are removed only with their channel, never while dispatched'); END;
+
+CREATE TRIGGER runs_delete_guard BEFORE DELETE ON runs
+WHEN OLD.status IN ('running', 'paused', 'stopping')
+  OR NOT EXISTS (SELECT 1 FROM channel_deletions d WHERE d.channel_id = OLD.channel_id)
+BEGIN SELECT RAISE(ABORT, 'runs are removed only with their channel, never while active'); END;
+
+CREATE TRIGGER messages_delete_guard BEFORE DELETE ON messages
+WHEN NOT EXISTS (SELECT 1 FROM channel_deletions d WHERE d.channel_id = OLD.channel_id)
+BEGIN SELECT RAISE(ABORT, 'messages are removed only with their channel'); END;
+
+CREATE TRIGGER channels_delete_guard BEFORE DELETE ON channels
+WHEN NOT EXISTS (SELECT 1 FROM channel_deletions d WHERE d.channel_id = OLD.id)
+BEGIN SELECT RAISE(ABORT, 'a channel is removed only by the delete-channel command'); END;
+`,
+  },
 ];

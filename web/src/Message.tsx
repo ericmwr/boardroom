@@ -1,0 +1,128 @@
+/** Transcript entries: messages, failed attempts and run status (Assignment 007A). */
+import { useState } from 'react';
+import type { ApiAttempt, ApiMessage, ApiProviderId, ApiRun } from '../../src/server/api-types.ts';
+import { Markdown } from './Markdown.tsx';
+import { Alert, ProviderMark } from './icons.tsx';
+import { OUTCOME_LABEL, PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, initials, plural, time } from './format.ts';
+
+const LONG_CHARS = 1400;
+const LONG_LINES = 22;
+
+export function Avatar({ provider, userName }: { provider: ApiProviderId | null; userName: string }) {
+  if (provider === null) return <div className="avatar avatar-human" aria-hidden="true">{initials(userName)}</div>;
+  return <div className={`avatar avatar-${provider}`} aria-hidden="true"><ProviderMark provider={provider} /></div>;
+}
+
+function Body({ text }: { text: string }) {
+  const lines = text.split('\n').length;
+  const long = text.length > LONG_CHARS || lines > LONG_LINES;
+  const [open, setOpen] = useState(!long);
+  return (
+    <>
+      <div className={`msg-text ${long && !open ? 'is-clamped' : ''}`}>
+        <Markdown text={text} />
+      </div>
+      {long && (
+        <button type="button" className="link-button msg-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Show less' : `Show full reply (${plural(lines, 'line')}, ${text.length.toLocaleString()} characters)`}
+        </button>
+      )}
+    </>
+  );
+}
+
+export function MessageCard(props: {
+  message: ApiMessage;
+  userName: string;
+  attempt?: ApiAttempt;
+  summary?: boolean;
+  selected: boolean;
+  canSelect: boolean;
+  onToggleSelect: (id: string) => void;
+}) {
+  const { message: m, attempt } = props;
+  const name = m.provider === null ? props.userName : PROVIDER_NAME[m.provider];
+  return (
+    <article className={`msg ${m.provider === null ? 'msg-human' : `msg-agent msg-${m.provider}`} ${props.summary === true ? 'msg-summary' : ''} ${props.selected ? 'is-selected' : ''}`} id={`m-${m.id}`} aria-label={`${name}${attempt !== undefined ? `, turn ${attempt.turn}` : ''}`}>
+      <Avatar provider={m.provider} userName={props.userName} />
+      <div className="msg-main">
+        <header className="msg-head">
+          <span className={`msg-name name-${m.provider ?? 'human'}`}>{name}</span>
+          {attempt !== undefined && <span className="msg-turn">Turn {attempt.turn}</span>}
+          {attempt !== undefined && attempt.role !== 'independent' && attempt.role !== 'ask' && <span className="msg-role">{ROLE_LABEL[attempt.role]}</span>}
+          {m.simulated && <span className="sim-tag" title="This reply is a labelled fixture from a simulated provider">simulated</span>}
+          {m.questionOf !== null && <span className="msg-role">Question</span>}
+          <time className="msg-time" dateTime={m.createdAt}>{time(m.createdAt)}</time>
+          <label className={`pick ${props.selected ? 'is-on' : ''}`} title={props.canSelect ? 'Share this message as context in the next discussion' : 'Up to 50 messages can be selected'}>
+            <input type="checkbox" checked={props.selected} disabled={!props.canSelect && !props.selected} onChange={() => props.onToggleSelect(m.id)} />
+            <span>Context</span>
+          </label>
+        </header>
+        <Body text={m.text} />
+      </div>
+    </article>
+  );
+}
+
+export function FailedAttempt({ attempt }: { attempt: ApiAttempt }) {
+  return (
+    <div className="attempt-failed" role="note">
+      <Alert />
+      <div>
+        <strong>Turn {attempt.turn} · {PROVIDER_FULL[attempt.speaker]} · {ROLE_LABEL[attempt.role]}</strong> — attempt {attempt.attemptNo} {OUTCOME_LABEL[attempt.outcome ?? ''] ?? attempt.outcome ?? 'ended'}.
+        {attempt.reason !== null && <span className="muted"> {attempt.reason}.</span>}
+        <div className="muted small">Not part of the discussion or any later context.{attempt.lateResultRejected ? ' A late result arrived and was rejected.' : ''}</div>
+      </div>
+    </div>
+  );
+}
+
+export function Thinking({ speaker, turn, role, paused }: { speaker: ApiProviderId; turn: number; role: ApiAttempt['role']; paused: boolean }) {
+  return (
+    <div className={`msg msg-agent msg-${speaker} msg-thinking`} aria-live="polite">
+      <Avatar provider={speaker} userName="" />
+      <div className="msg-main">
+        <header className="msg-head">
+          <span className={`msg-name name-${speaker}`}>{PROVIDER_NAME[speaker]}</span>
+          <span className="msg-turn">Turn {turn}</span>
+          {role !== 'independent' && role !== 'ask' && <span className="msg-role">{ROLE_LABEL[role]}</span>}
+        </header>
+        <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : 'responding (simulated)'}</em></div>
+      </div>
+    </div>
+  );
+}
+
+export function RunStatusBanner({ run, onReview }: { run: ApiRun; onReview: (id: string) => void }) {
+  const used = `${run.attemptsUsed} of ${run.attemptLimit} attempts used`;
+  switch (run.status) {
+    case 'completed':
+      return <div className="run-end run-end-ok">Discussion complete · {used}</div>;
+    case 'paused':
+      return (
+        <div className="run-end run-end-paused" role="status">
+          <strong>Paused before turn {run.nextTurn}.</strong> {run.statusReason ?? ''} Resume to continue ({plural(run.attemptsRemaining, 'attempt')} left), or Stop.
+        </div>
+      );
+    case 'incomplete':
+      return (
+        <div className="run-end run-end-bad" role="status">
+          <strong>Incomplete: no final verdict.</strong> {run.statusReason ?? ''}
+          {run.missingTurns.length > 0 && <> Missing turn{run.missingTurns.length === 1 ? '' : 's'}: {run.missingTurns.join(', ')}.</>} {used}.
+        </div>
+      );
+    case 'cancelled':
+      return <div className="run-end run-end-bad" role="status"><strong>Stopped.</strong> {run.statusReason ?? ''} {run.missingTurns.length > 0 ? 'No final verdict.' : ''} {used}.</div>;
+    case 'interrupted':
+      return (
+        <div className="run-end run-end-bad" role="status">
+          <strong>Interrupted.</strong> Boardroom closed while this discussion was running; any reply in progress is unknown and was not kept.
+          {run.reviewRequired ? <button type="button" className="btn btn-small" onClick={() => onReview(run.id)}>Mark as reviewed</button> : <span className="muted"> Reviewed.</span>}
+        </div>
+      );
+    case 'stopping':
+      return <div className="run-end run-end-paused" role="status">Stopping…</div>;
+    case 'running':
+      return run.pauseRequested ? <div className="run-end run-end-paused" role="status">Pause requested: the current turn finishes, then the discussion pauses.</div> : null;
+  }
+}

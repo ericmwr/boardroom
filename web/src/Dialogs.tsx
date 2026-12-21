@@ -1,0 +1,111 @@
+/** Modal dialogs: start preview and channel deletion (Assignment 007A). */
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ApiStartPreview } from '../../src/server/api-types.ts';
+import { Alert } from './icons.tsx';
+import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, plural } from './format.ts';
+
+function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    (ref.current?.querySelector<HTMLElement>('[data-autofocus]') ?? ref.current?.querySelector<HTMLElement>('button, input'))?.focus();
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      prev?.focus();
+    };
+  }, []);
+  return (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={`modal ${wide === true ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+        <h2 className="modal-title">{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function PreviewDialog({ preview, userName, busy, onCancel, onConfirm }: { preview: Extract<ApiStartPreview, { ok: true }>; userName: string; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const [showInput, setShowInput] = useState(false);
+  const blocked = preview.blockers.length > 0;
+  const who = preview.mode === 'council' ? 'Codex, Claude Code and Grok Build' : PROVIDER_FULL[preview.provider!];
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !blocked && !busy) {
+        e.preventDefault();
+        onConfirm();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [blocked, busy, onConfirm]);
+  return (
+    <Modal title="Review before starting" onClose={onCancel} wide>
+      <p className="muted">
+        Exactly this will be shared with {who}. All participants may receive the selected text and later replies through their providers. <strong>In this version every provider is simulated</strong>; nothing leaves this computer.
+      </p>
+      {blocked && (
+        <div className="blockers" role="alert">
+          {preview.blockers.map((b) => <div key={b.code}><Alert size={14} /> {b.message}</div>)}
+        </div>
+      )}
+      <div className="pv-grid">
+        <div>
+          <h3 className="pv-h">Question</h3>
+          <div className="pv-box pv-question">{preview.question}</div>
+          <h3 className="pv-h">Channel history ({preview.context.length})</h3>
+          {preview.context.length === 0 ? <div className="pv-box muted">None: this discussion starts fresh.</div> : (
+            <div className="pv-box pv-list">
+              {preview.context.map((c) => <div key={c.messageId}><strong>#{c.seq} {c.author === 'human' ? userName : PROVIDER_NAME[c.author]}:</strong> {c.text}</div>)}
+            </div>
+          )}
+          {preview.omittedHistory > 0 && <p className="warn small">{plural(preview.omittedHistory, 'oldest selected message')} will be omitted to fit the {preview.maxInputChars.toLocaleString()}-character input bound.</p>}
+        </div>
+        <div>
+          <h3 className="pv-h">Turns and budget</h3>
+          <ol className="pv-plan">
+            {preview.plan.map((t) => (
+              <li key={t.turn}>
+                <span className={`name-${t.speaker}`}>{PROVIDER_NAME[t.speaker]}</span> · {ROLE_LABEL[t.role as keyof typeof ROLE_LABEL]}
+                <span className="muted small"> {t.sees.length === 0 ? (preview.mode === 'council' ? '· sees no other answer' : '') : `· sees turn${t.sees.length === 1 ? '' : 's'} ${t.sees.join(', ')}`}</span>
+              </li>
+            ))}
+          </ol>
+          <p className="small">At most <strong>{plural(preview.attemptLimit, 'attempt')}</strong>. A failed turn pauses the discussion; nothing is retried automatically.</p>
+          <p className="small muted">{preview.sharedChars.toLocaleString()} characters of shared text in the first turn (limit {preview.maxInputChars.toLocaleString()}).</p>
+        </div>
+      </div>
+      <button type="button" className="link-button" aria-expanded={showInput} onClick={() => setShowInput(!showInput)}>{showInput ? 'Hide' : 'Show'} the exact input for turn 1</button>
+      {showInput && <pre className="pv-input">{preview.tooLarge ?? preview.firstTurnInput}</pre>}
+      <div className="modal-actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>Back to editing</button>
+        <button type="button" className="btn btn-gold" data-autofocus disabled={blocked || busy} onClick={onConfirm}>
+          {busy ? 'Starting…' : `Start ${preview.mode === 'council' ? 'Council' : 'Ask'}`}
+        </button>
+      </div>
+      <p className="muted small right">Ctrl+Enter to start · Esc to go back</p>
+    </Modal>
+  );
+}
+
+export function DeleteDialog({ name, busy, error, onCancel, onConfirm }: { name: string; busy: boolean; error: string | null; onCancel: () => void; onConfirm: (typed: string) => void }) {
+  const [typed, setTyped] = useState('');
+  return (
+    <Modal title={`Delete #${name}?`} onClose={onCancel}>
+      <p>This permanently removes the channel, its messages and every discussion in it from this computer. It cannot be undone.</p>
+      <p className="muted small">Deleting local history does not remove copies a provider may keep. A channel with a running or paused discussion cannot be deleted.</p>
+      <label className="field">
+        <span>Type the channel name to confirm</span>
+        <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} aria-label="Channel name to confirm" data-autofocus onKeyDown={(e) => { if (e.key === 'Enter' && typed === name && !busy) onConfirm(typed); }} />
+      </label>
+      {error !== null && <div className="form-err" role="alert">{error}</div>}
+      <div className="modal-actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn btn-danger" disabled={typed !== name || busy} onClick={() => onConfirm(typed)}>Delete channel</button>
+      </div>
+    </Modal>
+  );
+}

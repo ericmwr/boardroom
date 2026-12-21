@@ -1,0 +1,91 @@
+/**
+ * Read models for the browser (Assignment 007A, M3). Reads only: building a
+ * view never starts, resumes or retries work.
+ */
+import type { Coordinator } from '../app/coordinator.ts';
+import type { Db } from '../app/db.ts';
+import { planFor } from '../app/plan.ts';
+import { store, type AttemptRow, type RunRow } from '../app/store.ts';
+import type { ApiAppState, ApiAttempt, ApiChannelSummary, ApiChannelView, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
+
+const ACTIVE = new Set(['running', 'paused', 'stopping']);
+
+export function title(question: string, max = 72): string {
+  const one = question.replace(/\s+/g, ' ').trim();
+  return one.length <= max ? one : `${one.slice(0, max - 1).trimEnd()}…`;
+}
+
+export function appState(db: Db, coord: Coordinator, instanceId: string): ApiAppState {
+  const channels: ApiChannelSummary[] = (db.prepare(
+    `SELECT c.id, c.name, c.created_at,
+       (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id) AS message_count,
+       (SELECT COUNT(*) FROM runs r WHERE r.channel_id = c.id) AS run_count,
+       COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.channel_id = c.id), c.created_at) AS last_activity,
+       EXISTS (SELECT 1 FROM runs r WHERE r.channel_id = c.id AND r.status IN ('running', 'paused', 'stopping')) AS active
+     FROM channels c ORDER BY c.created_at, c.name`,
+  ).all() as unknown as { id: string; name: string; created_at: string; message_count: number; run_count: number; last_activity: string; active: number }[]).map((r) => ({
+    id: r.id, name: r.name, createdAt: r.created_at, messageCount: Number(r.message_count), runCount: Number(r.run_count), lastActivityAt: r.last_activity, hasActiveRun: Number(r.active) === 1,
+  }));
+  const recentRuns: ApiRecentRun[] = (db.prepare(
+    `SELECT r.id, r.channel_id, c.name AS channel_name, r.question, r.mode, r.status, r.created_at
+     FROM runs r JOIN channels c ON c.id = r.channel_id ORDER BY r.created_at DESC LIMIT 12`,
+  ).all() as unknown as { id: string; channel_id: string; channel_name: string; question: string; mode: 'ask' | 'council'; status: RunRow['status']; created_at: string }[]).map((r) => ({
+    id: r.id, channelId: r.channel_id, channelName: r.channel_name, title: title(r.question, 48), mode: r.mode, status: r.status, createdAt: r.created_at,
+  }));
+  const active = store.activeRun(db);
+  return {
+    instanceId,
+    channels,
+    recentRuns,
+    activeRun: active === undefined ? null : { id: active.id, channelId: active.channel_id, status: active.status },
+    reviewRequired: store.unreviewedInterrupted(db).map((r) => ({ id: r.id, channelId: r.channel_id })),
+    unresolvedWork: coord.hasUnresolvedWork(),
+  };
+}
+
+function attemptView(a: AttemptRow, messageByAttempt: Map<string, string>): ApiAttempt {
+  return {
+    id: a.id, attemptNo: a.attempt_no, turn: a.turn, speaker: a.speaker, role: a.role, status: a.status, outcome: a.outcome,
+    eligible: a.eligible === 1, reason: a.ineligible_reason, messageId: messageByAttempt.get(a.id) ?? null,
+    lateResultRejected: a.late_result_at !== null, dispatchedAt: a.dispatched_at, settledAt: a.settled_at,
+  };
+}
+
+export function runView(db: Db, run: RunRow, messageByAttempt?: Map<string, string>): ApiRun {
+  const byAttempt = messageByAttempt ?? new Map(store.messages(db, run.channel_id).filter((m) => m.attempt_id !== null && m.run_id === run.id).map((m) => [m.attempt_id!, m.id]));
+  const attempts = store.attempts(db, run.id);
+  const plan = planFor(run.mode, run.ask_provider);
+  const turns: ApiPlannedTurn[] = plan.map((p) => {
+    const mine = attempts.filter((a) => a.turn === p.turn);
+    let state: ApiTurnState = 'pending';
+    if (mine.some((a) => a.eligible === 1)) state = 'completed';
+    else if (mine.some((a) => a.status === 'dispatched') && ACTIVE.has(run.status)) state = 'active';
+    else if (mine.length > 0) state = 'failed';
+    return { turn: p.turn, speaker: p.speaker, role: p.role, sees: [...p.sees], state };
+  });
+  const missing = turns.filter((t) => t.state !== 'completed').map((t) => t.turn);
+  return {
+    id: run.id, channelId: run.channel_id, mode: run.mode, askProvider: run.ask_provider, status: run.status, statusReason: run.status_reason,
+    pauseRequested: run.pause_requested === 1, attemptLimit: run.attempt_limit, attemptsUsed: run.attempts_used,
+    attemptsRemaining: run.attempt_limit - run.attempts_used, nextTurn: run.next_turn, totalTurns: plan.length,
+    questionMessageId: run.question_message_id, question: run.question, createdAt: run.created_at, endedAt: run.ended_at,
+    reviewRequired: run.status === 'interrupted' && run.reviewed_at === null, reviewedAt: run.reviewed_at,
+    plan: turns, attempts: attempts.map((a) => attemptView(a, byAttempt)),
+    context: store.context(db, run.id).map((c) => ({ position: c.position, messageId: c.message_id, authorKind: c.author_kind, provider: c.provider, text: c.text })),
+    missingTurns: missing,
+  };
+}
+
+export function channelView(db: Db, channelId: string): ApiChannelView | undefined {
+  const ch = store.channel(db, channelId);
+  if (ch === undefined) return undefined;
+  const rows = store.messages(db, channelId);
+  const runs = store.runs(db, channelId);
+  const questionOf = new Map(runs.map((r) => [r.question_message_id, r.id]));
+  const byAttempt = new Map(rows.filter((m) => m.attempt_id !== null).map((m) => [m.attempt_id!, m.id]));
+  const messages: ApiMessage[] = rows.map((m) => ({
+    id: m.id, seq: m.seq, authorKind: m.author_kind, provider: m.provider, text: m.text, runId: m.run_id, attemptId: m.attempt_id,
+    simulated: m.simulated === 1, createdAt: m.created_at, questionOf: questionOf.get(m.id) ?? null,
+  }));
+  return { channel: { id: ch.id, name: ch.name, createdAt: ch.created_at }, messages, runs: runs.map((r) => runView(db, r, byAttempt)) };
+}

@@ -172,6 +172,11 @@ tests with fake providers.
   (instance lease or lock before restart recovery marks a run
   interrupted).
 
+**Status.** Implemented in the cloud by Assignment 007A (simulated
+providers only; A-039-02 resolved by an instance lease); awaiting
+Architect review. See
+[the 007A record](docs/milestones/007A-M3-browser-application-record.md).
+
 ## M4 — Testing, hardening and release
 
 **Objective.** Prepare Eric's first release.

@@ -5,12 +5,18 @@
  * anything that is not exactly one known shape: unknown kinds, extra fields
  * (for example an attempt to supply speakers, turn order or budget), a non-human
  * actor, wrong types or out-of-range values. This is not authentication: the
- * local session and CSRF protection for browser commands are M3 work.
+ * local session, Origin and CSRF checks for browser commands live in the
+ * local server (src/server/, Assignment 007A).
+ *
+ * 007A adds rename-channel and delete-channel. Deletion is confirmed by the
+ * channel's exact current name, checked again by the coordinator.
  */
 import { isProviderId, type ProviderId } from './providers/contract.ts';
 
 export type Command =
   | { kind: 'create-channel'; actor: 'human'; name: string }
+  | { kind: 'rename-channel'; actor: 'human'; channelId: string; name: string }
+  | { kind: 'delete-channel'; actor: 'human'; channelId: string; confirmName: string }
   | { kind: 'post-message'; actor: 'human'; requestId: string; channelId: string; text: string }
   | {
       kind: 'start-run';
@@ -42,6 +48,8 @@ export class CommandError extends Error {
 
 const SHAPES: Record<string, { required: string[]; optional: string[] }> = {
   'create-channel': { required: ['kind', 'actor', 'name'], optional: [] },
+  'rename-channel': { required: ['kind', 'actor', 'channelId', 'name'], optional: [] },
+  'delete-channel': { required: ['kind', 'actor', 'channelId', 'confirmName'], optional: [] },
   'post-message': { required: ['kind', 'actor', 'requestId', 'channelId', 'text'], optional: [] },
   'start-run': { required: ['kind', 'actor', 'requestId', 'channelId', 'mode', 'question', 'contextMessageIds'], optional: ['provider'] },
   'stop-run': { required: ['kind', 'actor', 'runId'], optional: [] },
@@ -66,6 +74,11 @@ function text(v: unknown, field: string): string {
   return v;
 }
 
+function channelName(v: unknown): string {
+  if (typeof v !== 'string' || !CHANNEL_NAME.test(v)) fail('channel name must be 1 to 63 letters, digits, spaces, "-" or "_"');
+  return v;
+}
+
 export function parseCommand(input: unknown): Command {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) fail('a command must be an object');
   if (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null) fail('a command must be a plain object');
@@ -78,10 +91,13 @@ export function parseCommand(input: unknown): Command {
   if (o.actor !== 'human') throw new CommandError('forged_actor', 'only a human can issue commands');
 
   switch (kind) {
-    case 'create-channel': {
-      if (typeof o.name !== 'string' || !CHANNEL_NAME.test(o.name)) fail('channel name must be 1 to 63 letters, digits, spaces, "-" or "_"');
-      return { kind, actor: 'human', name: o.name };
-    }
+    case 'create-channel':
+      return { kind, actor: 'human', name: channelName(o.name) };
+    case 'rename-channel':
+      return { kind, actor: 'human', channelId: id(o.channelId, 'channelId'), name: channelName(o.name) };
+    case 'delete-channel':
+      if (typeof o.confirmName !== 'string' || o.confirmName.length > 63) fail('confirmName must be the channel name');
+      return { kind, actor: 'human', channelId: id(o.channelId, 'channelId'), confirmName: o.confirmName };
     case 'post-message':
       return { kind, actor: 'human', requestId: id(o.requestId, 'requestId'), channelId: id(o.channelId, 'channelId'), text: text(o.text, 'text') };
     case 'start-run': {

@@ -13,10 +13,11 @@ platform. Agents from OpenAI (Codex), Anthropic (Claude Code) and xAI
 supervision, using the human's individual subscriptions through
 official CLIs. Boardroom has no dependency on any other project.
 
-**The application is in M1 development.** `src/app/` holds the M1
+**The application is in M3 development.** `src/app/` holds the M1
 conversation engine (Assignment 006A: SQLite persistence, simulated
-provider adapters, coordinator, terminal demo); there is no real
-provider integration and no UI yet. The repository also contains the
+provider adapters, coordinator, terminal demo); `src/server/` and `web/`
+hold the M3 local browser application (Assignment 007A); there is no
+real provider integration yet. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work; these are feasibility tools, not
 the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -131,6 +132,10 @@ becomes the approved baseline only when Eric accepts and merges it.
 |---|---|
 | `npm ci` | Install the two pinned development dependencies |
 | `npm run test:app` | M1 application suite (006A, M1-01 to M1-45; 006A.1 M1-33 to M1-35): Ask, Council, context rules, budget, order, commands, failures, cancellation, late results, restart, persistence; simulated adapters only, isolated databases |
+| `npm run boardroom:install` | Install and build the browser client in `web/` (its own package and lock file; `--ignore-scripts`) |
+| `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers only; prints a one-time launch link |
+| `npm run test:web` | M3 server suite M3-01 to M3-23 (security, commands, SSE, lease, deletion, Markdown safety); not in `test:all` |
+| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
@@ -553,6 +558,21 @@ skipped; a reply becomes a message (and later context) only when
 replies stay on the attempt. Simulated integrity evidence never establishes
 real containment; never label it otherwise. Migrations in `schema.ts` are
 append-only. No table may hold credentials or provider configuration.
+
+M3 application rules (007A, `src/server/`, `web/`): the server listens
+on `127.0.0.1` only, checks `Host`, requires the session cookie (granted
+only through the launch link) on every API call and, on every command,
+the exact `Origin`, the CSRF header, JSON and the body limit; keep the
+CSP without inline scripts. The instance lease is acquired before the
+coordinator is constructed and checked inside every coordinator
+transaction (A-039-02). The browser never orchestrates: it sends M1
+commands and re-reads state. Untrusted text is rendered only as React
+text through `web/src/markdown.ts` (no HTML, no `dangerouslySetInnerHTML`;
+M3-23). Channel history is deleted only through `delete-channel` under
+the in-transaction `channel_deletions` marker. Root `package.json` keeps
+no runtime dependencies; browser packages live only in `web/`. Project
+Context (007B) has no implementation; never add file access to the
+browser application without that assignment.
 
 ## Documentation
 

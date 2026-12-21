@@ -1,0 +1,129 @@
+/** Central conversation transcript with sticky auto-scroll (Assignment 007A). */
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ApiChannelView, ApiMessage, ApiRun, ApiTurnRole } from '../../src/server/api-types.ts';
+import { ArrowDown } from './icons.tsx';
+import { FailedAttempt, MessageCard, RunStatusBanner, Thinking } from './Message.tsx';
+import { PROVIDER_FULL } from './format.ts';
+
+const SECTION: Record<ApiTurnRole, string> = { ask: 'Answer', independent: 'Independent answers', critique: 'Critique', rebuttal: 'Rebuttal', summary: 'Final synthesis' };
+
+interface Props {
+  view: ApiChannelView;
+  userName: string;
+  focusRunId: string | null;
+  selection: ReadonlySet<string>;
+  maxSelection: number;
+  onToggleSelect: (id: string) => void;
+  onReview: (runId: string) => void;
+  scrollToRun: { runId: string; nonce: number } | null;
+}
+
+function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>; p: Props }) {
+  const question = byId.get(run.questionMessageId);
+  const pick = (m: ApiMessage) => ({ selected: p.selection.has(m.id), canSelect: p.selection.size < p.maxSelection, onToggleSelect: p.onToggleSelect });
+  let lastRole: ApiTurnRole | null = null;
+  const dispatched = run.attempts.find((a) => a.status === 'dispatched');
+  const activeTurn = dispatched === undefined ? null : run.plan.find((t) => t.turn === dispatched.turn) ?? null;
+  return (
+    <section className={`run ${run.id === p.focusRunId ? 'is-focus' : ''}`} id={`run-${run.id}`} aria-label={`${run.mode === 'council' ? 'Council' : 'Ask'} discussion`}>
+      <div className="run-kicker">
+        <span>{run.mode === 'council' ? 'Council · six turns' : `Ask · ${PROVIDER_FULL[run.askProvider!]}`}</span>
+        {run.context.length > 0 && <span className="muted">· {run.context.length} context message{run.context.length === 1 ? '' : 's'} frozen</span>}
+      </div>
+      {question !== undefined && <MessageCard message={question} userName={p.userName} {...pick(question)} />}
+      {run.attempts.map((a) => {
+        // Section dividers as in the mockup: Critique, Rebuttal and Final synthesis (retries of a turn share one).
+        const showDivider = run.mode === 'council' && a.role !== 'independent' && a.role !== lastRole;
+        lastRole = a.role;
+        const msg = a.messageId === null ? undefined : byId.get(a.messageId);
+        return (
+          <Fragment key={a.id}>
+            {showDivider && <div className="section-divider"><span>{SECTION[a.role]}</span></div>}
+            {a.eligible && msg !== undefined ? (
+              <MessageCard message={msg} attempt={a} summary={a.role === 'summary'} userName={p.userName} {...pick(msg)} />
+            ) : a.status === 'dispatched' ? (
+              activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking speaker={a.speaker} turn={a.turn} role={a.role} paused={run.pauseRequested} /> : null
+            ) : (
+              <FailedAttempt attempt={a} />
+            )}
+          </Fragment>
+        );
+      })}
+      {run.status === 'running' && dispatched === undefined && !run.pauseRequested && run.nextTurn <= run.totalTurns && (
+        <div className="run-end muted">Preparing turn {run.nextTurn}…</div>
+      )}
+      <RunStatusBanner run={run} onReview={p.onReview} />
+    </section>
+  );
+}
+
+export function Transcript(p: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const byId = new Map(p.view.messages.map((m) => [m.id, m]));
+  const runs = new Map(p.view.runs.map((r) => [r.id, r]));
+  const signature = `${p.view.channel.id}:${p.view.messages.length}:${p.view.runs.map((r) => `${r.status}${r.attempts.length}${r.pauseRequested ? 'p' : ''}`).join(',')}`;
+
+  const onScroll = (): void => {
+    const el = box.current;
+    if (el === null) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (atBottom.current) setShowJump(false);
+  };
+  const toBottom = (smooth: boolean): void => {
+    const el = box.current;
+    if (el === null) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    atBottom.current = true;
+    setShowJump(false);
+  };
+
+  useLayoutEffect(() => {
+    atBottom.current = true;
+    toBottom(false);
+  }, [p.view.channel.id]);
+  useEffect(() => {
+    if (atBottom.current) toBottom(false);
+    else setShowJump(true);
+  }, [signature]);
+  useEffect(() => {
+    if (p.scrollToRun === null) return;
+    const el = document.getElementById(`run-${p.scrollToRun.runId}`);
+    if (el !== null) {
+      el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      atBottom.current = false;
+    }
+  }, [p.scrollToRun]);
+
+  const items = [...p.view.messages].sort((a, b) => a.seq - b.seq).filter((m) => m.authorKind === 'human');
+  return (
+    <div className="transcript-wrap">
+      <div className="transcript" ref={box} onScroll={onScroll} role="log" aria-live="off" aria-label="Conversation">
+        <div className="transcript-inner">
+          {items.length === 0 && (
+            <div className="empty">
+              <h2>Nothing here yet</h2>
+              <p>Ask one agent a question, or start a Council: Codex, Claude and Grok answer independently, Grok critiques, Claude responds and Codex summarizes.</p>
+              <p className="muted">Every reply in this version comes from a simulated provider.</p>
+            </div>
+          )}
+          {items.map((m) => {
+            const run = m.questionOf === null ? undefined : runs.get(m.questionOf);
+            if (run !== undefined) return <RunBlock key={m.id} run={run} byId={byId} p={p} />;
+            return (
+              <div className="note" key={m.id}>
+                <MessageCard message={m} userName={p.userName} selected={p.selection.has(m.id)} canSelect={p.selection.size < p.maxSelection} onToggleSelect={p.onToggleSelect} />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {showJump && (
+        <button type="button" className="jump" onClick={() => toBottom(true)}>
+          <ArrowDown /> New activity
+        </button>
+      )}
+    </div>
+  );
+}
