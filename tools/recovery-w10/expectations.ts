@@ -70,5 +70,5 @@ export const RECOVERY_COMMAND = 'node tools/recovery-w10/run.ts';
 
 /** Diagnostic tool identity (printed with the running source fingerprint). */
 export const RECOVERY_TOOL = 'boardroom-w10-recovery-diagnostic';
-export const RECOVERY_TOOL_VERSION = '0.1.0';
-export const RECOVERY_ASSIGNMENT = '005B.3F.4D';
+export const RECOVERY_TOOL_VERSION = '0.1.1';
+export const RECOVERY_ASSIGNMENT = '005B.3F.4D.1';

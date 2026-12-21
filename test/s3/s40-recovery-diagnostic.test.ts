@@ -18,7 +18,7 @@ import { HISTORICAL, RECOVERY_COMMAND, RECOVERY_SCRIPT } from '../../tools/recov
 import { type BaseListingAuthorization, baseListingIssued, evaluateGate, type GateInput } from '../../tools/recovery-w10/gate.ts';
 import { renderReport, sanitizeInputFor } from '../../tools/recovery-w10/report.ts';
 import { SUITES } from '../../tools/test-all/run.ts';
-import { BASE, BASE_PATH, CONTAINER, CONTAINER_PATH, callsOn, EMPTY_DACL, EVIDENCE, idText, LOCAL, makeWorld, newId, node, OBJECT_PATH, OTHER, portsOf, PRIVATE_SDDL, touchedBeneath, USER, USER_NAME, type World, type WorldOptions } from './support/recovery-fake-ports.ts';
+import { BASE, BASE_PATH, CONTAINER, gateObject, CONTAINER_PATH, callsOn, EMPTY_DACL, EVIDENCE, idText, LOCAL, makeWorld, newId, node, OBJECT_PATH, OTHER, portsOf, PRIVATE_SDDL, touchedBeneath, USER, USER_NAME, type World, type WorldOptions } from './support/recovery-fake-ports.ts';
 import { readSourceText } from './support/source-text.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..', '..');
@@ -129,7 +129,10 @@ test('s40 --evidence-only reads the historical evidence and nothing of Local', a
   for (const c of r.checks.slice(2)) assert.equal(c.status, 'SKIPPED');
   assert.equal(r.exitCode, EXIT.PARTIAL_NOT_AUTHORIZED);
   assert.deepEqual(touchedBeneath(w, LOCAL), []);
-  assert.equal(w.calls.filter((c) => c.op === 'knownLocal').length, 0);
+  // A-038-01: the Local path is established from its two sources (no file-system access) to decide separation; nothing on the Local drive is touched and nothing is listed.
+  assert.equal(w.calls.filter((c) => c.op === 'knownLocal').length, 1);
+  assert.deepEqual(touchedBeneath(w, 'C:\\'), []);
+  assert.equal(w.calls.filter((c) => c.op === 'readdir' || c.op === 'security').length, 0);
 });
 
 // ---------------------------------------------------------------- historical evidence (R1-1)
@@ -192,7 +195,7 @@ test('s40 R1-1 wrong historical run or wrong folder is refused (fail closed)', a
   await histFail({}, /reached through a link/, 'FAIL', (wx) => wx.realpathAlias.add(EVIDENCE.toLowerCase()));
   const w3 = makeWorld();
   const r3 = await runDiagnostic(portsOf(w3), { evidenceDir: path.win32.join(CONTAINER_PATH, HISTORICAL.runFolder), mode: 'standard', listing: listingCap() });
-  assert.match(check(r3, 'R1-1').reason!, /inside a fixture container/);
+  assert.match(check(r3, 'R1-1').reason!, /fixture container/);
   assert.deepEqual(touchedBeneath(w3, CONTAINER_PATH), []);
 });
 
@@ -202,6 +205,154 @@ test('s40 R1-1 an absent object intent is reported as an evidence gap, not a sto
   assert.equal(r.completion, 'COMPLETE_WITH_EVIDENCE_GAP');
   assert.equal(r.exitCode, EXIT.COMPLETE_WITH_EVIDENCE_GAP);
   assert.ok(check(r, 'R1-1').facts.some((f) => /intent is ABSENT/.test(f)));
+});
+
+// ---------------------------------------------------------------- Review 038 (005B.3F.4D.1)
+
+/** A-038-01: a refusal decided by text, before any file-system access to the evidence path or to anything else. */
+async function refusedBeforeAccess(w: World, evidenceDir: string, expect: RegExp, st: 'FAIL' | 'UNAVAILABLE' = 'FAIL'): Promise<void> {
+  const r = await runDiagnostic(portsOf(w), { evidenceDir, mode: 'evidence-only', listing: null });
+  assertStoppedAt(r, 'R1-1', st);
+  assert.match(check(r, 'R1-1').reason!, expect);
+  const fsOps = new Set(['lstat', 'realpath', 'attributes', 'security', 'readdir', 'readFile']);
+  assert.deepEqual(w.calls.filter((c) => fsOps.has(c.op)), [], 'a file-system observation was made before the separation was decided');
+}
+
+test('s40 A-038-01 missing or invalid fixture-separation inputs stop before any evidence access', async () => {
+  const w1 = makeWorld();
+  delete w1.env.LOCALAPPDATA;
+  await refusedBeforeAccess(w1, EVIDENCE, /fixture separation cannot be established: LOCALAPPDATA is not set/, 'UNAVAILABLE');
+  const w2 = makeWorld();
+  w2.known = null;
+  await refusedBeforeAccess(w2, EVIDENCE, /fixture separation cannot be established: the known-folder source/, 'UNAVAILABLE');
+  const w3 = makeWorld();
+  w3.env.LOCALAPPDATA = 'AppData\\Local';
+  await refusedBeforeAccess(w3, EVIDENCE, /LOCALAPPDATA is not a plain absolute folder path/);
+  const w4 = makeWorld();
+  w4.env.LOCALAPPDATA = 'C:\\Users\\other\\AppData\\Local';
+  await refusedBeforeAccess(w4, EVIDENCE, /disagree/);
+  const w5 = makeWorld();
+  w5.env.TEMP = 'Temp';
+  await refusedBeforeAccess(w5, EVIDENCE, /TEMP is not a plain absolute path/);
+  const w6 = makeWorld();
+  w6.env.TMP = 'C:\\';
+  await refusedBeforeAccess(w6, EVIDENCE, /TMP is not a plain absolute path/);
+});
+
+test('s40 A-038-01 the evidence path never enters a fixture location (text first, then every ancestor)', async () => {
+  const D = HISTORICAL.runFolder;
+  // Fixture containers anywhere (any case), short-name components, %TEMP% and paths that contain Local are refused before any access.
+  await refusedBeforeAccess(makeWorld(), path.win32.join(CONTAINER_PATH, D), /fixture container/);
+  await refusedBeforeAccess(makeWorld(), path.win32.join(BASE_PATH, 'x', D), /fixture container/);
+  await refusedBeforeAccess(makeWorld(), `D:\\BR-S3-ZzZzZzZzZzZzZzZzZzZzZzZz\\${D}`, /fixture container/);
+  await refusedBeforeAccess(makeWorld(), `C:\\Users\\${USER_NAME.toUpperCase()}\\APPDATA\\LOCAL\\Br-S3-x\\${D}`, /fixture container/);
+  await refusedBeforeAccess(makeWorld(), `C:\\Users\\${USER_NAME}\\AppData\\Local\\BR-S3~1\\${D}`, /fixture container|short \(8\.3\) name/);
+  await refusedBeforeAccess(makeWorld(), `D:\\work\\BOARDR~1\\diagnostics-output\\native-s3\\${D}`, /short \(8\.3\) name/);
+  await refusedBeforeAccess(makeWorld(), path.win32.join(LOCAL, 'Temp', 'reports', D), /inside %TEMP%/);
+  const w = makeWorld();
+  w.env.LOCALAPPDATA = path.win32.join(EVIDENCE, 'Local');
+  w.known = w.env.LOCALAPPDATA;
+  await refusedBeforeAccess(w, EVIDENCE, /contains, the Local folder/);
+  // A report folder outside every fixture location passes the text checks and is then verified root to leaf.
+  const ok = makeWorld();
+  const r = await run(ok, { mode: 'evidence-only' });
+  assert.equal(check(r, 'R1-1').status, 'PASS');
+  assert.ok(check(r, 'R1-1').facts.some((f) => /separated from Local \(two sources\) and from every fixture container/.test(f)));
+});
+
+test('s40 A-038-01 historical ancestor confinement: both detections root to leaf, nothing beneath a failed ancestor, unchanged after the reads', async () => {
+  const anc = 'D:\\work';
+  const reads = (w: World) => w.calls.filter((c) => c.op === 'readFile').length;
+  // A reparse point on an ancestor (second detection): nothing beneath it is inspected, nothing is read.
+  const w1 = makeWorld();
+  node(w1, anc).attr = { directory: true, reparsePoint: true };
+  const r1 = await run(w1, { mode: 'evidence-only' });
+  assertStoppedAt(r1, 'R1-1', 'FAIL');
+  assert.match(check(r1, 'R1-1').reason!, /evidence ancestor 1.*reparse point/);
+  assert.equal(touchedBeneath(w1, `${anc}\\boardroom-${USER_NAME}`).filter((c) => c.op !== 'attributes').length, 0);
+  assert.equal(reads(w1), 0);
+  // An ancestor that lstat reports as a link (first detection).
+  const w2 = makeWorld();
+  node(w2, anc).kind = 'link';
+  const r2 = await run(w2, { mode: 'evidence-only' });
+  assertStoppedAt(r2, 'R1-1', 'FAIL');
+  assert.match(check(r2, 'R1-1').reason!, /not a plain directory by lstat/);
+  assert.equal(reads(w2), 0);
+  // A missing probe answer for an ancestor is UNAVAILABLE, never a pass.
+  const w3 = makeWorld();
+  w3.probeMissing.add(anc.toLowerCase());
+  const r3 = await run(w3, { mode: 'evidence-only' });
+  assertStoppedAt(r3, 'R1-1', 'UNAVAILABLE');
+  assert.equal(reads(w3), 0);
+  // A probe that throws: its message (which may name a path) is withheld.
+  const w4 = makeWorld();
+  w4.probeThrows = `cannot read D:\\work\\boardroom-${USER_NAME}`;
+  const r4 = await run(w4, { mode: 'evidence-only' });
+  assertStoppedAt(r4, 'R1-1', 'UNAVAILABLE');
+  assert.doesNotMatch(check(r4, 'R1-1').reason!, new RegExp(USER_NAME));
+  // The evidence folder replaced while the files were read: the re-check after the reads refuses.
+  const w5 = makeWorld();
+  node(w5, EVIDENCE).replacedAfter = { lstats: 2, identity: newId() };
+  const r5 = await run(w5, { mode: 'evidence-only' });
+  assertStoppedAt(r5, 'R1-1', 'FAIL');
+  assert.match(check(r5, 'R1-1').reason!, /identity changed/);
+  // Valid: every ancestor established once before the reads and once after; the folder itself is resolved.
+  const w6 = makeWorld();
+  const r6 = await run(w6, { mode: 'evidence-only' });
+  assert.equal(check(r6, 'R1-1').status, 'PASS');
+  assert.equal(callsOn(w6, 'lstat', 'D:\\'), 2);
+  assert.equal(callsOn(w6, 'realpath', EVIDENCE), 1);
+  assert.ok(check(r6, 'R1-1').facts.some((f) => /same chain of objects after the reads/.test(f)));
+});
+
+test('s40 A-038-02 run-start consistency: gate.at and report.startedAt valid, equal and naming the folder', async () => {
+  const STARTED = gateObject().at as string;
+  await histFail({ gate: (g) => delete g.at }, /gate\.json: the run start is missing or malformed/);
+  await histFail({ gate: (g) => (g.at = 1766285918412) }, /gate\.json: the run start is missing or malformed/);
+  await histFail({ gate: (g) => (g.at = '2026-12-21 02:58:38') }, /gate\.json: the run start is missing or malformed/);
+  await histFail({ gate: (g) => (g.at = '2026-12-21T02:58:38Z') }, /gate\.json: the run start is missing or malformed/);
+  await histFail({ gate: (g) => (g.at = '2026-02-30T02:58:38.412Z') }, /gate\.json: the run start is missing or malformed/);
+  await histFail({ gate: (g) => (g.at = '2026-12-21T01:18:55.000Z') }, /gate\.json: the run start does not match the evidence folder/);
+  await histFail({ report: (r) => delete r.startedAt }, /report\.json: the run start is missing or malformed/);
+  await histFail({ report: (r) => (r.startedAt = 'yesterday') }, /report\.json: the run start is missing or malformed/);
+  // Same second (same folder name), different value: contradictory, never accepted.
+  await histFail({ report: (r) => (r.startedAt = STARTED.replace(/\.\d{3}Z$/, '.999Z')) }, /differs from gate\.json/);
+  await histFail({ gate: (g) => (g.at = STARTED.replace(/\.\d{3}Z$/, '.000Z')) }, /differs from gate\.json/);
+  // Valid: equal values; no helper process ID or timing is required (F-3F4C-9).
+  const r = await run(makeWorld());
+  assert.equal(r.exitCode, EXIT.COMPLETE);
+  assert.ok(check(r, 'R1-1').facts.some((f) => /run start equals the gate record/.test(f)));
+  assert.ok(check(r, 'R1-1').facts.some((f) => /not recorded and not required \(F-3F4C-9\)/.test(f)));
+});
+
+test('s40 A-038-02 settlement outcomes have the producer schema; empty settlement lists stay legitimate', async () => {
+  type C = { id: string; settlement: unknown };
+  const first = (r: Record<string, unknown>) => (r.cases as C[])[0]!;
+  await histFail({ report: (r) => (first(r).settlement = [{ role: 'helper (direct run)', outcome: 'killed', how: 'observed exit' }]) }, /process settlement is malformed/);
+  await histFail({ report: (r) => (first(r).settlement = [{ role: 'helper (direct run)', how: 'observed exit' }]) }, /process settlement is malformed/);
+  await histFail({ report: (r) => (first(r).settlement = [{ role: '', outcome: 'ended', how: 'observed exit' }]) }, /process settlement is malformed/);
+  await histFail({ report: (r) => (first(r).settlement = [{ role: 'helper', outcome: 'ended' }]) }, /process settlement is malformed/);
+  await histFail({ report: (r) => (first(r).settlement = ['ended']) }, /process settlement is malformed/);
+  await histFail({ report: (r) => (first(r).settlement = null) }, /no settlement list/);
+  await histFail({ report: (r) => delete first(r).settlement }, /no settlement list/);
+  await histFail({ report: (r) => (first(r).settlement = [{ role: 'helper', outcome: 'unresolved', how: 'still alive at the bound' }]) }, /unresolved process/);
+  // terminated is a settled outcome of the producer; every case with an empty list is legitimate.
+  const w = makeWorld({ report: (r) => (first(r).settlement = [{ role: 'helper (direct run)', outcome: 'terminated', how: 'terminated by its own handle' }]) });
+  assert.equal((await run(w)).exitCode, EXIT.COMPLETE);
+  const all = makeWorld({ report: (r) => (r.cases as C[]).forEach((c) => (c.settlement = [])) });
+  assert.equal((await run(all)).exitCode, EXIT.COMPLETE);
+});
+
+test('s40 A-038-03 an evidence gap coexists with evidence-only exit 4 and is stated in R1-1', async () => {
+  const w = makeWorld({ ledger: { intent: 'absent' } });
+  const r = await run(w, { mode: 'evidence-only' });
+  assert.equal(r.exitCode, EXIT.PARTIAL_NOT_AUTHORIZED);
+  assert.equal(check(r, 'R1-1').status, 'PASS');
+  assert.ok(check(r, 'R1-1').facts.some((f) => /intent is ABSENT/.test(f)));
+  assert.deepEqual(touchedBeneath(w, 'C:\\'), []);
+  const out = renderReport(r, { fingerprint: 'fc9d52154231e3ce', revision: null, mode: 'evidence-only', listingAuthorized: false }, sanitizeInputFor({}, 'D:\\ws', EVIDENCE, r.secrets));
+  assert.match(out.text, /intent is ABSENT/);
+  assert.match(out.text, /Completion: PARTIAL_NOT_AUTHORIZED \(exit 4\)/);
 });
 
 // ---------------------------------------------------------------- environment and Local (E0, R1-2)
@@ -224,12 +375,18 @@ test('s40 E0 elevated or unreadable token stops before any evidence is read', as
 });
 
 test('s40 R1-2 Local sources, reparse detections, G9 and owner set', async () => {
+  // Since 005B.3F.4D.1 (A-038-01) R1-1 already needs both sources of Local for the fixture separation, so a disagreement stops there; R1-2 re-reads both.
   const w1 = makeWorld();
   w1.known = 'C:\\Users\\someoneelse\\AppData\\Local';
-  assertStoppedAt(await run(w1), 'R1-2', 'FAIL');
+  assertStoppedAt(await run(w1), 'R1-1', 'FAIL');
   const w2 = makeWorld();
   w2.known = null;
-  assertStoppedAt(await run(w2), 'R1-2', 'UNAVAILABLE');
+  assertStoppedAt(await run(w2), 'R1-1', 'UNAVAILABLE');
+  const w1b = makeWorld();
+  const p1b = portsOf(w1b);
+  let n = 0;
+  const flaky = new Proxy(p1b, { get: (t, k, r) => (k === 'knownLocal' ? async () => (n++ === 0 ? LOCAL : 'C:\\Users\\someoneelse\\AppData\\Local') : Reflect.get(t, k, r)) });
+  assertStoppedAt(await runDiagnostic(flaky, { evidenceDir: EVIDENCE, mode: 'standard', listing: listingCap() }), 'R1-2', 'FAIL');
   const w3 = makeWorld();
   node(w3, `C:\\Users\\${USER_NAME}\\AppData`).attr = { directory: true, reparsePoint: true };
   const r3 = await run(w3);

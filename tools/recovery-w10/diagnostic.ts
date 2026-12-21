@@ -205,8 +205,8 @@ async function e0(ports: RecoveryPorts, s: State): Promise<string[]> {
   return ['token: readable, not elevated'];
 }
 
-function r11(ports: RecoveryPorts, s: State, evidenceDir: string): { facts: string[]; gap: boolean } {
-  const h = readHistoricalEvidence(ports, evidenceDir);
+async function r11(ports: RecoveryPorts, s: State, evidenceDir: string): Promise<{ facts: string[]; gap: boolean }> {
+  const h = await readHistoricalEvidence(ports, evidenceDir);
   if (!h.ok) throw new CheckStop(h.status, h.reason);
   s.hist = h.facts;
   return { facts: h.notes, gap: !h.facts.intentPresent };
@@ -366,7 +366,7 @@ export async function runDiagnostic(ports: RecoveryPorts, input: DiagnosticInput
   const steps: Record<CheckId, () => Promise<string[]>> = {
     E0: () => e0(ports, s),
     'R1-1': async () => {
-      const r = r11(ports, s, input.evidenceDir);
+      const r = await r11(ports, s, input.evidenceDir);
       gap = r.gap;
       return r.facts;
     },

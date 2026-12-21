@@ -361,9 +361,17 @@ is never listed or resolved (only lstat and the probe's descriptor read). Contin
 never reported as creation provenance, and an empty DACL never as an
 empty folder. It may import only the pure `test/native-s3/support/`
 modules `boundary.ts`, `container.ts`, `legacy-names.ts` and
-`probe-entry.ts` (F-3F4D-3, recorded exception pending review; never a
-case, runner, `native-env.ts`, cleanup or helper module; s40); it never
-touches `%TEMP%` (F-3F4D-1). Output is sanitized console text only.
+`probe-entry.ts` (F-3F4D-3, narrow exception accepted by the Architect in
+Review 038; never a case, runner, `native-env.ts`, cleanup or helper
+module; s40); it never touches `%TEMP%` (F-3F4D-1, accepted). Historical
+confinement is mandatory (A-038-01): the evidence path's separation from
+Local (both sources), `%TEMP%` and every `br-s3-*` or short-name component
+is decided by text before any access, then its whole chain is established
+root to leaf and re-checked after the reads; `gate.at` must equal
+`report.startedAt` (A-038-02). Output is sanitized console text only;
+the operator shares only the report's own lines, invoked with
+`npm.cmd run --silent` (A-038-04), and session 1 (evidence only) always
+ends with a stop for Architect assessment (A-038-03).
 Native probe reads (005B.3F.4A, A-034-01): the native suite parses probe
 output only through `support/probe-entry.ts` `parseNativeProbeSection`,
 which always passes both the directory (`acl`) and file (`fileAcl`)

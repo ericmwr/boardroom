@@ -18,10 +18,29 @@
  * Fail closed: any missing, unreadable, malformed, contradictory or
  * unexpected value stops the diagnostic. Reasons are fixed texts: never a
  * path, a name, an identity or a value read from the evidence.
+ *
+ * A-038-01 (005B.3F.4D.1, historical confinement, mandatory): before any
+ * file-system access to the evidence path, its fixture separation is
+ * decided from text alone (no fixture-container or short-name component;
+ * the Local folder established from its two sources, LOCALAPPDATA and the
+ * known-folder API, and the path never inside a `br-s3-*` entry of Local or
+ * `%TEMP%`); missing or invalid separation inputs stop here. Only then is
+ * the evidence path's whole chain established root to leaf with the
+ * existing read-only primitive (`establishChains`: both reparse detections
+ * before anything beneath a component is touched), resolved (real path
+ * equality), and re-established with the same identities after the reads.
+ * Nothing is listed; Local and `%TEMP%` are never touched.
+ *
+ * A-038-02: `gate.json` `at` and `report.json` `startedAt` are written from
+ * the same `started` value by the producer (`tools/native-s3/run.ts` at the
+ * historical revision): both must be valid ISO timestamps, exactly equal and
+ * name the expected run folder. Every recorded process settlement must have
+ * the producer's shape (role, outcome `ended` or `terminated`, how); empty
+ * settlement lists are legitimate.
  */
 import path from 'node:path';
-import { codeOf, fold, type Identity, lexicallyPlain, parseIdentityText, sameIdentity } from '../../test/native-s3/support/boundary.ts';
-import { caseBaseNameOk, containerNameOk } from '../../test/native-s3/support/container.ts';
+import { codeOf, componentsOf, fold, type Identity, lexicallyPlain, parseIdentityText, sameIdentity } from '../../test/native-s3/support/boundary.ts';
+import { caseBaseNameOk, type ChainOutcome, containerNameOk, establishChains, resolveLocal } from '../../test/native-s3/support/container.ts';
 import { EVIDENCE_FILES, EVIDENCE_MAX_BYTES, HISTORICAL, LEDGER_EVENTS } from './expectations.ts';
 import type { RecoveryPorts } from './ports.ts';
 
@@ -97,23 +116,62 @@ function readEvidence(ports: RecoveryPorts, dir: string, name: string, max: numb
   return text;
 }
 
-/** The evidence folder: absolute, plain, named exactly as the target run, a plain directory, reached without a link. */
-function verifyFolder(ports: RecoveryPorts, dir: string): void {
+/** A refusal from establishChains on the evidence chain: a missing observation is UNAVAILABLE, a contradicting one FAIL; probe messages are withheld. */
+function chainRefusal(o: Extract<ChainOutcome, { ok: false }>): never {
+  const reason = `the evidence folder chain: ${o.reason.replace(/the probe failed \([\s\S]*\)$/, 'the probe failed (details withheld)')}`;
+  throw new Stop(/no answer|probe failed|incomplete or malformed|cannot be inspected/.test(o.reason) ? 'UNAVAILABLE' : 'FAIL', reason);
+}
+
+const evidenceLabel = (i: number, n: number): string => (i === n - 1 ? 'the evidence folder' : i === 0 ? 'the drive root' : `evidence ancestor ${i}`);
+
+/** True when `p` lies inside `root` (strictly), compared case-insensitively. */
+function inside(ports: RecoveryPorts, root: string, p: string): string | null {
+  const rel = path.win32.relative(fold(ports, root), fold(ports, p));
+  return rel !== '' && !rel.startsWith('..') && !path.win32.isAbsolute(rel) ? rel : null;
+}
+
+/**
+ * A-038-01. The evidence folder: absolute, plain, named exactly as the target
+ * run, separated from every fixture location by text before any access, then
+ * a plain directory chain (both detections, root to leaf) reached without a
+ * link. Returns the chain identities for the re-check after the reads.
+ */
+async function verifyFolder(ports: RecoveryPorts, dir: string): Promise<{ comps: string[]; identities: Identity[] }> {
+  // 1. Text only: no file-system access yet.
   if (!lexicallyPlain(dir, ports) || path.win32.parse(dir).root === dir) fail('the evidence folder is not a plain absolute path');
   if (path.win32.basename(dir) !== HISTORICAL.runFolder) fail('the evidence folder is not the expected historical run folder (wrong folder)');
-  // Never read evidence from inside a %LOCALAPPDATA%\br-s3-* entry (that is the object under investigation, never a report location).
-  const local = ports.env('LOCALAPPDATA');
-  if (local !== undefined && local.length > 3) {
-    const rel = path.win32.relative(fold(ports, local), fold(ports, dir));
-    if (rel !== '' && !rel.startsWith('..') && !path.win32.isAbsolute(rel) && rel.split('\\')[0]!.startsWith('br-s3-')) fail('the evidence folder lies inside a fixture container; refused');
-  }
-  let st;
+  const comps = componentsOf(dir, 'win32');
+  const names = comps.slice(1).map((c) => path.win32.basename(c));
+  if (names.some((n) => /^br-s3-/i.test(n))) fail('the evidence path names a fixture container folder (br-s3-*); refused before any access');
+  if (names.some((n) => n.includes('~'))) fail('the evidence path has a component that may be a short (8.3) name, which could stand for a fixture folder; give the long path');
+  // 2. Fixture separation inputs (mandatory): Local from its two sources; %TEMP% and %TMP% when set must be plain.
+  let known: string | null;
   try {
-    st = ports.lstat(dir);
-  } catch (e) {
-    throw new Stop(codeOf(e) === 'ENOENT' ? 'FAIL' : 'UNAVAILABLE', codeOf(e) === 'ENOENT' ? 'the evidence folder does not exist (wrong folder)' : `the evidence folder cannot be inspected (${codeOf(e)})`);
+    known = await ports.knownLocal();
+  } catch {
+    known = null;
   }
-  if (st.kind !== 'dir') fail(`the evidence folder is not a plain directory (${st.kind})`);
+  const lr = resolveLocal(ports.env('LOCALAPPDATA'), known, 'win32');
+  if (!lr.ok) throw new Stop(/not set|could not be read/.test(lr.reason) ? 'UNAVAILABLE' : 'FAIL', `fixture separation cannot be established: ${lr.reason}; nothing was read`);
+  const local = lr.local;
+  if (!lexicallyPlain(local, ports) || path.win32.parse(local).root === local) fail('fixture separation cannot be established: the Local folder is not a plain absolute path; nothing was read');
+  const roots: [string, string][] = [[local, 'the Local folder']];
+  for (const n of ['TEMP', 'TMP']) {
+    const t = ports.env(n);
+    if (t === undefined) continue;
+    if (t === '' || !lexicallyPlain(t, ports) || path.win32.parse(t).root === t) fail(`fixture separation cannot be established: ${n} is not a plain absolute path; nothing was read`);
+    roots.push([t, `%${n}%`]);
+  }
+  for (const [root, what] of roots) {
+    if (inside(ports, dir, root) !== null || fold(ports, dir) === fold(ports, root)) fail(`the evidence folder is, or contains, ${what}; refused before any access`);
+    const rel = inside(ports, root, dir);
+    if (rel !== null && /^br-s3-/i.test(rel.split('\\')[0]!)) fail(`the evidence folder lies inside a fixture container of ${what}; refused before any access`);
+    if (rel !== null && what !== 'the Local folder') fail(`the evidence folder lies inside ${what} (never a report location; legacy fixtures live there); refused before any access`);
+  }
+  // 3. The chain, root to leaf (both detections before anything beneath a component), then the real path.
+  const [est] = await establishChains(ports, [{ comps, label: evidenceLabel }]);
+  if (!est!.ok) chainRefusal(est!);
+  const identities = (est as Extract<ChainOutcome, { ok: true }>).stats.map((x) => x.identity);
   let real: string;
   try {
     real = ports.realpath(dir);
@@ -121,6 +179,20 @@ function verifyFolder(ports: RecoveryPorts, dir: string): void {
     throw new Stop('UNAVAILABLE', `the evidence folder cannot be resolved (${codeOf(e)})`);
   }
   if (fold(ports, real) !== fold(ports, dir)) fail('the evidence folder is reached through a link, junction, subst drive or short name');
+  return { comps, identities };
+}
+
+/** After the reads: the same chain, the same objects (replacement during the read refuses). */
+async function recheckFolder(ports: RecoveryPorts, chain: { comps: string[]; identities: Identity[] }): Promise<void> {
+  const [est] = await establishChains(ports, [{ comps: chain.comps, prior: chain.identities, label: evidenceLabel }]);
+  if (!est!.ok) chainRefusal(est!);
+}
+
+/** A-038-02: an ISO timestamp exactly as Date.toISOString writes it. */
+function isoOk(v: unknown): v is string {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)) return false;
+  const d = new Date(v);
+  return !Number.isNaN(d.getTime()) && d.toISOString() === v;
 }
 
 function parseJson(text: string, name: string): Json {
@@ -221,19 +293,25 @@ function checkLedger(events: LedgerLine[], notes: string[]): { container: Histor
   return { container, base, object, intentPresent };
 }
 
-function checkReport(r: Json, ledger: { container: string; base: string }, notes: string[]): boolean {
+function checkReport(r: Json, ledger: { container: string; base: string }, gateAt: string, notes: string[]): boolean {
   if (r.schemaVersion !== HISTORICAL.reportSchema || r.tool !== HISTORICAL.reportTool || r.stage !== HISTORICAL.stage) fail('report.json: not a stage D report of the native suite (schema, tool or stage)');
   const src = r.source;
   if (!isObj(src) || src.sourceFingerprint !== HISTORICAL.fingerprint) fail('report.json: the source fingerprint is not the historical tested fingerprint (wrong run)');
   const s = src as Json;
   if (s.gitRevision !== null && s.gitRevision !== HISTORICAL.revisionPrefix) fail('report.json: the recorded revision is not the historical tested revision (wrong run)');
-  if (typeof r.startedAt !== 'string' || folderOf(HISTORICAL.stage, r.startedAt) !== HISTORICAL.runFolder) fail('report.json: the run start does not match the evidence folder (wrong run)');
+  if (!isoOk(r.startedAt)) fail('report.json: the run start is missing or malformed');
+  if (folderOf(HISTORICAL.stage, r.startedAt as string) !== HISTORICAL.runFolder) fail('report.json: the run start does not match the evidence folder (wrong run)');
+  if (r.startedAt !== gateAt) fail('report.json: the run start differs from gate.json (the producer writes both from one value; contradictory evidence)');
+  notes.push('report: run start equals the gate record and names the evidence folder');
   if (r.exitCode !== HISTORICAL.exitCode) fail('report.json: the exit code differs from the expected run');
   const t = r.totals;
   if (!isObj(t) || Object.entries(HISTORICAL.totals).some(([k, v]) => t[k] !== v) || Object.keys(t).length !== Object.keys(HISTORICAL.totals).length) fail('report.json: the case totals differ from the expected run');
   if (!Array.isArray(r.cases) || r.cases.length !== HISTORICAL.caseCount) fail('report.json: the case list differs from the expected run');
   const cases = r.cases as unknown[];
-  if (cases.some((c) => !isObj(c) || !Array.isArray(c.settlement) || (c.settlement as unknown[]).some((p) => !isObj(p) || p.outcome === 'unresolved'))) fail('report.json: a case records an unresolved process');
+  if (cases.some((c) => !isObj(c) || !Array.isArray(c.settlement))) fail('report.json: a case has no settlement list');
+  const settlements = cases.flatMap((c) => (c as Json).settlement as unknown[]);
+  if (settlements.some((p) => isObj(p) && p.outcome === 'unresolved')) fail('report.json: a case records an unresolved process');
+  if (settlements.some((p) => !isObj(p) || typeof p.role !== 'string' || p.role === '' || typeof p.how !== 'string' || (p.outcome !== 'ended' && p.outcome !== 'terminated'))) fail('report.json: a process settlement is malformed (role, outcome ended or terminated, how)');
   if (!Array.isArray(r.unresolvedProcesses) || r.unresolvedProcesses.length !== 0) fail('report.json: the run records an unresolved process (or none was reported)');
   notes.push('report: no unresolved process');
   const w10 = cases.filter((c) => isObj(c) && c.id === HISTORICAL.w10CaseId);
@@ -266,19 +344,24 @@ function checkReport(r: Json, ledger: { container: string; base: string }, notes
 }
 
 /** R1-1. Never throws for evidence problems: returns FAIL or UNAVAILABLE with a fixed reason. */
-export function readHistoricalEvidence(ports: RecoveryPorts, evidenceDir: string): HistoricalOutcome {
+export async function readHistoricalEvidence(ports: RecoveryPorts, evidenceDir: string): Promise<HistoricalOutcome> {
   const notes: string[] = [];
   try {
-    verifyFolder(ports, evidenceDir);
-    notes.push(`evidence folder: the expected run folder ${HISTORICAL.runFolder}, a plain directory reached without a link`);
+    const chain = await verifyFolder(ports, evidenceDir);
+    notes.push('evidence path: separated from Local (two sources) and from every fixture container by text before any access');
+    notes.push(`evidence folder: the expected run folder ${HISTORICAL.runFolder}, every component a plain directory (both detections), reached without a link`);
     const gate = parseJson(readEvidence(ports, evidenceDir, EVIDENCE_FILES.gate, EVIDENCE_MAX_BYTES.gate), EVIDENCE_FILES.gate);
     if (gate.stage !== HISTORICAL.stage || gate.fingerprint !== HISTORICAL.fingerprint) fail('gate.json: not the historical stage D run on the tested fingerprint (wrong run)');
-    notes.push(`gate: stage D on the historical tested fingerprint ${HISTORICAL.fingerprint}`);
+    if (!isoOk(gate.at)) fail('gate.json: the run start is missing or malformed');
+    if (folderOf(HISTORICAL.stage, gate.at as string) !== HISTORICAL.runFolder) fail('gate.json: the run start does not match the evidence folder (wrong run)');
+    notes.push(`gate: stage D on the historical tested fingerprint ${HISTORICAL.fingerprint}; run start names the evidence folder`);
     const events = parseLedger(readEvidence(ports, evidenceDir, EVIDENCE_FILES.ledger, EVIDENCE_MAX_BYTES.ledger));
     const l = checkLedger(events, notes);
     const report = parseJson(readEvidence(ports, evidenceDir, EVIDENCE_FILES.report, EVIDENCE_MAX_BYTES.report), EVIDENCE_FILES.report);
-    const revisionRecorded = checkReport(report, { container: l.container.name, base: l.base.name }, notes);
+    const revisionRecorded = checkReport(report, { container: l.container.name, base: l.base.name }, gate.at as string, notes);
     notes.push(revisionRecorded ? `report: tested revision ${HISTORICAL.revisionPrefix} recorded` : 'report: no revision recorded (workspace without .git); the fingerprint identifies the run');
+    await recheckFolder(ports, chain);
+    notes.push('evidence folder: the same chain of objects after the reads');
     notes.push('not recorded and not required (F-3F4C-9): helper process ID, process creation time, exit time');
     return { ok: true, facts: { container: l.container, base: l.base, object: l.object, intentPresent: l.intentPresent, revisionRecorded }, notes };
   } catch (e) {

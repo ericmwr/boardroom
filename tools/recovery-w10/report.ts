@@ -113,7 +113,7 @@ export function renderReport(r: DiagnosticResult, h: ReportHeader, c: SanitizeIn
   lines.push(`Checks: ${counts}`);
   lines.push(`Stopped at: ${r.stoppedAt ?? 'none'}`);
   lines.push(`Listings performed: ${r.listed.length === 0 ? 'none' : r.listed.map((x) => LISTED[x]).join(', ')}; w10e is never listed`);
-  lines.push('Nothing was created, changed, removed, adopted or written; no file was written.');
+  lines.push('The diagnostic itself created, changed, removed, adopted and wrote nothing, and wrote no file (npm and Windows activity are outside this statement).');
   lines.push(`Completion: ${r.completion} (exit ${r.exitCode})`);
   const body = lines.map((l) => sanitizeLine(l, c)).join('\n');
   const findings = outputFindings(body, c);

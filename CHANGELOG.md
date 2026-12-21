@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4D.1 — Review 038 corrections (same PR #26, from `80a9a19`)
+
+Grok Review 038 and the Architect reconciliation recorded
+([record](docs/reviews/M0B-prep/005B.3F.4D-review-038-record.md));
+F-3F4D-1, F-3F4D-3, F-3F4D-4 accepted.
+
+- A-038-01: historical confinement mandatory (text separation before any
+  access, whole evidence chain verified and re-checked).
+- A-038-02: `gate.at` equal to `report.startedAt`; settlement schema.
+- A-038-03, A-038-04: operator procedure in two sessions, `npm.cmd run
+  --silent`, shareable output defined, `WITHHELD` stops.
+- s40: six new tests (26). Tool 0.1.1. Fingerprint `d96c5ff59273bdfa`.
+
 ### Assignment 005B.3F.4D — Read-only recovery diagnostic preparation (new PR from `87d2883`)
 
 Recorded first: PR #25 merged by Eric (2026-12-21 11:34 UTC, `87d2883`).
