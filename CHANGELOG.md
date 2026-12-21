@@ -8,6 +8,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 006A — M1 conversation orchestration engine (new PR, from `5b8ebfc`)
+
+First application code ([record](docs/milestones/006A-M1-implementation-record.md)).
+
+- `src/app/`: SQLite persistence with migrations (built-in `node:sqlite`,
+  no new dependency); channels, messages, runs, attempts, frozen context,
+  ordered events; database-enforced one active run, unique request IDs,
+  immutable frozen inputs, attempt budget and Council speaker order.
+- Provider contract (probe, invoke with deadline and cancellation signal,
+  integrity evidence) and three simulated adapters with deterministic
+  fixtures and injectable behaviours.
+- Coordinator: Ask (one attempt) and Council (six fixed turns, six attempts
+  maximum), attempt accounting before dispatch, turn and run deadlines,
+  Stop, Pause, Resume, late-result rejection, response eligibility,
+  interrupted-run handling on restart, strict human commands.
+- `npm run demo`: terminal demonstration on the real engine, with a
+  painting-business example discussion; all replies labelled SIMULATED.
+- `npm run test:app`: 32 offline tests. `data/` git-ignored.
+
 ### Assignment 005B.3F.4D.1 — Review 038 corrections (same PR #26, from `80a9a19`)
 
 Grok Review 038 and the Architect reconciliation recorded

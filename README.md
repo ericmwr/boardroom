@@ -1,10 +1,11 @@
 # boardroom
 A multi-provider AI collaboration platform enabling structured conversations, independent analysis, debate and coordinated problem-solving between AI agents under human supervision.
 
-> **Status: not yet implemented.** This repository contains planning and
-> governance documents and the M0A feasibility tools (an offline test
-> harness with fake providers and a diagnostic utility). There is no
-> Boardroom application and no installer. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+> **Status: early development (M1).** The conversation engine runs
+> offline with **simulated** providers only: try `npm ci` then
+> `npm run demo` (Node.js 24). There is no real provider integration, no
+> UI and no installer yet. The repository also holds the M0A feasibility
+> tools. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Overview
 

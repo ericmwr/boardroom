@@ -1,0 +1,189 @@
+/**
+ * M1 SQLite schema migrations (Assignment 006A).
+ *
+ * Migrations are append-only: a released migration is never edited; a change
+ * is a new entry. The database records every applied version in
+ * schema_migrations and refuses to open a database newer than this code.
+ *
+ * Invariants enforced by the database itself (defence in depth for the
+ * coordinator's own checks):
+ *   - at most one active run (running, paused or stopping) across the app;
+ *   - unique human request IDs for runs and messages (duplicate protection);
+ *   - a run's identity, question, mode and budget never change after creation;
+ *   - the frozen context of a run never changes;
+ *   - attempts never exceed the run's budget and Council attempts follow the
+ *     fixed speaker order (turn, speaker and role must match the plan);
+ *   - an agent message always names the attempt that produced it.
+ * No table stores credentials, tokens or provider configuration.
+ */
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+const COUNCIL_ORDER_CHECK = `
+  (NEW.turn = 1 AND NEW.speaker = 'codex'  AND NEW.role = 'independent') OR
+  (NEW.turn = 2 AND NEW.speaker = 'claude' AND NEW.role = 'independent') OR
+  (NEW.turn = 3 AND NEW.speaker = 'grok'   AND NEW.role = 'independent') OR
+  (NEW.turn = 4 AND NEW.speaker = 'grok'   AND NEW.role = 'critique') OR
+  (NEW.turn = 5 AND NEW.speaker = 'claude' AND NEW.role = 'rebuttal') OR
+  (NEW.turn = 6 AND NEW.speaker = 'codex'  AND NEW.role = 'summary')`;
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: 'm1-conversation-core',
+    sql: `
+CREATE TABLE channels (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE runs (
+  id                  TEXT PRIMARY KEY,
+  request_id          TEXT NOT NULL UNIQUE,
+  channel_id          TEXT NOT NULL REFERENCES channels(id),
+  mode                TEXT NOT NULL CHECK (mode IN ('ask', 'council')),
+  ask_provider        TEXT CHECK (ask_provider IS NULL OR ask_provider IN ('codex', 'claude', 'grok')),
+  question_message_id TEXT NOT NULL,
+  question            TEXT NOT NULL,
+  status              TEXT NOT NULL CHECK (status IN ('running', 'paused', 'stopping', 'completed', 'incomplete', 'cancelled', 'interrupted')),
+  status_reason       TEXT,
+  pause_requested     INTEGER NOT NULL DEFAULT 0 CHECK (pause_requested IN (0, 1)),
+  attempt_limit       INTEGER NOT NULL CHECK (attempt_limit BETWEEN 1 AND 6),
+  attempts_used       INTEGER NOT NULL DEFAULT 0,
+  next_turn           INTEGER NOT NULL DEFAULT 1,
+  turn_deadline_ms    INTEGER NOT NULL CHECK (turn_deadline_ms > 0),
+  run_deadline_at     TEXT NOT NULL,
+  created_at          TEXT NOT NULL,
+  ended_at            TEXT,
+  reviewed_at         TEXT,
+  CHECK (attempts_used >= 0 AND attempts_used <= attempt_limit),
+  CHECK ((mode = 'ask' AND ask_provider IS NOT NULL AND attempt_limit = 1) OR
+         (mode = 'council' AND ask_provider IS NULL AND attempt_limit = 6))
+);
+-- One active discussion run across the whole application.
+CREATE UNIQUE INDEX runs_one_active ON runs ((status IN ('running', 'paused', 'stopping')))
+  WHERE status IN ('running', 'paused', 'stopping');
+
+CREATE TABLE messages (
+  id          TEXT PRIMARY KEY,
+  channel_id  TEXT NOT NULL REFERENCES channels(id),
+  seq         INTEGER NOT NULL,
+  author_kind TEXT NOT NULL CHECK (author_kind IN ('human', 'agent')),
+  provider    TEXT CHECK (provider IS NULL OR provider IN ('codex', 'claude', 'grok')),
+  text        TEXT NOT NULL,
+  request_id  TEXT UNIQUE,
+  run_id      TEXT REFERENCES runs(id),
+  attempt_id  TEXT UNIQUE,
+  simulated   INTEGER NOT NULL DEFAULT 0 CHECK (simulated IN (0, 1)),
+  created_at  TEXT NOT NULL,
+  UNIQUE (channel_id, seq),
+  CHECK ((author_kind = 'human' AND provider IS NULL AND attempt_id IS NULL AND run_id IS NULL AND request_id IS NOT NULL) OR
+         (author_kind = 'agent' AND provider IS NOT NULL AND attempt_id IS NOT NULL AND run_id IS NOT NULL AND request_id IS NULL))
+);
+
+-- Frozen context: copies of the selected messages, taken when the run starts.
+CREATE TABLE run_context (
+  run_id      TEXT NOT NULL REFERENCES runs(id),
+  position    INTEGER NOT NULL,
+  message_id  TEXT NOT NULL REFERENCES messages(id),
+  author_kind TEXT NOT NULL,
+  provider    TEXT,
+  text        TEXT NOT NULL,
+  PRIMARY KEY (run_id, position)
+);
+
+CREATE TABLE attempts (
+  id                TEXT PRIMARY KEY,
+  run_id            TEXT NOT NULL REFERENCES runs(id),
+  attempt_no        INTEGER NOT NULL CHECK (attempt_no >= 1),
+  turn              INTEGER NOT NULL CHECK (turn >= 1),
+  speaker           TEXT NOT NULL CHECK (speaker IN ('codex', 'claude', 'grok')),
+  role              TEXT NOT NULL CHECK (role IN ('ask', 'independent', 'critique', 'rebuttal', 'summary')),
+  status            TEXT NOT NULL CHECK (status IN ('dispatched', 'settled')),
+  outcome           TEXT,
+  input_sha256      TEXT NOT NULL,
+  input_sources     TEXT NOT NULL,
+  input_chars       INTEGER NOT NULL,
+  reply_text        TEXT,
+  reported_model    TEXT,
+  eligible          INTEGER NOT NULL DEFAULT 0 CHECK (eligible IN (0, 1)),
+  ineligible_reason TEXT,
+  integrity_json    TEXT,
+  adapter_settled   INTEGER NOT NULL DEFAULT 0 CHECK (adapter_settled IN (0, 1)),
+  late_result_at    TEXT,
+  dispatched_at     TEXT NOT NULL,
+  deadline_at       TEXT NOT NULL,
+  settled_at        TEXT,
+  UNIQUE (run_id, attempt_no),
+  CHECK ((status = 'dispatched' AND outcome IS NULL) OR (status = 'settled' AND outcome IS NOT NULL)),
+  CHECK (eligible = 0 OR (outcome = 'success' AND reply_text IS NOT NULL))
+);
+
+CREATE TABLE run_events (
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  seq    INTEGER NOT NULL,
+  at     TEXT NOT NULL,
+  type   TEXT NOT NULL,
+  data   TEXT NOT NULL,
+  PRIMARY KEY (run_id, seq)
+);
+
+-- Immutability of a run's identity and frozen inputs.
+CREATE TRIGGER runs_identity_immutable
+BEFORE UPDATE OF id, request_id, channel_id, mode, ask_provider, question_message_id, question, attempt_limit, turn_deadline_ms, run_deadline_at, created_at ON runs
+BEGIN SELECT RAISE(ABORT, 'run identity and frozen inputs are immutable'); END;
+
+CREATE TRIGGER run_context_no_update BEFORE UPDATE ON run_context
+BEGIN SELECT RAISE(ABORT, 'frozen context is immutable'); END;
+CREATE TRIGGER run_context_no_delete BEFORE DELETE ON run_context
+BEGIN SELECT RAISE(ABORT, 'frozen context is immutable'); END;
+CREATE TRIGGER run_context_only_at_start BEFORE INSERT ON run_context
+WHEN (SELECT attempts_used FROM runs WHERE id = NEW.run_id) <> 0
+BEGIN SELECT RAISE(ABORT, 'frozen context is fixed before the first attempt'); END;
+
+CREATE TRIGGER messages_text_immutable BEFORE UPDATE ON messages
+BEGIN SELECT RAISE(ABORT, 'messages are immutable'); END;
+
+CREATE TRIGGER run_events_append_only_u BEFORE UPDATE ON run_events
+BEGIN SELECT RAISE(ABORT, 'run events are append-only'); END;
+CREATE TRIGGER run_events_append_only_d BEFORE DELETE ON run_events
+BEGIN SELECT RAISE(ABORT, 'run events are append-only'); END;
+
+-- Attempt accounting: committed before dispatch, never beyond the budget.
+CREATE TRIGGER attempts_budget BEFORE INSERT ON attempts
+WHEN (SELECT COUNT(*) FROM attempts WHERE run_id = NEW.run_id) >= (SELECT attempt_limit FROM runs WHERE id = NEW.run_id)
+BEGIN SELECT RAISE(ABORT, 'attempt budget exhausted'); END;
+
+CREATE TRIGGER attempts_active_run BEFORE INSERT ON attempts
+WHEN (SELECT status FROM runs WHERE id = NEW.run_id) IS NOT 'running'
+BEGIN SELECT RAISE(ABORT, 'attempts are dispatched only for a running run'); END;
+
+CREATE TRIGGER attempts_council_order BEFORE INSERT ON attempts
+WHEN (SELECT mode FROM runs WHERE id = NEW.run_id) = 'council' AND NOT (${COUNCIL_ORDER_CHECK})
+BEGIN SELECT RAISE(ABORT, 'Council speaker order violated'); END;
+
+CREATE TRIGGER attempts_ask_order BEFORE INSERT ON attempts
+WHEN (SELECT mode FROM runs WHERE id = NEW.run_id) = 'ask' AND NOT
+  (NEW.turn = 1 AND NEW.role = 'ask' AND NEW.speaker = (SELECT ask_provider FROM runs WHERE id = NEW.run_id))
+BEGIN SELECT RAISE(ABORT, 'Ask speaker violated'); END;
+
+CREATE TRIGGER attempts_identity_immutable
+BEFORE UPDATE OF id, run_id, attempt_no, turn, speaker, role, input_sha256, input_sources, input_chars, dispatched_at, deadline_at ON attempts
+BEGIN SELECT RAISE(ABORT, 'attempt identity is immutable'); END;
+
+-- A settled attempt's outcome is final (late results never overwrite it).
+CREATE TRIGGER attempts_outcome_final
+BEFORE UPDATE OF status, outcome, reply_text, eligible ON attempts
+WHEN OLD.status = 'settled'
+BEGIN SELECT RAISE(ABORT, 'a settled attempt is final'); END;
+
+CREATE INDEX messages_channel ON messages (channel_id, seq);
+CREATE INDEX attempts_run ON attempts (run_id, attempt_no);
+`,
+  },
+];

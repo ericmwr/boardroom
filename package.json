@@ -2,7 +2,7 @@
   "name": "boardroom",
   "version": "0.0.0",
   "private": true,
-  "description": "Boardroom M0A offline execution harness and diagnostic utility (no application code yet).",
+  "description": "Boardroom: M1 offline conversation engine (simulated providers), plus the M0A execution harness and diagnostic utilities.",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
@@ -18,9 +18,11 @@
     "test:readiness": "node --test --test-concurrency=1 \"test/readiness/*.test.ts\"",
     "test:s3": "node --test --test-concurrency=1 \"test/s3/*.test.ts\"",
     "test:ci": "node --test --test-concurrency=1 \"test/ci/*.test.ts\"",
+    "test:app": "node --test --test-concurrency=1 \"test/app/*.test.ts\"",
     "test:all": "node tools/test-all/run.ts",
     "native:s3": "node tools/native-s3/run.ts",
-    "recovery:w10": "node tools/recovery-w10/run.ts"
+    "recovery:w10": "node tools/recovery-w10/run.ts",
+    "demo": "node src/app/cli/demo.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
