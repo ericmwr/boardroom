@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4D — Read-only recovery diagnostic preparation (new PR from `87d2883`)
+
+Recorded first: PR #25 merged by Eric (2026-12-21 11:34 UTC, `87d2883`).
+Owner decisions recorded: 4C-1 and 4C-2 Option 3, 4C-3, 4C-4 P-b, 4C-5 E1,
+RC-1 and RC-2 approved; RC-3 to RC-6 unauthorized; 4C-7 deferred.
+
+- Added `tools/recovery-w10/` and `npm run recovery:w10`: read-only,
+  console-only, sanitized diagnostic of the container retained by Stage D
+  Run 2 (R1-1 to R1-10 of the recovery package revision 2); no mutating
+  operation, no file write, no removal option; the one-time base listing
+  only with an explicit gate capability; `w10e` never listed.
+- Added s40 (20 tests) and s41 (1 test), synthetic only.
+- Added the [implementation record](docs/milestones/005B.3F.4D-read-only-recovery-diagnostic.md)
+  and the proposed, not executed,
+  [operator procedure](docs/milestones/005B.3F.4D-recovery-diagnostic-operator-procedure.md).
+- Updated the recovery package (status, section 6), the investigation
+  record (section 21), `CLAUDE.md`, `PROJECT_STATUS.md`.
+- Source fingerprint `fc9d52154231e3ce` (238 files). No native binary,
+  dependency, production, native-suite case or workflow change.
+
 ### Assignment 005B.3F.4C.2 — Review 037 clarifications (same PR #25, from `ba15d43`)
 
 Grok Review 037 approves the 4C.1 documentation and recovery design; the
