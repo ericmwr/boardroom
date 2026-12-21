@@ -315,6 +315,17 @@ or capability principals as trusted, and never change existing access
 lists; the proposed corrections (AM-1 to AM-6 in
 `docs/milestones/005B.3F.1-proposed-architecture-amendments.md`) are not
 approved.
+Native procedure (005B.3F.3I): the consolidated
+[guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md) is the
+only operational procedure (Windows PowerShell 5.1, `npm.cmd`, steps 0 to
+9, STOP points); keep it consistent with the code whenever the suite
+changes. Under design R stage C sets the private descriptor at creation:
+never describe it as permission-free (the report's `ec3a` tier label is
+legacy, F-3F3I-2). C1 (`test:all` on Eric's PC) must be named by the run
+assignment; D-7 does not cover it. D-7 and D-8 are bound to fingerprint
+`49b827fffc38c161` and the three binary identities in the decision
+package and are **not approved**; any code, test, binary or pin change
+lapses them.
 
 Design R (005B.3F.2; D-2 approved by Eric for cloud implementation):
 native fixtures never live in `%TEMP%` (`verifyTemp` and
@@ -425,7 +436,10 @@ change; workflow execution and spending are not authorized.** Never run
 `native:s3`, `verify:windows`, `diagnostics`, `readiness`, a build script
 or a provider in CI, and label CI results "Windows CI (GitHub-hosted,
 elevated)", never native evidence. The source fingerprint does not cover
-`.github/` (F-3F3E-3).
+`.github/` (F-3F3E-3). Windows CI Run 3 (`50698194444`, `5e54089`)
+passed; the offline CI regression baseline is technically accepted by the
+Architect (005B.3F.3I); it remains hosted, elevated evidence and never
+native evidence.
 Cross-platform test rules (005B.3F.3G, Windows CI Run 1): a Windows
 checkout may have CRLF line endings, so every structural inspection or
 text-source hash of a repository file goes through
