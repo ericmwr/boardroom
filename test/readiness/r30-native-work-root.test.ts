@@ -75,7 +75,8 @@ async function runProbeScript(nodes: ProbeNode[], volumeRoot: string | null): Pr
   const inv = buildProbeInvocation({ systemRoot: process.env.SystemRoot ?? 'C:\\Windows', parentEnv: process.env }, [], { nodes, volumeRoot });
   const r = await defaultRunner(inv.executable, inv.args, inv.env, 90_000);
   assert.equal(r.code, 0, `probe exit ${String(r.code)} ${r.spawnError ?? ''}`);
-  const out = parseProbeOutput(r.stdout, 0, nodes.length, nodes.map((n) => n.acl));
+  // 005B.3F.4A (A-034-01 audit): both expectation arrays, as the production probe passes them (no R30 node asks for a file list today).
+  const out = parseProbeOutput(r.stdout, 0, nodes.length, nodes.map((n) => n.acl), nodes.map((n) => n.fileAcl === true));
   assert.ok(out.security !== null && out.security !== undefined, out.error ?? 'no security section');
   assert.equal(out.security!.error, null, out.security!.error ?? '');
   // 005B.3F.3H: the raw wire entries, kept only for the sanitized diagnostic below (never printed).

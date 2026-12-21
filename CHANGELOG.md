@@ -8,6 +8,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4A — Native Windows Stage D Run 1 investigation and correction (new PR from `f30ba91`)
+
+Recorded: PR #22 merged by Eric (2026-12-21 00:38 UTC, `f30ba91`;
+fingerprint unchanged `49b827fffc38c161`). Native run on that
+fingerprint (Eric's non-elevated PC; Architect-supplied, local logs not
+inspected by Claude): stages A, B, C1 (1,327 passed, 0 failed, 25
+skipped), stage E baseline and stage C (`C-20261221T011230Z`) PASS;
+stage D (`D-20261221T011855Z`) exit 1 with S3-W02 FAIL and 18 rows not
+run; stage E PASS. D-7 and D-8 consumed. Records:
+`docs/milestones/005B.3F.4A-stage-d-run-1-investigation.md`,
+`docs/reviews/M0B-prep/005B.3F.4A-native-run-evidence-record.md`.
+
+Fixed (test side only; `src/`, helpers, launcher and pins unchanged):
+- A-034-01: the native suite's probe adapter (`runProbe`) parsed probe
+  output without the file access-list expectations, so a requested file
+  list (S3-W02, S3-W09) was refused and contract C read UNCERTAIN. New
+  `test/native-s3/support/probe-entry.ts` (`probeExpectations`,
+  `parseNativeProbeSection`, `readProbeEntry`); `runProbe` passes both
+  arrays (runner injectable for cloud tests). R30's probe helper passes
+  both arrays too (latent).
+- F-3F4A-1: W02 and W09 judged a file with the contract C folder rule
+  (OICI required), which a file's inherited entries can never meet. New
+  exact test-only file rule `test/native-s3/support/file-inheritance.ts`
+  (three inherited `FA` entries with flags exactly `ID`, current user,
+  SYSTEM, Administrators; owner current user; not protected; no explicit
+  entry). Architect decision requested.
+- W02/W09 diagnostics: the probe status of each list is noted first
+  (`acl-read`, `entry-malformed`, `entry-error (<code>)`, …) and a missing
+  list fails as a probe result problem, not as an inheritance finding;
+  findings and entry shapes by principal class only.
+- F-3F4A-2 (W30): the helper's documented `not-authorized` answer to
+  input closed without go is read and classified (`parseNotAuthorizedLine`)
+  instead of being left unread and reported as `unexpected-output`; no new
+  pass condition.
+
+Added: `test/s3/s39-review-034.test.ts` (15 tests; 3 fail on the pre-fix
+logic). Native suite 0.5.2 (schema 5, label `005B.3F.4A`).
+
+Changed: native guide identities and commands for fingerprint
+`05a3474058616d5a`, retest sequence, Run 1 history; D-7 and D-8 re-issued
+for the new fingerprint (not approved); PROJECT_STATUS, ROADMAP,
+CLAUDE.md.
+
+Tests (Node 24.24.0): typecheck clean; M0A 196/196; readiness
+320/314/0/6; S3 893/893; CI 14/14; `test:all` exit 0; both
+`build.sh --check` byte-identical. Source fingerprint `05a3474058616d5a`
+(227 files).
+
 ### Assignment 005B.3F.3I — Windows CI acceptance and native verification preparation (documentation only, new PR from `5e54089`)
 
 Recorded: PR #21 merged by Eric (2026-12-20 23:59 UTC, `5e54089`) and
