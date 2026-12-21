@@ -241,3 +241,62 @@ test('M1-32 pause and resume by Eric; Stop while paused cancels without dispatch
   ok(startAsk(w, 'codex'));
   await w.coord.quiesce();
 });
+
+/** An adapter that moves the injected clock forward, then answers successfully, before any real timer can fire. */
+function clockJumpingAdapter(id: 'codex' | 'claude' | 'grok', clock: { t: number }, jumpMs: number, onInvoke?: (req: InvokeRequest) => void): ProviderAdapter {
+  return {
+    id, simulated: true, probe: async () => ({ available: true }),
+    invoke: async (req: InvokeRequest): Promise<InvokeResult> => {
+      onInvoke?.(req);
+      clock.t += jumpMs;
+      return { attemptId: req.attemptId, runId: req.runId, outcome: 'success', replyText: 'answer after the deadline', integrity: { ...SIMULATED_EVIDENCE } };
+    },
+  };
+}
+
+test('M1-33 A-039-01: a success settling past its absolute turn deadline, before the timeout callback runs, is timed out and withheld', async () => {
+  const clock = { t: Date.parse('2026-12-21T12:00:00Z') };
+  const w = makeWorld({ adapters: { codex: clockJumpingAdapter('codex', clock, 5_000) }, coordinator: { now: () => new Date(clock.t), turnDeadlineMs: 1_000 } });
+  const runId = ok(startCouncil(w)).runId!;
+  const run = await w.coord.settled(runId);
+  const [a] = store.attempts(w.db, runId);
+  assert.equal(a!.outcome, 'timed_out');
+  assert.match(a!.ineligible_reason!, /after the turn deadline/);
+  assert.equal(a!.eligible, 0);
+  assert.equal(a!.reply_text, null, 'late output is discarded');
+  assert.notEqual(a!.late_result_at, null);
+  assert.equal(run.attempts_used, 1, 'still counted against the budget');
+  assert.equal(run.status, 'incomplete');
+  assert.equal(agentMessages(w), 0, 'never enters the shared history');
+  assert.equal(w.control.calls.length, 0, 'no later turn was dispatched, so no later context received it');
+  assert.ok(eventTypes(w, runId).includes('late_result_rejected'));
+});
+
+test('M1-34 A-039-01: the absolute run deadline is enforced the same way; a later turn never receives the expired reply', async () => {
+  const clock = { t: Date.parse('2026-12-21T12:00:00Z') };
+  // Turn 1 answers in time; turn 2 jumps past the run deadline (the turn deadline is far away).
+  const w = makeWorld({ adapters: { claude: clockJumpingAdapter('claude', clock, 3_000) }, coordinator: { now: () => new Date(clock.t), turnDeadlineMs: 60_000, runDeadlineMs: 2_000 } });
+  const runId = ok(startCouncil(w)).runId!;
+  const run = await w.coord.settled(runId);
+  const attempts = store.attempts(w.db, runId);
+  assert.deepEqual(attempts.map((a) => a.outcome), ['success', 'timed_out']);
+  assert.match(attempts[1]!.ineligible_reason!, /after the run deadline/);
+  assert.equal(run.attempts_used, 2);
+  assert.equal(run.status, 'incomplete');
+  assert.equal(agentMessages(w), 1);
+  for (const c of w.control.calls) assert.ok(!c.prompt.includes('answer after the deadline'));
+});
+
+test('M1-35 A-039-01: Stop recorded before an expired result settles keeps the cancellation semantics', async () => {
+  const clock = { t: Date.parse('2026-12-21T12:00:00Z') };
+  let w!: World;
+  const adapter = clockJumpingAdapter('codex', clock, 5_000, (req) => queueMicrotask(() => w.coord.execute({ kind: 'stop-run', actor: 'human', runId: req.runId })));
+  w = makeWorld({ adapters: { codex: adapter }, coordinator: { now: () => new Date(clock.t), turnDeadlineMs: 1_000 } });
+  const runId = ok(startCouncil(w)).runId!;
+  const run = await w.coord.settled(runId);
+  assert.equal(run.status, 'cancelled');
+  const [a] = store.attempts(w.db, runId);
+  assert.equal(a!.outcome, 'cancelled');
+  assert.equal(a!.reply_text, null);
+  assert.equal(agentMessages(w), 0);
+});

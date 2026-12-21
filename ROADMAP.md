@@ -167,6 +167,10 @@ tests with fake providers.
 - Two tabs, refresh mid-run, reopen after restart, context preview,
   isolated channels, safe text rendering, deletion and narrow screens
   tested.
+- Backlog from M1 (A-039-02, Review 039): a second application instance
+  must not mistake another live instance's discussion for a crashed one
+  (instance lease or lock before restart recovery marks a run
+  interrupted).
 
 ## M4 — Testing, hardening and release
 

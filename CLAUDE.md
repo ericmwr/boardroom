@@ -130,7 +130,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | Command | Purpose |
 |---|---|
 | `npm ci` | Install the two pinned development dependencies |
-| `npm run test:app` | M1 application suite (006A, M1-01 to M1-45): Ask, Council, context rules, budget, order, commands, failures, cancellation, late results, restart, persistence; simulated adapters only, isolated databases |
+| `npm run test:app` | M1 application suite (006A, M1-01 to M1-45; 006A.1 M1-33 to M1-35): Ask, Council, context rules, budget, order, commands, failures, cancellation, late results, restart, persistence; simulated adapters only, isolated databases |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
@@ -545,7 +545,9 @@ the environment and never starts a process or opens a connection (M1-44);
 the coordinator accepts only adapters marked simulated until a production
 adapter is separately authorized (M2). Every state change is a strict human
 command (`commands.ts`). The attempt row and budget charge are committed
-before an adapter is invoked; no automatic retry; a required turn is never
+before an adapter is invoked; a result is accepted only before the
+attempt's and the run's absolute deadlines by the coordinator's clock,
+whatever the timer did (A-039-01); no automatic retry; a required turn is never
 skipped; a reply becomes a message (and later context) only when
 `integrity.ts` finds it eligible and the run is still running; ineligible
 replies stay on the attempt. Simulated integrity evidence never establishes

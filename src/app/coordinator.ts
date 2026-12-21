@@ -403,6 +403,7 @@ export class Coordinator {
       let integrity: string | null = null;
       let reasons: string[] = [];
       let eligible = false;
+      const expired = s.kind === 'aborted' ? null : this.deadlinePassed(attemptId, current);
       if (s.kind === 'aborted') {
         outcome = abortReason === 'deadline' ? 'timed_out' : 'cancelled';
         const runDeadlinePassed = this.now().getTime() >= Date.parse(current.run_deadline_at);
@@ -411,6 +412,11 @@ export class Coordinator {
         // Stop was recorded before this result was settled: the result is discarded, never stored as a reply.
         outcome = 'cancelled';
         reasons = ['result arrived after Stop; discarded'];
+      } else if (expired !== null) {
+        // A-039-01: the absolute deadlines are checked here, independently of whether the timeout callback
+        // has run yet. A result (or error) settling after its deadline is timed out; its output is discarded.
+        outcome = 'timed_out';
+        reasons = [`result arrived after the ${expired}; discarded`];
       } else if (s.kind === 'error') {
         outcome = 'unknown_failure';
         reasons = ['adapter error'];
@@ -427,10 +433,15 @@ export class Coordinator {
         else if (evidenceProblems(r.integrity, this.policy).length > 0 || r.attemptId !== attemptId || r.runId !== run.id) outcome = 'integrity_failed';
         else outcome = 'invalid_response';
       }
+      const lateAt = s.kind === 'result' && s.result.outcome === 'success' && outcome === 'timed_out' && abortReason === null ? now : null;
       const changed = this.db.prepare(
         `UPDATE attempts SET status = 'settled', outcome = ?, reply_text = ?, reported_model = ?, eligible = ?, ineligible_reason = ?, integrity_json = ?, adapter_settled = ?, settled_at = ?
          WHERE id = ? AND status = 'dispatched'`,
       ).run(outcome, reply, model, eligible ? 1 : 0, eligible ? null : reasons.join('; '), integrity, adapterDone, now, attemptId);
+      if (Number(changed.changes) === 1 && lateAt !== null) {
+        this.db.prepare('UPDATE attempts SET late_result_at = ? WHERE id = ?').run(lateAt, attemptId);
+        this.event(run.id, 'late_result_rejected', { attemptId, outcome: 'success', reason: reasons[0] });
+      }
       if (Number(changed.changes) !== 1) {
         // Already settled elsewhere (for example marked interrupted by a restart): this result is stale and ignored.
         this.db.prepare('UPDATE attempts SET adapter_settled = 1, late_result_at = CASE WHEN ? THEN ? ELSE late_result_at END WHERE id = ?').run(s.kind === 'result' && s.result.outcome === 'success' ? 1 : 0, now, attemptId);
@@ -466,6 +477,15 @@ export class Coordinator {
         this.event(run.id, 'run_paused', { nextTurn: after.next_turn, reason: what });
       }
     });
+  }
+
+  /** Which absolute deadline (attempt or run) has passed by the coordinator's clock, or null. */
+  private deadlinePassed(attemptId: string, run: RunRow): string | null {
+    const nowMs = this.now().getTime();
+    const a = store.attempt(this.db, attemptId);
+    if (a !== undefined && nowMs >= Date.parse(a.deadline_at)) return nowMs >= Date.parse(run.run_deadline_at) ? 'run deadline' : 'turn deadline';
+    if (nowMs >= Date.parse(run.run_deadline_at)) return 'run deadline';
+    return null;
   }
 
   /** Records what an adapter delivered after its attempt was already decided (Stop or deadline). */

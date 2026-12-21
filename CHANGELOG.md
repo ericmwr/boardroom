@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 006A.1 — M1 closeout after Review 039 (same PR #27, from `25fef06`)
+
+- A-039-01: `settleAttempt` enforces the absolute attempt and run deadlines
+  by the coordinator's clock before accepting a result; expired results are
+  timed out, discarded, counted and never eligible. Regressions M1-33 to
+  M1-35 (35 tests in `npm run test:app`).
+- A-039-02 recorded as an M3 backlog item (multiple application instances).
+
 ### Assignment 006A — M1 conversation orchestration engine (new PR, from `5b8ebfc`)
 
 First application code ([record](docs/milestones/006A-M1-implementation-record.md)).
