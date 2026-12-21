@@ -8,6 +8,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 007A.1 — Review 040 closeout (same PR #28, from `650f00e`)
+
+- A-040-01: start preview and budget text say a failed required turn ends
+  the discussion as incomplete (no automatic retries); no engine change.
+- A-040-02: `delete-channel` refused (`review_required`) while the channel
+  holds an unreviewed interrupted discussion; delete dialog explains and
+  links to the review. Regressions M3-24, M3-25 and E2E-04 steps.
+
+### Assignment 007A — M3 browser application (new PR, from `2e30fe7`)
+
+- Local browser application: loopback-only `node:http` server
+  (`src/server/`) with Host, Origin, CSRF, launch-link session cookie, CSP
+  and SSE; React/Vite client in its own `web/` package (root dependencies
+  unchanged). `npm run boardroom:install`, `npm run boardroom`.
+- A-039-02 resolved: instance lease (`src/app/instance-lease.ts`, table
+  `app_instance`) taken before the coordinator starts; every coordinator
+  transaction checks it.
+- Engine additions: `rename-channel`, `delete-channel` (typed-name
+  confirmation, guarded hard delete via migration 2), `previewStart`,
+  `onBackgroundError`.
+- Tests: `npm run test:web` (M3-01 to M3-23) and `npm run test:e2e`
+  (E2E-01 to E2E-07, cloud Chromium); not part of `test:all`.
+- Record: `docs/milestones/007A-M3-browser-application-record.md`.
+
 ### Assignment 006A.1 — M1 closeout after Review 039 (same PR #27, from `25fef06`)
 
 - A-039-01: `settleAttempt` enforces the absolute attempt and run deadlines

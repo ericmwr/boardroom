@@ -24,7 +24,7 @@
  */
 import { type Db, transaction } from './db.ts';
 import { parseCommand, CommandError, type Command } from './commands.ts';
-import { buildTurnInput, InputTooLargeError, type BuiltInput } from './context.ts';
+import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
 import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, type PlannedTurn } from './plan.ts';
 import { PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
@@ -42,7 +42,40 @@ export interface CoordinatorOptions {
   maxInputChars?: number;
   maxReplyChars?: number;
   now?: () => Date;
+  /**
+   * Called at the start of every coordinator transaction, inside it (Assignment 007A, A-039-02).
+   * The application passes InstanceLease.assertHeld so that an instance that lost the database
+   * lease never writes again, restart recovery included. Throwing aborts the transaction.
+   */
+  instanceGuard?: () => void;
+  /**
+   * Receives an error thrown by background work (the run loop or a settlement recorded after Stop or a
+   * deadline), for example instance_lost once another instance took the lease (007A). Without it the
+   * error stays an unhandled rejection, as in M1.
+   */
+  onBackgroundError?: (e: unknown) => void;
 }
+
+/** What a discussion would share, computed by the same rules as start-run without starting anything (007A). */
+export type StartPreview =
+  | {
+      ok: true;
+      mode: 'ask' | 'council';
+      provider: ProviderId | null;
+      attemptLimit: number;
+      /** Reasons a start would be refused right now (the preview itself is still shown). */
+      blockers: { code: string; message: string; runId?: string }[];
+      context: { messageId: string; seq: number; author: 'human' | ProviderId; text: string }[];
+      question: string;
+      plan: { turn: number; speaker: ProviderId; role: string; sees: number[]; instruction: string }[];
+      /** The exact text the first speaker would receive (turn 1; first-round Council turns receive the same shared content). */
+      firstTurnInput: string;
+      sharedChars: number;
+      maxInputChars: number;
+      omittedHistory: number;
+      tooLarge: string | null;
+    }
+  | { ok: false; code: string; message: string };
 
 export type CommandResult =
   | { ok: true; channelId?: string; messageId?: string; runId?: string; note?: string }
@@ -74,6 +107,8 @@ export class Coordinator {
   private readonly maxReplyChars: number | undefined;
   private readonly now: () => Date;
   private readonly policy: IntegrityPolicy = 'simulated';
+  private readonly instanceGuard: (() => void) | undefined;
+  private readonly onBackgroundError: ((e: unknown) => void) | undefined;
   private readonly listeners = new Set<(e: RunEvent) => void>();
   private pendingEmit: RunEvent[] = [];
   private active: ActiveAttempt | null = null;
@@ -95,6 +130,8 @@ export class Coordinator {
     this.maxInputChars = opts.maxInputChars;
     this.maxReplyChars = opts.maxReplyChars;
     this.now = opts.now ?? (() => new Date());
+    this.instanceGuard = opts.instanceGuard;
+    this.onBackgroundError = opts.onBackgroundError;
     this.recoverAfterRestart();
   }
 
@@ -133,6 +170,10 @@ export class Coordinator {
       switch (cmd.kind) {
         case 'create-channel':
           return this.createChannel(cmd.name);
+        case 'rename-channel':
+          return this.renameChannel(cmd.channelId, cmd.name);
+        case 'delete-channel':
+          return this.deleteChannel(cmd.channelId, cmd.confirmName);
         case 'post-message':
           return this.postMessage(cmd);
         case 'start-run':
@@ -152,14 +193,127 @@ export class Coordinator {
       // Database constraints are the last line of defence (one active run, unique request IDs...).
       if (/UNIQUE constraint failed: index 'runs_one_active'/.test(msg)) return { ok: false, code: 'run_active', message: 'another discussion run is active' };
       if (/UNIQUE constraint failed: (runs\.request_id|messages\.request_id)/.test(msg)) return { ok: false, code: 'duplicate_request', message: 'this request was already submitted' };
+      if (/UNIQUE constraint failed: channels\.name/.test(msg)) return { ok: false, code: 'channel_exists', message: 'a channel with this name already exists' };
+      if (typeof (e as { code?: unknown }).code === 'string' && (e as { code: string }).code === 'instance_lost') return { ok: false, code: 'instance_lost', message: msg };
       return { ok: false, code: 'rejected', message: msg };
     }
   }
 
   private createChannel(name: string): CommandResult {
     if (store.channelByName(this.db, name) !== undefined) return { ok: false, code: 'channel_exists', message: `channel "${name}" already exists` };
-    const ch = store.insertChannel(this.db, name, this.iso());
+    const ch = this.tx(() => store.insertChannel(this.db, name, this.iso()));
     return { ok: true, channelId: ch.id };
+  }
+
+  private renameChannel(channelId: string, name: string): CommandResult {
+    const ch = store.channel(this.db, channelId);
+    if (ch === undefined) return { ok: false, code: 'unknown_channel', message: 'unknown channel' };
+    if (ch.name === name) return { ok: true, channelId, note: 'name unchanged' };
+    const other = store.channelByName(this.db, name);
+    if (other !== undefined) return { ok: false, code: 'channel_exists', message: `channel "${name}" already exists` };
+    this.tx(() => {
+      this.db.prepare('UPDATE channels SET name = ? WHERE id = ?').run(name, channelId);
+    });
+    return { ok: true, channelId };
+  }
+
+  /**
+   * Removes a channel and everything recorded in it from the local database (007A). Refused while one
+   * of its runs is active or while an adapter call of one of its runs has not settled. Deleting local
+   * history does not remove copies a provider may keep.
+   */
+  private deleteChannel(channelId: string, confirmName: string): CommandResult {
+    const ch = store.channel(this.db, channelId);
+    if (ch === undefined) return { ok: false, code: 'unknown_channel', message: 'unknown channel' };
+    if (confirmName !== ch.name) return { ok: false, code: 'confirmation_mismatch', message: 'type the channel name exactly to confirm deletion' };
+    const runs = store.runs(this.db, channelId);
+    const active = runs.find((r) => (['running', 'paused', 'stopping'] as RunStatus[]).includes(r.status));
+    if (active !== undefined) return { ok: false, code: 'run_active', message: 'this channel has an active discussion; stop it before deleting the channel', runId: active.id };
+    // A-040-02: an interrupted discussion must be reviewed (acknowledge-interrupted) before its history can go.
+    const unreviewed = runs.find((r) => r.status === 'interrupted' && r.reviewed_at === null);
+    if (unreviewed !== undefined) return { ok: false, code: 'review_required', message: 'this channel has an interrupted discussion that has not been reviewed; review it before deleting the channel', runId: unreviewed.id };
+    const runIds = new Set(runs.map((r) => r.id));
+    for (const attemptId of this.unsettled.keys()) {
+      const a = store.attempt(this.db, attemptId);
+      if (a !== undefined && runIds.has(a.run_id)) return { ok: false, code: 'blocked_unresolved_work', message: 'provider work in this channel has not settled yet; try again when it has', runId: a.run_id };
+    }
+    this.tx(() => {
+      this.db.prepare('INSERT INTO channel_deletions (channel_id) VALUES (?)').run(channelId);
+      const inChannel = 'SELECT id FROM runs WHERE channel_id = ?';
+      this.db.prepare(`DELETE FROM run_events WHERE run_id IN (${inChannel})`).run(channelId);
+      this.db.prepare(`DELETE FROM run_context WHERE run_id IN (${inChannel})`).run(channelId);
+      this.db.prepare(`DELETE FROM attempts WHERE run_id IN (${inChannel})`).run(channelId);
+      this.db.prepare('DELETE FROM messages WHERE channel_id = ?').run(channelId);
+      this.db.prepare('DELETE FROM runs WHERE channel_id = ?').run(channelId);
+      this.db.prepare('DELETE FROM channels WHERE id = ?').run(channelId);
+      this.db.prepare('DELETE FROM channel_deletions WHERE channel_id = ?').run(channelId);
+    });
+    return { ok: true, channelId };
+  }
+
+  /**
+   * Read-only preview of a start-run (007A): validates the same fields, applies the same context rules
+   * and reports the same blockers, and renders the first turn's exact input. Never starts anything.
+   */
+  previewStart(input: unknown): StartPreview {
+    let cmd: Command;
+    try {
+      const o = (typeof input === 'object' && input !== null && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+      const allowed = ['channelId', 'mode', 'provider', 'question', 'contextMessageIds'];
+      for (const k of Object.keys(o)) if (!allowed.includes(k)) throw new CommandError('invalid_command', `unexpected field "${k}"`);
+      cmd = parseCommand({ ...o, kind: 'start-run', actor: 'human', requestId: 'preview-only' });
+    } catch (e) {
+      if (e instanceof CommandError) return { ok: false, code: e.code, message: e.message };
+      throw e;
+    }
+    if (cmd.kind !== 'start-run') return { ok: false, code: 'invalid_command', message: 'not a start-run' };
+    if (store.channel(this.db, cmd.channelId) === undefined) return { ok: false, code: 'unknown_channel', message: 'unknown channel' };
+    const blockers: { code: string; message: string; runId?: string }[] = [];
+    const active = store.activeRun(this.db);
+    if (active !== undefined) blockers.push({ code: 'run_active', message: 'another discussion run is active', runId: active.id });
+    if (this.unsettled.size > 0) blockers.push({ code: 'blocked_unresolved_work', message: 'earlier provider work has not settled; no new launch until it does' });
+    const unreviewed = store.unreviewedInterrupted(this.db);
+    if (unreviewed.length > 0) blockers.push({ code: 'review_required', message: 'an interrupted run needs review before a new run', runId: unreviewed[0]!.id });
+    const context = [];
+    for (const id of cmd.contextMessageIds) {
+      const m = store.message(this.db, id);
+      if (m === undefined || m.channel_id !== cmd.channelId) return { ok: false, code: 'invalid_context', message: 'every selected message must exist in this channel' };
+      context.push(m);
+    }
+    context.sort((a, b) => a.seq - b.seq);
+    const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
+    const maxInputChars = this.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
+    let firstTurnInput = '';
+    let sharedChars = 0;
+    let omittedHistory = 0;
+    let tooLarge: string | null = null;
+    try {
+      const built = buildTurnInput({
+        runId: 'preview', mode: cmd.mode, planned: plan[0]!, totalTurns: plan.length,
+        frozen: context.map((m) => ({ messageId: m.id, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
+        question: { messageId: 'preview-question', text: cmd.question }, eligible: [], maxChars: maxInputChars,
+      });
+      firstTurnInput = built.prompt;
+      sharedChars = built.items.reduce((n, i) => n + i.text.length, 0);
+      omittedHistory = built.omittedHistory;
+    } catch (e) {
+      if (!(e instanceof InputTooLargeError)) throw e;
+      tooLarge = e.message;
+      blockers.push({ code: 'input_too_large', message: e.message });
+    }
+    return {
+      ok: true, mode: cmd.mode, provider: cmd.mode === 'ask' ? cmd.provider! : null,
+      attemptLimit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT, blockers,
+      context: context.map((m) => ({ messageId: m.id, seq: m.seq, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
+      question: cmd.question,
+      plan: plan.map((p) => ({ turn: p.turn, speaker: p.speaker, role: p.role, sees: [...p.sees], instruction: p.instruction })),
+      firstTurnInput, sharedChars, maxInputChars, omittedHistory, tooLarge,
+    };
+  }
+
+  /** Attempt IDs whose adapter call has not settled (read-only view for the interface). */
+  unsettledAttemptIds(): string[] {
+    return [...this.unsettled.keys()];
   }
 
   private postMessage(cmd: Extract<Command, { kind: 'post-message' }>): CommandResult {
@@ -285,7 +439,7 @@ export class Coordinator {
 
   private launch(runId: string): void {
     if (this.drives.has(runId)) return;
-    const p = this.drive(runId).finally(() => this.drives.delete(runId));
+    const p = this.background(this.drive(runId)).finally(() => this.drives.delete(runId));
     this.drives.set(runId, p);
   }
 
@@ -376,10 +530,10 @@ export class Coordinator {
     const call: Promise<Settlement> = (async () => adapter.invoke({
       attemptId, runId: run.id, mode: run.mode, turn: planned.turn, role: planned.role, prompt: input.prompt, items: input.items, deadlineMs, signal: controller.signal,
     }))().then((result): Settlement => ({ kind: 'result', result }), (e: unknown): Settlement => ({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
-    const tracked = call.then((s) => {
+    const tracked = this.background(call.then((s) => {
       this.unsettled.delete(attemptId);
       if (decided) this.recordAfterDecision(run.id, attemptId, s);
-    });
+    }));
     this.unsettled.set(attemptId, tracked);
     const aborted = new Promise<Settlement>((resolve) => {
       if (controller.signal.aborted) resolve({ kind: 'aborted' });
@@ -535,6 +689,11 @@ export class Coordinator {
 
   // ---------------------------------------------------------------- helpers
 
+  private background(p: Promise<void>): Promise<void> {
+    const report = this.onBackgroundError;
+    return report === undefined ? p : p.catch(report);
+  }
+
   private iso(): string {
     return this.now().toISOString();
   }
@@ -548,7 +707,10 @@ export class Coordinator {
     const before = this.pendingEmit.length;
     let r: T;
     try {
-      r = transaction(this.db, fn);
+      r = transaction(this.db, () => {
+        this.instanceGuard?.();
+        return fn();
+      });
     } catch (e) {
       this.pendingEmit.length = before;
       throw e;

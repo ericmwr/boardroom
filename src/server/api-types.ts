@@ -1,0 +1,160 @@
+/**
+ * JSON shapes of the local application API (Assignment 007A, M3).
+ *
+ * Shared by the server (src/server/) and the browser client (web/src/), so this
+ * file imports nothing. Everything here is a read model of stored state; the
+ * browser never decides turn order, budgets or eligibility.
+ */
+
+export type ApiProviderId = 'codex' | 'claude' | 'grok';
+export type ApiRunStatus = 'running' | 'paused' | 'stopping' | 'completed' | 'incomplete' | 'cancelled' | 'interrupted';
+export type ApiTurnRole = 'ask' | 'independent' | 'critique' | 'rebuttal' | 'summary';
+
+export interface ApiSession {
+  /** Sent back in the X-Boardroom-CSRF header with every command. */
+  csrf: string;
+  instanceId: string;
+  userName: string;
+  /** Always true in this version: every provider is a simulation. */
+  simulated: true;
+  version: string;
+  providers: ApiProvider[];
+  limits: { maxTextChars: number; maxContextMessages: number };
+}
+
+export interface ApiProvider {
+  id: ApiProviderId;
+  label: string;
+  available: boolean;
+  simulated: boolean;
+  /** Plain-language reason when unavailable. */
+  reason: string | null;
+}
+
+export interface ApiChannelSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  messageCount: number;
+  runCount: number;
+  lastActivityAt: string;
+  hasActiveRun: boolean;
+}
+
+export interface ApiRecentRun {
+  id: string;
+  channelId: string;
+  channelName: string;
+  title: string;
+  mode: 'ask' | 'council';
+  status: ApiRunStatus;
+  createdAt: string;
+}
+
+export interface ApiAppState {
+  instanceId: string;
+  channels: ApiChannelSummary[];
+  recentRuns: ApiRecentRun[];
+  activeRun: { id: string; channelId: string; status: ApiRunStatus } | null;
+  reviewRequired: { id: string; channelId: string }[];
+  unresolvedWork: boolean;
+}
+
+export interface ApiMessage {
+  id: string;
+  seq: number;
+  authorKind: 'human' | 'agent';
+  provider: ApiProviderId | null;
+  text: string;
+  runId: string | null;
+  attemptId: string | null;
+  simulated: boolean;
+  createdAt: string;
+  /** Set on a human message that is the question of a run. */
+  questionOf: string | null;
+}
+
+export type ApiTurnState = 'completed' | 'active' | 'pending' | 'failed';
+
+export interface ApiAttempt {
+  id: string;
+  attemptNo: number;
+  turn: number;
+  speaker: ApiProviderId;
+  role: ApiTurnRole;
+  status: 'dispatched' | 'settled';
+  outcome: string | null;
+  eligible: boolean;
+  reason: string | null;
+  messageId: string | null;
+  lateResultRejected: boolean;
+  dispatchedAt: string;
+  settledAt: string | null;
+}
+
+export interface ApiPlannedTurn {
+  turn: number;
+  speaker: ApiProviderId;
+  role: ApiTurnRole;
+  sees: number[];
+  state: ApiTurnState;
+}
+
+export interface ApiRun {
+  id: string;
+  channelId: string;
+  mode: 'ask' | 'council';
+  askProvider: ApiProviderId | null;
+  status: ApiRunStatus;
+  statusReason: string | null;
+  pauseRequested: boolean;
+  attemptLimit: number;
+  attemptsUsed: number;
+  attemptsRemaining: number;
+  nextTurn: number;
+  totalTurns: number;
+  questionMessageId: string;
+  question: string;
+  createdAt: string;
+  endedAt: string | null;
+  reviewRequired: boolean;
+  reviewedAt: string | null;
+  plan: ApiPlannedTurn[];
+  attempts: ApiAttempt[];
+  context: { position: number; messageId: string; authorKind: 'human' | 'agent'; provider: ApiProviderId | null; text: string }[];
+  missingTurns: number[];
+}
+
+export interface ApiChannelView {
+  channel: { id: string; name: string; createdAt: string };
+  messages: ApiMessage[];
+  runs: ApiRun[];
+}
+
+export type ApiCommandResult =
+  | { ok: true; channelId?: string; messageId?: string; runId?: string; note?: string }
+  | { ok: false; code: string; message: string; runId?: string };
+
+export type ApiStartPreview =
+  | {
+      ok: true;
+      mode: 'ask' | 'council';
+      provider: ApiProviderId | null;
+      attemptLimit: number;
+      blockers: { code: string; message: string; runId?: string }[];
+      context: { messageId: string; seq: number; author: 'human' | ApiProviderId; text: string }[];
+      question: string;
+      plan: { turn: number; speaker: ApiProviderId; role: string; sees: number[]; instruction: string }[];
+      firstTurnInput: string;
+      sharedChars: number;
+      maxInputChars: number;
+      omittedHistory: number;
+      tooLarge: string | null;
+    }
+  | { ok: false; code: string; message: string };
+
+/** Server-sent event payloads (event name "update"). */
+export type ApiStreamEvent =
+  | { type: 'hello'; instanceId: string }
+  | { type: 'run'; runId: string; channelId: string | null; event: string; seq: number }
+  | { type: 'change'; scope: 'channels' | 'channel'; channelId: string | null };

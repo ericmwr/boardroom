@@ -1,11 +1,26 @@
 # boardroom
 A multi-provider AI collaboration platform enabling structured conversations, independent analysis, debate and coordinated problem-solving between AI agents under human supervision.
 
-> **Status: early development (M1).** The conversation engine runs
-> offline with **simulated** providers only: try `npm ci` then
-> `npm run demo` (Node.js 24). There is no real provider integration, no
-> UI and no installer yet. The repository also holds the M0A feasibility
-> tools. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+> **Status: early development (M3 in review).** A local browser
+> application runs with **simulated** providers only. There is no real
+> provider integration and no installer yet. See
+> [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## Running the local application (Windows, simulated providers)
+
+Requires Node.js 24. In a terminal in the repository folder:
+
+1. `npm.cmd ci` (once)
+2. `npm.cmd run boardroom:install` (once, and after updates; installs and
+   builds the browser client in `web/`)
+3. `npm.cmd run boardroom`
+4. Open the **launch link** the terminal prints (once per browser). The
+   application then lives at `http://127.0.0.1:4800/`.
+5. Press Ctrl+C in the terminal to stop it.
+
+Discussions are stored in `data/boardroom.sqlite`. Only this computer can
+reach the application, and starting it never calls a provider.
+`npm run demo` still runs the M1 terminal demonstration.
 
 ## Overview
 
@@ -40,10 +55,10 @@ first release (M5, post-MVP).
 
 | Item | State |
 |---|---|
-| Phase | M0 technical feasibility |
-| Current milestone | M0A — Offline feasibility and safety testing (in progress; pending Windows verification) |
+| Phase | M3 user interface (in review); M1 engine accepted and merged |
+| Current milestone | M3 — local browser application, simulated providers only (Assignment 007A) |
 | Master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline; [Boardroom-v0.2.md](Boardroom-v0.2.md) kept as history |
-| Application | Not implemented |
+| Application | Local browser application with simulated providers |
 | Provider feasibility | Unverified for all three providers |
 
 ## Proposed architecture
@@ -110,8 +125,8 @@ npm run verify:windows  # all of the above in one run, with a consolidated sanit
 
 ## Current limitations
 
-- No application code exists. Only the M0A feasibility tools can be
-  run.
+- The application runs with simulated providers only; real provider
+  integration (M2) is not implemented.
 - Whether each provider permits personal scripted use of its client
   under an individual plan, and how each handles billing, is not yet
   verified.

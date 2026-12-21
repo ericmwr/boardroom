@@ -16,6 +16,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { Coordinator, type RunEvent } from '../coordinator.ts';
 import { openDatabase, type Db } from '../db.ts';
+import { acquireInstanceLease, InstanceActiveError, type InstanceLease } from '../instance-lease.ts';
 import { planFor } from '../plan.ts';
 import { PAINTING_EXAMPLE } from '../providers/fixtures.ts';
 import { PROVIDER_LABELS, isProviderId, type ProviderId } from '../providers/contract.ts';
@@ -61,7 +62,22 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const control = newSimulationControl({ delayMs: intOption(args, '--delay-ms', 900), lateMs: 3000 });
   const db = openDatabase(dbPath);
-  const coordinator = new Coordinator({ db, adapters: simulatedAdapters(control), turnDeadlineMs: intOption(args, '--turn-deadline-ms', 15_000) });
+  // 007A (A-039-02): own the database before restart recovery; a running browser application keeps it.
+  let lease: InstanceLease;
+  try {
+    lease = acquireInstanceLease(db, { label: 'terminal demo' });
+  } catch (e) {
+    if (e instanceof InstanceActiveError) {
+      process.stdout.write('Another Boardroom instance owns this database. Close it first, or use --db with another file. Nothing was changed.\n');
+      db.close();
+      process.exitCode = 2;
+      return;
+    }
+    throw e;
+  }
+  const renewal = setInterval(() => lease.renew(), Math.floor(lease.ttlMs / 3));
+  renewal.unref();
+  const coordinator = new Coordinator({ db, adapters: simulatedAdapters(control), turnDeadlineMs: intOption(args, '--turn-deadline-ms', 15_000), instanceGuard: () => lease.assertHeld() });
   const out = (s = ''): void => void process.stdout.write(`${s}\n`);
 
   out('Boardroom M1 demo: offline conversation engine with SIMULATED providers.');
@@ -156,6 +172,7 @@ async function main(): Promise<void> {
         case 'exit':
           rl.close();
           if (store.activeRun(db)?.status === 'running' || store.activeRun(db)?.status === 'stopping') out('A discussion is still running; it will be marked interrupted on the next start.');
+          lease.release();
           db.close();
           process.exit(0);
         case 'channels':
@@ -250,6 +267,8 @@ async function main(): Promise<void> {
     await coordinator.settled(r.id);
   }
   await coordinator.quiesce();
+  clearInterval(renewal);
+  lease.release();
   db.close();
 }
 

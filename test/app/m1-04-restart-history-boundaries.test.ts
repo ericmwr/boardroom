@@ -71,7 +71,7 @@ test('M1-41 history persists across restarts; reopening and reading never starts
     assert.equal(store.run(db, runId)!.status, 'completed');
     await coord.quiesce();
     assert.equal(control.calls.length, 0, 'no model call while idle or on reconnect');
-    assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1]);
+    assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), MIGRATIONS.map((m) => m.version));
     db.close();
   } finally {
     t.cleanup();
