@@ -24,14 +24,22 @@ import { Blocked, type CaseContext, expect, type NativeCase } from '../support/c
 import { type DescriptorName, descriptor } from '../support/descriptors.ts';
 import { exclusiveWrite } from '../support/exclusive-file.ts';
 import { requireTier } from '../support/gate.ts';
+import { evaluateInheritedFile } from '../support/file-inheritance.ts';
+import { describeProbeEntry, type ProbeEntryReading, readProbeEntry } from '../support/probe-entry.ts';
 import { chainIdentities, currentToken, type DirectRun, productionLauncher, runHelperDirect, runProbe, sleep, testVariantLauncher } from '../support/native-env.ts';
 
-/** Access list of a folder or (fileAcl) a file, from one probe run. */
-export async function sddlOf(p: string, file = false): Promise<{ sddl: string | null; attributes: number | null; error: string | null; token: TokenInfo | null }> {
+/**
+ * Access list of a folder or (fileAcl) a file, from one probe run.
+ * 005B.3F.4A: `reading` says why an access list is missing (probe failed,
+ * section incomplete, entry refused by the parser, entry error), so a probe
+ * result problem is never reported as an inheritance finding; its
+ * description is sanitized (fixed words, codes and counts only).
+ */
+export async function sddlOf(p: string, file = false): Promise<{ sddl: string | null; attributes: number | null; error: string | null; token: TokenInfo | null; reading: ProbeEntryReading }> {
   const nodes = buildProbeTree([file ? { path: p, api: path.win32, caseInsensitive: true, acl: 'none', fileAcl: true } : { path: p, api: path.win32, caseInsensitive: true, acl: 'leaf' }]);
   const sec = await runProbe(nodes, `${p.slice(0, 2)}\\`);
-  const r = sec?.paths[nodes.length - 1] ?? null;
-  return { sddl: r?.sddl ?? null, attributes: r?.attributes ?? null, error: r?.error ?? (sec === null ? 'probe-failed' : null), token: sec?.token ?? null };
+  const reading = readProbeEntry(sec, nodes.length - 1);
+  return { sddl: reading.sddl, attributes: reading.attributes, error: reading.error ?? (reading.status === 'acl-read' || reading.status === 'no-acl' ? null : reading.status), token: sec?.token ?? null, reading };
 }
 
 function blockedIfNotStarted(run: DirectRun): void {
@@ -105,9 +113,17 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       if (!at.ok) throw new Error(`attempts\\: ${at.reason}`);
       const f = b.createFile('w02\\attempts\\usability-check.txt', exclusiveWrite('usability check\n'));
       if (!f.ok) throw new Error(`file: ${f.reason}`);
-      const bAt = evaluateInheritedContract('B', (await sddlOf(b.abs('w02\\attempts'))).sddl, { token });
-      const cFile = evaluateInheritedContract('C', (await sddlOf(b.abs('w02\\attempts\\usability-check.txt'), true)).sddl, { token });
-      ctx.note(`contract B (attempts\\) ${bAt.outcome}; contract C (file) ${cFile.outcome}`);
+      const atProbe = await sddlOf(b.abs('w02\\attempts'));
+      const fileProbe = await sddlOf(b.abs('w02\\attempts\\usability-check.txt'), true);
+      // 005B.3F.4A (A-034-01): a missing probe result is reported as such, never as an inheritance finding.
+      ctx.note(`probe: attempts\\ ${describeProbeEntry(atProbe.reading)}; file ${describeProbeEntry(fileProbe.reading)}`);
+      expect(atProbe.reading.status === 'acl-read' && fileProbe.reading.status === 'acl-read', 'the probe did not return both access lists (a probe result problem, not an inheritance finding)');
+      const bAt = evaluateInheritedContract('B', atProbe.sddl, { token });
+      // F-3F4A-1: the file is judged by the file rule (inherited entries on a file carry ID only); the folder rule needs OICI.
+      const cFile = evaluateInheritedFile(fileProbe.sddl, { token });
+      ctx.note(`contract B (attempts\\) ${bAt.outcome}; contract C file rule (file) ${cFile.outcome}`);
+      if (bAt.outcome !== 'MET') ctx.note(`contract B findings: ${bAt.findings.join(' ')} entries: ${bAt.entries.map((e) => `${e.principal} ${e.type} ${e.rights} ${e.flags || '-'}`).join('; ')}`);
+      if (cFile.outcome !== 'MET') ctx.note(`file rule findings: ${cFile.findings.join(' ')} entries: ${cFile.entries.join('; ')}`);
       expect(bAt.outcome === 'MET' && cFile.outcome === 'MET', 'the children did not inherit exactly the three entries');
       expect(fs.readFileSync(b.abs('w02\\attempts\\usability-check.txt'), 'utf8') === 'usability check\n', 'the file could not be read back');
       return { outcome: 'PASS' };
@@ -221,10 +237,17 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
         if (!at.ok) throw new Error(at.reason);
         const f = b.createFile(`${name}\\attempts\\f.txt`, exclusiveWrite('x'));
         if (!f.ok) throw new Error(f.reason);
-        const cb = evaluateInheritedContract('B', (await sddlOf(b.abs(`${name}\\attempts`))).sddl, { token });
-        const cc = evaluateInheritedContract('C', (await sddlOf(b.abs(`${name}\\attempts\\f.txt`), true)).sddl, { token });
-        ctx.note(`${d}: children contract B ${cb.outcome}, C ${cc.outcome}`);
-        if (d === 'extra-users-read') expect(cb.outcome === 'NOT_MET' && cc.outcome === 'NOT_MET', `${d}: children did not fail contracts B and C`);
+        const atProbe = await sddlOf(b.abs(`${name}\\attempts`));
+        const fileProbe = await sddlOf(b.abs(`${name}\\attempts\\f.txt`), true);
+        ctx.note(`${d}: probe attempts\\ ${describeProbeEntry(atProbe.reading)}; file ${describeProbeEntry(fileProbe.reading)}`);
+        const cb = evaluateInheritedContract('B', atProbe.sddl, { token });
+        // F-3F4A-1: the file rule for the file (see file-inheritance.ts).
+        const cc = evaluateInheritedFile(fileProbe.sddl, { token });
+        ctx.note(`${d}: children contract B ${cb.outcome}, C file rule ${cc.outcome}`);
+        if (d === 'extra-users-read') {
+          expect(atProbe.reading.status === 'acl-read' && fileProbe.reading.status === 'acl-read', `${d}: the probe did not return both access lists (a probe result problem, not an inheritance finding)`);
+          expect(cb.outcome === 'NOT_MET' && cc.outcome === 'NOT_MET', `${d}: children did not fail contracts B and C`);
+        }
       }
       return { outcome: 'PASS' };
     },

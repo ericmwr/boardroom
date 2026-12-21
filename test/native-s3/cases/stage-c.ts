@@ -135,7 +135,8 @@ export const STAGE_C_CASES: readonly NativeCase[] = [
       ctx.process('test-variant helper (released without go)', run.exitCode !== null);
       const l = live as Awaited<ReturnType<typeof TEST_PROCESS_ORACLE.query>> | null;
       ctx.note(`query while waiting: ${l === null ? 'none' : l.kind}${l !== null && l.kind === 'process' ? (l.creationTime === reported ? ' (creation time equals the ready line)' : ' (creation time DIFFERS from the ready line)') : ''}`);
-      ctx.note(`helper exit ${String(run.exitCode)}; streams ${run.completion}`);
+      // 005B.3F.4A: the documented answer to input closed without go (PROTOCOL.md H5: not-authorized eof, exit 3) is read and recorded; observation only, no new pass condition.
+      ctx.note(`helper exit ${String(run.exitCode)}; not-authorized answer ${run.notAuthorized ?? 'not read'}; streams ${run.completion}`);
       expect(l !== null && l.kind === 'process' && l.creationTime === reported, 'the live helper was not reported with the creation time it announced');
       await sleep(500);
       const gone = await TEST_PROCESS_ORACLE.query(run.pid!);

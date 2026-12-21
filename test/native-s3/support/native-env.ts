@@ -27,10 +27,10 @@ import { fileURLToPath } from 'node:url';
 import { createEnvView } from '../../../src/readiness/env-access.ts';
 import { buildProbeTree, type ProbeNode, type ProbeTarget } from '../../../src/readiness/fs-guard.ts';
 import { evaluateJournalEvidence, planJournal, probeContractJ } from '../../../src/readiness/journal-evidence.ts';
-import { buildProbeInvocation, createWindowsProbe, defaultRunner, type MetadataProbe, parseProbeOutput, type SecurityProbeResult, windowsPowerShellPathFor } from '../../../src/readiness/metadata-probe.ts';
+import { buildProbeInvocation, createWindowsProbe, defaultRunner, type MetadataProbe, type ProcessRunner, type SecurityProbeResult, windowsPowerShellPathFor } from '../../../src/readiness/metadata-probe.ts';
 import { NATIVE_WORK_ROOT_IO, prepareWorkRoot } from '../../../src/readiness/work-root.ts';
 import { ancestorIdentityFromStats } from '../../../src/workroot/file-identity.ts';
-import { authorizationFrame, awaitExit, type HelperLauncher, type HelperResult, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS, STREAM_COMPLETION_MS, type HelperReady } from '../../../src/workroot/helper-protocol.ts';
+import { authorizationFrame, awaitExit, HELPER_PROTOCOL, type HelperLauncher, type HelperResult, parseReady, parseResult, READY_TIMEOUT_MS, RESULT_TIMEOUT_MS, STREAM_COMPLETION_MS, type HelperReady } from '../../../src/workroot/helper-protocol.ts';
 import { createProductionHelperLauncher, createTestVariantHelperLauncher, type TestVariantOptions } from '../../../src/workroot/helper-native.ts';
 import { buildWorkRootPorts, NODE_WORK_ROOT_WRITE_IO, type WorkRootWriteIo } from '../../../src/workroot/integration.ts';
 import { FileJournalStore, type JournalFsOps, NODE_JOURNAL_FS } from '../../../src/workroot/journal-file.ts';
@@ -48,6 +48,7 @@ import { NATIVE_DESCRIPTORS } from './descriptors.ts';
 import { ancestorIdentitiesOf, type ContainerCleanup, type ContainerPorts, type ContainerRemovePorts, type InventoryPorts, listOwnContainer, type PrivateCreation, type RunContainer } from './container.ts';
 import { guardDescriptor } from './descriptor-guard.ts';
 import { exclusiveCreate, identityOfStats, writeAll } from './exclusive-file.ts';
+import { parseNativeProbeSection } from './probe-entry.ts';
 import { childProcessTracked, currentLedger, helperSessionTracked, oracleTracked, trackedLauncher, type TrackedProcess } from './processes.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -57,14 +58,22 @@ export const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
 
 const systemRoot = (): string => process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows';
 
-/** One run of the read-only probe script on a tree of nodes (never through createWindowsProbe's production request validation: fixture-rooted trees). */
-export async function runProbe(nodes: ProbeNode[], volumeRoot: string | null): Promise<SecurityProbeResult | null> {
+/**
+ * One run of the read-only probe script on a tree of nodes (never through
+ * createWindowsProbe's production request validation: fixture-rooted trees).
+ * A-034-01 (005B.3F.4A): the output is read with both expectation arrays of
+ * the request (directory `acl` and file `fileAcl`), exactly as the
+ * production probe reads it; before, the file expectations were dropped and
+ * a requested file access list was refused as unexpected. `runner` is
+ * injectable for the cloud regressions only (s39); the native cases use the
+ * default.
+ */
+export async function runProbe(nodes: ProbeNode[], volumeRoot: string | null, runner: ProcessRunner = defaultRunner): Promise<SecurityProbeResult | null> {
   if (nodes.length === 0) return { token: null, volume: null, paths: [], error: null };
   const inv = buildProbeInvocation({ systemRoot: systemRoot(), parentEnv: process.env }, [], { nodes, volumeRoot });
-  const r = await defaultRunner(inv.executable, inv.args, inv.env, 120_000);
+  const r = await runner(inv.executable, inv.args, inv.env, 120_000);
   if (r.code !== 0 || r.spawnError !== null) return null;
-  const out = parseProbeOutput(r.stdout, 0, nodes.length, nodes.map((n) => n.acl));
-  return out.security ?? null;
+  return parseNativeProbeSection(r.stdout, nodes);
 }
 
 /** Facts of a set of paths from one probe run (attributes for all; access list where `acl`). */
@@ -218,6 +227,33 @@ export interface DirectRun {
   exitCode: number | null;
   completion: string;
   pid: number | null;
+  /**
+   * 005B.3F.4A (W30 observation): only when input was closed without go.
+   * The helper's documented answer (PROTOCOL.md H5 and section 8: a
+   * `not-authorized` line, exit 3) is read and classified here, so it is no
+   * longer left unread and reported by the stream check as
+   * `unexpected-output`. Values: a not-authorized reason, `unrecognized
+   * line`, or `no line (<kind>)`. Null when go was sent.
+   */
+  notAuthorized: string | null;
+}
+
+export const NOT_AUTHORIZED_REASONS = ['eof', 'incomplete', 'malformed', 'input-error', 'stdin-not-pipe'] as const;
+
+/** Strict reading of the helper's not-authorized line (PROTOCOL.md section 6); null for anything else. */
+export function parseNotAuthorizedLine(text: string): (typeof NOT_AUTHORIZED_REASONS)[number] | null {
+  let o: unknown;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof o !== 'object' || o === null || Array.isArray(o)) return null;
+  const r = o as Record<string, unknown>;
+  const keys = Object.keys(r);
+  if (keys.length !== 3 || !['protocol', 'phase', 'reason'].every((k) => keys.includes(k))) return null;
+  if (r.protocol !== HELPER_PROTOCOL || r.phase !== 'not-authorized') return null;
+  return typeof r.reason === 'string' && (NOT_AUTHORIZED_REASONS as readonly string[]).includes(r.reason) ? (r.reason as (typeof NOT_AUTHORIZED_REASONS)[number]) : null;
 }
 
 /**
@@ -226,7 +262,7 @@ export interface DirectRun {
  * authorizing (S3-W30); `beforeGo` runs while the helper waits.
  */
 export async function runHelperDirect(launcher: HelperLauncher, ancestors: AncestorIdentity[] | null, o: { go?: boolean; beforeGo?: (pid: number, ready: HelperReady) => Promise<void>; afterGo?: () => Promise<void> } = {}): Promise<DirectRun> {
-  const out: DirectRun = { started: false, blocked: null, ready: null, result: null, violation: null, exitCode: null, completion: 'not-run', pid: null };
+  const out: DirectRun = { started: false, blocked: null, ready: null, result: null, violation: null, exitCode: null, completion: 'not-run', pid: null, notAuthorized: null };
   const s = await launcher.spawn();
   out.pid = s.spawnedPid;
   rememberOwnPid(s.spawnedPid);
@@ -253,6 +289,9 @@ export async function runHelperDirect(launcher: HelperLauncher, ancestors: Ances
   if (o.beforeGo !== undefined) await o.beforeGo(out.ready.pid, out.ready);
   if (o.go === false || ancestors === null) {
     await s.closeInput();
+    // 005B.3F.4A: read the documented not-authorized answer instead of leaving it unread.
+    const na = await s.readLine(RESULT_TIMEOUT_MS);
+    out.notAuthorized = na.kind === 'line' ? (parseNotAuthorizedLine(na.text) ?? 'unrecognized line') : `no line (${na.kind})`;
   } else {
     const frame = authorizationFrame(ancestors);
     if (frame === null) throw new Error('the ancestor chain cannot be stated as an authorization frame');
