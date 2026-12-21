@@ -8,6 +8,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.3I — Windows CI acceptance and native verification preparation (documentation only, new PR from `5e54089`)
+
+Recorded: PR #21 merged by Eric (2026-12-20 23:59 UTC, `5e54089`) and
+accepted. Windows CI Run 3 (`50698194444`, job `156440765519`, revision
+`5e54089`; GitHub-hosted, elevated) inspected directly: M0A 161/148/0/13,
+readiness 318/313/0/5, S3 859/852/0/7, CI 14/14 (1,327 passed, 0
+failed, 25 skipped), postconditions held; R30 resolved the `LA` alias
+with a consistent numeric view. A-032-02 and A-033-01 to A-033-03
+resolved within their scope; the Windows offline CI regression baseline
+technically accepted by the Architect. Record:
+`docs/milestones/005B.3F.3I-ci-acceptance-and-native-preparation.md`.
+
+Changed:
+- `docs/milestones/005B.3E-S3.4-windows-verification-guide.md` rewritten
+  as the one authoritative native procedure (Windows PowerShell 5.1,
+  `npm.cmd`, working-directory check, output folder, evidence locations,
+  expected results, exit codes, STOP points; steps 0 to 9 from download
+  to stage E); history kept in its Appendix B. Corrected: stage C sets
+  the private descriptor at creation under design R (it was described
+  as "no permission setting").
+- Owner decision package: D-7 and D-8 / E-2 (ii) re-issued copy-ready,
+  bound to fingerprint `49b827fffc38c161` (224 files), test-variant
+  helper `7c2778fb…`, production helper `9cf14bee…` and launcher
+  `85abf9ff…`, accounting for the 20 acknowledged `%TEMP%` names;
+  **not approved**. Earlier drafts marked superseded.
+- Correction notes (F-3F3I-1) in the 005B.3E implementation record and
+  the 005B.3A acceptance matrix; Run 3 added to the Windows CI evidence
+  record; PROJECT_STATUS, ROADMAP and CLAUDE.md updated.
+
+Findings: F-3F3I-1 to F-3F3I-12 (stage C evidence class, legacy tier and
+`%TEMP%` wording in the native suite, C1 authorization, first native run
+of the test-variant helper and of the A-033-01 read path on Eric's PC).
+
+No source, test, dependency or workflow change; fingerprint unchanged.
+No suite run, workflow dispatch, Windows execution, provider command,
+permission change or fixture action.
+
 ### Assignment 005B.3F.3H.1 — Review 033 corrections (PR #21, from `5f405c8`)
 
 Recorded: Grok Review 033 approved (no material findings; R30 kept
