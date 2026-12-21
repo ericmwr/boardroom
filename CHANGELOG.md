@@ -8,6 +8,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 005B.3F.4C.2 — Review 037 clarifications (same PR #25, from `ba15d43`)
+
+Grok Review 037 approves the 4C.1 documentation and recovery design; the
+Architect accepts the direction with two clarifications. Base `fc4cd60`
+and head `ba15d43` verified (no drift). Documentation only; fingerprint
+unchanged `eb87528b14a1811e`.
+
+Added:
+- `docs/reviews/M0B-prep/005B.3F.4C-review-037-record.md`.
+- Investigation record section 15.4 (A-037-02: W24 credited per claim;
+  the `after-go` creation observation only with target present, R2,
+  refusal, no created record and settlement; absent / R1 is a different
+  observation; A only when observed; unobserved claims to Architect
+  disposition) and section 20 (A-037-01: report-generation sanitization
+  versus W19's independent scan versus coverage completeness; expected
+  reports reconciled against W19 coverage before complete sanitization
+  evidence is credited).
+
+Changed:
+- F-3F4C-10 corrected (history kept): Run 2's reports passed
+  generation-time sanitization; only W19's scan was skipped.
+- Sections 15.3 and 17 (stage E and W24 rows), Review 036 record note,
+  PROJECT_STATUS.md, ROADMAP.md, review index.
+
 ### Assignment 005B.3F.4C.1 — Review 036 documentation corrections (same PR #25, from `f1e54a3`)
 
 Grok Review 036 received and reconciled by the Architect (full Grok text
