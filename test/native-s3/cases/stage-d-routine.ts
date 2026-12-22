@@ -4,7 +4,12 @@
  * on fixture work roots with the real ports: the S2 validator and the
  * read-only probe for every observation, the pinned helper, the file
  * journal store on a fixture journal and the named-pipe lock under a
- * fixture-only name: S3-W05, W12, W13, W14, W24, W25, W26, W28, W29.
+ * fixture-only name: S3-W05, W12 (parts b to e), W13, W25, W26, W28, W29
+ * and, always last, W24.
+ *
+ * Assignment 008A (owner decision 4C-4, P-b): W12 part a (exit-after-create)
+ * and W14 (bad-output) are simulation-only; W24 is the only case that
+ * declares a preserved object and runs last (STAGE_D_LAST_CASE; s42).
  *
  * Only the environment anchors are fixture values (implementation record
  * section 5.4): the separation rules are evaluated against a fixture
@@ -23,7 +28,7 @@ import { runWorkRootTransaction, type TransactionResult } from '../../../src/wor
 import { createProductionHelperLauncher, createTestVariantHelperLauncher, type TestVariantOptions } from '../../../src/workroot/helper-native.ts';
 import { Blocked, type CaseContext, expect, HarnessError, type NativeCase } from '../support/case.ts';
 import { currentLedger } from '../support/processes.ts';
-import { runW24Scenario } from '../support/w24-evidence.ts';
+import { claimAssertion, creditW24Claims, runW24Scenario } from '../support/w24-evidence.ts';
 import { requireTier } from '../support/gate.ts';
 import { guardDescriptor } from '../support/descriptor-guard.ts';
 import { adoptWorldObjects, childWorld, registerJournaledRoot, endOwnChild, type FixtureWorld, fixtureReadiness, journalBytes, journalHelperRecords, prepareWorld, queryRecordedHelper, sibling, sleep, startOwnChild, worldPorts } from '../support/native-env.ts';
@@ -87,6 +92,9 @@ function records(w: FixtureWorld): { kinds: string[]; whole: boolean } {
 
 const sha = (b: Buffer | null): string => (b === null ? 'absent' : createHash('sha256').update(b).digest('hex'));
 
+/** 008A (4C-4, P-b): the case that must run last in stage D, and the only one that may declare a preserved object. */
+export const STAGE_D_LAST_CASE = 'S3-W24';
+
 export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
   {
     id: 'S3-W05',
@@ -120,18 +128,13 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
     id: 'S3-W12',
     stage: 'D',
     needsBase: true,
-    mayPreserve: ['w12a'],
     body: async (ctx, base) => {
       requireTier(ctx.auth, 'ec3b');
       const w = await prepareWorld(base!);
-      // (a) exit-after-create (test variant, private): the helper ends right after CreateDirectoryW, with no output.
-      const wa = sibling(w, 'w12a');
-      const ra = await transaction(wa, { variant: 'test', descriptor: 'private', fault: 'exit-after-create' });
-      blockedByPreflight(ra);
-      const rda = await fixtureReadiness(wa);
-      ctx.note(`exit-after-create: ${summary(ra)}; readiness ${rda.status} ${rda.r ?? '-'}`);
-      expect(ra.stop?.cause === 'helper-protocol' || ra.stop?.cause === 'helper-exit-unobserved', 'the missing result was not a protocol stop');
-      expect(rda.r === 'R2' && rda.status === 'EXISTS_NOT_OWNED', 'not classified R2 / EXISTS_NOT_OWNED');
+      // 008A (4C-4, P-b): part (a), the exit-after-create fault, is simulation-only (S3-L07). It left a folder
+      // whose creation the suite cannot prove by design, so it is no longer created natively; nothing here is
+      // declared for preservation.
+      ctx.excluded('part a (exit-after-create, R2 from the disk): moved to simulation by 4C-4 P-b (008A); simulation-only (S3-L07)');
       // (b) to (e): a test-owned writer stops at a named point.
       const points: [string, string, (r: Awaited<ReturnType<typeof fixtureReadiness>>) => boolean][] = [
         ['w12b', 'after-intent', (r) => r.r === 'R1' && r.status === 'ABSENT'],
@@ -194,79 +197,8 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       return { outcome: 'PASS' };
     },
   },
-  {
-    id: 'S3-W14',
-    stage: 'D',
-    needsBase: true,
-    mayPreserve: ['wr'],
-    body: async (ctx, base) => {
-      requireTier(ctx.auth, 'ec3b');
-      const w = await prepareWorld(base!);
-      const r = await transaction(w, { variant: 'test', descriptor: 'private', fault: 'bad-output' });
-      blockedByPreflight(r);
-      const rd = await fixtureReadiness(w);
-      ctx.note(`bad-output: ${summary(r)}; readiness ${rd.status} ${rd.r ?? '-'}`);
-      expect(r.stop?.cause === 'helper-protocol', 'the malformed result was not a protocol stop');
-      expect(!r.appended.some((a) => a.kind === 'workroot-created'), 'a created record was written for an unknown outcome');
-      expect(rd.r === 'R2', 'not classified R2 from the disk');
-      return { outcome: 'PASS' };
-    },
-  },
-  {
-    id: 'S3-W24',
-    stage: 'D',
-    needsBase: true,
-    mayPreserve: ['w24b'],
-    body: async (ctx, base) => {
-      requireTier(ctx.auth, 'ec3b');
-      const w = await prepareWorld(base!);
-      // A-025-08: every claim is an assertion credited only when observed (support/w24-evidence.ts).
-      for (const [name, at] of [['w24a', 'after-helper-record'], ['w24b', 'after-go']] as const) {
-        const ws = sibling(w, name);
-        const recordsBefore = journalHelperRecords(ws).length;
-        const c = startOwnChild(childArgs(ctx, base!, { mode: 'wait-at', at, world: childWorld(ws), helper: { variant: 'test', descriptor: 'private', fault: 'pause-after-pin' } }));
-        const o = childLine(await c.firstLine);
-        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
-        const helpers = journalHelperRecords(ws).slice(recordsBefore);
-        const childEnded = await endOwnChild(c);
-        ctx.process(`writer ended by the test at ${at}`, childEnded);
-        adoptWorldObjects(ws, [name], [c]);
-        const helper = helpers.length === 1 ? helpers[0]! : null;
-        const result = await runW24Scenario(
-          { at, childWaitingAt: typeof o.waiting === 'string' ? o.waiting : null, childEndObserved: childEnded, newHelperRecords: helpers.length },
-          {
-            queryHelper: async () => (helper === null ? { state: 'unknown', how: 'no single helper record' } : queryRecordedHelper(helper)),
-            freshTransaction: async () => {
-              const r = await transaction(ws);
-              blockedByPreflight(r);
-              return { outcome: r.outcome, refusal: r.refusal, r: r.classification?.r ?? null, operation: r.operation, createdRecord: r.appended.some((a) => a.kind === 'workroot-created') };
-            },
-            targetOnDisk: async () => {
-              try {
-                fs.lstatSync(ws.workRoot);
-                return 'present';
-              } catch (e) {
-                return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown';
-              }
-            },
-            pause: (ms) => sleep(ms),
-            now: () => Date.now(),
-          },
-        );
-        for (const st of result.steps) ctx.note(`${at}: ${st}`);
-        for (const a of result.assertions) ctx.assertion(`${at} ${a.id}`, a.status, a.evidence);
-        if (result.verdict === 'UNRESOLVED') {
-          // No cleanup (the ledger keeps it unresolved whatever a later query says), no further native case, a non-passing exit.
-          currentLedger().markUnresolved(`helper of the ${at} scenario`, 'the case could not establish its end (A-025-08 branch C)');
-          ctx.note(`${at}: helper outcome UNRESOLVED: the fixture is preserved untouched and the stage stops`);
-          return { outcome: 'BLOCKED' };
-        }
-        if (result.verdict === 'HARNESS_ERROR') throw new HarnessError(`${at}: ${result.failures.join('; ')}`);
-        if (result.verdict === 'FAIL') throw new Error(`${at}: ${result.failures.join('; ')}`);
-      }
-      return { outcome: 'PASS' };
-    },
-  },
+  // S3-W14 (bad-output fault) has no native case since Assignment 008A (4C-4, P-b): simulation-only (S3-L14; s13, s14).
+  // S3-W24 is the last case of stage D (below, after S3-W29): it is the only case that declares a preserved object.
   {
     id: 'S3-W25',
     stage: 'D',
@@ -364,6 +296,66 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         ctx.note(`${at}: readiness ${rd.status} ${rd.r ?? '-'} ${rd.d ?? '-'}; continuation attempt: ${summary(again)}`);
         expect(rd.status === 'INCOMPLETE' && rd.d === d, `${at}: not classified ${d} INCOMPLETE`);
         expect(again.outcome === 'refused', `${at}: the blocked state was continued`);
+      }
+      return { outcome: 'PASS' };
+    },
+  },
+  // ---- always last (008A, 4C-4 P-b): every other stage D row completes before the one declared preservation.
+  {
+    id: 'S3-W24',
+    stage: 'D',
+    needsBase: true,
+    // The only declared preservation of stage D (4C-4, P-b): w24b, made by the orphaned helper after its writer was
+    // ended; its creation cannot be proven by design. Its base and the run container are retained with it (exit 6).
+    mayPreserve: ['w24b'],
+    body: async (ctx, base) => {
+      requireTier(ctx.auth, 'ec3b');
+      const w = await prepareWorld(base!);
+      // A-025-08: every claim is an assertion credited only when observed (support/w24-evidence.ts).
+      for (const [name, at] of [['w24a', 'after-helper-record'], ['w24b', 'after-go']] as const) {
+        const ws = sibling(w, name);
+        const recordsBefore = journalHelperRecords(ws).length;
+        const c = startOwnChild(childArgs(ctx, base!, { mode: 'wait-at', at, world: childWorld(ws), helper: { variant: 'test', descriptor: 'private', fault: 'pause-after-pin' } }));
+        const o = childLine(await c.firstLine);
+        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
+        const helpers = journalHelperRecords(ws).slice(recordsBefore);
+        const childEnded = await endOwnChild(c);
+        ctx.process(`writer ended by the test at ${at}`, childEnded);
+        adoptWorldObjects(ws, [name], [c]);
+        const helper = helpers.length === 1 ? helpers[0]! : null;
+        const result = await runW24Scenario(
+          { at, childWaitingAt: typeof o.waiting === 'string' ? o.waiting : null, childEndObserved: childEnded, newHelperRecords: helpers.length },
+          {
+            queryHelper: async () => (helper === null ? { state: 'unknown', how: 'no single helper record' } : queryRecordedHelper(helper)),
+            freshTransaction: async () => {
+              const r = await transaction(ws);
+              blockedByPreflight(r);
+              return { outcome: r.outcome, refusal: r.refusal, r: r.classification?.r ?? null, operation: r.operation, createdRecord: r.appended.some((a) => a.kind === 'workroot-created') };
+            },
+            targetOnDisk: async () => {
+              try {
+                fs.lstatSync(ws.workRoot);
+                return 'present';
+              } catch (e) {
+                return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown';
+              }
+            },
+            pause: (ms) => sleep(ms),
+            now: () => Date.now(),
+          },
+        );
+        for (const st of result.steps) ctx.note(`${at}: ${st}`);
+        for (const a of result.assertions) ctx.assertion(`${at} ${a.id}`, a.status, a.evidence);
+        // 008A (A-037-02): each claim credited only from what this run observed, never from the verdict below.
+        for (const cl of creditW24Claims(result).map((x) => claimAssertion(at, x))) ctx.assertion(cl.id, cl.status, cl.evidence);
+        if (result.verdict === 'UNRESOLVED') {
+          // No cleanup (the ledger keeps it unresolved whatever a later query says), no further native case, a non-passing exit.
+          currentLedger().markUnresolved(`helper of the ${at} scenario`, 'the case could not establish its end (A-025-08 branch C)');
+          ctx.note(`${at}: helper outcome UNRESOLVED: the fixture is preserved untouched and the stage stops`);
+          return { outcome: 'BLOCKED' };
+        }
+        if (result.verdict === 'HARNESS_ERROR') throw new HarnessError(`${at}: ${result.failures.join('; ')}`);
+        if (result.verdict === 'FAIL') throw new Error(`${at}: ${result.failures.join('; ')}`);
       }
       return { outcome: 'PASS' };
     },

@@ -33,7 +33,9 @@
  * 005B.3E.1: every case runs with its own process ledger (A-025-06); the
  * ledger is settled before any cleanup, also after a thrown body, and an
  * unresolved process preserves the fixture and stops the stage. The
- * null-DACL variant is never created (A-025-03). Stage D needs the latest
+ * null-DACL variant is never created (A-025-03); since Assignment 008A
+ * neither are the empty-DACL and no-user-entry variants, and S3-W24 runs
+ * last in stage D as its only declared preservation. Stage D needs the latest
  * stage C evidence to be a complete pass for this code and these binaries
  * (A-025-05).
  */
@@ -48,7 +50,7 @@ import { binaryFacts, STAGE_A_CASES } from '../../test/native-s3/cases/stage-a.t
 import { STAGE_B_CASES } from '../../test/native-s3/cases/stage-b.ts';
 import { STAGE_C_CASES } from '../../test/native-s3/cases/stage-c.ts';
 import { STAGE_D_HELPER_CASES } from '../../test/native-s3/cases/stage-d-helper.ts';
-import { STAGE_D_ROUTINE_CASES } from '../../test/native-s3/cases/stage-d-routine.ts';
+import { STAGE_D_LAST_CASE, STAGE_D_ROUTINE_CASES } from '../../test/native-s3/cases/stage-d-routine.ts';
 import { describeBlocking, localFixtureInventory, OUTPUT_ROOT, STAGE_E_CASES } from '../../test/native-s3/cases/stage-e.ts';
 import { ACKNOWLEDGED_SOURCE, ACKNOWLEDGED_WORDING } from '../../test/native-s3/support/legacy-names.ts';
 import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, reconcileInventory } from '../../test/native-s3/support/completion.ts';
@@ -59,15 +61,39 @@ import { Blocked, type CaseContext, HarnessError, type NativeCase } from '../../
 import { runWithBase } from '../../test/native-s3/support/cleanup.ts';
 import { ProcessLedger, type SettledProcess, setProcessLedger } from '../../test/native-s3/support/processes.ts';
 import { latestStageCEvidence, type StageCEvidence } from '../../test/native-s3/support/stage-c-evidence.ts';
+import { withdrawUnsettledClaims } from '../../test/native-s3/support/w24-evidence.ts';
 import { type CaseOutcome, type CaseRecord, type LeftItem, emptyAccounting, FileLedger, NATIVE_SUITE_ASSIGNMENT, NATIVE_SUITE_SCHEMA, NATIVE_SUITE_TOOL, NATIVE_SUITE_VERSION, type NativeReport, renderMarkdown, runFolderName, sanitizationFindings, sanitizeContext, sanitizeValue, totalsOf } from '../../test/native-s3/support/evidence.ts';
 import { evaluateGate, type NativeAuthorization, type RunOptions, type Stage } from '../../test/native-s3/support/gate.ts';
 import { ownContainerListing, powershellVersion, REPO_ROOT, windowsContainerPorts, windowsContainerRemovePorts, windowsInventoryPorts, windowsRemovePorts } from '../../test/native-s3/support/native-env.ts';
+
+/**
+ * 008A (4C-4, P-b): the stage D order. The helper rows, then the routine
+ * rows, and the one case that declares a preserved object (S3-W24) after
+ * everything else, wherever it stands in its module, so that every other
+ * row completes before the run's single declared preservation.
+ */
+export function orderStageD(cases: readonly NativeCase[]): NativeCase[] {
+  return [...cases.filter((c) => c.id !== STAGE_D_LAST_CASE), ...cases.filter((c) => c.id === STAGE_D_LAST_CASE)];
+}
+
+/**
+ * 008A: why a stage's case list breaks the preservation rules (null: it
+ * holds them). Stage D: exactly one case may declare preserved objects, it
+ * is STAGE_D_LAST_CASE and it is last. Every other stage: none may.
+ */
+export function preservationPlanProblem(stage: Stage, cases: readonly NativeCase[]): string | null {
+  const declaring = cases.filter((c) => (c.mayPreserve ?? []).length > 0).map((c) => c.id);
+  if (stage !== 'D') return declaring.length === 0 ? null : `stage ${stage} may not declare preserved objects (${declaring.join(', ')})`;
+  if (declaring.length !== 1 || declaring[0] !== STAGE_D_LAST_CASE) return `only ${STAGE_D_LAST_CASE} may declare a preserved object in stage D (declared by: ${declaring.join(', ') || 'none'})`;
+  if (cases.at(-1)?.id !== STAGE_D_LAST_CASE) return `${STAGE_D_LAST_CASE} must be the last case of stage D`;
+  return null;
+}
 
 export const STAGE_CASES: Readonly<Record<Stage, readonly NativeCase[]>> = {
   A: STAGE_A_CASES,
   B: STAGE_B_CASES,
   C: STAGE_C_CASES,
-  D: [...STAGE_D_HELPER_CASES, ...STAGE_D_ROUTINE_CASES],
+  D: orderStageD([...STAGE_D_HELPER_CASES, ...STAGE_D_ROUTINE_CASES]),
   E: STAGE_E_CASES,
 };
 
@@ -162,7 +188,9 @@ export function listInventory(): string {
   const c = inventoryCounts();
   const lines = INVENTORY.map((r) => `${r.id}  stage ${r.stage}  ${r.cls.padEnd(9)}  ${r.requirement.padEnd(15)}  ${r.title}`);
   const excluded = INVENTORY.flatMap((r) => (r.excludedAssertions ?? []).map((x) => `${r.id}: ${x}`));
-  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertion excluded from native execution (A-025-03): ${excluded.join('; ')}\nNot required: S3-W08 simulation only; S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nAn excluded assertion is never native evidence; a PASS of S3-W10 covers its native assertions only.\n`;
+  const history = INVENTORY.filter((r) => r.historicalNative !== undefined).map((r) => `${r.id}: ${r.historicalNative}`);
+  const last = INVENTORY.filter((r) => r.order === 'last').map((r) => r.id);
+  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertions excluded from native execution (simulation only; 008A, 4C-2 and 4C-4 P-b): ${excluded.join('; ')}\nNot required: S3-W08, S3-W10 and S3-W14 simulation only (the null DACL never native, A-025-03; the empty DACL and the bad-output fault since 008A); S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nRuns last in its stage: ${last.join(', ')} (the only case that declares a preserved object; a complete stage D ends with exit 6, review required)\nHistorical native observation (never gate evidence for another fingerprint): ${history.join('; ')}\nAn excluded assertion is never native evidence; a PASS of a partly native row covers its native assertions only.\n`;
 }
 
 /**
@@ -200,7 +228,8 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     'Stages C and D (design R, 005B.3F.2) create one private run container %LOCALAPPDATA%\\br-s3-<random> and one private case base b-<random> per case inside it, and remove only what this run registered, non-recursively, the container last.',
     'local-detail.json and ledger.jsonl stay on this PC unless the Architect asks for them; report.md and report.json are the shareable files.',
   ];
-  notice.push('The null-DACL test variant is excluded from native execution (A-025-03): never created; its assertion is simulation-only and reported as excluded.');
+  notice.push('The null-DACL test variant is excluded from native execution (A-025-03): never created. Since 008A the empty-DACL and no-user-entry variants, the exit-after-create part of S3-W12 and S3-W14 are simulation-only as well (4C-1, 4C-2, 4C-4 P-b); what a row does not run natively is reported as excluded, never as native evidence.');
+  if (stage === 'D') notice.push('S3-W24 runs last and is the only case that declares a preserved object: a complete stage D ends with exit 6 (CONDITIONAL_COMPLETION_REVIEW_REQUIRED), which is never a clean pass or native acceptance. S3-W24 claims are credited one by one, only when observed.');
   let container: RunContainer | null = null;
   let containerAccount: ContainerAccount | null = null;
   let runProblem: { kind: 'blocked' | 'harness'; detail: string } | null = null;
@@ -259,6 +288,12 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     }
   }
   const removePorts = process.platform === 'win32' ? windowsRemovePorts() : null;
+  // 008A: a case list that breaks the preservation rules runs nothing (a harness error, never a partial run).
+  const planProblem = preservationPlanProblem(stage, STAGE_CASES[stage]);
+  if (planProblem !== null && stop === null) {
+    stop = `the stage's case list is not valid: ${planProblem}; nothing was run`;
+    runProblem = runProblem ?? { kind: 'harness', detail: stop };
+  }
   for (const c of STAGE_CASES[stage]) {
     const row = INVENTORY.find((r) => r.id === c.id)!;
     const rec: CaseRecord = { id: c.id, title: row.title, evidence: 'native', expected: row.expected, outcome: 'SKIP', detail: [], bodyError: null, cleanupError: null, fixtures: emptyAccounting(), processes: [], settlement: [], cleanupSkipped: null, excluded: [], assertions: [], durationMs: 0 };
@@ -373,6 +408,8 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
         accounting.bases.push({ name: base.name, caseId: c.id, status });
       }
     }
+    // 008A (A-037-02): a claim is credited only with this case's complete process settlement (every process observed to end).
+    rec.assertions = withdrawUnsettledClaims(rec.assertions, caseSettlement.get(c.id) === null && rec.processes.every((p) => p.ended));
     rec.durationMs = Date.now() - t0;
     log(`    ${rec.outcome}${rec.bodyError !== null ? `: ${rec.bodyError}` : ''}${rec.cleanupError !== null ? ` [cleanup: ${rec.cleanupError}]` : ''}\n`);
     stop = stopReason(rec, keepGoing);

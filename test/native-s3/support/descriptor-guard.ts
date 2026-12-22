@@ -8,7 +8,9 @@
  *
  *   stage C   'private' only (the stage C private-creation authorization);
  *   stage D   the approved test variants of E-2 (ii) (NATIVE_DESCRIPTORS:
- *             never the null DACL, A-025-03);
+ *             never the null DACL, A-025-03; since 008A never the empty
+ *             DACL or no-user-entry, and only descriptors that pass the
+ *             structural cleanability screen, 4C-3);
  *   A, B, E   nothing (they never create fixtures).
  *
  * Any other request is a harness refusal before the helper starts, never a
@@ -18,6 +20,7 @@
  * time on its own (helper-pure.h hp_fixture_descriptor_ok), so this guard is
  * not the only protection.
  */
+import { nativeCreationProblem } from './cleanability.ts';
 import { NATIVE_DESCRIPTORS } from './descriptors.ts';
 import type { NativeAuthorization, Stage } from './gate.ts';
 import { requireTier, STAGE_TIER } from './gate.ts';
@@ -46,5 +49,9 @@ export function resetDescriptorPolicy(): void {
 /** Throws (before any process starts) unless the active stage may create `descriptor`. */
 export function guardDescriptor(descriptor: string): void {
   if (active === null) throw new Error('no native stage is active: the test-variant helper may not be started');
-  if (!STAGE_DESCRIPTORS[active].includes(descriptor)) throw new Error(`stage ${active} may not create the ${descriptor} descriptor (stage C: private only; the null DACL never); nothing was started`);
+  if (!STAGE_DESCRIPTORS[active].includes(descriptor)) throw new Error(`stage ${active} may not create the ${descriptor} descriptor (stage C: private only; the null DACL, the empty DACL and no-user-entry never); nothing was started`);
+  // 008A (4C-3): whatever the stage policy says, a descriptor that is retired or that fails the structural
+  // cleanability screen is refused here, before any process starts. A structural screen only: never removal evidence.
+  const problem = nativeCreationProblem(descriptor);
+  if (problem !== null) throw new Error(`${problem}; nothing was started`);
 }

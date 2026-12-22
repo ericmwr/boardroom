@@ -20,6 +20,24 @@
  * option enables it) and remains simulation-only (S3-L25, s24). Native
  * coverage of W10 is therefore partial: 27 required rows, 26 fully native,
  * 1 (W10) partly native, 1 excluded native assertion.
+ *
+ * Assignment 008A (owner decisions 4C-1, 4C-2, 4C-4 P-b; investigation
+ * record 005B.3F.4C sections 13, 15 and 17.1). The native acceptance
+ * criteria change as approved:
+ *   - S3-W10 is simulation-only: the empty DACL is never created natively
+ *     again. Its one native read-back (Stage D Run 2) is kept as history
+ *     (`historicalNative`); its removal was never observed by the suite and
+ *     is never credited.
+ *   - S3-W11 keeps deny-user-ea and owner-rights natively; no-user-entry is
+ *     an excluded (simulation-only) assertion.
+ *   - S3-W12 keeps parts b to e natively; part a (exit-after-create) is an
+ *     excluded (simulation-only) assertion.
+ *   - S3-W14 is simulation-only.
+ *   - S3-W24 runs last in stage D (`order: 'last'`) and is the only row
+ *     that declares a preserved object.
+ * Counts: 30 rows; 25 required (23 fully native, 2 partly native, 2
+ * excluded assertions); 3 simulation only (W08, W10, W14); 1 optional
+ * (W17); 1 not testable (W15). Native cases: 25 (stage D: 17).
  */
 import type { Stage } from './support/gate.ts';
 
@@ -42,8 +60,17 @@ export interface InventoryRow {
   simulated: string[];
   /** Where it is implemented: a case module, or the guide for operator commands. */
   where: string;
-  /** A-025-03: assertions of the row excluded from native execution (simulation-only); never counted as native coverage. */
+  /** A-025-03, 008A: assertions of the row excluded from native execution (simulation-only); never counted as native coverage. */
   excludedAssertions?: string[];
+  /**
+   * 008A: a native observation made before the row left native execution.
+   * History only: it is tied to the fingerprint it was observed on, is never
+   * gate evidence for another fingerprint, and credits nothing the run did
+   * not observe.
+   */
+  historicalNative?: string;
+  /** 008A (4C-4, P-b): position within its stage ('last': after every other case of the stage). */
+  order?: 'last';
 }
 
 export const INVENTORY: readonly InventoryRow[] = [
@@ -55,12 +82,12 @@ export const INVENTORY: readonly InventoryRow[] = [
   { id: 'S3-W06', title: 'Parent missing', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3a', requirement: 'required', expected: 'refused (parent missing at pinning); nothing created', obligations: [], simulated: ['S3-L29'], where: 'cases/stage-d-helper.ts' },
   { id: 'S3-W07', title: 'Parent is a junction to a sibling folder in the same fixture base', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3a', requirement: 'required', expected: 'refused ancestor-reparse; the sibling stays empty; the junction removed as an entry', obligations: ['N4'], simulated: ['S3-L29', 'S3-L30'], where: 'cases/stage-d-helper.ts' },
   { id: 'S3-W08', title: 'Elevated token, low integrity, AppContainer', stage: '-', cls: 'none', matrixClass: '—', requirement: 'simulation-only', expected: 'Not testable natively (elevation prohibited, no standard low-integrity or AppContainer start); simulated only', obligations: ['N3 (elevated part)'], simulated: ['S3-L02', 'S3-L36'], where: 'not run' },
-  { id: 'S3-W09', title: 'Test variants extra-users-read and not-protected', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'contract A not met (verify-failed or created-unverifiable); probe: not private; children fail B and C', obligations: ['N11'], simulated: ['S3-L25'], where: 'cases/stage-d-helper.ts' },
-  { id: 'S3-W10', title: 'Test variant empty-dacl, then removal (null-dacl excluded from native execution, A-025-03)', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'probe shows an empty protected list; private but not usable; removed non-recursively through the base\'s delete-child right. The null-DACL read-back (NO_ACCESS_CONTROL, not private) is not run natively: simulation only', obligations: ['N11'], simulated: ['S3-L25', 'S3-L40'], where: 'cases/stage-d-helper.ts', excludedAssertions: ['null-DACL creation and read-back (NO_ACCESS_CONTROL): simulation-only, S3-L25'] },
-  { id: 'S3-W11', title: 'Test variants deny-user-ea, owner-rights, no-user-entry', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'UNCERTAIN, INVALID and not usable as RW-L33; removal through the base\'s delete-child right', obligations: ['N11'], simulated: ['S3-L25'], where: 'cases/stage-d-helper.ts' },
-  { id: 'S3-W12', title: 'Interruptions: exit-after-create; writer crash after C1, after C3, during C5, after C5', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'R2; R1; R3a (verification unknown, blocked); D7 partial marker (never overwritten, blocked); R4 (resume C6 allowed)', obligations: ['N11'], simulated: ['S3-L07', 'S3-L08', 'S3-L09', 'S3-L10', 'S3-L11'], where: 'cases/stage-d-routine.ts' },
+  { id: 'S3-W09', title: 'Test variants extra-users-read and not-protected', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'created and reopened by the helper, whose own verification does not accept the descriptor (contract A not met); probe: not private; children fail B and C; removed by the registered cleanup', obligations: ['N11'], simulated: ['S3-L25'], where: 'cases/stage-d-helper.ts' },
+  { id: 'S3-W10', title: 'Test variant empty-dacl (simulation only since 008A, 4C-1; null-dacl never native, A-025-03)', stage: '-', cls: 'none', matrixClass: 'EC-3b', requirement: 'simulation-only', expected: 'Evaluator verdict on an empty protected list: contract A not met, private, not usable. Never created natively again: the current user cannot reopen or remove such a folder (Stage D Run 2, F-3F4C-1). Removal is never credited. The null-DACL verdict (NO_ACCESS_CONTROL, not private) is simulation only as before', obligations: ['N11 (empty-dacl part: observed once, see historicalNative)'], simulated: ['S3-L25', 'S3-L40'], where: 'not run (cloud: test/s3/s24, s42)', historicalNative: 'Stage D Run 2 (fingerprint eb87528b14a1811e, 2026-12-21): the probe read an empty protected list; contract A NOT_MET, confidentiality PRIVATE, usability NOT_USABLE. The helper reported created-unverifiable (win32 5); the suite never removed the folder (owner-run recovery, 008A record). Valid only while the probe, sddl.ts, sddl-resolution.ts and the test-variant binary are unchanged' },
+  { id: 'S3-W11', title: 'Test variants deny-user-ea and owner-rights (no-user-entry simulation only since 008A, 4C-2)', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'deny-user-ea: contract A UNCERTAIN; owner-rights: NOT_MET, not private, usable; both created, reopened and removed by the registered cleanup (structurally cleanable; removal is observed by the run, never assumed). The no-user-entry read-back (NOT_MET, private, not usable) is not run natively: simulation only', obligations: ['N11'], simulated: ['S3-L25'], where: 'cases/stage-d-helper.ts', excludedAssertions: ['no-user-entry creation and read-back: simulation-only (4C-2), S3-L25'] },
+  { id: 'S3-W12', title: 'Interruptions: writer crash after C1, after C3, during C5, after C5 (exit-after-create simulation only since 008A, P-b)', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'R1; R3a (verification unknown, blocked); D7 partial marker (never overwritten, blocked); R4 (resume C6 allowed). The exit-after-create fault (R2 from the disk) is not run natively: simulation only', obligations: ['N11'], simulated: ['S3-L07', 'S3-L08', 'S3-L09', 'S3-L10', 'S3-L11'], where: 'cases/stage-d-routine.ts', excludedAssertions: ['part a, exit-after-create (R2 from the disk): simulation-only (4C-4 P-b), S3-L07'] },
   { id: 'S3-W13', title: 'Identity replacement after R6 (rename, then an unjournaled replacement by the production helper)', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'readiness for the path: R5 INVALID; nothing removed by Boardroom', obligations: [], simulated: ['S3-L15'], where: 'cases/stage-d-routine.ts' },
-  { id: 'S3-W14', title: 'Helper bad-output fault', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'protocol violation; outcome unknown; R2 from the disk', obligations: ['N11'], simulated: ['S3-L14'], where: 'cases/stage-d-helper.ts' },
+  { id: 'S3-W14', title: 'Helper bad-output fault (simulation only since 008A, P-b)', stage: '-', cls: 'none', matrixClass: 'EC-3b', requirement: 'simulation-only', expected: 'protocol violation; outcome unknown; R2 from the disk. Not run natively: the malformed result leaves a folder whose creation the suite cannot prove by design; the parser and the wrapper are covered over real pipes with a fake helper', obligations: ['N11 (bad-output part: simulation only)'], simulated: ['S3-L14'], where: 'not run (cloud: test/s3/s13, s14)' },
   { id: 'S3-W15', title: 'Unsupported volume (FAT/exFAT removable drive)', stage: '-', cls: 'none', matrixClass: 'EC-3a, optional', requirement: 'not-testable', expected: 'Not testable within the S3.4 fixture boundary (a fixture on another drive is outside %LOCALAPPDATA%\\br-s3-* (design R, 005B.3F.2); the test variant refuses it natively); simulated only (S3-L31)', obligations: [], simulated: ['S3-L31'], where: 'not run' },
   { id: 'S3-W16', title: 'Chain pinning: pause-after-pin; the test tries to rename the fixture parent meanwhile', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3a', requirement: 'required', expected: 'rename refused (sharing violation) while pinned; result recorded', obligations: ['N7', 'N14'], simulated: ['S3-L16'], where: 'cases/stage-d-helper.ts' },
   { id: 'S3-W17', title: '8.3 short form of the fixture base passed to the production helper', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3a, optional', requirement: 'optional', expected: 'path-not-canonical (or refused by the Node lexical check before start); NOT_TESTABLE when the volume has no short names', obligations: ['N5'], simulated: ['S3-L36'], where: 'cases/stage-d-helper.ts' },
@@ -70,7 +97,7 @@ export const INVENTORY: readonly InventoryRow[] = [
   { id: 'S3-W21', title: 'Read-only facts: owner and principal classes of the profile chain, %TEMP%, %LOCALAPPDATA% (and Boardroom if present), C:\\ owner refined, capability principal', stage: 'B', cls: 'EC-1', matrixClass: 'EC-1', requirement: 'required', expected: 'supplied and reviewed (inputs for contract J, A-3A-1 and the fixture privacy rule; since 005B.3F.2 also the read-only design R preflight: both Local sources, the Local chain, owner set, G9, G10 and the layout lengths)', obligations: ['J1', 'J2'], simulated: ['S3-L27', 'S3-L28'], where: 'cases/stage-b.ts' },
   { id: 'S3-W22', title: 'Named-pipe writer lock: a second process tries to acquire while the first holds it', stage: 'C', cls: 'EC-3a', matrixClass: 'EC-3a', requirement: 'required', expected: 'second listener EADDRINUSE; bounded refusal writer-busy within about 5 seconds; presence probe active', obligations: ['J5'], simulated: ['S3-L42', 'S3-L48', 'S3-L69'], where: 'cases/stage-c.ts' },
   { id: 'S3-W23', title: 'Writer process terminated by the test while holding the lock', stage: 'C', cls: 'EC-3a', matrixClass: 'EC-3a', requirement: 'required', expected: 'lock free immediately afterwards; a new writer acquires it; no file left', obligations: ['J5'], simulated: ['S3-L47'], where: 'cases/stage-c.ts' },
-  { id: 'S3-W24', title: 'Writer terminated before and after sending go to the test-variant helper (pause-after-pin)', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'before go: helper exits on end of input, no folder; after go: while the helper (same pid and creation time) exists, creation-unresolved; once gone, the disk decides', obligations: ['N12'], simulated: ['S3-L47', 'S3-L71', 'S3-L72'], where: 'cases/stage-d-routine.ts' },
+  { id: 'S3-W24', title: 'Writer terminated before and after sending go to the test-variant helper (pause-after-pin); last case of stage D', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'before go: helper exits on end of input, no folder; after go: while the helper (same pid and creation time) exists, creation-unresolved; once gone, the disk decides. Each claim is credited only when observed (support/w24-evidence.ts); the after-go folder is a declared preserved object, so a complete stage D ends with exit 6 (review required), never a clean pass', obligations: ['N12'], simulated: ['S3-L47', 'S3-L71', 'S3-L72'], where: 'cases/stage-d-routine.ts', order: 'last' },
   { id: 'S3-W25', title: 'Readiness during an active fixture transaction', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'work root UNCERTAIN ("in progress"); readiness creates nothing', obligations: ['J5'], simulated: ['S3-L45'], where: 'cases/stage-d-routine.ts' },
   { id: 'S3-W26', title: 'Two writers for two different fixture paths sharing one fixture journal', stage: 'D', cls: 'EC-3b', matrixClass: 'EC-3b', requirement: 'required', expected: 'serialized; both complete; journal TRUSTED; every line whole', obligations: [], simulated: ['S3-L43'], where: 'cases/stage-d-routine.ts' },
   { id: 'S3-W27', title: 'Bootstrap contention on a fixture state folder without a journal', stage: 'C', cls: 'EC-3a', matrixClass: 'EC-3a', requirement: 'required', expected: 'one journal file; both bootstraps serialized; contract J checked before the first record', obligations: ['J4'], simulated: ['S3-L46'], where: 'cases/stage-c.ts' },

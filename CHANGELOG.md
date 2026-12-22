@@ -8,6 +8,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 008A — S3 native suite corrections, recovery closeout (new PR, from `2b831a8`)
+
+- W10 recovery incident recorded as closed from the Architect's sanitized
+  evidence (`docs/milestones/008A-w10-recovery-closeout.md`). Closure is
+  not S3 acceptance; the one-time recovery method is not part of the suite.
+- 4C-1, 4C-2: `empty-dacl` and `no-user-entry` are simulation-only; the
+  native S3-W10 case is removed (its one read-back kept as history) and
+  S3-W11 runs `deny-user-ea` and `owner-rights` only.
+- 4C-3: structural cleanability screen (`test/native-s3/support/cleanability.ts`)
+  for every native descriptor, enforced in the cloud (s42) and by the
+  descriptor guard before any helper start. Never removal evidence.
+- 4C-4 (P-b): S3-W12 part a and S3-W14 moved to simulation; S3-W24 runs
+  last, is the only declared preservation, and its claims are credited
+  one by one only when observed. Exit 6 semantics unchanged.
+- 4C-5: E1 dependency comparison recorded; carried rows still re-run.
+- Inventory: 25 required rows, 3 simulation only, 25 native cases (stage D
+  17). Native suite 0.6.0; source fingerprint `6df3502a9bb1598a`.
+- Tests: new s42 (25 tests); s24, s26, s29 expectations updated.
+- Guide updated; consolidated remaining Windows verification plan
+  (`docs/milestones/008A-remaining-windows-verification-plan.md`),
+  prepared and not executed.
+- Record: `docs/milestones/008A-s3-native-suite-corrections-record.md`.
+
 ### Assignment 007A.1 — Review 040 closeout (same PR #28, from `650f00e`)
 
 - A-040-01: start preview and budget text say a failed required turn ends

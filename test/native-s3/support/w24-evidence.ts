@@ -81,6 +81,12 @@ export interface W24Result {
   assertions: AssertionRecord[];
   steps: string[];
   failures: string[];
+  /**
+   * 008A (A-037-02): the facts the scenario actually observed after the
+   * helper's end, as data (null: not reached). Claims are credited from
+   * these and from the assertion statuses, never from the verdict.
+   */
+  observed: { helperEnd: boolean; disk: 'present' | 'absent' | null; fresh: TxView | null };
 }
 
 export const W24_POLL_MS = 250;
@@ -97,7 +103,8 @@ export async function runW24Scenario(setup: W24Setup, ports: W24Ports, o: { boun
     C: { id: 'C', status: 'not-applicable', evidence: 'the helper outcome was resolved' },
     D: setup.at === 'after-helper-record' ? { id: 'D', status: 'not-observed', evidence: 'not reached' } : { id: 'D', status: 'not-applicable', evidence: 'go was sent in this scenario' },
   };
-  const done = (verdict: W24Result['verdict']): W24Result => ({ at: setup.at, verdict, assertions: [st.A, st.B, st.C, st.D], steps, failures });
+  const observed: W24Result['observed'] = { helperEnd: false, disk: null, fresh: null };
+  const done = (verdict: W24Result['verdict']): W24Result => ({ at: setup.at, verdict, assertions: [st.A, st.B, st.C, st.D], steps, failures, observed });
   const unresolved = (why: string): W24Result => {
     st.C = { id: 'C', status: 'observed', evidence: `helper outcome unresolved (${why}): the fixture stays untouched, no further native case runs, no credit for A, B or D` };
     for (const k of ['A', 'B', 'D'] as const) if (st[k].status === 'not-observed') st[k] = { id: k, status: 'not-observed', evidence: 'not established: the helper outcome is unresolved' };
@@ -167,13 +174,16 @@ export async function runW24Scenario(setup: W24Setup, ports: W24Ports, o: { boun
     }
   }
   steps.push(`helper end observed: ${ended.how}`);
+  observed.helperEnd = true;
   const disk = await ports.targetOnDisk();
   steps.push(`disk after the observed end: ${disk}`);
   if (disk === 'unknown') {
     failures.push('the target could not be observed after the helper ended');
     return done('HARNESS_ERROR');
   }
+  observed.disk = disk;
   const fresh = await ports.freshTransaction();
+  observed.fresh = fresh;
   steps.push(`fresh writer after the observed end: ${fresh.outcome}${fresh.refusal !== null ? ` ${fresh.refusal}` : ''}; classification ${fresh.r ?? '-'}; created record ${fresh.createdRecord ? 'yes' : 'no'}`);
   const ok = disk === 'absent' ? fresh.r === 'R1' : fresh.r === 'R2' && fresh.outcome === 'refused' && !fresh.createdRecord;
   if (ok) {
@@ -193,4 +203,87 @@ export async function runW24Scenario(setup: W24Setup, ports: W24Ports, o: { boun
     }
   }
   return done(failures.length > 0 ? 'FAIL' : 'PASS');
+}
+
+// ---------------------------------------------------------------- per-claim credit (Assignment 008A; A-037-02, investigation record section 15.4)
+
+/**
+ * `credited`: every condition of the claim was observed in this run.
+ * `different-observation`: the scenario passed on another, valid outcome
+ * (after-go with an absent target classified R1); that observation is
+ * recorded as what it is and does not credit the intended claim.
+ * `unobserved`: not established; listed for Architect disposition, never
+ * credited silently and never filled in by carried evidence (E1).
+ */
+export type W24ClaimStatus = 'credited' | 'different-observation' | 'unobserved';
+
+export interface W24Claim {
+  /** Stable claim name (reports and the review record use it). */
+  id: 'fresh-writer-refuses-while-helper-alive' | 'absent-after-helper-end-classified-R1' | 'helper-never-received-go' | 'orphaned-helper-creation-not-adopted';
+  status: W24ClaimStatus;
+  evidence: string;
+}
+
+/** Fixed words that open a claim's evidence text in the report, by status. */
+export const W24_CLAIM_WORDING: Readonly<Record<W24ClaimStatus, string>> = { credited: 'CREDITED', 'different-observation': 'DIFFERENT OBSERVATION, NOT CREDITED', unobserved: 'UNOBSERVED, NOT CREDITED' };
+
+/** Assertion IDs of claims in a case record start with this (the runner withdraws credit when the case's processes were not all settled). */
+export const CLAIM_PREFIX = 'claim ';
+
+/**
+ * The claims one scenario may credit, each from the recorded assertion
+ * status and the observed facts, never from the case verdict: a PASS can
+ * come from an after-go helper that never created the folder, and
+ * assertion A can be absent from a passing case. The process-settlement
+ * condition of the creation claim is completed by the runner after the
+ * case's ledger is settled (`withdrawUnsettledClaims`): the body cannot
+ * know it yet. Even when credited, the present target is not proven to be
+ * the object the orphaned helper created (no identity was recorded); no
+ * provenance is inferred from presence, name, location, descriptor or
+ * timing.
+ */
+export function creditW24Claims(r: W24Result): W24Claim[] {
+  const st = (id: string): AssertionRecord | undefined => r.assertions.find((a) => a.id === id);
+  const resolved = r.verdict !== 'UNRESOLVED' && r.verdict !== 'HARNESS_ERROR';
+  const claims: W24Claim[] = [];
+  const a = st('A');
+  claims.push({ id: 'fresh-writer-refuses-while-helper-alive', status: resolved && a?.status === 'observed' ? 'credited' : 'unobserved', evidence: resolved && a?.status === 'observed' ? a.evidence : `assertion A ${a?.status ?? 'missing'}${a !== undefined ? ` (${a.evidence})` : ''}` });
+  const b = st('B');
+  const f = r.observed.fresh;
+  if (r.at === 'after-helper-record') {
+    const ok = resolved && b?.status === 'observed' && r.observed.helperEnd && r.observed.disk === 'absent' && f?.r === 'R1';
+    claims.push({ id: 'absent-after-helper-end-classified-R1', status: ok ? 'credited' : 'unobserved', evidence: ok ? b.evidence : `assertion B ${b?.status ?? 'missing'}; helper end ${r.observed.helperEnd ? 'observed' : 'not observed'}; disk ${r.observed.disk ?? 'not observed'}; classification ${f?.r ?? '-'}` });
+    const d = st('D');
+    claims.push({ id: 'helper-never-received-go', status: resolved && d?.status === 'observed' ? 'credited' : 'unobserved', evidence: resolved && d?.status === 'observed' ? d.evidence : `assertion D ${d?.status ?? 'missing'}${d !== undefined ? ` (${d.evidence})` : ''}` });
+    return claims;
+  }
+  const facts = `helper end ${r.observed.helperEnd ? 'observed' : 'not observed'}; target ${r.observed.disk ?? 'not observed'}; classification ${f?.r ?? '-'}; fresh writer ${f?.outcome ?? '-'}; created record ${f === null ? '-' : f.createdRecord ? 'yes' : 'no'}`;
+  const created = resolved && b?.status === 'observed' && r.observed.helperEnd && r.observed.disk === 'present' && f !== null && f.r === 'R2' && f.outcome === 'refused' && !f.createdRecord;
+  const absent = resolved && b?.status === 'observed' && r.observed.helperEnd && r.observed.disk === 'absent' && f?.r === 'R1';
+  claims.push({
+    id: 'orphaned-helper-creation-not-adopted',
+    status: created ? 'credited' : absent ? 'different-observation' : 'unobserved',
+    evidence: created
+      ? `${facts}; subject to this case's process settlement; the folder's creation by the orphaned helper is not proven (no identity was recorded)`
+      : absent
+        ? `${facts}: a safe classification of an absent target; the orphaned helper was not observed to create the folder, so the intended observation stays unobserved`
+        : facts,
+  });
+  return claims;
+}
+
+/**
+ * The runner's part of the crediting rule: a claim recorded as observed is
+ * withdrawn when the case's process settlement was not complete (a process
+ * unresolved or not observed to end). Other assertions are returned
+ * unchanged. Pure.
+ */
+export function withdrawUnsettledClaims(assertions: readonly AssertionRecord[], settlementComplete: boolean): AssertionRecord[] {
+  if (settlementComplete) return [...assertions];
+  return assertions.map((x) => (x.id.startsWith(CLAIM_PREFIX) && x.status === 'observed' ? { ...x, status: 'not-observed' as const, evidence: `${W24_CLAIM_WORDING.unobserved}: credit withdrawn because this case's process settlement was not complete (was: ${x.evidence})` } : x));
+}
+
+/** A claim as the assertion record the report carries (existing statuses only; the wording says which class it is). */
+export function claimAssertion(at: W24Point, c: W24Claim): AssertionRecord {
+  return { id: `${CLAIM_PREFIX}${at} ${c.id}`, status: c.status === 'credited' ? 'observed' : 'not-observed', evidence: `${W24_CLAIM_WORDING[c.status]}: ${c.evidence}` };
 }
