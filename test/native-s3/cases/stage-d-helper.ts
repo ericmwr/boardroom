@@ -1,15 +1,19 @@
 /**
  * Stage D (EC-3b, Windows; needs E-2 (ii) and the native-run
  * authorization): rows that start the helper with `go` outside the journal
- * routine: S3-W02, W03, W04, W06, W07, W09, W10, W11, W16, W17.
+ * routine: S3-W02, W03, W04, W06, W07, W09, W11, W16, W17.
  *
  * Every target is checked against the registered base before the helper
  * starts; the test-variant helper also refuses natively anything that is
  * not <temp>\br-s3-<base>\<name>. Weakened descriptors are created only
  * when the base and %TEMP% are both private (FixtureBase.privateForWeakFixtures),
  * are never populated. The null-DACL variant is never created natively
- * (A-025-03): S3-W10 creates only the empty DACL and reports the null-DACL
- * assertion as excluded (simulation-only, S3-L25).
+ * (A-025-03). Since Assignment 008A (4C-1, 4C-2) neither is the empty DACL
+ * (S3-W10 has no native case) nor no-user-entry (S3-W11 keeps deny-user-ea
+ * and owner-rights and reports the retired variant as excluded); every
+ * descriptor created here must pass the structural cleanability screen
+ * (support/cleanability.ts, 4C-3), which the descriptor guard enforces
+ * before the helper starts.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -252,25 +256,9 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       return { outcome: 'PASS' };
     },
   },
-  {
-    id: 'S3-W10',
-    stage: 'D',
-    needsBase: true,
-    weakDescriptors: true,
-    body: async (ctx, base) => {
-      requireTier(ctx.auth, 'ec3b');
-      const b = base!;
-      const token = await currentToken();
-      if (token === null) throw new Blocked('the probe did not report the token');
-      // A-025-03: only the empty DACL is created natively. The null-DACL assertion is excluded from native
-      // execution (never created; no option enables it) and stays simulation-only (S3-L25, s24).
-      const run = await createVariant(b, 'w10e', 'empty-dacl');
-      await evaluateVariant(ctx, b, 'w10e', 'empty-dacl', run, token);
-      ctx.excluded('null-DACL read-back (NO_ACCESS_CONTROL): excluded from native execution by A-025-03; simulation-only (S3-L25)');
-      ctx.note('removal: by the registry cleanup after this body, non-recursively, through the base\'s delete-child right (reported in the fixture accounting)');
-      return { outcome: 'PASS' };
-    },
-  },
+  // S3-W10 has no native case since Assignment 008A (owner decision 4C-1): the empty DACL is never created
+  // natively again. Its one native read-back (Stage D Run 2) is recorded in the inventory as history; the
+  // verdict stays covered by the cloud evaluator tests (S3-L25: s24, s42). The null DACL was never native (A-025-03).
   {
     id: 'S3-W11',
     stage: 'D',
@@ -281,10 +269,14 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const b = base!;
       const token = await currentToken();
       if (token === null) throw new Blocked('the probe did not report the token');
-      for (const [name, d] of [['w11d', 'deny-user-ea'], ['w11o', 'owner-rights'], ['w11n', 'no-user-entry']] as const) {
+      // 008A (4C-2): no-user-entry is retired from native creation (same reopen and removal conflict as the
+      // empty DACL, F-3F4C-3). The two variants below pass the structural cleanability screen; their removal
+      // is observed only by this run's cleanup accounting, never assumed.
+      for (const [name, d] of [['w11d', 'deny-user-ea'], ['w11o', 'owner-rights']] as const) {
         const run = await createVariant(b, name, d);
         await evaluateVariant(ctx, b, name, d, run, token);
       }
+      ctx.excluded('no-user-entry creation and read-back: retired from native execution by 4C-2 (008A); simulation-only (S3-L25)');
       return { outcome: 'PASS' };
     },
   },

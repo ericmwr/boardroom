@@ -44,6 +44,7 @@ import { workRootPathDigest } from '../../../src/readiness/work-root.ts';
 import { type FileIdentity, identityEquals, type JournalRecord, parseLine } from '../../../src/workroot/journal-schema.ts';
 import { type AttributeFact, type BoundaryPorts, componentsOf, type CreationEvidence, type FixtureBase, type Identity, identityFromFileIdentity, parseIdentityText, type SecurityFact, type StatFact } from './boundary.ts';
 import type { LinkFact, RemovePorts } from './cleanup.ts';
+import { nativeCreationProblem } from './cleanability.ts';
 import { NATIVE_DESCRIPTORS } from './descriptors.ts';
 import { ancestorIdentitiesOf, type ContainerCleanup, type ContainerPorts, type ContainerRemovePorts, type InventoryPorts, listOwnContainer, type PrivateCreation, type RunContainer } from './container.ts';
 import { guardDescriptor } from './descriptor-guard.ts';
@@ -318,7 +319,8 @@ export function productionLauncher(target: string): HelperLauncher {
 
 export function testVariantLauncher(target: string, descriptor: TestVariantOptions['descriptor'], fault: TestVariantOptions['fault']): HelperLauncher {
   // A-025-03: the null-DACL variant is excluded from native execution; there is no option that enables it.
-  if (!(NATIVE_DESCRIPTORS as readonly string[]).includes(descriptor)) throw new Error(`the ${descriptor} variant is excluded from native execution (A-025-03); it stays simulation-only`);
+  // 008A (4C-1, 4C-2): the empty DACL and no-user-entry are retired from native creation as well; the message names which rule applies.
+  if (!(NATIVE_DESCRIPTORS as readonly string[]).includes(descriptor)) throw new Error(nativeCreationProblem(descriptor) ?? `the ${descriptor} variant is not a native descriptor; it stays simulation-only`);
   // 005B.3F.2: the active stage's descriptor policy (stage C: private only), before any process starts.
   guardDescriptor(descriptor);
   // Design R: the fixture root is this process's LOCALAPPDATA; the helper natively requires it to equal the known folder.

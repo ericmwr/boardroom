@@ -137,7 +137,7 @@ test('case bodies refuse an authorization the gate did not issue, and one of ano
       n++;
     }
   }
-  assert.equal(n, 27, 'every native case body (27 cases; W20 is an operator command, W08 and W15 never run) refuses before doing anything');
+  assert.equal(n, 25, 'every native case body (25 cases since 008A; W20 is an operator command; W08, W10, W14 and W15 never run) refuses before doing anything');
 });
 
 test('inventory: S3-W01 to S3-W30 exactly once, reconciled counts, every case in its stage', () => {
@@ -146,8 +146,9 @@ test('inventory: S3-W01 to S3-W30 exactly once, reconciled counts, every case in
     Array.from({ length: 30 }, (_, i) => `S3-W${String(i + 1).padStart(2, '0')}`),
   );
   const c = inventoryCounts();
-  assert.deepEqual({ total: c.total, required: c.required, optional: c.optional, simulationOnly: c.simulationOnly, notTestable: c.notTestable }, { total: 30, required: 27, optional: 1, simulationOnly: 1, notTestable: 1 });
-  assert.deepEqual(c.byStage, { A: 1, B: 1, C: 5, D: 19, E: 2, '-': 2 });
+  assert.deepEqual({ total: c.total, required: c.required, optional: c.optional, simulationOnly: c.simulationOnly, notTestable: c.notTestable }, { total: 30, required: 25, optional: 1, simulationOnly: 3, notTestable: 1 });
+  // 008A (4C-1, 4C-4 P-b): W10 and W14 left native execution (simulation only).
+  assert.deepEqual(c.byStage, { A: 1, B: 1, C: 5, D: 17, E: 2, '-': 4 });
   for (const [stage, cases] of Object.entries(STAGE_CASES)) {
     for (const k of cases) {
       const row = INVENTORY.find((r) => r.id === k.id);
@@ -166,12 +167,12 @@ test('inventory: S3-W01 to S3-W30 exactly once, reconciled counts, every case in
   for (const r of INVENTORY.filter((x) => x.stage === 'C')) assert.equal(r.cls, 'EC-3a', `${r.id}: stage C sets no permission`);
   const used = new Set(INVENTORY.flatMap((r) => r.obligations.map((o) => o.split(' ')[0]!)));
   for (const k of Object.keys(OBLIGATIONS)) if (k !== 'J1' && k !== 'J2' && k !== 'J5') assert.ok(used.has(k), `obligation ${k} is carried by a row`);
-  assert.match(listInventory(), /30 rows: 27 required, 1 optional, 1 simulation only, 1 not testable/);
-  // A-025-03: W10 is required but only partly native; its null-DACL assertion is excluded and reported separately.
-  assert.deepEqual({ full: c.requiredFullyNative, partial: c.requiredPartlyNative, excluded: c.excludedAssertions }, { full: 26, partial: 1, excluded: 1 });
-  assert.deepEqual(INVENTORY.filter((r) => (r.excludedAssertions ?? []).length > 0).map((r) => r.id), ['S3-W10']);
-  assert.match(listInventory(), /26 fully native, 1 partly native; 1 assertion excluded from native execution \(A-025-03\): S3-W10: null-DACL/);
-  assert.match(listInventory(), /Not required: S3-W08 simulation only; S3-W15 optional in the matrix and not testable within the fixture boundary .*; S3-W17 optional/);
+  assert.match(listInventory(), /30 rows: 25 required, 1 optional, 3 simulation only, 1 not testable/);
+  // 008A: W11 (no-user-entry) and W12 (part a) are required but only partly native; their excluded assertions are reported separately (details in s42).
+  assert.deepEqual({ full: c.requiredFullyNative, partial: c.requiredPartlyNative, excluded: c.excludedAssertions }, { full: 23, partial: 2, excluded: 2 });
+  assert.deepEqual(INVENTORY.filter((r) => (r.excludedAssertions ?? []).length > 0).map((r) => r.id), ['S3-W11', 'S3-W12']);
+  assert.match(listInventory(), /23 fully native, 2 partly native; 2 assertions excluded from native execution/);
+  assert.match(listInventory(), /Not required: S3-W08, S3-W10 and S3-W14 simulation only .*; S3-W15 optional in the matrix and not testable within the fixture boundary .*; S3-W17 optional/);
   assert.match(listInventory(), /An excluded assertion is never native evidence/);
 });
 
@@ -276,7 +277,7 @@ test('the runner refuses under the test runner, every other script and without n
   }
   const list = startRunner(['--list'], cleanEnv());
   assert.equal(list.status, 0);
-  assert.match(list.stdout, /S3-W30[\s\S]*30 rows: 27 required/);
+  assert.match(list.stdout, /S3-W30[\s\S]*30 rows: 25 required/);
   assert.deepEqual(baseNames(), before.bases, 'no fixture base was created');
   assert.deepEqual(outputRuns(), before.runs, 'no run folder (evidence report) was created');
 });

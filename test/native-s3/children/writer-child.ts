@@ -40,7 +40,8 @@ interface Request {
   lockDigest?: string;
   /** crash / wait-at: the checkpoint; crash 'during-marker' writes half the marker. */
   at?: Checkpoint | 'during-marker';
-  helper?: { variant: 'production' } | { variant: 'test'; descriptor: 'private'; fault: 'none' | 'exit-after-create' | 'pause-after-pin' | 'bad-output' };
+  // 008A (4C-4, P-b): the two faults that leave a folder without creation evidence are simulation-only; a child is never asked for them.
+  helper?: { variant: 'production' } | { variant: 'test'; descriptor: 'private'; fault: 'none' | 'pause-after-pin' };
 }
 
 function refuse(why: string): never {

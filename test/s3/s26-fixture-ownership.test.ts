@@ -283,7 +283,9 @@ test('A-025-03 the null-DACL variant is unavailable natively; the empty DACL and
   assert.equal(DESCRIPTORS.find((d) => d.name === 'null-dacl')?.native, 'excluded');
   assert.deepEqual(DESCRIPTORS.filter((d) => d.native === 'excluded').map((d) => d.name), ['null-dacl']);
   assert.ok(!NATIVE_DESCRIPTORS.includes('null-dacl'));
-  assert.ok(NATIVE_DESCRIPTORS.includes('empty-dacl'), 'empty-DACL tests are preserved');
+  // 008A (4C-1): the empty DACL is no longer native either; its evaluator and cleanup simulations stay (s23, s24, s42).
+  assert.ok(!NATIVE_DESCRIPTORS.includes('empty-dacl'), 'the empty DACL is simulation-only since 008A');
+  assert.equal(DESCRIPTORS.find((d) => d.name === 'empty-dacl')?.native, 'simulation-only');
   assert.throws(() => testVariantLauncher(path.join(fakeTempName(), 'w10null'), 'null-dacl', 'none'), /excluded from native execution \(A-025-03\)/);
   // No case, child or runner source names the null DACL for creation, and no gate option mentions it.
   const files = [

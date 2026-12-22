@@ -185,7 +185,9 @@ test('an unresolved W24 helper keeps the case ledger unresolved whatever later q
 
 test('the native W24 case is wired to the evidence driver (source check)', () => {
   const src = fs.readFileSync(path.join(here, '..', 'native-s3', 'cases', 'stage-d-routine.ts'), 'utf8');
-  const w24 = src.slice(src.indexOf("id: 'S3-W24'"), src.indexOf("id: 'S3-W25'"));
+  // 008A (P-b): S3-W24 is the last case of the module.
+  const w24 = src.slice(src.indexOf("id: 'S3-W24'"));
+  assert.ok(src.indexOf("id: 'S3-W24'") > src.indexOf("id: 'S3-W29'"), 'S3-W24 follows every other routine case');
   assert.match(w24, /runW24Scenario\(/);
   assert.match(w24, /queryRecordedHelper\(helper\)/);
   assert.match(w24, /markUnresolved\(/);
