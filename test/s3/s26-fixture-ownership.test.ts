@@ -279,13 +279,12 @@ test('A-025-02 a rename onto a different object downgrades the provenance', asyn
   }
 });
 
-test('A-025-03 the null-DACL variant is unavailable natively; the empty DACL and the simulation stay', () => {
+test('A-025-03, 4C-1, 4C-2 the null, empty and no-user-entry DACLs are unavailable natively; the simulation stays', () => {
   assert.equal(DESCRIPTORS.find((d) => d.name === 'null-dacl')?.native, 'excluded');
-  assert.deepEqual(DESCRIPTORS.filter((d) => d.native === 'excluded').map((d) => d.name), ['null-dacl']);
+  assert.deepEqual(DESCRIPTORS.filter((d) => d.native === 'excluded').map((d) => d.name), ['null-dacl', 'empty-dacl', 'no-user-entry']);
   assert.ok(!NATIVE_DESCRIPTORS.includes('null-dacl'));
-  assert.ok(NATIVE_DESCRIPTORS.includes('empty-dacl'), 'empty-DACL tests are preserved');
-  assert.throws(() => testVariantLauncher(path.join(fakeTempName(), 'w10null'), 'null-dacl', 'none'), /excluded from native execution \(A-025-03\)/);
-  // No case, child or runner source names the null DACL for creation, and no gate option mentions it.
+  for (const d of ['null-dacl', 'empty-dacl', 'no-user-entry'] as const) assert.throws(() => testVariantLauncher(path.join(fakeTempName(), 'w10x'), d, 'none'), /excluded from native execution/, d);
+  // No case, child or runner source names the null DACL for creation, and no gate option mentions it (s42: the other two).
   const files = [
     ...hostFs.readdirSync(nodePath.join(REPO, 'test/native-s3/cases')).map((f) => `test/native-s3/cases/${f}`),
     'test/native-s3/children/writer-child.ts',

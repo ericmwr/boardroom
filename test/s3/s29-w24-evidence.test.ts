@@ -1,6 +1,6 @@
 /**
  * S3 suite s29 (Assignment 005B.3E.2, A-025-08): S3-W24 evidence branches
- * A to D, driven deterministically through scripted ports (process query
+ * A to E, driven deterministically through scripted ports (process query
  * answers, writer transactions, disk observations and a simulated clock).
  * Nothing native runs.
  */
@@ -175,6 +175,21 @@ test('the intended helper state must be established first: checkpoint, one helpe
   assert.deepEqual(notEnded.log, []);
 });
 
+test('E (after-go only, A-037-02): the orphaned creation is credited only when present, R2, refused and unrecorded; a PASS never stands for it', async () => {
+  const seen = await run('after-go', { queries: [alive, alive, ended], txs: [HU, R2], disk: ['present'] });
+  assert.deepEqual([seen.r.verdict, seen.st.A, seen.st.B, seen.st.E], ['PASS', 'observed', 'observed', 'observed']);
+  assert.match(seen.r.assertions.find((a) => a.id === 'E')!.evidence, /which process made it is not proven/);
+  const absent = await run('after-go', { queries: [ended], txs: [R1], disk: ['absent'] });
+  assert.deepEqual([absent.r.verdict, absent.st.A, absent.st.B, absent.st.E], ['PASS', 'not-applicable', 'observed', 'not-observed'], 'a passing after-go run without the folder credits neither A nor E');
+  assert.match(absent.r.assertions.find((a) => a.id === 'E')!.evidence, /did not happen in this run; for Architect disposition/);
+  for (const t of [R1, tx({ outcome: 'ready', r: 'R2' }), tx({ r: 'R2', createdRecord: true })]) {
+    const bad = await run('after-go', { queries: [ended], txs: [t], disk: ['present'] });
+    assert.deepEqual([bad.r.verdict, bad.st.E], ['FAIL', 'not-observed']);
+  }
+  assert.equal((await run('after-go', { queries: [alive], txs: [HU], disk: [] })).st.E, 'not-observed', 'unresolved: no credit');
+  assert.equal((await run('after-helper-record', { queries: [ended], txs: [R1], disk: ['absent'] })).st.E, 'not-applicable');
+});
+
 test('an unresolved W24 helper keeps the case ledger unresolved whatever later queries say (no cleanup, stage stops)', async () => {
   const l = new ProcessLedger();
   l.track({ role: 'child', waitEnded: async () => ({ state: 'ended', how: 'exit observed' }), terminate: null });
@@ -185,7 +200,7 @@ test('an unresolved W24 helper keeps the case ledger unresolved whatever later q
 
 test('the native W24 case is wired to the evidence driver (source check)', () => {
   const src = fs.readFileSync(path.join(here, '..', 'native-s3', 'cases', 'stage-d-routine.ts'), 'utf8');
-  const w24 = src.slice(src.indexOf("id: 'S3-W24'"), src.indexOf("id: 'S3-W25'"));
+  const w24 = src.slice(src.indexOf("id: 'S3-W24'")); // the last case of the file since 008A (4C-4)
   assert.match(w24, /runW24Scenario\(/);
   assert.match(w24, /queryRecordedHelper\(helper\)/);
   assert.match(w24, /markUnresolved\(/);

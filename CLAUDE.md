@@ -145,11 +145,11 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`), S3 suite (`npm run test:s3`, since 005B.3B) and CI workflow static suite (`npm run test:ci`, since 005B.3F.3E); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
 | `npm run test:readiness` | Readiness regression suite R01 to R36 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D; R34 the Windows CI Run 1 regressions, 005B.3F.3G; R35 the CI Run 2 numeric SID regressions, 005B.3F.3H; R36 the Review 033 regressions, 005B.3F.3H.1) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07); since 005B.3F.3D the legacy name classification and location separation (s36, L-01 to L-14, A-029-01); since 005B.3F.3D.1 the Review 030 regressions (s37, A-030-01, A-030-02); since 005B.3F.3G line-ending independence of source checks (s38, A-032-03, A-032-04); since 005B.3F.4A the Stage D Run 1 regressions (s39: probe file expectations A-034-01, file rule F-3F4A-1, W30 not-authorized answer; since 005B.3F.4B.1 also the repository path separator regression A-035-01); since 005B.3F.4D the read-only W10 recovery diagnostic on a synthetic in-memory Windows world (s40) and its runner refusals (s41). Never executes a Windows binary and never runs the native suite |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07); since 005B.3F.3D the legacy name classification and location separation (s36, L-01 to L-14, A-029-01); since 005B.3F.3D.1 the Review 030 regressions (s37, A-030-01, A-030-02); since 005B.3F.3G line-ending independence of source checks (s38, A-032-03, A-032-04); since 005B.3F.4A the Stage D Run 1 regressions (s39: probe file expectations A-034-01, file rule F-3F4A-1, W30 not-authorized answer; since 005B.3F.4B.1 also the repository path separator regression A-035-01); since 005B.3F.4D the read-only W10 recovery diagnostic on a synthetic in-memory Windows world (s40) and its runner refusals (s41); since 008A the structural cleanability screen of native descriptors (s42) and stage D coverage with the simulated W12a and W14 (s43). Never executes a Windows binary and never runs the native suite |
 | `npm run test:ci` | Static policy tests of the manual Windows CI workflow (005B.3F.3E, CI-00 to CI-10s): strict dependency-free YAML subset reader plus mutation tests; reads files only, never runs the workflow |
-| `npm run recovery:w10 -- --evidence=<folder> --confirm-read-only=<fingerprint> ...` | W10 read-only recovery diagnostic (005B.3F.4D, RC-2; **prepared, never executed**): reads the Stage D Run 2 evidence and observes the retained container, its W10 base and `w10e` without changing anything; console output only. Windows only, from this npm script only. **Never run it without Eric's RC-3 authorization** ([operator procedure](docs/milestones/005B.3F.4D-recovery-diagnostic-operator-procedure.md)) |
+| `npm run recovery:w10 -- --evidence=<folder> --confirm-read-only=<fingerprint> ...` | **Retired by the recovery closeout (008A); do not run.** W10 read-only recovery diagnostic (005B.3F.4D, RC-2; run once by Eric under RC-3): reads the Stage D Run 2 evidence and observes the retained container, its W10 base and `w10e` without changing anything; console output only. Windows only, from this npm script only. ([operator procedure](docs/milestones/005B.3F.4D-recovery-diagnostic-operator-procedure.md)) |
 | `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
-| `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 005B.3E guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures with private run container and case bases only (`--confirm-native-run=<fingerprint>` and `--stage-c-private-creation-approved=<fingerprint>:<test-variant helper SHA-256 prefix>`, 005B.3F.2); D permission-setting fixtures in its own new run container (also `--e2ii-approved=<fingerprint>` and the latest stage C run passed completely with that stage C authorization; never a null DACL); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; C also D-7; D also D-8, E-2 (ii)) |
+| `npm run native:s3 -- --stage <A to E> ...` | The S3 native suite, only from this script, stage by stage per [the 008A plan](docs/milestones/008A-S3-remaining-windows-verification-plan.md): A read-only identity (any platform); B read-only probe (`--confirm-read-only`); C native fixtures with private run container and case bases only (`--confirm-native-run=<fingerprint>` and `--stage-c-private-creation-approved=<fingerprint>:<test-variant helper SHA-256 prefix>`, 005B.3F.2); D permission-setting fixtures in its own new run container (also `--e2ii-approved=<fingerprint>` and the latest stage C run passed completely with that stage C authorization; never a null DACL); E leftovers and sanitization. Stages B to E run on Windows only; **never run C or D without Eric's authorization for that fingerprint** (S3.5; C also D-7; D also D-8, E-2 (ii)) |
 | `sh native/win-workroot-helper/build.sh --check` | Rebuild the work-root creation helper and its test-only variant with the same pinned toolchain (cloud only) and compare byte for byte (005B.3C) |
 | `sh native/win-job-launcher/build.sh --check` | Rebuild the Windows containment launcher with the pinned mingw-w64 toolchain (cloud only) and compare it byte for byte with the committed binaries (Assignment 004A) |
 
@@ -295,8 +295,9 @@ creation, the helper's own result, this run's journal record or a
 child's evidence line, with the same identity) are ever removed;
 presence, an expected name or a prior absence is never evidence
 (A-025-02); junctions only to a registered sibling; weakened descriptors
-only under a private base and a private parent (the run container); the null-DACL variant is never
-created natively and no option may enable it (A-025-03); cleanup only
+only under a private base and a private parent (the run container); the null-DACL (A-025-03), `empty-dacl` (4C-1) and
+`no-user-entry` (4C-2) variants are never created natively and no option
+may enable them; cleanup only
 through `cleanupBase` (registry only; the parent chain (Local and the run
 container) and the base re-verified before any descendant, inspection root to leaf only
 beneath verified parents, A-025-01; both detections, identity check,
@@ -314,8 +315,10 @@ fails is a harness error (never "none"), and stages C and D refuse while
 any leftover remains. Exit 6 is `CONDITIONAL_COMPLETION_REVIEW_REQUIRED`
 (declared preserved helper output only, under every listed condition):
 never a clean pass, native acceptance or a stage C pass; nothing is
-removed before Architect review. S3-W24 credits its branches A to D only
-when observed (`support/w24-evidence.ts`, A-025-08); termination is never
+removed before Architect review. S3-W24 credits its assertions A to E only
+when observed (`support/w24-evidence.ts`, A-025-08, A-037-02), runs last
+in stage D and is the only case that may declare a preserved object
+(`w24b`, 4C-4; s43); termination is never
 inferred from elapsed time or an absent folder. Fixture
 anchors stand in for the profile in integrated rows, so the native rows
 never prove real-location separation (S4).
@@ -326,10 +329,10 @@ or capability principals as trusted, and never change existing access
 lists; the proposed corrections (AM-1 to AM-6 in
 `docs/milestones/005B.3F.1-proposed-architecture-amendments.md`) are not
 approved.
-Native procedure (005B.3F.3I): the consolidated
-[guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md) is the
-only operational procedure (Windows PowerShell 5.1, `npm.cmd`, steps 0 to
-9, STOP points); keep it consistent with the code whenever the suite
+Native procedure (008A): the
+[remaining verification plan](docs/milestones/008A-S3-remaining-windows-verification-plan.md)
+is the only operational procedure (Windows PowerShell 5.1, `npm.cmd`, two
+blocks, STOP points; the 005B.3E guide is reference only); keep it consistent with the code whenever the suite
 changes. Under design R stage C sets the private descriptor at creation:
 never describe it as permission-free (the report's `ec3a` tier label is
 legacy, F-3F3I-2). C1 (`test:all` on Eric's PC) must be named by the run
@@ -340,25 +343,23 @@ lapsed when 005B.3F.4B.1 changed a test (native run 3 on that
 fingerprint stopped at C1, A-035-01); their re-issue for fingerprint
 `eb87528b14a1811e` was given and **consumed** by Native Stage D Run 2
 (stage D exit 3: W10's empty-DACL fixture `w10e` was left without
-identity and the run container is retained; 005B.3F.4C). No D-7 or D-8
-is currently valid.
-Restrictive fixture descriptors (005B.3F.4C, F-3F4C-1 to F-3F4C-3;
-owner decisions recorded in 005B.3F.4D: 4C-1 and 4C-2 Option 3
-(simulation only), 4C-3, 4C-4 P-b and 4C-5 E1 approved, implementation
-in a separate assignment; 4C-7 deferred): a descriptor that withholds
-`SYNCHRONIZE` from the current user (`empty-dacl`, `no-user-entry`)
-cannot be reopened by the helper (`created-unverifiable`) and most
-probably cannot be removed by Node's `rmdir`; never assume removal
-"through the parent's delete-child right" without native evidence. The
-container retained by Stage D Run 2 is removed only through the
-[recovery package](docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md)
-(revision 2, 005B.3F.4C.1) after its six separate steps RC-1 to RC-6
-(RC-1 and RC-2 approved by Eric; RC-3 to RC-6 unauthorized); never
-recursively, never by changing permissions, taking ownership or elevating as a routine step, never with automatic
-escalation; recovery evidence shows continuity since registration at
-most, never suite creation provenance, and no helper process ID or
-timing was ever recorded (F-3F4C-9). Until that separate implementation
-assignment, stage D still creates the W10 and W11 descriptors natively.
+identity and the run container was retained until its recovery, 008A).
+Texts for `57e8049434192135` are prepared (008A), not approved. No D-7 or
+D-8 is currently valid.
+Restrictive fixture descriptors (005B.3F.4C, implemented in 008A):
+Windows refuses the helper's reopen and the plain removal of a folder
+whose descriptor withholds `SYNCHRONIZE` from the current user; never
+assume removal "through the parent's delete-child right". A descriptor
+may be `native: 'included'` only if it passes the structural cleanability
+screen (`test/s3/support/cleanability.ts`, s42) and is in D-8; the screen
+is descriptor analysis, never removal evidence, and must not be weakened
+to admit a descriptor. The faults `exit-after-create` and `bad-output`
+stay simulation-only (s43). Readiness never queries processes: after a
+helper without an outcome it answers `HELPER_UNRESOLVED`, never `R2`
+(F-008A-1). The W10 recovery is closed
+([record](docs/reviews/M0B-prep/008A-recovery-closeout-record.md)); it was
+a one-time owner exception: never add its steps, or any permission,
+ownership or adoption step, to the suite.
 Recovery diagnostic rules (005B.3F.4D): `tools/recovery-w10/` is
 read-only by construction: its ports (`ports.ts`) have no mutating
 member, only `windows-ports.ts` imports `node:fs` (lstat, realpath,

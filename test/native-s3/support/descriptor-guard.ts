@@ -8,7 +8,7 @@
  *
  *   stage C   'private' only (the stage C private-creation authorization);
  *   stage D   the approved test variants of E-2 (ii) (NATIVE_DESCRIPTORS:
- *             never the null DACL, A-025-03);
+ *             never null-dacl, empty-dacl or no-user-entry);
  *   A, B, E   nothing (they never create fixtures).
  *
  * Any other request is a harness refusal before the helper starts, never a

@@ -33,7 +33,8 @@
  * 005B.3E.1: every case runs with its own process ledger (A-025-06); the
  * ledger is settled before any cleanup, also after a thrown body, and an
  * unresolved process preserves the fixture and stops the stage. The
- * null-DACL variant is never created (A-025-03). Stage D needs the latest
+ * null-DACL (A-025-03), empty-DACL and no-user-entry (4C-1, 4C-2) variants
+ * are never created. Stage D needs the latest
  * stage C evidence to be a complete pass for this code and these binaries
  * (A-025-05).
  */
@@ -67,7 +68,7 @@ export const STAGE_CASES: Readonly<Record<Stage, readonly NativeCase[]>> = {
   A: STAGE_A_CASES,
   B: STAGE_B_CASES,
   C: STAGE_C_CASES,
-  D: [...STAGE_D_HELPER_CASES, ...STAGE_D_ROUTINE_CASES],
+  D: [...STAGE_D_HELPER_CASES, ...STAGE_D_ROUTINE_CASES], // S3-W24 last (4C-4)
   E: STAGE_E_CASES,
 };
 
@@ -162,7 +163,8 @@ export function listInventory(): string {
   const c = inventoryCounts();
   const lines = INVENTORY.map((r) => `${r.id}  stage ${r.stage}  ${r.cls.padEnd(9)}  ${r.requirement.padEnd(15)}  ${r.title}`);
   const excluded = INVENTORY.flatMap((r) => (r.excludedAssertions ?? []).map((x) => `${r.id}: ${x}`));
-  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertion excluded from native execution (A-025-03): ${excluded.join('; ')}\nNot required: S3-W08 simulation only; S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nAn excluded assertion is never native evidence; a PASS of S3-W10 covers its native assertions only.\n`;
+  const observed = INVENTORY.flatMap((r) => (r.nativeObservation !== undefined ? [`${r.id}: ${r.nativeObservation}`] : []));
+  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertions excluded from native execution (4C-2, 4C-4): ${excluded.join('; ')}\nNot required: S3-W08, S3-W10 (4C-1) and S3-W14 (4C-4) simulation only; S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nRecorded earlier native observation (one run only, not repeated): ${observed.join('; ')}\nAn excluded assertion is never native evidence; a PASS of S3-W11 or S3-W12 covers its native assertions only.\n`;
 }
 
 /**
@@ -200,7 +202,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     'Stages C and D (design R, 005B.3F.2) create one private run container %LOCALAPPDATA%\\br-s3-<random> and one private case base b-<random> per case inside it, and remove only what this run registered, non-recursively, the container last.',
     'local-detail.json and ledger.jsonl stay on this PC unless the Architect asks for them; report.md and report.json are the shareable files.',
   ];
-  notice.push('The null-DACL test variant is excluded from native execution (A-025-03): never created; its assertion is simulation-only and reported as excluded.');
+  notice.push('The null-dacl (A-025-03), empty-dacl (4C-1) and no-user-entry (4C-2) test variants are excluded from native execution: never created; their assertions are simulation-only.');
   let container: RunContainer | null = null;
   let containerAccount: ContainerAccount | null = null;
   let runProblem: { kind: 'blocked' | 'harness'; detail: string } | null = null;
@@ -218,7 +220,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
   else if (createsFixtures && before.length > 0) preStop = { kind: 'earlier-fixtures', detail: `earlier fixture folders are still present (${before.length}: ${describeBlocking(beforeInv)}); run stage E and stop for Architect review; never remove anything before that review` };
   if (preStop !== null) stop = preStop.detail;
   const cports = createsFixtures && process.platform === 'win32' ? windowsContainerPorts() : null;
-  if (createsFixtures) activateDescriptorPolicy(auth); // stage C: private only; D: the test descriptors (never the null DACL)
+  if (createsFixtures) activateDescriptorPolicy(auth); // stage C: private only; D: NATIVE_DESCRIPTORS only
   if (stop === null && createsFixtures) {
     // Design R steps 1 and 2: both sources of Local, the real chain, both detections, owner set, G9, G10, token.
     const v = await verifyLocalParent(cports!);

@@ -35,8 +35,8 @@ export interface NativeCase {
   weakDescriptors?: boolean;
   /**
    * A-025-02: direct children of the base that this case's helper may leave
-   * without creation evidence by design (a fault variant that exits or
-   * answers malformed output after CreateDirectoryW). They are preserved
+   * without creation evidence by design (since 008A only S3-W24's w24b: its
+   * helper reports to a writer the test has ended). They are preserved
    * and reported for manual removal (exit code 6), never removed
    * automatically, and do not stop the stage. Anything else left stops it.
    */

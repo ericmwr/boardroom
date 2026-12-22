@@ -21,7 +21,10 @@ import { ancestorIdentityFromStats, fileIdentityFromStats } from '../../../src/w
 import { HELPER_PROTOCOL, parseAuthorizationFrame } from '../../../src/workroot/helper-protocol.ts';
 import { createdLine, readyLine, refusedLine } from './protocol-lines.ts';
 
-const config = JSON.parse(process.argv[2] ?? '{}') as { hostTarget: string; hostChain: string[]; sddl: string; scenario?: 'ok' | 'exists' | 'exit-unobserved' };
+/** The two test-variant faults that are simulation-only since 008A (4C-4, P-b), as helper.c performs them after the creation. */
+export type HelperFault = 'none' | 'exit-after-create' | 'bad-output';
+
+const config = JSON.parse(process.argv[2] ?? '{}') as { hostTarget: string; hostChain: string[]; sddl: string; scenario?: HelperFault };
 const toFiletime = (ms: number): bigint => (BigInt(Math.floor(ms)) + 11644473600000n) * 10000n;
 const started = toFiletime(Date.now() - process.uptime() * 1000);
 const exit = (code: number): void => {
@@ -48,6 +51,12 @@ process.stdin.on('end', () => {
     fs.mkdirSync(config.hostTarget, { mode: 0o700 }); // exactly one creation call, non-recursive
   } catch (e) {
     process.stdout.write(`${refusedLine((e as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'os-error', 183)}\n`);
+    exit(0);
+    return;
+  }
+  if (config.scenario === 'exit-after-create') process.exit(70); // HP_EXIT_FAULT, no result line
+  if (config.scenario === 'bad-output') {
+    process.stdout.write('{"protocol":1,"phase":"result","outcome":\n');
     exit(0);
     return;
   }

@@ -40,7 +40,7 @@ interface Request {
   lockDigest?: string;
   /** crash / wait-at: the checkpoint; crash 'during-marker' writes half the marker. */
   at?: Checkpoint | 'during-marker';
-  helper?: { variant: 'production' } | { variant: 'test'; descriptor: 'private'; fault: 'none' | 'exit-after-create' | 'pause-after-pin' | 'bad-output' };
+  helper?: { variant: 'production' } | { variant: 'test'; descriptor: 'private'; fault: 'pause-after-pin' };
 }
 
 function refuse(why: string): never {
@@ -136,6 +136,8 @@ if (req.mode === 'hold') {
   const h = req.helper ?? { variant: 'production' as const };
   // 005B.3F.2: a child only ever asks the test variant for the private descriptor (the type says so; checked at run time too).
   if (h.variant === 'test' && h.descriptor !== 'private') refuse('a writer child may start the test variant only with the private descriptor');
+  // 008A (4C-4, P-b): only the fault S3-W24 needs; exit-after-create and bad-output leave folders nobody can prove created.
+  if (h.variant === 'test' && h.fault !== 'pause-after-pin') refuse('a writer child may start the test variant only with the pause-after-pin fault');
   const launched = h.variant === 'production' ? createProductionHelperLauncher(target, process.env) : createTestVariantHelperLauncher(target, { descriptor: h.descriptor, fault: h.fault }, process.env);
   if (!launched.ok) refuse(`helper not usable: ${launched.reason}`);
   // Registers the helper's folder as soon as it exists (with the journal's workroot-created identity, A-025-02),

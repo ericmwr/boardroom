@@ -24,13 +24,21 @@
  *   D  (after-helper-record only) the helper never received go: the writer
  *      reported the checkpoint before go, its own exit was observed there,
  *      exactly one new helper record exists, and the disk observed after
- *      the helper's end shows no folder.
+ *      the helper's end shows no folder;
+ *   E  (after-go only; A-037-02, Assignment 008A) the intended creation
+ *      observation: the orphaned helper had made the folder and the next
+ *      writer did not adopt it. Credited only when the target was present
+ *      after the positive end, classified R2, refused, with no created
+ *      record. An absent target (R1) is a valid B but leaves E
+ *      not-observed, for Architect disposition. E never proves which process
+ *      made the folder, and the case's process settlement is still needed.
  *
  * Termination is never inferred from elapsed time or from the absence of an
  * unexpected folder: the bound only stops the polling. Evidence for A (the
  * earlier refusal) and for B (the later end and classification) is kept
  * apart. A scenario passes only with B observed (and D for
- * after-helper-record); A is credited when it occurred.
+ * after-helper-record); A and E are credited only when they occurred, so a
+ * PASS never stands for either of them.
  *
  * Pure apart from the injected ports (native: the test-only process query,
  * the real writer routine on the fixture world and lstat; cloud: s29).
@@ -91,16 +99,17 @@ export async function runW24Scenario(setup: W24Setup, ports: W24Ports, o: { boun
   const pollMs = o.pollMs ?? W24_POLL_MS;
   const steps: string[] = [];
   const failures: string[] = [];
-  const st: Record<'A' | 'B' | 'C' | 'D', AssertionRecord> = {
+  const st: Record<'A' | 'B' | 'C' | 'D' | 'E', AssertionRecord> = {
     A: { id: 'A', status: 'not-observed', evidence: 'not reached' },
     B: { id: 'B', status: 'not-observed', evidence: 'not reached' },
     C: { id: 'C', status: 'not-applicable', evidence: 'the helper outcome was resolved' },
     D: setup.at === 'after-helper-record' ? { id: 'D', status: 'not-observed', evidence: 'not reached' } : { id: 'D', status: 'not-applicable', evidence: 'go was sent in this scenario' },
+    E: setup.at === 'after-go' ? { id: 'E', status: 'not-observed', evidence: 'not reached' } : { id: 'E', status: 'not-applicable', evidence: 'go was never sent in this scenario' },
   };
-  const done = (verdict: W24Result['verdict']): W24Result => ({ at: setup.at, verdict, assertions: [st.A, st.B, st.C, st.D], steps, failures });
+  const done = (verdict: W24Result['verdict']): W24Result => ({ at: setup.at, verdict, assertions: [st.A, st.B, st.C, st.D, st.E], steps, failures });
   const unresolved = (why: string): W24Result => {
-    st.C = { id: 'C', status: 'observed', evidence: `helper outcome unresolved (${why}): the fixture stays untouched, no further native case runs, no credit for A, B or D` };
-    for (const k of ['A', 'B', 'D'] as const) if (st[k].status === 'not-observed') st[k] = { id: k, status: 'not-observed', evidence: 'not established: the helper outcome is unresolved' };
+    st.C = { id: 'C', status: 'observed', evidence: `helper outcome unresolved (${why}): the fixture stays untouched, no further native case runs, no credit for A, B, D or E` };
+    for (const k of ['A', 'B', 'D', 'E'] as const) if (st[k].status === 'not-observed') st[k] = { id: k, status: 'not-observed', evidence: 'not established: the helper outcome is unresolved' };
     return done('UNRESOLVED');
   };
 
@@ -181,6 +190,12 @@ export async function runW24Scenario(setup: W24Setup, ports: W24Ports, o: { boun
   } else {
     st.B = { id: 'B', status: 'failed', evidence: `disk ${disk}, but the fresh classification was ${fresh.r ?? '-'} (${fresh.outcome})` };
     failures.push(`after the helper's observed end the disk showed ${disk}, but the fresh writer classified ${fresh.r ?? '-'} (${fresh.outcome}); expected ${disk === 'absent' ? 'R1' : 'R2, refused, no created record'}`);
+  }
+
+  // E: the intended after-go observation, credited apart from B (B also accepts an absent target).
+  if (setup.at === 'after-go') {
+    if (disk === 'present' && ok) st.E = { id: 'E', status: 'observed', evidence: 'the folder was present after the orphaned helper ended; the fresh writer classified R2, refused and recorded no creation (which process made it is not proven)' };
+    else st.E = { id: 'E', status: 'not-observed', evidence: disk === 'absent' ? 'no folder after the helper ended: the orphaned creation did not happen in this run; for Architect disposition' : 'the folder is present, but the fresh writer did not refuse it as R2' };
   }
 
   // D: the helper never received go, so it could not legitimately create the folder.

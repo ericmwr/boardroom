@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 008A — S3 native suite corrections (new PR, from `2b831a8`)
+
+- Recovery of the Stage D Run 2 container recorded as closed (Architect-
+  verified, sanitized); not S3 acceptance.
+- 4C-1, 4C-2: `empty-dacl` and `no-user-entry` are never created natively;
+  S3-W10 is simulation only, S3-W11 keeps `deny-user-ea` and
+  `owner-rights`.
+- 4C-3: structural cleanability screen for every native descriptor (s42).
+- 4C-4: S3-W12 part a and S3-W14 are simulation only (s43); S3-W24 runs
+  last and gains assertion E (A-037-02); exit 6 semantics unchanged.
+- F-008A-1: readiness answers `HELPER_UNRESOLVED`, not `R2`, after a
+  helper without an outcome; the retired native bodies expected `R2`.
+- One operator plan for the remaining Windows verification; new D-7 and
+  D-8 texts, not approved. Native suite 0.6.0, fingerprint
+  `57e8049434192135`. No production, helper or launcher change.
+
 ### Assignment 007A.1 — Review 040 closeout (same PR #28, from `650f00e`)
 
 - A-040-01: start preview and budget text say a failed required turn ends

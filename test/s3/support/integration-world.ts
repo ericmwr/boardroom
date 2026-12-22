@@ -17,6 +17,7 @@ import { probeContractJ } from '../../../src/readiness/journal-evidence.ts';
 import type { MetadataProbe } from '../../../src/readiness/metadata-probe.ts';
 import { type WorkRootIo, workRootPathDigest } from '../../../src/readiness/work-root.ts';
 import { runWorkRootTransaction, type TransactionResult, type WorkRootPorts } from '../../../src/workroot/creation.ts';
+import type { HelperFault } from './fake-mkdir-helper.ts';
 import { createProductionHelperLauncher, type SpawnFunction } from '../../../src/workroot/helper-native.ts';
 import { buildWorkRootPorts, NODE_WORK_ROOT_WRITE_IO, type WorkRootWriteIo } from '../../../src/workroot/integration.ts';
 import { FileJournalStore } from '../../../src/workroot/journal-file.ts';
@@ -78,7 +79,7 @@ after(() => {
   for (const s of WORLD_STORES) s.close();
 });
 
-export function world(prefix: string, o: { security?: SecurityFixtureOptions; helperSddl?: string; workRoot?: string; helperChain?: (w: FakeWindows) => string[]; shareWith?: World; rootId?: string; wrap?: WorldWrap } = {}): World {
+export function world(prefix: string, o: { security?: SecurityFixtureOptions; helperSddl?: string; workRoot?: string; helperChain?: (w: FakeWindows) => string[]; shareWith?: World; rootId?: string; wrap?: WorldWrap; helperFault?: HelperFault } = {}): World {
   const w = o.shareWith?.w ?? fakeWindows(prefix);
   const drive = driveOf(w);
   const workRoot = o.workRoot ?? WORK_ROOT;
@@ -93,7 +94,7 @@ export function world(prefix: string, o: { security?: SecurityFixtureOptions; he
   const hostChain = o.helperChain?.(w) ?? [drive.hostOf('C:\\')];
   const fakeSpawn: SpawnFunction = () => {
     spawned.count++;
-    return spawn(process.execPath, [FAKE_MKDIR_HELPER, JSON.stringify({ hostTarget: drive.hostOf(workRoot), hostChain, sddl: o.helperSddl ?? SDDL_A })], { stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcess;
+    return spawn(process.execPath, [FAKE_MKDIR_HELPER, JSON.stringify({ hostTarget: drive.hostOf(workRoot), hostChain, sddl: o.helperSddl ?? SDDL_A, scenario: o.helperFault ?? 'none' })], { stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcess;
   };
   const launcher = createProductionHelperLauncher(workRoot, { SystemRoot: 'C:\\Windows' }, { spawn: fakeSpawn });
   assert.ok(launcher.ok, 'the committed production binary verifies (hashed only)');

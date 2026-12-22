@@ -11,7 +11,8 @@
  * expectations are checked by the same evaluator before any native run.
  *
  * Purpose, intended access, cleanup and leftover guidance for each are in
- * the 005B.3E implementation record, section 6.
+ * the 005B.3E implementation record, section 6 (its removal premise for the
+ * empty DACL is corrected by F-3F4C-2).
  */
 import type { ContractOutcome } from '../../../src/readiness/sddl.ts';
 
@@ -34,11 +35,18 @@ export interface DescriptorSpec {
   /** Can the current user list it (and therefore could anything ever be placed in it by the test)? The tests never populate weakened fixtures. */
   userCanList: boolean;
   /**
-   * A-025-03: may the native suite create it? 'excluded' (null-dacl only):
-   * never created natively, outside the proposed E-2 (ii) authorization,
-   * its verdict stays simulation-only (S3-L25, s24); using it natively
-   * would need a separate explicit authorization and a distinct opt-in
-   * that does not exist in this suite.
+   * May the native suite create it? 'excluded': never created natively,
+   * outside every E-2 (ii) authorization, its verdict stays simulation-only
+   * (S3-L25, s24); no option enables it.
+   *   null-dacl      A-025-03 (grants everyone everything);
+   *   empty-dacl     4C-1, and
+   *   no-user-entry  4C-2 (Assignment 008A): both withhold SYNCHRONIZE from
+   *                  the current user, so the helper cannot reopen the
+   *                  folder and Windows refuses its plain removal (F-3F4C-1
+   *                  to F-3F4C-3; observed for empty-dacl in Stage D Run 2
+   *                  and its recovery).
+   * 'included' needs a passing structural cleanability screen (4C-3, cloud
+   * test s42), which reads every entry of NATIVE_DESCRIPTORS.
    */
   native: 'included' | 'excluded';
 }
@@ -48,13 +56,13 @@ export const DESCRIPTORS: readonly DescriptorSpec[] = [
   { name: 'extra-users-read', sddl: 'private + (A;OICI;0x1200a9;;;BU)', row: 'S3-W09', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'USABLE', othersAccess: 'Users: read and list (no write, no delete)', userCanList: true, native: 'included' },
   { name: 'not-protected', sddl: 'private without P (the base\'s inheritable entries flow in)', row: 'S3-W09', weakened: true, contractA: 'NOT_MET', confidentiality: 'not-asserted', usability: 'not-asserted', othersAccess: 'only what the private base passes down (none when the base is private)', userCanList: true, native: 'included' },
   { name: 'null-dacl', sddl: 'O:<user>D:NO_ACCESS_CONTROL', row: 'S3-W10', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'NOT_EVALUATED', othersAccess: 'EVERYONE, every right including write, delete, change permissions and take ownership (by full path; see the residual exposure)', userCanList: true, native: 'excluded' },
-  { name: 'empty-dacl', sddl: 'O:<user>D:P (no entries)', row: 'S3-W10', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none (nobody; the owner keeps only the implicit read-control and change-permissions rights)', userCanList: false, native: 'included' },
+  { name: 'empty-dacl', sddl: 'O:<user>D:P (no entries)', row: 'S3-W10', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none (nobody; the owner keeps only the implicit read-control and change-permissions rights)', userCanList: false, native: 'excluded' },
   { name: 'deny-user-ea', sddl: 'private + (D;;0x10;;;<user>) (deny write extended attributes only)', row: 'S3-W11', weakened: true, contractA: 'UNCERTAIN', confidentiality: 'UNCERTAIN', usability: 'UNCERTAIN', othersAccess: 'none', userCanList: true, native: 'included' },
   { name: 'owner-rights', sddl: 'private + (A;;0x1200a9;;;OW)', row: 'S3-W11', weakened: true, contractA: 'NOT_MET', confidentiality: 'NOT_PRIVATE', usability: 'USABLE', othersAccess: 'none beyond the owner (OWNER RIGHTS limits the owner itself; counted as another principal by the strict rule)', userCanList: true, native: 'included' },
-  { name: 'no-user-entry', sddl: 'O:<user>D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', row: 'S3-W11', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none', userCanList: false, native: 'included' },
+  { name: 'no-user-entry', sddl: 'O:<user>D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', row: 'S3-W11', weakened: true, contractA: 'NOT_MET', confidentiality: 'PRIVATE', usability: 'NOT_USABLE', othersAccess: 'none', userCanList: false, native: 'excluded' },
 ];
 
-/** The descriptors the native suite may create (A-025-03: never null-dacl). */
+/** The descriptors the native suite may create (never null-dacl, empty-dacl or no-user-entry; screened by s42). */
 export const NATIVE_DESCRIPTORS: readonly DescriptorName[] = DESCRIPTORS.filter((d) => d.native === 'included').map((d) => d.name);
 
 export function descriptor(name: DescriptorName): DescriptorSpec {

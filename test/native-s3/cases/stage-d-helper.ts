@@ -1,15 +1,17 @@
 /**
  * Stage D (EC-3b, Windows; needs E-2 (ii) and the native-run
  * authorization): rows that start the helper with `go` outside the journal
- * routine: S3-W02, W03, W04, W06, W07, W09, W10, W11, W16, W17.
+ * routine: S3-W02, W03, W04, W06, W07, W09, W11, W16, W17.
  *
  * Every target is checked against the registered base before the helper
  * starts; the test-variant helper also refuses natively anything that is
  * not <temp>\br-s3-<base>\<name>. Weakened descriptors are created only
  * when the base and %TEMP% are both private (FixtureBase.privateForWeakFixtures),
- * are never populated. The null-DACL variant is never created natively
- * (A-025-03): S3-W10 creates only the empty DACL and reports the null-DACL
- * assertion as excluded (simulation-only, S3-L25).
+ * are never populated. The null DACL (A-025-03), the empty DACL (4C-1) and
+ * the DACL without a user entry (4C-2) are never created natively: S3-W10
+ * has no native case since Assignment 008A (its read-back was observed once,
+ * in Stage D Run 2; simulation-only, S3-L25), and S3-W11 reports its
+ * no-user-entry assertion as excluded.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -253,25 +255,6 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
     },
   },
   {
-    id: 'S3-W10',
-    stage: 'D',
-    needsBase: true,
-    weakDescriptors: true,
-    body: async (ctx, base) => {
-      requireTier(ctx.auth, 'ec3b');
-      const b = base!;
-      const token = await currentToken();
-      if (token === null) throw new Blocked('the probe did not report the token');
-      // A-025-03: only the empty DACL is created natively. The null-DACL assertion is excluded from native
-      // execution (never created; no option enables it) and stays simulation-only (S3-L25, s24).
-      const run = await createVariant(b, 'w10e', 'empty-dacl');
-      await evaluateVariant(ctx, b, 'w10e', 'empty-dacl', run, token);
-      ctx.excluded('null-DACL read-back (NO_ACCESS_CONTROL): excluded from native execution by A-025-03; simulation-only (S3-L25)');
-      ctx.note('removal: by the registry cleanup after this body, non-recursively, through the base\'s delete-child right (reported in the fixture accounting)');
-      return { outcome: 'PASS' };
-    },
-  },
-  {
     id: 'S3-W11',
     stage: 'D',
     needsBase: true,
@@ -281,10 +264,12 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const b = base!;
       const token = await currentToken();
       if (token === null) throw new Blocked('the probe did not report the token');
-      for (const [name, d] of [['w11d', 'deny-user-ea'], ['w11o', 'owner-rights'], ['w11n', 'no-user-entry']] as const) {
+      for (const [name, d] of [['w11d', 'deny-user-ea'], ['w11o', 'owner-rights']] as const) {
         const run = await createVariant(b, name, d);
         await evaluateVariant(ctx, b, name, d, run, token);
       }
+      // 4C-2: withholds SYNCHRONIZE from the current user, so it could be neither verified nor removed; never created natively.
+      ctx.excluded('no-user-entry read-back (private, not usable): excluded from native execution by 4C-2; simulation-only (S3-L25)');
       return { outcome: 'PASS' };
     },
   },

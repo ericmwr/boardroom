@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-21 (Assignment 007A)
+Last updated: 2026-12-22 (Assignment 008A)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -21,13 +21,13 @@ of every assignment.
 
 | Item | Value |
 |---|---|
-| Development phase | **M3 browser application** (Assignment 007A, on the accepted M1 engine; simulated providers only; M0A closed; M0B and the Windows recovery and live-provider verification work deferred by the Architect's priority reset) |
-| Current milestone | **M0A — accepted and closed.** Eric formally accepted M0A (Assignment 004A.5) and merged PR #4 on 2026-12-18 (merge commit `1f3a892`). **M1 — conversation orchestration engine: implemented (006A, 006A.1), architecture accepted in Review 039, merged by Eric with PR #27 on 2026-12-21 13:33 UTC (`2e30fe7`).** **M3 — browser application: implemented in the cloud (007A), stopped for Architect review.** M0B itself is not authorized; M0B preparation (S3.5 native work, W10 recovery) is deferred, and the retained Stage D Run 2 container stays untouched |
-| Current assignment | **007A.1 — Review 040 closeout** (same PR #28, from `650f00e`; Review 040 accepted the architecture and the six section 7 decisions; A-040-01 failure wording and A-040-02 interrupted-discussion deletion guard corrected; `test:web` 25/25; **stopped for final Architect verification; not merged**). **007A — M3 browser application** (new PR, branch `claude/project-thread-r8ncuy`, base `main` `2e30fe7`; cloud only). Local loopback server (`src/server/`), React/Vite client (`web/`), `npm run boardroom`, instance lease resolving A-039-02, channel rename/delete, start preview; `test:app` 35/35, `test:web` 23/23, `test:e2e` 7/7, `test:all` PASS. Record: [007A](docs/milestones/007A-M3-browser-application-record.md). Previous: 006A.1 (PR #27) merged by Eric 2026-12-21 13:33 UTC (`2e30fe7`) |
+| Development phase | **S3 native verification preparation** (Assignment 008A) alongside the merged M1 engine and M3 browser application (simulated providers only). M0A closed; live-provider verification (M0B) not authorized |
+| Current milestone | **M0A — accepted and closed** (PR #4, `1f3a892`). **M1 — merged** (PR #27, `2e30fe7`). **M3 — browser application merged by Eric with PR #28 on 2026-12-21 (`2b831a8`).** M0B itself is not authorized; its preparation (S3.5 native work) resumed with 008A. The W10 recovery is **closed** |
+| Current assignment | **008A — S3 native suite corrections** (new PR, branch `claude/project-thread-v4xh3p`, base `main` `2b831a8`; cloud only). Recovery closeout recorded; 4C-1 to 4C-5 implemented; fingerprint `57e8049434192135` (272 files); `test:all` PASS (S3 935/935), app 35, web 25, e2e 7; remaining Windows plan prepared, not executed. **Stopped for Architect review; not merged.** Records: [corrections](docs/milestones/008A-S3-native-suite-corrections-record.md), [recovery closeout](docs/reviews/M0B-prep/008A-recovery-closeout-record.md), [Windows plan](docs/milestones/008A-S3-remaining-windows-verification-plan.md) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
-| Code in the repository | On `main`: M0A offline harness (`src/m0/`), fake-provider tests (`test/m0a/`), diagnostic utility and one-command verification (`tools/diagnostics/`) — PR #2; Windows Job Object containment launcher (`native/win-job-launcher/`, ADR-006), tests T33 to T41 and the containment verdict — PR #4; offline provider-readiness diagnostic (`src/readiness/`, `tools/readiness/`, `test/readiness/`, `tools/test-all/`) — PR #3 (merge `72de17b`). S3.1 work-root journal, replay, writer lock and simulated creation (`src/workroot/`, `test/s3/`, `npm run test:s3`) — PR #10 (merge `f75a4c7`). S3.2 native work-root creation helper (`native/win-workroot-helper/`, never executed) and its Node wrapper (`src/workroot/helper-native.ts`, tests only) — PR #11 (merge `4d520d8`). S3.3 journal file store, named-pipe writer lock, creation integration (tests only) and readiness schema 4 journal evidence — PR #12 (merge `63c2ac0`). On the 005B.3E branch (PR #13, not merged; corrected in 005B.3E.1 and 005B.3E.2): the S3 native suite (`test/native-s3/`, `tools/native-s3/`, `npm run native:s3`; prepared, never run). Since 006A (not merged): the M1 conversation engine (`src/app/`, `test/app/`, `npm run demo`) with simulated providers only; on branch `claude/project-thread-r8ncuy` (007A, not merged): local server `src/server/`, browser client `web/`, instance lease `src/app/instance-lease.ts`, tests `test/web/` and `test/e2e/` |
+| Code in the repository | On `main`: M0A offline harness (`src/m0/`), fake-provider tests (`test/m0a/`), diagnostic utility and one-command verification (`tools/diagnostics/`) — PR #2; Windows Job Object containment launcher (`native/win-job-launcher/`, ADR-006), tests T33 to T41 and the containment verdict — PR #4; offline provider-readiness diagnostic (`src/readiness/`, `tools/readiness/`, `test/readiness/`, `tools/test-all/`) — PR #3 (merge `72de17b`). S3.1 work-root journal, replay, writer lock and simulated creation (`src/workroot/`, `test/s3/`, `npm run test:s3`) — PR #10 (merge `f75a4c7`). S3.2 native work-root creation helper (`native/win-workroot-helper/`, never executed) and its Node wrapper (`src/workroot/helper-native.ts`, tests only) — PR #11 (merge `4d520d8`). S3.3 journal file store, named-pipe writer lock, creation integration (tests only) and readiness schema 4 journal evidence — PR #12 (merge `63c2ac0`). S3 native suite (`test/native-s3/`, `tools/native-s3/`, `npm run native:s3`) — PR #13 and later corrections. Since 006A (PR #27, merged): the M1 conversation engine (`src/app/`, `test/app/`, `npm run demo`) with simulated providers only; since 007A (PR #28, merged `2b831a8`): local server `src/server/`, browser client `web/`, instance lease `src/app/instance-lease.ts`, tests `test/web/` and `test/e2e/` |
 | M0B live provider verification | **NOT AUTHORIZED** |
 
 Note on Boardroom-v0.3.md: its header still reads "Pending baseline
@@ -98,7 +98,8 @@ on purpose (decision D10), and this file records the approval.
 | 006A | M1 conversation orchestration engine (new PR, cloud only) | `src/app/` engine, simulated adapters, SQLite persistence, Ask and Council, `npm run demo`, `npm run test:app` 32/32. Architect Review 039: architecture and design choices accepted |
 | 006A.1 | Review 039 closeout (same PR #27) | A-039-01 absolute deadline enforcement corrected (M1-33 to M1-35); A-039-02 recorded for M3. **Merged by Eric with PR #27 on 2026-12-21 (`2e30fe7`)** |
 | 007A | M3 browser application (new PR, cloud only) | Loopback server, React/Vite client, instance lease (A-039-02), channel rename/delete, start preview; `test:web` 23/23, `test:e2e` 7/7. Architect Review 040: architecture and section 7 decisions accepted |
-| 007A.1 | Review 040 closeout (same PR #28) | A-040-01 failure wording; A-040-02 deletion refused while an interrupted discussion is unreviewed (M3-24, M3-25). Stopped for final Architect verification |
+| 007A.1 | Review 040 closeout (same PR #28) | A-040-01 failure wording; A-040-02 deletion refused while an interrupted discussion is unreviewed (M3-24, M3-25). **Merged by Eric with PR #28 on 2026-12-21 (`2b831a8`)** |
+| 008A | S3 native suite corrections (new PR, cloud only) | Recovery closeout; empty-dacl and no-user-entry retired natively; cleanability screen (s42); W12a and W14 simulated (s43); W24 last with assertion E; F-008A-1; remaining Windows plan. Stopped for Architect review |
 | 005B.3F.3E.1 | Review 031 corrections (same PR #19) | Public development recorded (A-031-01); run name from `github.sha` only and expression placement enforced (A-031-02, CI-11s); workflow identity and Git blob SHA-256 convention (A-031-03); Review 031 record. Stopped for final Architect review; no workflow run |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
@@ -127,7 +128,7 @@ plus one reporting defect; no safety defect). The record is in
 | Windows process-tree control and isolation (T14, T15, T22) | **Job Object launcher: verified (run 4), accepted by Eric (004A.5) and merged (PR #4, `1f3a892`)** | Run 4 (2026-12-18, 004A.3 code, fingerprint `83525dff63162dc2`, matching `90e6fbc` and `ff7303b`; Windows 11 build 26300, Node.js 24.20.0): `npm run verify:windows` Overall PASS, Containment verdict ACCEPTED (21 of 21 required checks), 161 tests: 148 passed, 0 failed, 13 documented skips; 0 control-channel violations, 0 unresolved processes; the unobserved grandchild was listed as a member of Boardroom's job and confirmed gone 374 ms after Stop. Reviewed by the Architect, Claude and Grok (Review 009A: no blocking findings) ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)). Run 3 findings are all resolved ([analysis](docs/reviews/M0/M0A-windows-run-3-analysis.md)) |
 | Installed provider CLIs (Codex, Claude Code, Grok Build) | **Discovered offline only; never run** | Readiness discovery on Windows (004B code, fingerprint `8a6e66d006f32dd9`): Claude Code native `claude.exe` behind the npm shim, Authenticode Valid, "Anthropic, PBC", 2.1.322 (`NATIVE_VERIFIED`); Codex and Grok not found. For executable selection the readiness diagnostic supersedes the M0A `PROV-*` checks (C9; M0A run 4 saw only the `.cmd` shim). No execution identity is approved; executing any provider is not authorized |
 | Dedicated provider homes and working directory | Not created on Eric's PC (initialization not authorized) | ADR-005 (Proposed); `npm run readiness -- --init` previews 11 changes since 005B.2B (no working directory). The runtime work root is validated read-only with `--work-root` (005B.2B, S2); without it the readiness report shows `NOT_CONFIGURED`. Location undecided; the 005A proposal, formalized as proposed ADR-007, recommends an Eric-chosen folder outside the profile created with a private security descriptor at creation (E-1 and E-2 are needed only before S4) |
-| S3 native verification (S3.5) | **Run on `49b827fffc38c161` (2026-12-21, Architect-supplied): stages A, B, C1, E and C PASS; stage D exit 1 (S3-W02 FAIL on test-side defects A-034-01 and F-3F4A-1, 18 rows not run); corrected in 005B.3F.4A (fingerprint `05a3474058616d5a`, merged). Native Run 3 on `05a3474058616d5a` (Architect-supplied): A, B PASS; C1 FAIL (s39 path separators, A-035-01, test-side), corrected in 005B.3F.4B.1 (fingerprint `eb87528b14a1811e`). Stage D Run 2 on `eb87528b14a1811e` (Architect-supplied): A, B, C1, E, C PASS; stage D exit 3 (W02, W03, W04, W06, W07, W09, W10 passed; 12 not run; W10's empty-DACL fixture left without identity, F-3F4C-1); stage E exit 1 (one blocking run container, recovery needed before any stage C or D); S3 not natively accepted; nothing authorized** | [Stage D Run 2 evidence](docs/reviews/M0B-prep/005B.3F.4C-native-stage-d-run-2-evidence-record.md), [W10 investigation](docs/milestones/005B.3F.4C-stage-d-run-2-w10-investigation.md), [recovery package](docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md); [Run 1 evidence](docs/reviews/M0B-prep/005B.3F.4A-native-run-evidence-record.md), [investigation](docs/milestones/005B.3F.4A-stage-d-run-1-investigation.md); retest sequence in its section 13 and the [guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md) |
+| S3 native verification (S3.5) | **Recovery closed (`E-20261222T030420Z`: 0 blocking); no container is retained. Suite corrected in 008A (fingerprint `57e8049434192135`), not run. S3 not natively accepted; no D-7 or D-8 valid.** History: **Run on `49b827fffc38c161` (2026-12-21, Architect-supplied): stages A, B, C1, E and C PASS; stage D exit 1 (S3-W02 FAIL on test-side defects A-034-01 and F-3F4A-1, 18 rows not run); corrected in 005B.3F.4A (fingerprint `05a3474058616d5a`, merged). Native Run 3 on `05a3474058616d5a` (Architect-supplied): A, B PASS; C1 FAIL (s39 path separators, A-035-01, test-side), corrected in 005B.3F.4B.1 (fingerprint `eb87528b14a1811e`). Stage D Run 2 on `eb87528b14a1811e` (Architect-supplied): A, B, C1, E, C PASS; stage D exit 3 (W02, W03, W04, W06, W07, W09, W10 passed; 12 not run; W10's empty-DACL fixture left without identity, F-3F4C-1); stage E exit 1 (one blocking run container)** | [Stage D Run 2 evidence](docs/reviews/M0B-prep/005B.3F.4C-native-stage-d-run-2-evidence-record.md), [W10 investigation](docs/milestones/005B.3F.4C-stage-d-run-2-w10-investigation.md), [recovery package](docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md); [Run 1 evidence](docs/reviews/M0B-prep/005B.3F.4A-native-run-evidence-record.md), [investigation](docs/milestones/005B.3F.4A-stage-d-run-1-investigation.md); retest sequence in its section 13 and the [guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md) |
 | Windows CI (GitHub-hosted, elevated) | **Run 4 on `fc4cd60`: PASS (1,343 passed, 0 failed, 25 skipped), accepted by the Architect (005B.3F.4C); Run 3 on `5e54089`: PASS (1,327/0/25); offline regression baseline technically accepted by the Architect (005B.3F.3I)** | Run 4 `50713208814` (2026-12-21): M0A 161/148/0/13, readiness 318/313/0/5, S3 875/868/0/7 (s39 on Windows for the first time), CI 14/14, postconditions held. Run 3 `50698194444` (2026-12-21): M0A 161/148/0/13, readiness 318/313/0/5, S3 859/852/0/7, CI 14/14, postconditions held; R30 resolved one relative alias (`LA`) with a consistent numeric view; A-032-02, A-033-01 to A-033-03 resolved within scope. Run 1 `50680241630` on `6fc51e2`: 7 failures (A-032-01 to A-032-04). Run 2 `50692216350` on `9d5b95f`: one failure (R30, alias `LA`) ([evidence record](docs/reviews/M0B-prep/005B.3F.3H-windows-ci-evidence-record.md)). Elevated hosted runner only: never native evidence from Eric's PC. F-3F3G-2 open |
 | Individual subscription authentication and billing behaviour | Not verified (UNKNOWN) | Software cannot verify account-side settings; requires M0B and Eric's evidence. Run 4 observation, separate from M0A containment: one API-key variable name is set in the environment (`OPENAI_API_KEY`, name only; value never read), so BILL-CODEX is FAIL until it is removed or excluded for provider runs |
 
@@ -184,7 +185,8 @@ plus one reporting defect; no safety defect). The record is in
 | 3i | ~~005B.3F.3I: merge, native steps 0 to 6, D-7, D-8~~ **Done**: PR #22 merged (`f30ba91`); the native run on `49b827fffc38c161` used and consumed D-7 and D-8 (recorded in 005B.3F.4A) | Eric |
 | 3j | 005B.3F.4A: ~~merge~~ **merged** (PR #23, `39345a3`); the F-3F4A-1 decision (file rule (a) recommended) is not recorded in the repository yet | Architect / Eric |
 | 3k | ~~005B.3F.4B.1: merge, CI run, native sequence, D-7, D-8~~ **Done**: PR #24 merged (`fc4cd60`); Windows CI Run 4 passed and accepted; Stage D Run 2 used and consumed D-7 and D-8 for `eb87528b14a1811e` (recorded in 005B.3F.4C) | Eric |
-| 3l | ~~005B.3F.4C / 4C.1 / 4C.2: merge; decisions 4C-1 to 4C-5, RC-1, RC-2~~ **Done**: PR #25 merged (`87d2883`); Eric approved 4C-1 to 4C-5, RC-1 and RC-2 (recorded in 005B.3F.4D); 4C-7 deferred. Open: the separate implementation assignment for the approved test-side corrections; **RC-3** (execution of the 005B.3F.4D diagnostic, after the final Architect verification of 005B.3F.4D.1), then RC-4 to RC-6 ([recovery package, section 6](docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md#6-authorization-boundaries-and-decisions)); the retained run container blocks every native stage C and D until recovered | Architect / Eric |
+| 3l | ~~005B.3F.4C / 4C.1 / 4C.2: merge; decisions 4C-1 to 4C-5, RC-1, RC-2~~ **Done**: PR #25 merged (`87d2883`); Eric approved 4C-1 to 4C-5, RC-1 and RC-2 (recorded in 005B.3F.4D); 4C-7 deferred. Test-side corrections implemented in 008A; RC-3 to RC-6 completed, recovery closed ([closeout](docs/reviews/M0B-prep/008A-recovery-closeout-record.md)) | Eric |
+| 3m | 008A: merge (or not) after Architect review; then the run assignment, **D-7 and D-8 for `57e8049434192135`** ([texts](docs/milestones/005B.3A-S3-owner-decision-package.md#008a-d-7-and-d-8-for-fingerprint-57e8049434192135--copy-ready-not-approved), not approved) and whether a review stop between stages C and D is wanted (not recommended, [plan section 1](docs/milestones/008A-S3-remaining-windows-verification-plan.md)) | Architect / Eric |
 | 3e | 005B.3F.3C decisions: legacy `%TEMP%` classification O-L1 to O-L6 **approved by Eric (Group A), implemented in 005B.3F.3D**; Windows offline regression CI **approved by Eric (Group B) for a separate future assignment** (A-029-02 manual runs of a reviewed revision only, A-029-03 spending controls first; no workflow run or spending authorized; billing settings remain Eric's) ([Review 029 record](docs/reviews/M0B-prep/005B.3F.3C-review-029-record.md)) | Eric |
 | 3b | Runtime working-directory location and its implementation assignments (Option B preferred; location undecided). Decisions E-1 to E-12 in the [005A proposal](docs/milestones/005A-runtime-working-directory-proposal.md#13-decisions-required-from-eric) (location, permission setting at creation, allowed principals, confidentiality, retention, quarantine, probe mechanism, ADR form, provider session data, behaviour without a work root, creation primitive E-12). Architect currently favours the recommended options; no location approved | Eric / Architect |
 | 3a | D8 terms and permitted-use decision (D1 to D7 and D9 recorded as directions in [M0B-provider-directions.md](docs/milestones/M0B-provider-directions.md); none authorizes action) | Eric |
@@ -201,55 +203,28 @@ containment integrity conditions; attempt accounting is preserved
 
 ## Next planned assignment
 
-**Next activity (not an assignment):** Architect review of Assignment
-005B.3F.4C.2 (final verification; Grok Review 037 approved 4C.1); Eric's decisions 4C-1 to 4C-6 ([record,
-section 19](docs/milestones/005B.3F.4C-stage-d-run-2-w10-investigation.md#19-decisions-positions-and-new-findings))
-and recovery steps RC-1 to RC-6 ([recovery
-package](docs/milestones/005B.3F.4C-fixture-recovery-decision-package.md)).
-The remaining native evidence is listed in the [matrix, section
-17](docs/milestones/005B.3F.4C-stage-d-run-2-w10-investigation.md#17-minimum-remaining-evidence-matrix).
-Then, each only when separately assigned or authorized: the recovery of
-the run container retained by Stage D Run 2 (read-only investigation R1
-first; no executable procedure exists yet); a small test-side correction
-for W10 and W11 (and the declared-preservation choice) under the
-decisions taken; one Windows CI run of the merged correction; and the
-retest of the [record, section
-8.5](docs/milestones/005B.3F.4C-stage-d-run-2-w10-investigation.md#85-minimum-defensible-retest-scope),
-refined by the section 17 matrix,
-in a new downloaded folder (stages A, B, C1 if named, stage E baseline,
-stage C under a new D-7, stage D under a new D-8 / E-2 (ii), stage E).
-Until the container is recovered, stage E fails W18 and stages C and D
-refuse to start. Stage D Run 2's passed rows (W02, W03, W04, W06, W07,
-W09 and the W10 read-back) are proposed to be carried forward for
-unchanged behaviour (option E1); they are history, never gate evidence
-for a new fingerprint. Windows CI results are "Windows CI
-(GitHub-hosted, elevated)" evidence and never replace native evidence;
-further CI runs each need Eric's authorization. The 20 `%TEMP%` entries
-stay untouched (O-L6); retiring the legacy inventory waits for an
-accepted design R stage C (O-L5). Separate maintenance item: M0A,
-readiness and integration-world temporary fixtures (F-3F3A-3,
-F-3F3B-1). Relabelling of the stage C tier and the legacy `%TEMP%`
-wording (F-3F3I-2, F-3F3I-3) and an optional W30 pass condition for the
-not-authorized answer (F-3F4A-2) wait until after native acceptance.
-Separately later: the production contract J assignment (D-3: AM-1,
-AM-4/G10); AM-2, A-020-01 and any `--init --apply` stay separate; AM-5
-and AM-6 are deferred; F-3F3G-2, F-3F3H-2 and F-3F3H-3 open. No
-work-root location is approved (E-1, E-2 (i) for S4). ADR-005 and
-ADR-007 remain **Proposed**; M0A remains **closed**; S2 and S3.4 remain
-accepted; S3 remains **pending native acceptance**; M0B remains **NOT
-AUTHORIZED**. Initializing the dedicated homes, installing providers,
-provider commands and sign-in each need their own authorization. The 20 `%TEMP%` entries
-stay untouched (O-L6); retiring the legacy inventory waits for an
-accepted design R stage C (O-L5). Separate maintenance item: M0A,
-readiness and integration-world temporary fixtures (F-3F3A-3,
-F-3F3B-1). Later relabelling of the stage C tier and the legacy `%TEMP%`
-wording (F-3F3I-2, F-3F3I-3) waits until after native acceptance, since
-any code change lapses D-7. Separately later: the production contract J
-assignment (D-3: AM-1, AM-4/G10); AM-2, A-020-01 and any `--init
---apply` stay separate; AM-5 and AM-6 are deferred; F-3F3G-2, F-3F3H-2
-and F-3F3H-3 open. No work-root location is approved (E-1, E-2 (i) for
-S4). ADR-005 and ADR-007 remain **Proposed**; M0A remains **closed**; S2
-and S3.4 remain accepted; S3 remains **pending native acceptance**; M0B
-remains **NOT AUTHORIZED**. Initializing the dedicated homes, installing
-providers, provider commands and sign-in each need their own
-authorization.
+**Next activity (not an assignment):** Architect review of 008A, then
+Eric's merge decision. After the merge, each only when separately
+authorized: one native session under the [remaining verification
+plan](docs/milestones/008A-S3-remaining-windows-verification-plan.md)
+(stages A, B, C1, C, D; needs a run assignment, D-7 and D-8), Architect
+review of that run, an authorized removal of the folder W24 keeps by
+design, and the final stage E. S3 acceptance is decided only after that.
+
+Still open or unchanged:
+
+- The 20 `%TEMP%` entries stay untouched (O-L6); retiring the legacy
+  inventory waits for an accepted design R stage C (O-L5).
+- Windows CI results are "Windows CI (GitHub-hosted, elevated)" evidence,
+  never native evidence; every run needs Eric's authorization.
+- Later maintenance: M0A, readiness and integration-world temporary
+  fixtures (F-3F3A-3, F-3F3B-1); relabelling (F-3F3I-2, F-3F3I-3,
+  F-008A-3) and the W30 pass condition (F-3F4A-2) after native acceptance.
+- Separate later work: production contract J (D-3: AM-1, AM-4/G10); AM-2,
+  A-020-01 and any `--init --apply`; AM-5, AM-6 and 4C-7 deferred;
+  F-3F3G-2, F-3F3H-2, F-3F3H-3 open.
+- No work-root location is approved (E-1, E-2 (i) for S4). ADR-005 and
+  ADR-007 remain **Proposed**; M0A remains **closed**; S2 and S3.4 remain
+  accepted; S3 remains **pending native acceptance**; M0B remains **NOT
+  AUTHORIZED**. Initializing the dedicated homes, installing providers,
+  provider commands and sign-in each need their own authorization.
