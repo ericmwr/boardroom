@@ -23,6 +23,7 @@
  *   ready <pid> <ct>          -> line
  *   usage                     -> line
  *   notauth <reason>          -> line
+ *   pinned                    -> line (test variant only; "na" otherwise)
  *   refused <reason> <win32>  -> line
  *   unverifiable <win32>      -> line
  *   created <serial> <fileid> <ct> <n_anc> <links> <verify> <sddl|->  -> line
@@ -189,6 +190,13 @@ int main(void) {
     } else if (strcmp(op, "notauth") == 0) {
       hp_msg_not_authorized(&l, f1);
       print_line(&l);
+    } else if (strcmp(op, "pinned") == 0) {
+#ifdef BOARDROOM_WORKROOT_TESTING
+      hp_msg_pinned(&l);
+      print_line(&l);
+#else
+      printf("na\n");
+#endif
     } else if (strcmp(op, "refused") == 0) {
       hp_msg_refused(&l, f1, (uint32_t)strtoul(f2, NULL, 10));
       print_line(&l);

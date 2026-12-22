@@ -29,8 +29,9 @@ import { type DescriptorName, descriptor } from '../support/descriptors.ts';
 import { exclusiveWrite } from '../support/exclusive-file.ts';
 import { requireTier } from '../support/gate.ts';
 import { evaluateInheritedFile } from '../support/file-inheritance.ts';
+import { describeRename, type PinnedRename, pinnedRenameProblem } from '../support/pin-evidence.ts';
 import { describeProbeEntry, type ProbeEntryReading, readProbeEntry } from '../support/probe-entry.ts';
-import { chainIdentities, currentToken, type DirectRun, productionLauncher, runHelperDirect, runProbe, sleep, testVariantLauncher } from '../support/native-env.ts';
+import { chainIdentities, currentToken, type DirectRun, productionLauncher, runHelperDirect, runProbe, testVariantLauncher } from '../support/native-env.ts';
 
 /**
  * Access list of a folder or (fileAcl) a file, from one probe run.
@@ -291,31 +292,39 @@ export const STAGE_D_HELPER_CASES: readonly NativeCase[] = [
       const t = b.helperTarget('w16');
       if (!t.ok) throw new Error(t.reason);
       const alt = `${b.path}-r`;
-      let renameResult = 'not attempted';
-      let renamed = false;
-      const run = await runHelperDirect(testVariantLauncher(t.target, 'private', 'pause-after-pin'), chainIdentities(b.path), {
-        afterGo: async () => {
-          await sleep(700);
+      let rename: PinnedRename = { outcome: 'not-attempted', code: null };
+      let targetAfter: 'absent' | 'present' | 'unknown' = 'unknown';
+      let restored = '';
+      const run = await runHelperDirect(testVariantLauncher(t.target, 'private', 'signal-after-pin'), chainIdentities(b.path), {
+        // 008D: runs only after the helper's own `pinned` line. Everything here is synchronous.
+        onPinned: () => {
           try {
             fs.renameSync(b.path, alt);
-            renamed = true;
-            renameResult = 'SUCCEEDED (not expected)';
+            rename = { outcome: 'succeeded', code: null };
           } catch (e) {
-            renameResult = `refused (${(e as NodeJS.ErrnoException).code ?? 'error'})`;
+            rename = { outcome: 'refused', code: (e as NodeJS.ErrnoException).code ?? null };
           }
-          if (renamed) {
+          if (rename.outcome === 'succeeded') {
             try {
               fs.renameSync(alt, b.path); // restore the registered name at once
             } catch (e) {
-              renameResult += `; restoring the name FAILED (${(e as NodeJS.ErrnoException).code ?? 'error'}): the base is left at its original name plus "-r"`;
+              restored = `; restoring the name FAILED (${(e as NodeJS.ErrnoException).code ?? 'error'}): the base is left at its original name plus "-r"`;
             }
+          }
+          // Still absent: the helper has not created yet, and it releases its pins only after creating.
+          try {
+            fs.lstatSync(t.target);
+            targetAfter = 'present';
+          } catch (e) {
+            targetAfter = (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown';
           }
         },
       });
       b.registerHelperResult('w16', 'private', run.result);
       blockedIfNotStarted(run);
-      ctx.note(`rename of the pinned parent: ${renameResult}; helper ${describe(run)}`);
-      expect(!renamed, 'a pinned ancestor could be renamed (N7)');
+      const problem = pinnedRenameProblem({ pinned: run.pinned, rename, targetAfter, helperCreated: run.result?.outcome === 'created' && run.result.verify === 'ok', exitCode: run.exitCode, completion: run.completion });
+      ctx.note(`chain reported pinned: ${run.pinned ? 'yes' : 'NO'}; rename of the pinned parent: ${describeRename(rename)}${restored}; target right after the attempt: ${targetAfter}; helper ${describe(run)}`);
+      expect(problem === null, problem ?? '');
       // (2) N14: an authorization naming another identity for an ancestor is refused before creation.
       const s = b.mkdir('w16o');
       if (!s.ok) throw new Error(s.reason);

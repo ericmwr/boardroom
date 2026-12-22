@@ -32,6 +32,7 @@ import { lexicalCheck, MAX_WORK_ROOT_LENGTH } from '../../src/readiness/work-roo
 import { buildHelperSpawn, fixtureDescriptorOk, fixtureLocalOk, fixtureTargetShape, PRODUCTION_HELPER, TEST_VARIANT_HELPER, verifyHelperBinary } from '../../src/workroot/helper-native.ts';
 import { authorizationFrame, HELPER_LINE_MAX_BYTES, HELPER_PROTOCOL, parseAuthorizationFrame, parseReady, parseResult } from '../../src/workroot/helper-protocol.ts';
 import { readSourceText } from './support/source-text.ts';
+import { isPinnedLine } from '../native-s3/support/native-env.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DRIVER = path.join(REPO, 'test', 'native', 'workroot-helper-pure-driver.c');
@@ -97,7 +98,7 @@ const bytes = (s: string): string => (s.length === 0 ? '-' : Buffer.from(s, 'lat
 // ---------------------------------------------------------------- independent TypeScript models
 
 const DESCRIPTORS = ['private', 'extra-users-read', 'not-protected', 'null-dacl', 'empty-dacl', 'deny-user-ea', 'owner-rights', 'no-user-entry'];
-const FAULTS = ['none', 'exit-after-create', 'pause-after-pin', 'bad-output'];
+const FAULTS = ['none', 'exit-after-create', 'pause-after-pin', 'bad-output', 'signal-after-pin'];
 
 /** The accepted command-line shape, written from PROTOCOL.md section 2 (not from the C code). */
 function modelCmdline(cl: string, testing: boolean): { path: string; d: number; f: number } | null {
@@ -195,7 +196,7 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
     const lines: string[] = [
       `${P} create "C:\\x"`, `boardroom-workroot.exe create "C:\\x"`, `${P} create "C:\\x" `, `${P}  create "C:\\x"`, `${P} create  "C:\\x"`, `${P}\tcreate "C:\\x"`,
       `${P} create C:\\x`, `${P} create "C:\\x`, `${P} create ""`, `${P} create "C:\\x""`, `${P} create "C:\\a"b"`, `${P} create "C:\\x" extra`, `${P} Create "C:\\x"`, `${P} create`, `${P}`, '', '"', '""', `"${P}`,
-      `${P} create "C:\\x" private none`, `${P} create "C:\\x" null-dacl exit-after-create`, `${P} create "C:\\x" no-user-entry bad-output`, `${P} create "C:\\x" deny-user-ea pause-after-pin`,
+      `${P} create "C:\\x" private none`, `${P} create "C:\\x" null-dacl exit-after-create`, `${P} create "C:\\x" no-user-entry bad-output`, `${P} create "C:\\x" deny-user-ea pause-after-pin`, `${P} create "C:\\x" private signal-after-pin`,
       `${P} create "C:\\x" private`, `${P} create "C:\\x" private none extra`, `${P} create "C:\\x" Private none`, `${P} create "C:\\x" bogus none`, `${P} create "C:\\x" private bogus`, `${P} create "C:\\x" private  none`,
       `${P} create "${'a'.repeat(100)}"`, `${P} create "${'a'.repeat(101)}"`, `${P} create "C:\\x\u0001"`, `${P} create "C:\\caf\u00e9\\\u4e2d"`, `${P} create "C:\\\ud800"`,
       `x create "${'b'.repeat(100)}"${' '.repeat(1024)}`, `"${'p'.repeat(1010)}" create "C:\\x"`, `"${'p'.repeat(1000)}" create "C:\\x"`,
@@ -401,6 +402,13 @@ test('S3-L36 native helper pure code: host-compiled at -O0, -O2 and with sanitiz
     const c = 133800000000000000n;
     const cases: [bigint, string][] = [[c, '1'], [c + 50000000n, '1'], [c + 50000001n, '0'], [c - 1n, '0'], [18446744073709551615n, '0']];
     assert.deepEqual(all(false, cases.map(([n]) => `deadline ${c} ${n}`)), cases.map(([, r]) => r));
+  });
+
+  await t.test('the pinned line (008D): exactly the line the native suite reads; absent from the production build', () => {
+    assert.deepEqual(all(false, ['pinned']), ['na']);
+    const m = /^0 (.*)\|0a$/.exec(all(true, ['pinned'])[0]!);
+    assert.ok(m !== null && isPinnedLine(m[1]!));
+    assert.equal(parseResult(m[1]!), null, 'never readable as a result');
   });
 
   await t.test('every output line parses with the protocol parser; longest line within 4096 bytes; overflow detected', () => {

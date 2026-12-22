@@ -1,5 +1,10 @@
 # 008A — Remaining S3 Windows verification: consolidated operator plan
 
+> **Superseded (008D).** Steps 1 to 7 ran in 008B; stage D ran in 008C and
+> failed at S3-W16. The fingerprint and both helpers changed since; use the
+> [008D record, section 7](008D-w16-ancestor-pinning-correction.md#7-shortest-defensible-windows-verification)
+> instead. Sections 4 to 6 stay valid as background. Text below unchanged.
+
 | Item | Value |
 |---|---|
 | For | Eric, on the Windows PC, **only when a run assignment names the steps** |

@@ -31,7 +31,8 @@
  *      impersonating, Administrators not enabled);
  *   5. lexical rules V1 to V3 again, GetFullPathNameW identity;
  *      test variant only: the native fixture boundary;
- *   6. open and pin every ancestor (no FILE_SHARE_DELETE), refuse reparse
+ *   6. open and pin every ancestor (list right, no FILE_SHARE_DELETE;
+ *      008D, see PIN_ACCESS), refuse reparse
  *      points, non-directories, non-canonical final paths, non-NTFS or
  *      non-fixed volumes; record each ancestor's identity; while every
  *      handle is still held, refuse unless the pinned chain equals the
@@ -48,7 +49,7 @@
  * allocates its result, which is freed with LocalFree at once).
  *
  * The test-only variant (-DBOARDROOM_WORKROOT_TESTING) adds a fixed list of
- * fixture descriptors and three fault points, and independently refuses any
+ * fixture descriptors and four fault points, and independently refuses any
  * target that is not one of the three design R fixture shapes under the
  * user's Local application data folder (005B.3F.2), with only the private
  * descriptor for the run container and the case base and never a null DACL.
@@ -305,8 +306,25 @@ static BOOL final_path_is(HANDLE h, const WCHAR *expect, size_t elen) {
   return CompareStringOrdinal(buf + 4, (int)elen, expect, (int)elen, TRUE) == CSTR_EQUAL;
 }
 
+/*
+ * Access that takes part in Windows sharing checks (MS-FSA 2.1.5.1.2.2): a
+ * handle holding none of these rights is ignored by them, whatever its
+ * sharing mode says. DELETE and the write rights also take part, but the
+ * helper never requests them.
+ */
+#define SHARE_CHECKED_ACCESS (FILE_READ_DATA | FILE_EXECUTE)
+/*
+ * Ancestor pins (N7; 008D, F-008D-1). FILE_LIST_DIRECTORY (the directory
+ * name of FILE_READ_DATA) is what makes the missing FILE_SHARE_DELETE
+ * effective; attributes and READ_CONTROL alone pin nothing (S3-W16, native
+ * run D-20261222T160336Z). There is no fallback to a weaker access: an
+ * ancestor that cannot be opened like this refuses the creation.
+ */
+#define PIN_ACCESS (FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE)
+_Static_assert((PIN_ACCESS & SHARE_CHECKED_ACCESS) != 0, "an ancestor pin must take part in sharing checks");
+
 static HANDLE open_dir(const WCHAR *p, DWORD access) {
-  /* No FILE_SHARE_DELETE: while this handle is open nobody can open the folder for DELETE (rename or removal). */
+  /* No FILE_SHARE_DELETE: while a handle with SHARE_CHECKED_ACCESS is open, nobody can open the folder for DELETE (rename or removal). */
   return CreateFileW(p, access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
 }
 
@@ -327,7 +345,7 @@ static const char *pin_ancestors(DWORD *win32) {
     if (len > HP_MAX_PATH) return "path-not-canonical";
     for (size_t i = 0; i < len; i++) prefix[i] = (WCHAR)g_args.path[i];
     prefix[len] = L'\0';
-    HANDLE h = open_dir(prefix, FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE);
+    HANDLE h = open_dir(prefix, PIN_ACCESS);
     if (h == INVALID_HANDLE_VALUE) {
       *win32 = GetLastError();
       return open_error_reason(*win32);
@@ -647,7 +665,12 @@ static DWORD run(void) {
   if (pin != NULL) return finish_refused(pin, win32);
   if (!hp_chain_equal(&g_auth, g_anc_id, g_anc_count)) return finish_refused("ancestor-identity-mismatch", 0);
 #ifdef BOARDROOM_WORKROOT_TESTING
-  if (g_args.fault == HP_FAULT_PAUSE_AFTER_PIN) Sleep(2000);
+  if (g_args.fault == HP_FAULT_SIGNAL_AFTER_PIN) {
+    /* 008D: tell the test that every pin is held, then keep holding them (released only after the creation). */
+    hp_msg_pinned(&g_line);
+    if (!write_line(&g_line)) return HP_EXIT_INTERNAL;
+  }
+  if (g_args.fault == HP_FAULT_PAUSE_AFTER_PIN || g_args.fault == HP_FAULT_SIGNAL_AFTER_PIN) Sleep(2000);
 #endif
 
   /* 7. The one write: exclusive creation with the descriptor in the same call. */
@@ -673,7 +696,7 @@ static DWORD run(void) {
   BOOL can_list = TRUE;
   g_new = open_dir(g_path, FILE_READ_ATTRIBUTES | READ_CONTROL | FILE_LIST_DIRECTORY | SYNCHRONIZE);
   if (g_new == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED) {
-    can_list = FALSE;
+    can_list = FALSE; /* reads the descriptor only: this handle does not pin the folder, and verification cannot reach "ok" */
     g_new = open_dir(g_path, FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE);
   }
   if (g_new == INVALID_HANDLE_VALUE) {

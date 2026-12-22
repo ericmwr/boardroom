@@ -12,7 +12,7 @@ import { AUTH_FRAME_MAX_BYTES, HELPER_PROTOCOL, parseAuthorizationFrame } from '
 import { CONTRACT_A_SDDL, createdLine, readyLine, refusedLine, unverifiableLine } from './protocol-lines.ts';
 
 const scenario = process.argv[2] ?? 'ok';
-const config = JSON.parse(process.argv[3] ?? '{}') as { identity?: { volumeSerial: string; fileId: string; creationTime?: string }; ancestors?: { volumeSerial: string; fileId: string }[]; sddl?: string; deadlineMs?: number };
+const config = JSON.parse(process.argv[3] ?? '{}') as { identity?: { volumeSerial: string; fileId: string; creationTime?: string }; ancestors?: { volumeSerial: string; fileId: string }[]; sddl?: string; deadlineMs?: number; variant?: string };
 
 const toFiletime = (ms: number): bigint => (BigInt(Math.floor(ms)) + 11644473600000n) * 10000n;
 const started = toFiletime(Date.now() - process.uptime() * 1000);
@@ -28,7 +28,7 @@ if (scenario === 'never-exit') process.on('SIGTERM', () => undefined); // POSIX 
 const ready = readyLine({
   pid: scenario === 'wrong-pid' ? process.pid + 1 : process.pid,
   creationTime: scenario === 'bad-creation-time' ? '1' : scenario === 'future-creation-time' ? (started + 36_000_000_000n).toString() : scenario === 'leading-zero-creation-time' ? `0${started}` : started.toString(),
-  variant: scenario === 'wrong-variant' ? 'test' : 'production',
+  variant: scenario === 'wrong-variant' ? 'test' : (config.variant ?? 'production'),
 });
 
 function result(): string {
@@ -117,6 +117,13 @@ function afterGo(): void {
     case 'extra-output':
       out(`${result()}\n${ready}\n`);
       exit(0);
+      return;
+    case 'pinned': // 008D: the test variant's signal-after-pin
+      out(`{"protocol":${HELPER_PROTOCOL},"phase":"pinned"}\n`);
+      setTimeout(() => {
+        out(`${result()}\n`);
+        exit(0);
+      }, 50);
       return;
     case 'too-many-lines':
       out(`${result()}\n{}\n{}\n`);
