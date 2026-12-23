@@ -4,7 +4,8 @@ Assignment 005B.3C (step S3.2, E-12 option A approved by Eric on
 2026-12-19); rebuilt in **005B.3C.1** for protocol 2 (Review 023
 corrections A-023-01 and A-023-03); test variant rebuilt in **005B.3F.2**
 (design R fixture boundary; the production helper is unchanged and
-byte-identical). Everything needed to rebuild the work-root creation helper
+byte-identical); both rebuilt in **008D** (ancestor pins with
+`FILE_LIST_DIRECTORY`; test fault `signal-after-pin`). Everything needed to rebuild the work-root creation helper
 from the reviewed source and compare it byte for byte. This build is
 independent of the containment launcher: `build.sh` here never reads,
 runs or changes `native/win-job-launcher/`.
@@ -13,8 +14,12 @@ runs or changes `native/win-job-launcher/`.
 
 | Output | Purpose | Size | SHA-256 |
 |---|---|---|---|
-| `native/win-workroot-helper/bin/boardroom-workroot.exe` | Production helper (`variant: production`). Pinned in `src/workroot/helper-native.ts` (`PINNED_WORKROOT_HELPER_SHA256`) | 17,408 bytes | `9cf14beee3a2f4ba24f0b167bccf2a484c3b447371ab30df1fce701f07ffdc76` |
-| `test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe` | Test-only variant of the same source with `-DBOARDROOM_WORKROOT_TESTING` (`variant: test`; fixed descriptor variants, four bounded faults, native design R boundary under the known-folder Local, 005B.3F.2; links `-lshell32` in addition). Pinned separately (`PINNED_WORKROOT_TESTVARIANT_SHA256`). Never selectable by production code | 19,968 bytes | `7c2778fb97b23969b454d6a88fcfeb58ad70d6262b34327fc87a2ee767f9f4a3` |
+| `native/win-workroot-helper/bin/boardroom-workroot.exe` | Production helper (`variant: production`). Pinned in `src/workroot/helper-native.ts` (`PINNED_WORKROOT_HELPER_SHA256`) | 17,408 bytes | `b3c3bc096e9c416b3ba1a7f62e850f5181f9e4c2d0e221f2b2d58f51f8ee4768` |
+| `test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe` | Test-only variant of the same source with `-DBOARDROOM_WORKROOT_TESTING` (`variant: test`; fixed descriptor variants, five bounded faults, native design R boundary under the known-folder Local, 005B.3F.2; links `-lshell32` in addition). Pinned separately (`PINNED_WORKROOT_TESTVARIANT_SHA256`). Never selectable by production code | 20,480 bytes | `d3feebed9e15dec8c4ae027ad4550c00e23e76148f817609ed713af45a425e34` |
+
+Superseded 008D predecessors, for reference only: production
+`9cf14bee…07ffdc76` (17,408 bytes, 005B.3C.1 to 008C), test variant
+`7c2778fb…f9f4a3` (19,968 bytes, 005B.3F.2 to 008C).
 
 Superseded 005B.3C.1 test variant (`%TEMP%` boundary), for reference
 only: `e5b0e7ff…6c38e0d76` (19,456 bytes).

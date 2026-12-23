@@ -237,6 +237,13 @@ export interface DirectRun {
    * line`, or `no line (<kind>)`. Null when go was sent.
    */
   notAuthorized: string | null;
+  /** 008D: the helper reported that every ancestor is pinned (test variant, `signal-after-pin` only). */
+  pinned: boolean;
+}
+
+/** Strict reading of the test variant's `pinned` line (PROTOCOL.md section 5a, 008D). */
+export function isPinnedLine(text: string): boolean {
+  return text === `{"protocol":${HELPER_PROTOCOL},"phase":"pinned"}`;
 }
 
 export const NOT_AUTHORIZED_REASONS = ['eof', 'incomplete', 'malformed', 'input-error', 'stdin-not-pipe'] as const;
@@ -260,10 +267,12 @@ export function parseNotAuthorizedLine(text: string): (typeof NOT_AUTHORIZED_REA
 /**
  * One helper start with the go-handshake, outside the journal routine
  * (rows that test the helper itself). `go: false` closes input without
- * authorizing (S3-W30); `beforeGo` runs while the helper waits.
+ * authorizing (S3-W30); `beforeGo` runs while the helper waits; `onPinned`
+ * runs only after the helper's own `pinned` line (008D, S3-W16), never
+ * after an elapsed time.
  */
-export async function runHelperDirect(launcher: HelperLauncher, ancestors: AncestorIdentity[] | null, o: { go?: boolean; beforeGo?: (pid: number, ready: HelperReady) => Promise<void>; afterGo?: () => Promise<void> } = {}): Promise<DirectRun> {
-  const out: DirectRun = { started: false, blocked: null, ready: null, result: null, violation: null, exitCode: null, completion: 'not-run', pid: null, notAuthorized: null };
+export async function runHelperDirect(launcher: HelperLauncher, ancestors: AncestorIdentity[] | null, o: { go?: boolean; beforeGo?: (pid: number, ready: HelperReady) => Promise<void>; onPinned?: () => void } = {}): Promise<DirectRun> {
+  const out: DirectRun = { started: false, blocked: null, ready: null, result: null, violation: null, exitCode: null, completion: 'not-run', pid: null, notAuthorized: null, pinned: false };
   const s = await launcher.spawn();
   out.pid = s.spawnedPid;
   rememberOwnPid(s.spawnedPid);
@@ -298,8 +307,12 @@ export async function runHelperDirect(launcher: HelperLauncher, ancestors: Ances
     if (frame === null) throw new Error('the ancestor chain cannot be stated as an authorization frame');
     const sent = await s.sendGo(frame);
     if (sent.kind !== 'sent') out.violation = `go not sent (${sent.detail})`;
-    if (o.afterGo !== undefined) await o.afterGo();
-    const line = await s.readLine(RESULT_TIMEOUT_MS);
+    let line = await s.readLine(RESULT_TIMEOUT_MS);
+    if (o.onPinned !== undefined && line.kind === 'line' && isPinnedLine(line.text)) {
+      out.pinned = true;
+      o.onPinned();
+      line = await s.readLine(RESULT_TIMEOUT_MS);
+    }
     if (line.kind === 'line') {
       out.result = parseResult(line.text);
       if (out.result === null) out.violation = 'malformed result line';

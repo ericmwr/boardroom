@@ -32,7 +32,7 @@ reasoning until the native run (S3.5, E-2 (ii), not approved).
 | Stream completion (A-023-02) | After the exit is observed, standard output and standard error must each end and then close without error within 2 s; a missing stream, a stream error, a close before the end, a line left unread or a stream that does not finish prevents acceptance |
 | Encoding | Printable ASCII only (0x20 to 0x7E) on every line, terminated by one LF (0x0A). No CR, no BOM, no non-ASCII, no escapes. The helper refuses to emit a line containing anything else (its line writer overflows instead, and the line is not sent) |
 | Line size | At most 4096 bytes before the LF (`HP_MAX_LINE`, `HELPER_LINE_MAX_BYTES`). Worst case measured in S3-L36: 2,846 bytes (50 ancestors, maximal SDDL) |
-| Total output | At most 2 lines and `2 × 4097` bytes (`HELPER_STDOUT_MAX_BYTES`); a third line, an unterminated line or more bytes is a violation |
+| Total output | At most 2 lines (3 only for the test variant's `signal-after-pin`, section 5a) and `2 × 4097` bytes (`HELPER_STDOUT_MAX_BYTES`); a third line, an unterminated line or more bytes is a violation |
 | JSON | One object per line, keys in the fixed order below; the wrapper parses with `JSON.parse` and then requires the **exact** key set (no missing, no extra key) and the exact value forms |
 
 ## 2. Command line
@@ -57,7 +57,8 @@ The helper reads `GetCommandLineW()` and accepts only:
 - test variant only: a descriptor from `private`, `extra-users-read`,
   `not-protected`, `null-dacl`, `empty-dacl`, `deny-user-ea`,
   `owner-rights`, `no-user-entry`, and a fault from `none`,
-  `exit-after-create`, `pause-after-pin`, `bad-output`. The production
+  `exit-after-create`, `pause-after-pin`, `bad-output`,
+  `signal-after-pin` (008D). The production
   build has neither the tokens nor the code; four tokens make it
   print `usage`;
 - the whole command line at most 1024 UTF-16 units.
@@ -180,6 +181,22 @@ does not parse, or `verify: ok` with an SDDL that is not contract A.
 Then nothing about creation is journaled and replay classifies the
 path from the disk (R1 or R2).
 
+## 5a. Pinned (test variant, `signal-after-pin` only; 008D)
+
+```
+{"protocol":2,"phase":"pinned"}
+```
+
+Written once, between the authorization frame and the result, after
+every ancestor is pinned and the pinned chain equals the authorized
+chain. The helper then holds the pins for 2 more seconds and continues
+normally; it releases them only after the creation. A test that saw this
+line, and afterwards still finds the target absent, therefore acted
+while the pins were held, provided the same helper then reports
+`created` (`test/native-s3/support/pin-evidence.ts`). The production
+helper has neither the fault nor the line, and the wrapper allows it only
+two lines.
+
 ## 6. Codes
 
 Refusal reasons (`refused`; additions to `REFUSAL_REASONS` are
@@ -196,8 +213,8 @@ additive, journal schema 1 unchanged):
 | `unsupported-volume` | Drive root is not `DRIVE_FIXED`, not NTFS, or ancestors report different volume serials |
 | `token-elevated`, `token-integrity`, `token-appcontainer`, `token-impersonating`, `token-uncertain` | Token check failed (section 7) |
 | `deadline-exceeded` | Self-deadline passed (section 4) |
-| `access-denied` | Opening an ancestor or creating the folder was denied |
-| `os-error` | Any other failure before creation (with `win32`) |
+| `access-denied` | Opening an ancestor (since 008D with the list-folder right) or creating the folder was denied |
+| `os-error` | Any other failure before creation (with `win32`); since 008D also a sharing violation (`win32` 32) when another process already holds an ancestor open for deletion or without read sharing |
 | `fixture-boundary` | Test variant only (design R, 005B.3F.2): the known-folder Local and `LOCALAPPDATA` are missing, not plain or disagree; or the target is not exactly `<Local>\br-s3-<24>`, `<Local>\br-s3-<24>\b-<24>` or `<Local>\br-s3-<24>\b-<24>\<name>`; or the descriptor is not allowed for that shape (container and base: private only; null DACL: never) |
 
 Verification codes (`verify` in `created`; additions to

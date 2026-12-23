@@ -6,9 +6,9 @@ Eric on 2026-12-19. A small, separate, CRT-free Windows program whose only
 job is to create **one** new folder, exclusively, with a protected private
 security descriptor applied in the same call, and to report what it created.
 
-**Status: built and cloud-tested only. Neither binary has ever been run.**
-Native verification is step S3.5 and needs E-2 (ii), which is not
-approved. Nothing connects the helper to a user-facing command: the Node
+**Status: the 008D binaries are built and cloud-tested only.** Earlier
+binaries ran natively in S3.5 fixture runs, where S3-W16 failed
+(corrected in 008D). Every further native run needs its own D-7 and D-8. Nothing connects the helper to a user-facing command: the Node
 wrapper (`src/workroot/helper-native.ts`) is imported by tests only, and
 real work-root creation (S4) is a separate authorization.
 
@@ -47,9 +47,11 @@ real work-root creation (S4) is a separate authorization.
    `fixture-boundary` (protocol unchanged). The wrapper checks the same
    first, so this is the second, native boundary.
 6. Opens every ancestor from the drive root to the parent with
-   `FILE_FLAG_OPEN_REPARSE_POINT` and **without** `FILE_SHARE_DELETE`,
-   keeping every handle open, so no ancestor can be renamed or deleted
-   until the helper finishes. Each must be a plain directory (no reparse
+   `FILE_FLAG_OPEN_REPARSE_POINT`, **with** the list-folder right
+   (`FILE_LIST_DIRECTORY`) and **without** `FILE_SHARE_DELETE`; both are
+   needed, because Windows ignores the sharing mode of a handle that holds
+   only attribute rights (008D). Every handle stays open, so that no
+   ancestor can be renamed or deleted until the helper finishes. Each must be a plain directory (no reparse
    point) whose final path equals the expected one, on one fixed NTFS
    volume. While the handles are held, the pinned chain must equal the
    authorized chain exactly (count, order, volume serial, file ID), or the
@@ -101,7 +103,7 @@ statement below is source-level reasoning until native evidence (S3.5).
 | Window | Prevented | Detected | Outside the threat model or not detected |
 |---|---|---|---|
 | **R-H2 hash → execute** (wrapper hashes the file, then Node starts it by path) | Nothing in the window itself | A different file that does not speak protocol 2 as the expected variant and version (`ready` line); a change made before the rehash that immediately precedes every start | A replacement by an account that can write the repository folder, made between the rehash and Windows opening the image, by a binary that imitates the helper's protocol. Closing it needs starting from an already-opened, hashed handle, which Node does not offer |
-| **Parent validation → exclusive creation** (C0 observes the chain; the helper later pins it and creates) | Changes after pinning: no pinned ancestor can be renamed, moved or deleted while its handle is held (no `FILE_SHARE_DELETE`), and `CreateDirectoryW` fails on any existing object (`exists`), so nothing is adopted. A chain replaced between C0 and pinning: the pinned chain must equal the authorized chain by count, order, volume serial and file ID before creation (A-023-01), so a swapped, re-created or redirected ancestor is refused before the write | A changed descriptor on a pinned ancestor is not prevented by the pin; C0's G9/owner rules and C4's re-observation run outside the helper | Changes to an ancestor's permissions by its owner during the window (owner holds `WRITE_DAC`; A-3A-1 rules assess the owner in C0 only); the per-directory case-sensitivity flag |
+| **Parent validation → exclusive creation** (C0 observes the chain; the helper later pins it and creates) | Changes after pinning: no pinned ancestor can be renamed, moved or deleted while its handle is held (list-folder right, no `FILE_SHARE_DELETE`; 008D, native evidence S3-W16 still needed), and `CreateDirectoryW` fails on any existing object (`exists`), so nothing is adopted. A chain replaced between C0 and pinning: the pinned chain must equal the authorized chain by count, order, volume serial and file ID before creation (A-023-01), so a swapped, re-created or redirected ancestor is refused before the write | A changed descriptor on a pinned ancestor is not prevented by the pin; C0's G9/owner rules and C4's re-observation run outside the helper | Changes to an ancestor's permissions by its owner during the window (owner holds `WRITE_DAC`; A-3A-1 rules assess the owner in C0 only); the per-directory case-sensitivity flag |
 | **R-H1 create → open** (between `CreateDirectoryW` and opening the new folder) | The parent cannot be renamed or replaced (pinned) | A different object at the path: final path, volume, file ID different from every ancestor, creation time not before the helper, contract A owner and DACL, emptiness, then C4 independently. Any failure is recorded as a failed verification or a contradiction, never as ownership | A same-user process that renames the new folder away and creates a new folder at the same path with a contract A descriptor of its own, within that gap, would be reported as created by the helper. Not prevented without a native create-and-open call (`NtCreateFile`), outside E-12's scope; no universal replacement detection is claimed |
 
 ## Windows security and signing

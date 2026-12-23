@@ -8,6 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 008D — W16 ancestor pinning correction (new PR, from `d405a17`)
+
+- Native Stage D `D-20261222T160336Z` (008C) failed S3-W16: an ancestor the
+  helper "pinned" could be renamed (N7).
+- F-008D-1 (product defect): the pins held only attribute rights, which
+  Windows leaves out of sharing checks. `helper.c` now pins with
+  `FILE_LIST_DIRECTORY` (`PIN_ACCESS`, compile-time guard, no fallback).
+- F-008D-2 (test defect): S3-W16 waited 700 ms instead of observing the
+  pins. New test-variant fault `signal-after-pin` with a `pinned` line, and
+  an evidence rule (`test/native-s3/support/pin-evidence.ts`).
+- Both helpers rebuilt: production `b3c3bc09…f8ee4768` (17,408 bytes), test
+  variant `d3feebed…5a425e34` (20,480 bytes); pins updated. Native suite
+  0.7.0; source fingerprint `42fd2ce00f39f997` (273 files).
+- Tests: new s43; s15 and s16 extended. Native S3-W16 still has to pass on
+  Windows; D-7 and D-8 for `6df3502a9bb1598a` are consumed.
+- Record: `docs/milestones/008D-w16-ancestor-pinning-correction.md`.
+
 ### Assignment 008A — S3 native suite corrections, recovery closeout (new PR, from `2b831a8`)
 
 - W10 recovery incident recorded as closed from the Architect's sanitized

@@ -120,7 +120,7 @@ test('S3.2 production binary carries no test-variant code or names', () => {
   const prod = fs.readFileSync(PRODUCTION_HELPER_PATH).toString('latin1');
   const testv = fs.readFileSync(TEST_VARIANT_HELPER_PATH).toString('latin1');
   // ('null-dacl' and 'not-protected' are also verification results of the production helper, so they are not markers.)
-  for (const marker of ['empty-dacl', 'extra-users-read', 'deny-user-ea', 'owner-rights', 'no-user-entry', 'exit-after-create', 'pause-after-pin', 'bad-output', 'fixture-boundary', 'br-s3-']) {
+  for (const marker of ['empty-dacl', 'extra-users-read', 'deny-user-ea', 'owner-rights', 'no-user-entry', 'exit-after-create', 'pause-after-pin', 'bad-output', 'signal-after-pin', 'pinned', 'fixture-boundary', 'br-s3-']) {
     assert.equal(prod.includes(marker), false, `production contains "${marker}"`);
     assert.equal(testv.includes(marker), true, `test variant contains "${marker}"`);
   }
@@ -173,8 +173,8 @@ test('S3.2 helper source review rules', () => {
   // Test-only behaviour exists only under BOARDROOM_WORKROOT_TESTING.
   const prodC = productionLines(c).join('\n');
   const prodH = productionLines(h).join('\n');
-  assert.doesNotMatch(prodC, /GetTempPathW|SHGetFolderPathW|GetEnvironmentVariableW|shlobj|hp_fixture_|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+|AddAccessDeniedAceEx|Sleep\(2000\)|ExitProcess\(HP_EXIT_FAULT\)|g_users_sid|g_owner_rights_sid/);
-  assert.doesNotMatch(prodH, /hp_fixture_|HP_FIXTURE_|HP_DESC_NAMES|HP_FAULT_NAMES|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+/);
+  assert.doesNotMatch(prodC, /GetTempPathW|SHGetFolderPathW|GetEnvironmentVariableW|shlobj|hp_fixture_|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+|AddAccessDeniedAceEx|Sleep\(2000\)|hp_msg_pinned|ExitProcess\(HP_EXIT_FAULT\)|g_users_sid|g_owner_rights_sid/);
+  assert.doesNotMatch(prodH, /hp_fixture_|HP_FIXTURE_|HP_DESC_NAMES|HP_FAULT_NAMES|HP_DESC_(?!PRIVATE|COUNT)\w+|HP_FAULT_(?!NONE|COUNT)\w+|hp_msg_pinned/);
   assert.match(prodH, /#define HP_VARIANT_NAME "production"/);
   // The descriptor: three OICI full-control entries, protected, owner the token user (contract A).
   assert.match(c, /case HP_DESC_PRIVATE:\s*ok = allow\(acl, oici, FILE_ALL_ACCESS, g_user_sid\) && allow\(acl, oici, FILE_ALL_ACCESS, g_system_sid\) && allow\(acl, oici, FILE_ALL_ACCESS, g_admins_sid\);/);

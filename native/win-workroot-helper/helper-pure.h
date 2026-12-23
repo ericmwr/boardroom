@@ -89,6 +89,7 @@ enum {
   HP_FAULT_EXIT_AFTER_CREATE,
   HP_FAULT_PAUSE_AFTER_PIN,
   HP_FAULT_BAD_OUTPUT,
+  HP_FAULT_SIGNAL_AFTER_PIN,
 #endif
   HP_FAULT_COUNT
 };
@@ -97,7 +98,7 @@ enum {
 static const char *const HP_DESC_NAMES[HP_DESC_COUNT] = {
     "private", "extra-users-read", "not-protected", "null-dacl", "empty-dacl", "deny-user-ea", "owner-rights", "no-user-entry",
 };
-static const char *const HP_FAULT_NAMES[HP_FAULT_COUNT] = {"none", "exit-after-create", "pause-after-pin", "bad-output"};
+static const char *const HP_FAULT_NAMES[HP_FAULT_COUNT] = {"none", "exit-after-create", "pause-after-pin", "bad-output", "signal-after-pin"};
 #define HP_VARIANT_NAME "test"
 #else
 #define HP_VARIANT_NAME "production"
@@ -626,6 +627,15 @@ static void hp_msg_ready(HpLine *l, uint32_t pid, uint64_t creation_time) {
   hp_put(l, "\"}");
   hp_end(l);
 }
+
+#ifdef BOARDROOM_WORKROOT_TESTING
+/* {"protocol":2,"phase":"pinned"} (signal-after-pin only, 008D): the whole chain is pinned and equals the authorized chain. */
+static void hp_msg_pinned(HpLine *l) {
+  hp_open(l, "pinned");
+  hp_put(l, "}");
+  hp_end(l);
+}
+#endif
 
 /* {"protocol":2,"phase":"not-authorized","reason":"eof|incomplete|malformed|input-error|stdin-not-pipe"} */
 static void hp_msg_not_authorized(HpLine *l, const char *reason) {

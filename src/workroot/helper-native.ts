@@ -40,9 +40,9 @@ import { lexicalCheck } from '../readiness/work-root.ts';
 import { AUTH_SEND_TIMEOUT_MS, EXIT_NOT_STARTED, EXIT_SIGNALLED, HELPER_LINE_MAX_BYTES, HELPER_STDOUT_MAX_BYTES, type HelperLauncher, type HelperSession, type HelperVariant, type OutputCompletion, parseReady, type ReadLine, readyContradiction, type SendGo, type WaitExit } from './helper-protocol.ts';
 
 /** SHA-256 of native/win-workroot-helper/bin/boardroom-workroot.exe (production). */
-export const PINNED_WORKROOT_HELPER_SHA256 = '9cf14beee3a2f4ba24f0b167bccf2a484c3b447371ab30df1fce701f07ffdc76';
+export const PINNED_WORKROOT_HELPER_SHA256 = 'b3c3bc096e9c416b3ba1a7f62e850f5181f9e4c2d0e221f2b2d58f51f8ee4768';
 /** SHA-256 of test/fixtures/win-workroot-helper/boardroom-workroot-testvariant.exe (test only). */
-export const PINNED_WORKROOT_TESTVARIANT_SHA256 = '7c2778fb97b23969b454d6a88fcfeb58ad70d6262b34327fc87a2ee767f9f4a3';
+export const PINNED_WORKROOT_TESTVARIANT_SHA256 = 'd3feebed9e15dec8c4ae027ad4550c00e23e76148f817609ed713af45a425e34';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PRODUCTION_HELPER_PATH = path.join(REPO_ROOT, 'native', 'win-workroot-helper', 'bin', 'boardroom-workroot.exe');
@@ -143,7 +143,7 @@ export function c0HelperObservation(v: HelperVerification): { helper: 'pinned' |
 // ---------------------------------------------------------------- test variant arguments (fixed lists)
 
 export const TEST_DESCRIPTORS = ['private', 'extra-users-read', 'not-protected', 'null-dacl', 'empty-dacl', 'deny-user-ea', 'owner-rights', 'no-user-entry'] as const;
-export const TEST_FAULTS = ['none', 'exit-after-create', 'pause-after-pin', 'bad-output'] as const;
+export const TEST_FAULTS = ['none', 'exit-after-create', 'pause-after-pin', 'bad-output', 'signal-after-pin'] as const;
 /**
  * Test-variant arguments: a descriptor and a fault from the fixed lists,
  * and nothing else. 005B.3F.2 (design R): there is deliberately no field
@@ -214,6 +214,8 @@ export interface HelperSpawnSpec {
   options: SpawnOptions & { argv0: string; windowsVerbatimArguments: true; shell: false; detached: false; windowsHide: true; stdio: ['pipe', 'pipe', 'pipe'] };
   /** The full command line the helper receives (libuv joins argv0 and args with one space when windowsVerbatimArguments is set). */
   commandLine: string;
+  /** Lines the helper may write: 2, or 3 for the test variant's `signal-after-pin` fault, which adds one `pinned` line (008D). */
+  maxLines: 2 | 3;
 }
 export type SpawnSpecResult =
   | { ok: true; spec: HelperSpawnSpec }
@@ -254,6 +256,7 @@ export function buildHelperSpawn(helper: VerifiedHelper, target: string, env: Re
       args,
       options: { argv0, windowsVerbatimArguments: true, shell: false, detached: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], cwd: path.dirname(helper.path), env: childEnv },
       commandLine: [argv0, ...args].join(' '),
+      maxLines: helper.variant === 'test' && test?.fault === 'signal-after-pin' ? 3 : 2,
     },
   };
 }
@@ -271,7 +274,8 @@ interface StreamState {
 /**
  * One helper process, read under protocol 2's line rules (S3-L14):
  * printable ASCII lines of at most 4096 bytes ending in a line feed, at
- * most two of them, nothing on standard error, the first one the ready
+ * most two of them (three only for the test variant's signal-after-pin
+ * fault, 008D), nothing on standard error, the first one the ready
  * line of the expected variant naming the started process.
  *
  * Output completion is tracked separately from the process exit
@@ -293,10 +297,10 @@ export class NativeHelperSession implements HelperSession {
   private readonly out: StreamState = { ended: false, closed: false };
   private readonly err: StreamState = { ended: false, closed: false };
   private readonly waiters = new Set<Waiter>();
-  private readonly expect: { variant: HelperVariant; spawnCalledMs: number };
+  private readonly expect: { variant: HelperVariant; spawnCalledMs: number; maxLines?: 2 | 3 };
   private readonly now: () => number;
 
-  constructor(child: ChildProcess | null, expect: { variant: HelperVariant; spawnCalledMs: number }, now: () => number, notStartedDetail = 'spawn-failed') {
+  constructor(child: ChildProcess | null, expect: { variant: HelperVariant; spawnCalledMs: number; maxLines?: 2 | 3 }, now: () => number, notStartedDetail = 'spawn-failed') {
     this.child = child;
     this.expect = expect;
     this.now = now;
@@ -385,7 +389,7 @@ export class NativeHelperSession implements HelperSession {
     if (raw.length > HELPER_LINE_MAX_BYTES) return this.fail('line-too-long');
     for (const c of raw) if (c < 0x20 || c > 0x7e) return this.fail('non-ascii-or-control');
     this.lineCount++;
-    if (this.lineCount > 2) return this.fail('too-many-lines');
+    if (this.lineCount > (this.expect.maxLines ?? 2)) return this.fail('too-many-lines');
     const text = raw.toString('ascii');
     if (this.lineCount === 1) {
       // H2: the ready line must name this process, this variant, and a creation time inside the spawn window.
@@ -520,7 +524,7 @@ export class NativeHelperLauncher implements HelperLauncher {
   }
   async spawn(): Promise<HelperSession> {
     const again = verifyHelperBinary({ variant: this.helper.variant, path: this.helper.path, sha256: this.helper.variant === 'production' ? PINNED_WORKROOT_HELPER_SHA256 : PINNED_WORKROOT_TESTVARIANT_SHA256 }, this.deps.io);
-    const expect = { variant: this.helper.variant, spawnCalledMs: this.deps.now() };
+    const expect = { variant: this.helper.variant, spawnCalledMs: this.deps.now(), maxLines: this.spec.maxLines };
     if (!again.ok) return new NativeHelperSession(null, expect, this.deps.now, `binary-changed: ${again.reason}`);
     let child: ChildProcess;
     try {
