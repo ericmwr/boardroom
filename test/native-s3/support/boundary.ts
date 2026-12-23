@@ -461,6 +461,18 @@ export class FixtureBase {
     return o;
   }
 
+  /** 008F: after the content was written, the object at the path must still be the registered one; otherwise the proof is withdrawn (never removed). */
+  private confirmCreated(o: RegisteredObject): void {
+    if (o.provenance !== 'created') return;
+    try {
+      if (o.identity !== null && sameIdentity(this.ports.lstat(this.abs(o.rel)).identity, o.identity)) return;
+    } catch {
+      /* gone or not inspectable: not confirmed */
+    }
+    o.provenance = 'observed';
+    o.basis = `${o.basis}: the object at the path has a different identity than the creation evidence`;
+  }
+
   /** Is anything at rel (including something that cannot be inspected)? */
   private present(rel: string): boolean {
     try {
@@ -492,25 +504,27 @@ export class FixtureBase {
    * descriptor (fstat) before it writes anything; that identity is the
    * creation evidence. A file that exists without it (EEXIST, a failure
    * before `created`) is registered as observed and never removed.
+   * 008F (F-008F-3): the object is registered (and a child's evidence line
+   * sent) inside `created`, so a process that ends while writing the
+   * content (S3-W12 part d) leaves an object with its evidence.
    */
   createFile(rel: string, create: (abs: string, created: (id: Identity) => void) => void): { ok: true; object: RegisteredObject } | Refusal {
     const why = this.checkBeforeMutation(rel);
     if (why !== null) return { ok: false, reason: why };
     this.ledger.append({ event: 'object-intent', base: this.name, rel, kind: 'file' });
-    const holder: { id: Identity | null } = { id: null };
+    const holder: { object: RegisteredObject | null } = { object: null };
     try {
       create(this.abs(rel), (x) => {
-        holder.id = x;
+        holder.object ??= this.record(rel, 'file', { kind: 'exclusive-file', identity: x });
       });
     } catch (e) {
-      const got = holder.id;
-      if (got !== null) this.record(rel, 'file', { kind: 'exclusive-file', identity: got }); // a partial file this run created
-      else if (this.present(rel)) this.record(rel, 'file', null, {}, codeOf(e) === 'EEXIST' ? 'existed before this run\'s creation attempt (EEXIST)' : `the creation failed before its identity was known (${codeOf(e)})`);
+      // With `created` called, the partial file is already registered as created by this run.
+      if (holder.object !== null) this.confirmCreated(holder.object);
+      if (holder.object === null && this.present(rel)) this.record(rel, 'file', null, {}, codeOf(e) === 'EEXIST' ? 'existed before this run\'s creation attempt (EEXIST)' : `the creation failed before its identity was known (${codeOf(e)})`);
       return { ok: false, reason: `file creation failed (${codeOf(e)})` };
     }
-    const got = holder.id;
-    if (got === null) return { ok: true, object: this.record(rel, 'file', null, {}, 'the creating descriptor\'s identity was not reported') };
-    return { ok: true, object: this.record(rel, 'file', { kind: 'exclusive-file', identity: got }) };
+    if (holder.object !== null) this.confirmCreated(holder.object);
+    return { ok: true, object: holder.object ?? this.record(rel, 'file', null, {}, 'the creating descriptor\'s identity was not reported') };
   }
 
   /**

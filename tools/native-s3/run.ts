@@ -28,7 +28,12 @@
  * CONDITIONAL_COMPLETION_REVIEW_REQUIRED: every case passed and only helper
  * output a case declared it may preserve (creation not proven, A-025-02)
  * was left, under every condition of completion.ts; not a clean pass and
- * not native acceptance: stop for Architect review.
+ * not native acceptance: stop for Architect review. One failed case makes the
+ * run exit 1, whatever later cases do.
+ *
+ * --keep-going (stages C and D; 008F): continues past an ordinary assertion
+ * failure only, and only when every process ended, every fixture of the case
+ * was removed and the run container is confirmed intact and empty.
  *
  * 005B.3E.1: every case runs with its own process ledger (A-025-06); the
  * ledger is settled before any cleanup, also after a thrown body, and an
@@ -57,7 +62,7 @@ import { type BaseAccount, type ContainerAccount, decideCompletion, type Invento
 import type { FixtureBase, Identity, Ledger } from '../../test/native-s3/support/boundary.ts';
 import { type ContainerCleanup, type ContainerRemovePorts, cleanupContainer, createCaseBase, createRunContainer, layoutLengths, type RunContainer, verifyLocalParent } from '../../test/native-s3/support/container.ts';
 import { activateDescriptorPolicy, resetDescriptorPolicy } from '../../test/native-s3/support/descriptor-guard.ts';
-import { Blocked, type CaseContext, HarnessError, type NativeCase } from '../../test/native-s3/support/case.ts';
+import { Blocked, type CaseContext, Expectation, HarnessError, type NativeCase } from '../../test/native-s3/support/case.ts';
 import { runWithBase } from '../../test/native-s3/support/cleanup.ts';
 import { ProcessLedger, type SettledProcess, setProcessLedger } from '../../test/native-s3/support/processes.ts';
 import { latestStageCEvidence, type StageCEvidence } from '../../test/native-s3/support/stage-c-evidence.ts';
@@ -121,19 +126,48 @@ export function markDeclared(left: readonly LeftItem[], mayPreserve: readonly st
   return left.map((l) => ({ ...l, declared: isDeclared(l) || (contains(l) && allPrimaryDeclared) }));
 }
 
+/** 008F: what a guarded listing of this run's own container found after a case (names of case bases only). */
+export type ContainerListing = { status: 'collected'; names: string[] } | { status: 'unavailable'; reason: string } | { status: 'not-applicable' };
+
 /**
  * Why the remaining cases must not run after this one (null: continue).
- * A-025-06: an unresolved process, a cleanup that was not started or that
- * threw, an unsafe boundary or any undeclared leftover always stops the
- * stage; --keep-going only continues past FAIL, BLOCKED and harness errors.
+ * Safety findings always stop the stage, whatever the outcome and whatever
+ * --keep-going says (A-025-06; 008F): an unresolved or unended process, a
+ * cleanup not started or failed, an undeclared leftover, a vanished object
+ * or a case base without a cleanup account.
+ *
+ * 008F: --keep-going continues only past an ordinary assertion failure
+ * (`expect`). A harness error (also a refusal by a test-owned child), any
+ * other exception and BLOCKED (a missing precondition every later case
+ * shares) always stop. The caller then confirms the run container with
+ * continuationProblem before the next case.
  */
 export function stopReason(rec: CaseRecord, keepGoing: boolean): string | null {
   if (rec.settlement.some((p) => p.outcome === 'unresolved')) return `${rec.id}: a process was not observed to end; its fixture was preserved and no further native case was run (--keep-going does not apply)`;
   if (rec.cleanupSkipped !== null) return `${rec.id}: cleanup was not started (${rec.cleanupSkipped}); no further native case was run`;
   if (rec.cleanupError !== null && /^cleanup could not run/.test(rec.cleanupError)) return `${rec.id}: the cleanup failed with an exception; no further native case was run (--keep-going does not apply)`;
   if (rec.fixtures.left.some((l) => l.declared !== true)) return `${rec.id}: a fixture was left in place; the remaining cases were not run (stage E lists it; --keep-going does not apply)`;
+  if (rec.processes.some((p) => !p.ended)) return `${rec.id}: a process was not observed to end by the case; no further native case was run (--keep-going does not apply)`;
+  if (rec.fixtures.vanished > 0) return `${rec.id}: ${rec.fixtures.vanished} registered object(s) vanished (an unexpected file-system change); no further native case was run (--keep-going does not apply)`;
+  if (rec.fixtures.bases.some((b) => b.status === 'unaccounted')) return `${rec.id}: a case base has no cleanup account; no further native case was run (--keep-going does not apply)`;
   if (rec.outcome === 'BLOCKED' && rec.detail.some((d) => d.includes('N10'))) return 'an executable was blocked by the operating system; the remaining cases were not run';
-  if (!keepGoing && (rec.outcome === 'FAIL' || rec.outcome === 'HARNESS_ERROR' || rec.outcome === 'BLOCKED')) return `${rec.id} did not pass; the remaining cases were not run (use --keep-going to continue past failures)`;
+  if (rec.outcome !== 'FAIL' && rec.outcome !== 'HARNESS_ERROR' && rec.outcome !== 'BLOCKED') return null;
+  if (rec.outcome !== 'FAIL' || rec.failureKind !== 'assertion') return `${rec.id} did not pass (${rec.outcome === 'FAIL' ? 'not an ordinary assertion failure' : rec.outcome}); the remaining cases were not run (--keep-going does not apply)`;
+  if (!keepGoing) return `${rec.id} did not pass; the remaining cases were not run (use --keep-going to continue past an ordinary assertion failure)`;
+  return null;
+}
+
+/**
+ * 008F: may the stage continue after a failed case whose own record allows
+ * it? Every fixture of the case must be accounted as removed, and a guarded
+ * listing (the Local chain and the container re-established first) must
+ * show the run container empty.
+ */
+export function continuationProblem(rec: CaseRecord, listing: ContainerListing): string | null {
+  const stopped = (why: string) => `${rec.id} did not pass and ${why}; the remaining cases were not run (--keep-going does not apply)`;
+  if (rec.fixtures.left.length > 0 || rec.fixtures.bases.some((b) => b.status !== 'removed')) return stopped('its fixtures were not all removed');
+  if (listing.status !== 'collected') return stopped(`the run container could not be confirmed (${listing.status === 'unavailable' ? listing.reason : 'not listed'})`);
+  if (listing.names.length > 0) return stopped(`the run container is not empty (${listing.names.length} unexpected entr${listing.names.length === 1 ? 'y' : 'ies'})`);
   return null;
 }
 
@@ -190,7 +224,7 @@ export function listInventory(): string {
   const excluded = INVENTORY.flatMap((r) => (r.excludedAssertions ?? []).map((x) => `${r.id}: ${x}`));
   const history = INVENTORY.filter((r) => r.historicalNative !== undefined).map((r) => `${r.id}: ${r.historicalNative}`);
   const last = INVENTORY.filter((r) => r.order === 'last').map((r) => r.id);
-  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertions excluded from native execution (simulation only; 008A, 4C-2 and 4C-4 P-b): ${excluded.join('; ')}\nNot required: S3-W08, S3-W10 and S3-W14 simulation only (the null DACL never native, A-025-03; the empty DACL and the bad-output fault since 008A); S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nRuns last in its stage: ${last.join(', ')} (the only case that declares a preserved object; a complete stage D ends with exit 6, review required)\nHistorical native observation (never gate evidence for another fingerprint): ${history.join('; ')}\nAn excluded assertion is never native evidence; a PASS of a partly native row covers its native assertions only.\n`;
+  return `${lines.join('\n')}\n\n${c.total} rows: ${c.required} required, ${c.optional} optional, ${c.simulationOnly} simulation only, ${c.notTestable} not testable within the fixture boundary\nRequired rows: ${c.requiredFullyNative} fully native, ${c.requiredPartlyNative} partly native; ${c.excludedAssertions} assertions excluded from native execution (simulation only; 008A, 4C-2 and 4C-4 P-b): ${excluded.join('; ')}\nNot required: S3-W08, S3-W10 and S3-W14 simulation only (the null DACL never native, A-025-03; the empty DACL and the bad-output fault since 008A); S3-W15 optional in the matrix and not testable within the fixture boundary (simulated, S3-L31); S3-W17 optional\nRuns last in its stage: ${last.join(', ')} (the only case that declares a preserved object; a complete stage D ends with exit 0, or with exit 6, review required, if that object was preserved)\nHistorical native observation (never gate evidence for another fingerprint): ${history.join('; ')}\nAn excluded assertion is never native evidence; a PASS of a partly native row covers its native assertions only.\n`;
 }
 
 /**
@@ -229,7 +263,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     'local-detail.json and ledger.jsonl stay on this PC unless the Architect asks for them; report.md and report.json are the shareable files.',
   ];
   notice.push('The null-DACL test variant is excluded from native execution (A-025-03): never created. Since 008A the empty-DACL and no-user-entry variants, the exit-after-create part of S3-W12 and S3-W14 are simulation-only as well (4C-1, 4C-2, 4C-4 P-b); what a row does not run natively is reported as excluded, never as native evidence.');
-  if (stage === 'D') notice.push('S3-W24 runs last and is the only case that declares a preserved object: a complete stage D ends with exit 6 (CONDITIONAL_COMPLETION_REVIEW_REQUIRED), which is never a clean pass or native acceptance. S3-W24 claims are credited one by one, only when observed.');
+  if (stage === 'D') notice.push('S3-W24 runs last and is the only case that declares a preserved object: a complete stage D ends with exit 0, or with exit 6 (CONDITIONAL_COMPLETION_REVIEW_REQUIRED) if that object was preserved. Exit 6 is never a clean pass, and neither exit is native acceptance. S3-W24 claims are credited one by one, only when observed.');
   let container: RunContainer | null = null;
   let containerAccount: ContainerAccount | null = null;
   let runProblem: { kind: 'blocked' | 'harness'; detail: string } | null = null;
@@ -332,6 +366,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
           rec.bodyError = `harness: ${e.message}`;
           return 'HARNESS_ERROR';
         }
+        rec.failureKind = e instanceof Expectation ? 'assertion' : 'exception'; // 008F: decides whether the stage may continue
         throw e;
       }
     };
@@ -413,6 +448,9 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     rec.durationMs = Date.now() - t0;
     log(`    ${rec.outcome}${rec.bodyError !== null ? `: ${rec.bodyError}` : ''}${rec.cleanupError !== null ? ` [cleanup: ${rec.cleanupError}]` : ''}\n`);
     stop = stopReason(rec, keepGoing);
+    // 008F: past an ordinary failure only after the run container is confirmed intact and empty.
+    if (stop === null && rec.outcome === 'FAIL' && container !== null) stop = continuationProblem(rec, await ownContainerListing(container, null));
+    if (stop === null && rec.outcome === 'FAIL') rec.detail.push('continued after this failure: processes ended, fixtures removed, run container empty (--keep-going); the case stays FAIL');
   }
   // Design R step 5: the run container last, only when every case base was removed and nothing unproven was recorded inside it.
   let containerChildren: InventoryResult = { status: 'not-applicable' };

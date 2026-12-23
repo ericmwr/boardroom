@@ -44,11 +44,15 @@ export interface NativeCase {
   body(ctx: CaseContext, base: FixtureBase | null): Promise<CaseVerdict>;
 }
 
-/** A failed expectation: the case FAILs with this message (cleanup still runs). */
+/**
+ * A failed expectation: the case FAILs with this message (cleanup still
+ * runs). 008F: the only failure `--keep-going` may continue past; any other
+ * exception in a body stops the stage (run.ts stopReason).
+ */
 export class Expectation extends Error {}
 
 export function expect(cond: boolean, message: string): asserts cond {
-  if (!cond) throw new Error(message);
+  if (!cond) throw new Expectation(message);
 }
 
 /** The body could not run because a precondition of the environment is not met (not a product failure). */

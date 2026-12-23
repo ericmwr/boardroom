@@ -140,9 +140,9 @@ if (req.mode === 'hold') {
   const launched = h.variant === 'production' ? createProductionHelperLauncher(target, process.env) : createTestVariantHelperLauncher(target, { descriptor: h.descriptor, fault: h.fault }, process.env);
   if (!launched.ok) refuse(`helper not usable: ${launched.reason}`);
   // Registers the helper's folder as soon as it exists (with the journal's workroot-created identity, A-025-02),
-  // so C5/C6 writes pass the boundary's parent check.
+  // so C5/C6 writes pass the boundary's parent check. 008F: never earlier than after-created (no evidence before it).
   const register = (name: Checkpoint): void => {
-    if (name === 'after-created' || name === 'after-result') registerJournaledRoot(world, path.win32.basename(target), h.variant === 'production' ? 'private' : h.descriptor);
+    if (name === 'after-created') registerJournaledRoot(world, path.win32.basename(target), h.variant === 'production' ? 'private' : h.descriptor);
   };
   let writeIo = guardedWriteIo(base);
   if (req.mode === 'crash' && req.at === 'during-marker') {
@@ -189,6 +189,6 @@ if (req.mode === 'hold') {
   const digest = workRootPathDigest(target, 'win32');
   if (digest === null) refuse('no path digest');
   const r = await runWorkRootTransaction(p, { pathDigest: digest });
-  say({ outcome: r.outcome, operation: r.operation, refusal: r.refusal, stop: r.stop?.cause ?? null, r: r.classification?.r ?? null, appended: r.appended.map((a) => a.kind) });
+  say({ outcome: r.outcome, operation: r.operation, refusal: r.refusal, refusalDetail: r.refusalDetail, stop: r.stop?.cause ?? null, stopDetail: r.stop?.detail ?? null, r: r.classification?.r ?? null, appended: r.appended.map((a) => a.kind) });
   process.exit(0);
 }

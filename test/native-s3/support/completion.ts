@@ -235,7 +235,9 @@ export function decideCompletion(i: CompletionInput): CompletionDecision {
   const runLeft = i.runLeft ?? [];
   const left = [...i.cases.flatMap((c) => c.fixtures.left), ...runLeft];
   const rec = i.reconciliation;
-  if (count('FAIL') > 0) return { exitCode: 1, completion: 'FAIL', reasons: [`${count('FAIL')} case(s) failed`, ...rec.problems] };
+  // 008F: a failure hides nothing that was left; a declared preserved object keeps its own review.
+  const leftNote = left.length === 0 ? [] : [`${left.length} object(s) left in place (${left.filter((l) => l.declared === true).length} declared): never remove them before Architect review`];
+  if (count('FAIL') > 0) return { exitCode: 1, completion: 'FAIL', reasons: [`${count('FAIL')} case(s) failed`, ...leftNote, ...rec.problems] };
   if (count('HARNESS_ERROR') > 0) return { exitCode: 1, completion: 'HARNESS_ERROR', reasons: [`${count('HARNESS_ERROR')} harness error(s)`, ...rec.problems] };
   if (i.runProblem?.kind === 'harness') return { exitCode: 1, completion: 'HARNESS_ERROR', reasons: [i.runProblem.detail, ...runLeft.map((l) => `left, not declared: ${l.base} (${l.reason})`), ...rec.problems] };
   if (rec.inventoryUnavailable) return { exitCode: 1, completion: 'HARNESS_ERROR', reasons: rec.problems };

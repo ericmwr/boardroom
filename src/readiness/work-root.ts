@@ -659,7 +659,9 @@ function evaluateWorkRoot(s: EvaluateState): WorkRootOutcome {
   if (walkFailed) {
     r.rules = rules.list();
     const first = rules.firstWith('FAIL')!;
-    const journal: JournalMergeBasis | null = s.journal === null ? null : { disk: { path: 'uncertain', reason: 'the path failed the S2 rules' }, rulesInvalid: true, uncertain: null, existence: null, ancestorOwners: 'not-evaluated', contractA: 'NOT_EVALUATED', contractB: 'NOT_EVALUATED', marker: null, walkFailure };
+    // 008F: the rules that stopped the walk are named (fixed rule texts and listed names only, never a path).
+    const stopped = rules.list().filter((x) => x.result === 'FAIL' && ['V7', 'V8', 'V9'].includes(x.id)).map((x) => `${x.id}: ${x.detail}`).join(' ');
+    const journal: JournalMergeBasis | null = s.journal === null ? null : { disk: { path: 'uncertain', reason: `the path failed the S2 rules (${stopped})` }, rulesInvalid: true, uncertain: null, existence: null, ancestorOwners: 'not-evaluated', contractA: 'NOT_EVALUATED', contractB: 'NOT_EVALUATED', marker: null, walkFailure };
     return { report: { ...r, status: 'INVALID', reason: `${first.id}: ${first.detail}` }, findings, ancestorsInspected: inspected, ancestorsComplete: reachedW || missingBelow, journal };
   }
 

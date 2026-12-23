@@ -344,7 +344,7 @@ test('P-b stage D runs 17 cases: W10 and W14 have no native case, W12 keeps part
   assert.ok(rows['S3-W14']!.simulated.includes('S3-L14'));
   assert.equal(rows['S3-W24']!.order, 'last');
   assert.deepEqual(INVENTORY.filter((r) => r.order === 'last').map((r) => r.id), ['S3-W24']);
-  assert.match(listInventory(), /Runs last in its stage: S3-W24 \(the only case that declares a preserved object; a complete stage D ends with exit 6, review required\)/);
+  assert.match(listInventory(), /Runs last in its stage: S3-W24 \(the only case that declares a preserved object; a complete stage D ends with exit 0, or with exit 6, review required, if that object was preserved\)/);
 });
 
 test('P-b only S3-W24 declares a preserved object, it is ordered last wherever it stands, and a broken plan runs nothing', () => {

@@ -48,6 +48,7 @@ import { nativeCreationProblem } from './cleanability.ts';
 import { NATIVE_DESCRIPTORS } from './descriptors.ts';
 import { ancestorIdentitiesOf, type ContainerCleanup, type ContainerPorts, type ContainerRemovePorts, type InventoryPorts, listOwnContainer, type PrivateCreation, type RunContainer } from './container.ts';
 import { guardDescriptor } from './descriptor-guard.ts';
+import { fixtureWorkRootIo } from './fixture-io.ts';
 import { exclusiveCreate, identityOfStats, writeAll } from './exclusive-file.ts';
 import { parseNativeProbeSection } from './probe-entry.ts';
 import { childProcessTracked, currentLedger, helperSessionTracked, oracleTracked, trackedLauncher, type TrackedProcess } from './processes.ts';
@@ -412,8 +413,11 @@ export function ownContainerListing(c: RunContainer, cleanup: ContainerCleanup |
  * The S2 separation rules are evaluated against this fixture environment,
  * not against Eric's real profile: the fixture work root is inside the real
  * profile on purpose (privacy of weak fixtures), which the real rules
- * would refuse. Native rows therefore prove helper, NTFS, journal and lock
- * behaviour, never the separation of a real location (RW rows, S4).
+ * would refuse. 008F (F-008F-1): for the same reason the instruction-name
+ * rule (V8) does not look at the folders above the run container
+ * (fixture-io.ts). Native rows therefore prove helper, NTFS, journal and
+ * lock behaviour, never the separation or the isolation of a real location
+ * (RW rows, S4).
  */
 export const LAYOUT = { users: 'u', profile: 'u\\prof', lad: 'u\\prof\\lad', workRoot: 'wr' } as const;
 
@@ -504,6 +508,11 @@ export function guardedJournalFs(base: FixtureBase, inner: JournalFsOps = NODE_J
   };
 }
 
+/** 008F: the validator's read access for this world (V8 not evaluated above the run container; everything else real). */
+function worldIo(w: FixtureWorld): ReturnType<typeof fixtureWorkRootIo> {
+  return fixtureWorkRootIo(NATIVE_WORK_ROOT_IO, w.base.temp.chain.map((c) => c.path));
+}
+
 /** The S3.3 ports for a fixture world (real probe, real helper, real named pipe under a fixture-only name, real file journal). */
 export function worldPorts(w: FixtureWorld, helper: HelperLauncher, helperC0: Parameters<typeof buildWorkRootPorts>[0]['helperC0'], o: { checkpoint?: WorkRootPorts['checkpoint']; journalFs?: JournalFsOps; write?: WorkRootWriteIo } = {}): WorkRootPorts {
   // A-025-06: the routine's helper is registered with the run's process ledger at its start.
@@ -518,7 +527,7 @@ export function worldPorts(w: FixtureWorld, helper: HelperLauncher, helperC0: Pa
     providersRoot: null,
     homePaths: [],
     probe,
-    io: NATIVE_WORK_ROOT_IO,
+    io: worldIo(w),
     write: o.write ?? guardedWriteIo(w.base),
     store,
     lock: new NamedPipeWriterLock(w.lockDigest),
@@ -629,7 +638,7 @@ export interface FixtureReadiness {
  */
 export async function fixtureReadiness(w: FixtureWorld, workRoot: string = w.workRoot): Promise<FixtureReadiness> {
   const env = createEnvView(w.env, 'win32');
-  const prepared = prepareWorkRoot({ platform: 'win32', env, profileDir: w.env.USERPROFILE!, repoRoot: REPO_ROOT, providersRoot: null, homePaths: [], configured: workRoot, io: NATIVE_WORK_ROOT_IO });
+  const prepared = prepareWorkRoot({ platform: 'win32', env, profileDir: w.env.USERPROFILE!, repoRoot: REPO_ROOT, providersRoot: null, homePaths: [], configured: workRoot, io: worldIo(w) });
   if (prepared.needs === null) {
     const o = prepared.finish(null);
     return { status: o.report.status, reason: o.report.reason, trust: 'NOT_READ', r: null, d: null, finding: null, view: 'not-run' };
@@ -774,7 +783,14 @@ export function journalEvidenceFor(w: FixtureWorld, rel: string): CreationEviden
   return id === null ? null : { kind: 'journal-record', record: `${found[0]!.kind} ${found[0]!.rootId.slice(0, 8)}`, identity: id };
 }
 
-/** Registers a work root the writer routine's helper created, with the journal's evidence (checkpoints and after a transaction). */
+/**
+ * Registers a work root the writer routine's helper created, with the
+ * journal's evidence. 008F (F-008F-2): during a transaction this is called
+ * only at the `after-created` checkpoint, once the workroot-created record
+ * exists. Before that (`after-result`) there is no evidence yet, and a
+ * registration as "observed" is final: the marker write below the folder
+ * was then refused and the folder could not be removed.
+ */
 export function registerJournaledRoot(w: FixtureWorld, name: string, descriptor: string): void {
   if (w.base.registered().some((o) => o.rel.toLowerCase() === name.toLowerCase())) return;
   w.base.adopt(name, 'helper-dir', journalEvidenceFor(w, name), { why: 'no workroot-created record of this run names it', descriptor });

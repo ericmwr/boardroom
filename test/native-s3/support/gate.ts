@@ -105,10 +105,11 @@ export interface GateInput {
 }
 
 /**
- * Run options. keepGoing continues past a FAIL, BLOCKED or harness error
- * of one case, never past an unresolved process, an unsafe fixture
- * boundary, a skipped or failed cleanup or an unexpected leftover
- * (A-025-06; run.ts stopReason).
+ * Run options. keepGoing continues past an ordinary assertion failure of
+ * one case (008F), never past a harness error, a blocked precondition, an
+ * unresolved process, an unsafe fixture boundary, a skipped or failed
+ * cleanup or an unexpected leftover (A-025-06; run.ts stopReason and
+ * continuationProblem).
  */
 export interface RunOptions {
   keepGoing: boolean;
