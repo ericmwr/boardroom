@@ -105,8 +105,9 @@ export interface GateInput {
 }
 
 /**
- * Run options. keepGoing continues past an ordinary assertion failure of
- * one case (008F), never past a harness error, a blocked precondition, an
+ * Run options. keepGoing continues past an explicitly continuable
+ * failure of one case (008F.1, support/failure-class.ts), never past a
+ * safety-critical or unclassified failure, a harness error, a blocked precondition, an
  * unresolved process, an unsafe fixture boundary, a skipped or failed
  * cleanup or an unexpected leftover (A-025-06; run.ts stopReason and
  * continuationProblem).

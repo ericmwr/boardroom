@@ -349,7 +349,7 @@ identity; 005B.3F.4C; removed by the owner-executed recovery closed in
 008A). Those for `6df3502a9bb1598a` were given and **consumed** by 008B
 and 008C (stage D exit 1: S3-W16), those for `42fd2ce00f39f997` by 008E
 (stage D exit 1: S3-W05; W16 passed). No D-7 or D-8 is currently valid; the
-next native run needs new ones for the 008F fingerprint.
+next native run needs new ones for the 008F.1 fingerprint.
 Fixture world rules (008F): V5 and V8 are evaluated for the fixture, never
 for the real folders above the run container (`support/fixture-io.ts`:
 only V8's listed names, only directly in those folders; never widen it,
@@ -357,11 +357,15 @@ never use it outside `test/native-s3/`), so native rows never prove V5 or
 V8 for a real location. Register a helper-made folder only once its
 evidence exists (`after-created`, never `after-result`), and a file's
 evidence before its content is written. `--keep-going` continues only past
-a failed `expect` (`Expectation`), after `stopReason` and
-`continuationProblem` (container re-verified and empty); every other
-failure stops the stage; never relax this. On Windows a killed writer
+a failure its `expect` call names continuable through
+`classOfRefusal` (`support/failure-class.ts`, 008F.1, A-042-01: a writer
+refused before any record, `writer-busy` or V8 alone), after `stopReason`
+and `continuationProblem` (container re-verified and empty); a check without
+a class is safety-critical and stops the stage, like every other failure;
+check safety facts first, and never widen the rule or its listed sites (s44). On Windows a killed writer
 normally takes its helper with it (libuv job), so S3-W24 usually keeps
-nothing and stage D ends with exit 0 instead of 6 (F-008F-4).
+nothing and stage D ends with exit 0 instead of 6 (F-008F-4); simulation evidence is accepted for its two
+unobservable claims (Review 042), native credit only for what was observed.
 Restrictive fixture descriptors (005B.3F.4C, F-3F4C-1 to F-3F4C-3;
 decisions 4C-1 to 4C-5 implemented in Assignment 008A; 4C-7 deferred):
 a descriptor that withholds `SYNCHRONIZE` from the current user cannot

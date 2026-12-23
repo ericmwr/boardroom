@@ -19,12 +19,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reporting: an uncertain work root names its rule in the T6 refusal; writer
   children report refusal and stop details; an empty journal is no longer
   shown like a torn one. The refusal policy is unchanged.
-- `--keep-going` continues only past an ordinary assertion failure, after the
-  run container is confirmed intact and empty.
+- 008F.1 (Review 042, A-042-01): `--keep-going` continues only past a failure
+  explicitly named continuable (a writer refused before it did anything:
+  `writer-busy`, or rule V8 alone), after the run container is confirmed
+  intact and empty. Every other or unclassified failure stops the stage.
 - F-008F-4: S3-W24 normally keeps nothing on Windows; stage D then ends with
-  exit 0 instead of 6.
-- Tests: new s44; s27 and s42 updated. Native suite 0.8.0; source fingerprint
-  `74aa843e49f1eee5` (276 files); no binary changed. D-7 and D-8 for
+  exit 0 instead of 6. Simulation evidence accepted for its two unobservable
+  claims (Review 042); native credit stays separate.
+- Tests: new s44; s27 and s42 updated. Native suite 0.8.1; source fingerprint
+  `9886459f6387c6f2` (277 files); no binary changed. D-7 and D-8 for
   `42fd2ce00f39f997` are consumed.
 - Record: `docs/milestones/008F-w05-correction-and-stage-d-consolidation.md`.
 

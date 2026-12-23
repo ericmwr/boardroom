@@ -222,8 +222,8 @@ test('A-025-06 stop rules: --keep-going never overrides unresolved processes, sk
     assert.ok(stopReason(r, true) !== null, `${name}: stops even with --keep-going`);
     assert.ok(stopReason({ ...r, outcome: 'FAIL' }, true) !== null, `${name} with a failure`);
   }
-  assert.equal(stopReason(rec({ outcome: 'FAIL', failureKind: 'assertion' }), true), null, '--keep-going continues past an ordinary assertion failure (008F)');
-  assert.match(stopReason(rec({ outcome: 'FAIL', failureKind: 'assertion' }), false) ?? '', /did not pass/);
+  assert.equal(stopReason(rec({ outcome: 'FAIL', failureKind: 'continuable' }), true), null, '--keep-going continues past a continuable failure (008F.1)');
+  assert.match(stopReason(rec({ outcome: 'FAIL', failureKind: 'continuable' }), false) ?? '', /did not pass/);
   const declared = markDeclared(
     [
       { base: 'b', rel: 'w12a', reason: 'not removed: not proven created by this run (observed: the helper gave no usable result)' },

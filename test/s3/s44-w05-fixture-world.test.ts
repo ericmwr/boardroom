@@ -21,6 +21,7 @@ import { createFixtureBase, type LedgerEvent, verifyTemp } from '../native-s3/su
 import { expect, Expectation } from '../native-s3/support/case.ts';
 import { decideCompletion, reconcileInventory } from '../native-s3/support/completion.ts';
 import { type CaseRecord, emptyAccounting } from '../native-s3/support/evidence.ts';
+import { classOfRefusal, refusedBeforeStarting, type WriterFacts } from '../native-s3/support/failure-class.ts';
 import { exclusiveCreate } from '../native-s3/support/exclusive-file.ts';
 import { fixtureWorkRootIo, isV8NameAboveContainer } from '../native-s3/support/fixture-io.ts';
 import { describeJournal, journalText } from '../native-s3/support/journal-state.ts';
@@ -161,16 +162,89 @@ test('writer children report the refusal and stop details, and the cases print t
 // ---------------------------------------------------------------- continuation (task section 5)
 
 function rec(over: Partial<CaseRecord> = {}): CaseRecord {
-  return { id: 'S3-W05', title: 't', evidence: 'native', expected: '', outcome: 'FAIL', failureKind: 'assertion', detail: [], bodyError: 'x', cleanupError: null, fixtures: { ...emptyAccounting(), basesCreated: 1, bases: [{ name: 'b-1', caseId: 'S3-W05', status: 'removed' }] }, processes: [{ role: 'w', ended: true }], settlement: [{ role: 'w', outcome: 'ended', how: 'exit' }], cleanupSkipped: null, excluded: [], assertions: [], durationMs: 0, ...over };
+  return { id: 'S3-W05', title: 't', evidence: 'native', expected: '', outcome: 'FAIL', failureKind: 'continuable', detail: [], bodyError: 'x', cleanupError: null, fixtures: { ...emptyAccounting(), basesCreated: 1, bases: [{ name: 'b-1', caseId: 'S3-W05', status: 'removed' }] }, processes: [{ role: 'w', ended: true }], settlement: [{ role: 'w', outcome: 'ended', how: 'exit' }], cleanupSkipped: null, excluded: [], assertions: [], durationMs: 0, ...over };
 }
 const EMPTY: ContainerListing = { status: 'collected', names: [] };
 
-test('continuation: only an ordinary assertion failure, only with --keep-going', () => {
-  assert.throws(() => expect(false, 'm'), Expectation);
+test('A-042-01 a failure is safety-critical unless its call names it continuable', () => {
+  assert.throws(() => expect(false, 'm'), (e) => e instanceof Expectation && e.failureClass === 'safety-critical');
+  assert.throws(() => expect(false, 'm', 'continuable'), (e) => e instanceof Expectation && e.failureClass === 'continuable');
+  assert.match(src('tools', 'native-s3', 'run.ts'), /rec\.failureKind = e instanceof Expectation \? e\.failureClass : 'exception';/);
+});
+
+const V8 = 'UNCERTAIN:disk-uncertain (the path failed the S2 rules (V8: Instruction or configuration names above the work root: CLAUDE.md, .git (inside a Git work tree).))';
+const refusal = (over: Partial<WriterFacts> = {}): WriterFacts => ({ outcome: 'refused', refusal: 'not-continuable', refusalDetail: V8, r: 'UNCERTAIN', appended: [], ...over });
+
+test('A-042-01 continuable: only a writer refused before starting, writer-busy or V8 alone', async () => {
+  assert.equal(classOfRefusal(refusal()), 'continuable');
+  assert.equal(classOfRefusal(refusal({ refusal: 'writer-busy', refusalDetail: null, r: null })), 'continuable');
+  // The real refusal of the 008E run (reproduced) is continuable, and the stage goes on.
+  const x = world('s44e');
+  hostFs.writeFileSync(x.drive.hostOf('C:\\CLAUDE.md'), 'x');
+  const r = await x.run();
+  const cls = classOfRefusal({ outcome: r.outcome, refusal: r.refusal, refusalDetail: r.refusalDetail, r: r.classification?.r, appended: r.appended });
+  assert.equal(cls, 'continuable', r.refusalDetail ?? '');
+  assert.equal(stopReason(rec({ failureKind: cls }), true), null);
+  assert.equal(continuationProblem(rec({ failureKind: cls }), EMPTY), null);
+});
+
+test('A-042-01 mandatory stop: authorization, pinning, identity, reparse, creation, confinement and anything unclassified', () => {
+  for (const [name, f] of Object.entries({
+    'elevated or unknown session': refusal({ refusal: 'session-token-elevated', refusalDetail: null, r: null }),
+    'C0 owner or rights': refusal({ refusal: 'c0-ancestor-rights', refusalDetail: null, r: 'R1' }),
+    'something already at the target': refusal({ refusal: 'c0-target-exists', refusalDetail: null, r: 'R1' }),
+    'helper refusal (pin, identity or reparse ancestor)': refusal({ outcome: 'stopped', refusal: null, refusalDetail: null, r: 'R1', appended: ['workroot-intent', 'workroot-helper'] }),
+    'identity differs (R5)': refusal({ refusalDetail: 'R5:identity-differs', r: 'R5' }),
+    'an unjournaled folder (R2)': refusal({ refusalDetail: 'R2:exists-not-owned', r: 'R2' }),
+    'reparse point (V7)': refusal({ refusalDetail: 'UNCERTAIN:x (the path failed the S2 rules (V7: An ancestor of the work root is a reparse point.))' }),
+    'V8 together with V7': refusal({ refusalDetail: V8.replace('))', ' V7: An ancestor is a link.))') }),
+    'missing parent (V9)': refusal({ refusalDetail: 'UNCERTAIN:x (the path failed the S2 rules (V9: More than one level is missing.))' }),
+    'not verified by both detections': refusal({ refusalDetail: 'UNCERTAIN:x (The work root was not verified by both reparse-point detections.)' }),
+    'a damaged journal': refusal({ refusal: 'journal-corrupt', refusalDetail: null, r: null }),
+    'a record was written': refusal({ appended: ['workroot-intent'] }),
+    'no reason given': refusal({ refusalDetail: null }),
+    'no record list': refusal({ appended: undefined }),
+    'an unknown child line': {},
+    'an unexpected ready': { outcome: 'ready', appended: [] },
+  })) {
+    assert.equal(refusedBeforeStarting(f), false, name);
+    assert.equal(classOfRefusal(f), 'safety-critical', name);
+    assert.equal(classOfRefusal(refusal(), f), 'safety-critical', `${name}, next to an ordinary refusal`);
+    assert.match(stopReason(rec({ failureKind: classOfRefusal(f) }), true) ?? '', /safety-critical failure.*--keep-going does not apply/, name);
+  }
+  assert.equal(classOfRefusal(), 'safety-critical', 'no facts');
+});
+
+test('A-042-01 only the listed checks can be continuable, each through the shared rule and after its safety checks', () => {
+  const classed: string[] = [];
+  for (const f of hostFs.readdirSync(nodePath.join(REPO_ROOT, 'test', 'native-s3', 'cases'))) {
+    const text = src('test', 'native-s3', 'cases', f);
+    assert.doesNotMatch(text, /'continuable'|new Expectation/, `${f}: a class comes only from failure-class.ts`);
+    for (const l of text.split('\n')) if (/\bexpect\(/.test(l) && /classOfRefusal/.test(l)) classed.push(`${f}: ${/['`]([^'`]*)['`], (?:rec\.kinds|classOf)/.exec(l)?.[1] ?? l}`);
+  }
+  const D = 'stage-d-routine.ts: ';
+  assert.deepEqual(classed, [
+    `${D}the fixture creation did not reach ready`,
+    `${D}not exactly one creation reached ready`,
+    `${D}the writer did not stop at \${at}`,
+    `${D}C6 was not resumed`,
+    `${D}the writer did not reach the open transaction`,
+    `${D}a writer was refused twice`,
+    `${D}the writer did not tear an append`,
+    `${D}the writer did not stop at \${at}`,
+  ]);
+  const text = src('test', 'native-s3', 'cases', 'stage-d-routine.ts');
+  const order = (...marks: string[]) => marks.map((m) => text.indexOf(m)).every((n, i, all) => n > 0 && (i === 0 || n > all[i - 1]!));
+  assert.ok(order("'more than one creation'", "'not exactly one creation reached ready'"), 'W05: no second creation is ever hidden behind a continuable failure');
+  assert.ok(order("'a root that was not refused is not OK on a TRUSTED journal'", "'a writer was refused twice'"), 'W26');
+});
+
+test('continuation: only a failure named continuable, only with --keep-going', () => {
   assert.equal(stopReason(rec(), true), null);
   assert.match(stopReason(rec(), false) ?? '', /use --keep-going/);
   assert.equal(continuationProblem(rec(), EMPTY), null);
   for (const [name, over] of Object.entries({
+    'a safety-critical failure': { failureKind: 'safety-critical' },
     'another exception': { failureKind: 'exception' },
     'an unclassified failure': { failureKind: undefined },
     'a harness error (also a child that refused its authorization)': { outcome: 'HARNESS_ERROR' },

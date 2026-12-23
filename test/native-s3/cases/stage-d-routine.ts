@@ -30,6 +30,7 @@ import { runWorkRootTransaction, type TransactionResult } from '../../../src/wor
 import { createProductionHelperLauncher, createTestVariantHelperLauncher, type TestVariantOptions } from '../../../src/workroot/helper-native.ts';
 import { Blocked, type CaseContext, expect, HarnessError, type NativeCase } from '../support/case.ts';
 import { currentLedger } from '../support/processes.ts';
+import { classOfRefusal, refusedBeforeStarting, type WriterFacts } from '../support/failure-class.ts';
 import { describeJournal, journalText } from '../support/journal-state.ts';
 import { claimAssertion, creditW24Claims, runW24Scenario } from '../support/w24-evidence.ts';
 import { requireTier } from '../support/gate.ts';
@@ -71,6 +72,9 @@ function summary(r: TransactionResult): string {
   return `${r.outcome}${r.refusal !== null ? ` ${r.refusal}` : ''}${r.stop !== null ? ` stop ${r.stop.cause}` : ''}${reasonOf({ refusalDetail: r.refusalDetail, stopDetail: r.stop?.detail })}; T6 ${r.classification?.r ?? '-'}; records ${r.appended.map((a) => a.kind.replace('workroot-', '')).join(',') || 'none'}`;
 }
 
+/** 008F.1: the facts the failure class is judged from (a child's report already has this form). */
+const facts = (r: TransactionResult): WriterFacts => ({ outcome: r.outcome, refusal: r.refusal, refusalDetail: r.refusalDetail, r: r.classification?.r ?? null, appended: r.appended.map((a) => a.kind) });
+
 /** 008F: the same account of a transaction a test-owned writer child reported. */
 function childSummary(o: Record<string, unknown>): string {
   if (typeof o.crashed === 'string') return `stopped at ${o.crashed}`;
@@ -93,7 +97,7 @@ async function readyWorld(ctx: CaseContext, w: FixtureWorld): Promise<void> {
   const r = await transaction(w);
   ctx.note(`creation ${path.win32.basename(w.workRoot)}: ${summary(r)}`);
   blockedByPreflight(r);
-  expect(r.outcome === 'ready', 'the fixture creation did not reach ready');
+  expect(r.outcome === 'ready', 'the fixture creation did not reach ready', classOfRefusal(facts(r)));
 }
 
 const sha = (b: Buffer | null): string => (b === null ? 'absent' : createHash('sha256').update(b).digest('hex'));
@@ -122,7 +126,11 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const created = rec.kinds.filter((k) => k === 'workroot-created').length;
       ctx.note(`journal: ${describeJournal(rec)}`);
       for (const o of [oa, ob]) if (String(o.refusal).startsWith('c0-')) childBlockedByPreflight(o);
-      expect([oa.outcome, ob.outcome].filter((x) => x === 'ready').length === 1, 'not exactly one creation reached ready');
+      const ready = [oa, ob].filter((o) => o.outcome === 'ready').length;
+      // 008F.1: the safety-critical facts first; only "both writers were refused before starting" is continuable.
+      expect(rec.state !== 'torn-tail' && rec.state !== 'malformed-line', 'an interleaved or partial line in the journal');
+      expect(ready <= 1 && created <= 1, 'more than one creation');
+      expect(ready === 1, 'not exactly one creation reached ready', rec.kinds.length === 0 ? classOfRefusal(oa, ob) : 'safety-critical');
       expect(created === 1, 'not exactly one workroot-created record');
       expect(rec.state === 'whole', 'an interleaved or partial line in the journal');
       const rd = await fixtureReadiness(w);
@@ -158,7 +166,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         childBlockedByPreflight(o);
         const rd = await fixtureReadiness(ws);
         ctx.note(`${at}: child ${childSummary(o)}; readiness ${rd.status} ${rd.r ?? '-'}${rd.d !== null ? ` ${rd.d}` : ''}`);
-        expect(o.crashed === at, `the writer did not stop at ${at}`);
+        expect(o.crashed === at, `the writer did not stop at ${at}`, classOfRefusal(o));
         expect(ok(rd), `${at}: unexpected classification`);
         if (at === 'during-marker') {
           const marker = ws.base.abs(`${name}\\boardroom-work-root.json`);
@@ -171,7 +179,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         if (at === 'after-marker') {
           const again = await transaction(ws);
           ctx.note(`resume after C5: ${summary(again)}`);
-          expect(again.outcome === 'ready' && again.operation === 'resume-c6', 'C6 was not resumed');
+          expect(again.outcome === 'ready' && again.operation === 'resume-c6', 'C6 was not resumed', classOfRefusal(facts(again)));
         }
       }
       return { outcome: 'PASS' };
@@ -217,7 +225,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const o = childLine(await c.firstLine);
       childBlockedByPreflight(o);
       if (o.waiting !== 'after-intent') ctx.note(`writer: ${childSummary(o)}`);
-      expect(o.waiting === 'after-intent', 'the writer did not reach the open transaction');
+      expect(o.waiting === 'after-intent', 'the writer did not reach the open transaction', classOfRefusal(o));
       adoptWorldObjects(w, [], [c]);
       const snap = (): string => JSON.stringify(base!.registered().map((x) => x.rel).sort()) + sha(journalBytes(w));
       const before = snap();
@@ -249,12 +257,21 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       ctx.note(`wr2: ${childSummary(ob)}`);
       for (const o of [oa, ob]) if (String(o.refusal).startsWith('c0-')) childBlockedByPreflight(o);
       // writer-busy is allowed for one of them if the other's transaction outlasted the 5-second bound; then it is retried once.
-      if (oa.outcome !== 'ready') ctx.note(`retry wr: ${summary(await transaction(w))}`);
-      if (ob.outcome !== 'ready') ctx.note(`retry wr2: ${summary(await transaction(w2))}`);
+      const last: [WriterFacts, WriterFacts] = [oa, ob];
+      for (const [i, name, ws] of [[0, 'wr', w], [1, 'wr2', w2]] as const) {
+        if (last[i].outcome === 'ready') continue;
+        const again = await transaction(ws);
+        ctx.note(`retry ${name}: ${summary(again)}`);
+        last[i] = facts(again);
+      }
       const rec = journalText(journalBytes(w));
       const [r1, r2] = [await fixtureReadiness(w), await fixtureReadiness(w2)];
       ctx.note(`journal ${describeJournal(rec)}; wr ${r1.status}, wr2 ${r2.status}, trust ${r1.trust}`);
-      expect(rec.state === 'whole', 'an interleaved or partial line');
+      // 008F.1: the safety-critical facts first; only "a writer was still refused before starting" is continuable.
+      expect(rec.state !== 'torn-tail' && rec.state !== 'malformed-line', 'an interleaved or partial line');
+      const refused = last.map(refusedBeforeStarting);
+      expect([r1, r2].every((r, i) => refused[i] || (r.status === 'OK' && r.trust === 'TRUSTED')), 'a root that was not refused is not OK on a TRUSTED journal');
+      expect(!refused.includes(true), 'a writer was refused twice', classOfRefusal(...[oa, ob].filter((o) => o.outcome !== 'ready'), ...last.filter((_, i) => refused[i])));
       expect(r1.status === 'OK' && r2.status === 'OK' && r1.trust === 'TRUSTED', 'both roots are not OK on a TRUSTED journal');
       return { outcome: 'PASS' };
     },
@@ -272,7 +289,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       ctx.process('writer that tears its append', await c.exited.then(() => true));
       adoptWorldObjects(sibling(w, 'w28t'), ['w28t'], [c]);
       if (o.crashed !== 'torn-append') ctx.note(`writer: ${childSummary(o)}`);
-      expect(o.crashed === 'torn-append', 'the writer did not tear an append');
+      expect(o.crashed === 'torn-append', 'the writer did not tear an append', classOfRefusal(o));
       const h0 = sha(journalBytes(w));
       for (let i = 1; i <= 3; i++) {
         const r = await transaction(sibling(w, `w28n${i}`));
@@ -301,7 +318,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         adoptWorldObjects(ws, [name], [c]);
         childBlockedByPreflight(o);
         if (o.crashed !== at) ctx.note(`writer: ${childSummary(o)}`);
-        expect(o.crashed === at, `the writer did not stop at ${at}`);
+        expect(o.crashed === at, `the writer did not stop at ${at}`, classOfRefusal(o));
         const rd = await fixtureReadiness(ws);
         const again = await transaction(ws);
         ctx.note(`${at}: readiness ${rd.status} ${rd.r ?? '-'} ${rd.d ?? '-'}; continuation attempt: ${summary(again)}`);

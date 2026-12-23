@@ -31,8 +31,8 @@
  * not native acceptance: stop for Architect review. One failed case makes the
  * run exit 1, whatever later cases do.
  *
- * --keep-going (stages C and D; 008F): continues past an ordinary assertion
- * failure only, and only when every process ended, every fixture of the case
+ * --keep-going (stages C and D; 008F.1): continues past an explicitly
+ * continuable failure only (stage C has none), and only when every process ended, every fixture of the case
  * was removed and the run container is confirmed intact and empty.
  *
  * 005B.3E.1: every case runs with its own process ledger (A-025-06); the
@@ -136,8 +136,9 @@ export type ContainerListing = { status: 'collected'; names: string[] } | { stat
  * cleanup not started or failed, an undeclared leftover, a vanished object
  * or a case base without a cleanup account.
  *
- * 008F: --keep-going continues only past an ordinary assertion failure
- * (`expect`). A harness error (also a refusal by a test-owned child), any
+ * 008F.1 (A-042-01): --keep-going continues only past a failure its case
+ * explicitly named continuable (support/failure-class.ts). A safety-critical
+ * or unclassified failure, a harness error (also a refusal by a test-owned child), any
  * other exception and BLOCKED (a missing precondition every later case
  * shares) always stop. The caller then confirms the run container with
  * continuationProblem before the next case.
@@ -152,8 +153,8 @@ export function stopReason(rec: CaseRecord, keepGoing: boolean): string | null {
   if (rec.fixtures.bases.some((b) => b.status === 'unaccounted')) return `${rec.id}: a case base has no cleanup account; no further native case was run (--keep-going does not apply)`;
   if (rec.outcome === 'BLOCKED' && rec.detail.some((d) => d.includes('N10'))) return 'an executable was blocked by the operating system; the remaining cases were not run';
   if (rec.outcome !== 'FAIL' && rec.outcome !== 'HARNESS_ERROR' && rec.outcome !== 'BLOCKED') return null;
-  if (rec.outcome !== 'FAIL' || rec.failureKind !== 'assertion') return `${rec.id} did not pass (${rec.outcome === 'FAIL' ? 'not an ordinary assertion failure' : rec.outcome}); the remaining cases were not run (--keep-going does not apply)`;
-  if (!keepGoing) return `${rec.id} did not pass; the remaining cases were not run (use --keep-going to continue past an ordinary assertion failure)`;
+  if (rec.outcome !== 'FAIL' || rec.failureKind !== 'continuable') return `${rec.id} did not pass (${rec.outcome === 'FAIL' ? `${rec.failureKind ?? 'unclassified'} failure` : rec.outcome}); the remaining cases were not run (--keep-going does not apply)`;
+  if (!keepGoing) return `${rec.id} did not pass; the remaining cases were not run (use --keep-going to continue past a continuable failure)`;
   return null;
 }
 
@@ -366,7 +367,7 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
           rec.bodyError = `harness: ${e.message}`;
           return 'HARNESS_ERROR';
         }
-        rec.failureKind = e instanceof Expectation ? 'assertion' : 'exception'; // 008F: decides whether the stage may continue
+        rec.failureKind = e instanceof Expectation ? e.failureClass : 'exception'; // 008F.1: decides whether the stage may continue
         throw e;
       }
     };
@@ -448,9 +449,9 @@ async function runStage(auth: NativeAuthorization, options: RunOptions, log: (s:
     rec.durationMs = Date.now() - t0;
     log(`    ${rec.outcome}${rec.bodyError !== null ? `: ${rec.bodyError}` : ''}${rec.cleanupError !== null ? ` [cleanup: ${rec.cleanupError}]` : ''}\n`);
     stop = stopReason(rec, keepGoing);
-    // 008F: past an ordinary failure only after the run container is confirmed intact and empty.
+    // 008F: past a continuable failure only after the run container is confirmed intact and empty.
     if (stop === null && rec.outcome === 'FAIL' && container !== null) stop = continuationProblem(rec, await ownContainerListing(container, null));
-    if (stop === null && rec.outcome === 'FAIL') rec.detail.push('continued after this failure: processes ended, fixtures removed, run container empty (--keep-going); the case stays FAIL');
+    if (stop === null && rec.outcome === 'FAIL') rec.detail.push('continued after this continuable failure: processes ended, fixtures removed, run container empty (--keep-going); the case stays FAIL');
   }
   // Design R step 5: the run container last, only when every case base was removed and nothing unproven was recorded inside it.
   let containerChildren: InventoryResult = { status: 'not-applicable' };

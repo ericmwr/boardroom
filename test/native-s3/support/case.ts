@@ -5,6 +5,7 @@
  */
 import type { AssertionRecord, CaseOutcome } from './evidence.ts';
 import type { FixtureBase } from './boundary.ts';
+import type { FailureClass } from './failure-class.ts';
 import type { NativeAuthorization, Stage } from './gate.ts';
 
 export interface CaseContext {
@@ -46,13 +47,22 @@ export interface NativeCase {
 
 /**
  * A failed expectation: the case FAILs with this message (cleanup still
- * runs). 008F: the only failure `--keep-going` may continue past; any other
- * exception in a body stops the stage (run.ts stopReason).
+ * runs). 008F.1 (A-042-01): safety-critical unless the call names it
+ * continuable; only a continuable one may be continued past with
+ * `--keep-going`, and any other exception stops the stage as well
+ * (run.ts stopReason).
  */
-export class Expectation extends Error {}
+export class Expectation extends Error {
+  readonly failureClass: FailureClass;
+  constructor(message: string, failureClass: FailureClass = 'safety-critical') {
+    super(message);
+    this.failureClass = failureClass;
+  }
+}
 
-export function expect(cond: boolean, message: string): asserts cond {
-  if (!cond) throw new Expectation(message);
+/** `failureClass` is given only from support/failure-class.ts (s44 checks every call); left out, a failure stops the stage. */
+export function expect(cond: boolean, message: string, failureClass: FailureClass = 'safety-critical'): asserts cond {
+  if (!cond) throw new Expectation(message, failureClass);
 }
 
 /** The body could not run because a precondition of the environment is not met (not a product failure). */
