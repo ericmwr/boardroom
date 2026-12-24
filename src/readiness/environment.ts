@@ -13,7 +13,7 @@ import path from 'node:path';
 import { classifyEnvironmentNames, type EnvView } from './env-access.ts';
 import type { SystemProbeResult } from './metadata-probe.ts';
 import { pathMatches } from './discovery.ts';
-import { fact, unavailable, type EnvironmentReport, type Fact, type GitCandidate, type ProvidersRootInfo, type WorkingDirectoryReport, type WorkRootJournalReport, type WorkRootReport } from './types.ts';
+import { fact, unavailable, type EnvironmentReport, type Fact, type GitCandidate, type ProvidersRootInfo, type S4PreviewReport, type WorkingDirectoryReport, type WorkRootJournalReport, type WorkRootReport } from './types.ts';
 
 export interface EnvironmentInputs {
   platform: NodeJS.Platform;
@@ -23,6 +23,8 @@ export interface EnvironmentInputs {
   workRoot: WorkRootReport;
   /** Schema 4 (005B.3D). */
   workRootJournal: WorkRootJournalReport;
+  /** Schema 5 (009A), advisory. */
+  s4Preview: S4PreviewReport;
   workingDirectory: WorkingDirectoryReport;
   system: SystemProbeResult | null;
   probe: { name: string; ran: boolean; error: string | null };
@@ -138,6 +140,7 @@ export function buildEnvironmentReport(i: EnvironmentInputs): EnvironmentReport 
     providersRoot: i.providersRoot,
     workRoot: i.workRoot,
     workRootJournal: i.workRootJournal,
+    s4Preview: i.s4Preview,
     workingDirectory: i.workingDirectory,
     probe: i.probe,
   };

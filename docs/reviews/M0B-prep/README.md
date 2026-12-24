@@ -6,6 +6,7 @@ pull request #3).
 
 | Document | Content |
 |---|---|
+| [008G-native-run-evidence-record.md](008G-native-run-evidence-record.md) | **Final S3 native run and S3 acceptance** (2026-12-24, fingerprint `9886459f6387c6f2`; reports inspected by the Architect, not by Claude): what passed, what is accepted on simulation evidence only, which findings are closed |
 | [004B-windows-discovery-evidence.md](004B-windows-discovery-evidence.md) | Eric's native Windows discovery run of the 004B code (fingerprint `8a6e66d006f32dd9`), reconciled against the expected classifications, and what 004B.2 changes in the expected results |
 | [004B-windows-readiness-run-1-evidence.md](004B-windows-readiness-run-1-evidence.md) | Windows readiness run 1 of the 004B.3 code (fingerprint `f332db8adfb755d0`): test results, the fixture root cause (004B.5) and the real `CONTAMINATED` finding |
 | [004B-windows-readiness-run-2-evidence.md](004B-windows-readiness-run-2-evidence.md) | Windows readiness run 2 of the 004B.6 code (fingerprint `5b5c2188005a4eef`), from the Architect's reviewer summary: W-R1 to W-R15 all pass, run 1 findings resolved; diagnostic technically verified |

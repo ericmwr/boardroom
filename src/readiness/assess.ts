@@ -12,12 +12,13 @@
 import { applyProbe, collectCandidates, selectExecutable, withIdentity } from './discovery.ts';
 import { blockingNamesFor, createEnvView, type EnvView } from './env-access.ts';
 import { buildEnvironmentReport, gitCandidatePaths } from './environment.ts';
-import { buildProbeTree } from './fs-guard.ts';
+import { buildProbeTree, FsGuard } from './fs-guard.ts';
 import { homeNeedsPrivacyCheck, homePath, homesGuard, homesProbeTargets, inspectHome, planInitialization, providersRootLocation, resolveProvidersRoot, HOME_PRIVACY_NOT_EVALUATED, type RootOptions } from './homes.ts';
 import { inspectWorkingDirectory } from './isolation.ts';
 import { evaluateContractD } from './sddl.ts';
 import { prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOwnershipEvidence } from './work-root.ts';
-import { evaluateJournalEvidence, journalNotEvaluated, planJournal } from './journal-evidence.ts';
+import { evaluateJournalEvidence, journalNotEvaluated, NATIVE_JOURNAL_READ_IO, planJournal } from './journal-evidence.ts';
+import { s4Preview, s4PreviewNotEvaluated } from './s4-preview.ts';
 import type { Presence } from '../workroot/writer-lock.ts';
 import { listNames } from './names.ts';
 import { stageTable } from './stages.ts';
@@ -374,6 +375,12 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
             ? 'No --work-root is configured, so no journal evidence is needed.'
             : 'The configured work root was refused before any file-system access.',
     );
+  // 009A: advisory only. Computed last from the answers above; nothing below reads it except the report.
+  const previewLocation = journalPlan?.location;
+  const s4 =
+    evaluated !== null && previewLocation?.ok === true && answer !== null && answer.result !== null
+      ? s4Preview(previewLocation.location, () => new FsGuard({ api: previewLocation.location.api, caseInsensitive: previewLocation.location.caseInsensitive, lstat: NATIVE_JOURNAL_READ_IO.lstat, probe: { nodes: answer.nodes, result: answer.result } }), answer.result.token, wrOutcome)
+      : s4PreviewNotEvaluated('The preview needs Windows, a valid --work-root, a journal location inside the profile and a probe answer.');
   const work = inspectWorkingDirectory({ workRoot, findings: wrOutcome.findings, ancestorsInspected: wrOutcome.ancestorsInspected, ancestorsComplete: wrOutcome.ancestorsComplete });
   const guard = homesGuard(o.platform, answer);
   const root = resolveProvidersRoot(rootOpts, guard);
@@ -396,6 +403,7 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
     providersRoot: root,
     workRoot,
     workRootJournal,
+    s4Preview: s4,
     workingDirectory: work,
     system: probed?.system ?? null,
     probe: { name: probe.name, ran: probed !== null, error: probed?.error ?? (probe.available ? null : 'not available on this platform') },

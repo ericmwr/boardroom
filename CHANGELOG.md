@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 009A: S3 acceptance closeout and S4 readiness (new PR, from `6acb6f4`)
+
+- **S3 accepted by Eric** (2026-12-24) after native run 008G on
+  `9886459f6387c6f2`: all executed stages passed, 17 stage D cases with exit
+  0, nothing left. Two S3-W24 claims stay simulation evidence only. D-7 and
+  D-8 consumed. New
+  [008G record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md).
+- New advisory, read-only **S4 preview** in the readiness report
+  (`src/readiness/s4-preview.ts`; schema 5, tool 0.5.0): whether the real work
+  root could be created under the proposed contract J (D-3). It authorizes
+  nothing and changes no status; the accepted rules stay in force, byte for
+  byte.
+- One table for the S4 owner decisions (S4-1 to S4-5) and the sequence to the
+  first real Ask and Council
+  ([record](docs/milestones/009A-s3-closeout-and-s4-readiness.md)).
+- PROJECT_STATUS, ROADMAP and CLAUDE.md no longer present resolved S3 findings
+  as blockers; the merges of PR #28, #29 and #32 are recorded.
+- Tests: new R37 and s45; T-12 has one named exception for the preview; s07 and the
+  schema assertions updated. Native suite and helper binaries unchanged.
+
 ### Assignment 008F — W05 correction, stage D consolidation (new PR, from `57f2756`)
 
 - 008E (`D-20261223T101606Z`): S3-W16 passed on Windows; S3-W05 failed.

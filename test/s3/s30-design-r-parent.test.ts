@@ -15,6 +15,7 @@ import { CONTAINER_UNITS, CASE_BASE_UNITS, layoutLengths, LONGEST_CASE_TARGET, M
 import { evaluateCreationRights } from '../native-s3/support/g10.ts';
 import { type Call, containerSim, fakeTemp, faults, OTHER, posixContainerPorts, PRIVATE_SDDL, removeTemp, TOKEN, USER } from './support/native-fixture-ports.ts';
 import { sfs } from './support/sim-namespace.ts';
+import { toRepoPath } from './support/repo-paths.ts';
 import { sourceSha256 } from './support/source-text.ts';
 
 /** Simulated paths are POSIX on every host (A-028-01); host paths use nodePath and hostFs only. */
@@ -202,6 +203,13 @@ test('T-12 production contract J, G9, the journal location and the readiness cla
     for (const f of hostFs.readdirSync(nodePath.join(REPO, dir), { recursive: true }) as string[]) {
       if (!f.endsWith('.ts')) continue;
       const t = hostFs.readFileSync(nodePath.join(REPO, dir, f), 'utf8');
+      // 009A: the advisory S4 preview states the proposed rule; it is the only exception, it never imports the
+      // fixture module, and only the assessment (which reports it) uses it.
+      if (toRepoPath(f) === 'readiness/s4-preview.ts') {
+        assert.doesNotMatch(t, /from '[^']*test\//);
+        continue;
+      }
+      if (/s4-preview\.ts'/.test(t)) assert.equal(`${dir}/${toRepoPath(f)}`, 'src/readiness/assess.ts', 'the preview has one consumer');
       assert.doesNotMatch(t, /evaluateCreationRights|native-s3\/support\/g10|\bG10\b/, `${dir}/${f}: G10 is fixture-only`);
     }
   }

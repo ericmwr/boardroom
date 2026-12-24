@@ -1,5 +1,9 @@
 # 008F — W05 correction and consolidated remaining Windows verification
 
+> **Completed (009A, 2026-12-24).** Verified natively in run 008G and
+> accepted by Eric: [008G record](../reviews/M0B-prep/008G-native-run-evidence-record.md).
+> D-7 and D-8 are consumed. Text below unchanged.
+
 | Item | Value |
 |---|---|
 | Assignment | 008F — Correct W05 and consolidate remaining Windows verification |
