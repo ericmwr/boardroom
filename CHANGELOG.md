@@ -8,6 +8,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 009B: production work-root creation, S4 (new PR, from `99fd5d6`)
+
+- **Owner decisions S4-1 to S4-4 approved by Eric** (2026-12-24), recorded in
+  ADR-008. S4-5, the real creation, stays unauthorized.
+- **Contract J amended:** the folders down to `Local` need integrity (no
+  link, G9, accepted owner) and `Local` also G10; `Boardroom\`, `state\` and
+  the journal stay strictly private.
+- `%LOCALAPPDATA%\Boardroom` is created by the existing pinned helper, private
+  from its first moment; an existing one is verified, never repaired.
+- New command **`npm run workroot`**: read-only preview by default; creation
+  only with `--create --confirm=<fingerprint>`, confirmed by readiness (R6).
+- Written manual recovery procedure, 009C procedure, 010A and 010B scopes.
+  `rollback.md` no longer suggests removing the whole Boardroom folder.
+- Removed: the advisory S4 preview of 009A. Readiness report schema 6, tool
+  0.6.0.
+- Tests: R37 rewritten; new s46 and s47; s07, s20, s30, s38 and s45 updated.
+  Native suite, helper, launcher and dependencies unchanged.
+
 ### Assignment 009A: S3 acceptance closeout and S4 readiness (new PR, from `6acb6f4`)
 
 - **S3 accepted by Eric** (2026-12-24) after native run 008G on

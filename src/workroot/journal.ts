@@ -31,7 +31,7 @@ import { ancestorsEqual, type CreatedRecord, type FileIdentity, identityEquals, 
  */
 export type ContractJEvidence =
   | { status: 'holds' }
-  | { status: 'fails'; reason: 'not-private' | 'wrong-owner' | 'deny-entry' | 'other-principal' | 'hard-link' | 'reparse-point' | 'not-regular-file' | 'outside-profile' | 'ancestor-rights' | 'ancestor-owner' | 'oversize' }
+  | { status: 'fails'; reason: 'not-private' | 'wrong-owner' | 'deny-entry' | 'other-principal' | 'hard-link' | 'reparse-point' | 'not-regular-file' | 'outside-profile' | 'ancestor-rights' | 'ancestor-owner' | 'foreign-create-rights' | 'oversize' }
   | { status: 'uncertain'; reason: 'probe-unavailable' | 'probe-timeout' | 'elevated-token' | 'not-windows' | 'location-unavailable' | 'token-unavailable' | 'unverified-component' | 'acl-unavailable' | 'ancestor-owner-unknown' };
 
 export type JournalState = 'ABSENT' | 'TRUSTED' | 'UNTRUSTED' | 'UNCERTAIN' | 'CORRUPT' | 'TAIL_UNRESOLVED';

@@ -13,13 +13,16 @@
  * anything. There is no command-line option, environment variable or
  * configuration file that moves the journal.
  *
- * Trust anchor (contract J): the profile chain. Components from the drive
- * (or file-system) root down to the profile's parent are "ancestors" (G9,
- * both reparse detections, owner in the accepted set); the profile itself
- * and every folder below it down to state\ are "private" (owner current
- * user, entries only for the current user, SYSTEM and Administrators); the
- * journal is the "file". A LOCALAPPDATA outside the profile has no trust
- * anchor and is refused.
+ * Trust anchor (contract J as amended by S4-1, 009B: AM-1 with AM-4/G10):
+ * the profile chain. Components from the drive (or file-system) root down
+ * to %LOCALAPPDATA% need integrity: "ancestor" means both reparse
+ * detections, G9 and an owner in the accepted set, so another principal may
+ * read their names but not delete or replace them. %LOCALAPPDATA% itself
+ * (the "anchor") additionally needs G10: no other principal may create
+ * entries in it. Boardroom's own folders below it are "private" (owner
+ * current user, entries only for the current user, SYSTEM and
+ * Administrators); the journal is the "file", also private. A LOCALAPPDATA
+ * outside the profile has no trust anchor and is refused.
  */
 import path from 'node:path';
 
@@ -28,7 +31,7 @@ export const JOURNAL_FILE_NAME = 'work-root.jsonl';
 
 type PathApi = typeof path.posix;
 
-export type ChainRole = 'ancestor' | 'private';
+export type ChainRole = 'ancestor' | 'anchor' | 'private';
 
 export interface JournalChainComponent {
   path: string;
@@ -89,10 +92,11 @@ export function journalLocationAt(anchor: string, profile: string, platform: Nod
   const stateDir = api.join(boardroom, JOURNAL_FOLDER_NAMES[1]);
   const file = api.join(stateDir, JOURNAL_FILE_NAME);
   const profileDepth = components(profile, api).length;
+  const anchorDepth = components(anchor, api).length;
   const chain = components(stateDir, api).map((c, i): JournalChainComponent => {
-    const role: ChainRole = i + 1 < profileDepth ? 'ancestor' : 'private';
+    const role: ChainRole = i + 1 < anchorDepth ? 'ancestor' : i + 1 === anchorDepth ? 'anchor' : 'private';
     const below = i + 1 - profileDepth;
-    const label = role === 'ancestor' ? `<profile>${`${api.sep}..`.repeat(profileDepth - 1 - i)}` : below === 0 ? '<profile>' : `<profile>${api.sep}${components(stateDir, api).slice(profileDepth, i + 1).map((x) => api.basename(x)).join(api.sep)}`;
+    const label = below < 0 ? `<profile>${`${api.sep}..`.repeat(profileDepth - 1 - i)}` : below === 0 ? '<profile>' : `<profile>${api.sep}${components(stateDir, api).slice(profileDepth, i + 1).map((x) => api.basename(x)).join(api.sep)}`;
     return { path: c, role, label };
   });
   return { ok: true, location: { api, caseInsensitive: ci, profile, anchor, folders: [boardroom, stateDir], stateDir, file, chain } };

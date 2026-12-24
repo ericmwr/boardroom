@@ -28,16 +28,17 @@ const rawSha = (b: Uint8Array): string => createHash('sha256').update(b).digest(
 const lfOf = (file: string): Buffer => normalizeSourceBytes(fs.readFileSync(nodePath.join(REPO, file)));
 const crlf = (b: Buffer): Buffer => Buffer.from(b.toString('latin1').replace(/\n/g, '\r\n'), 'latin1');
 
-const JOURNAL_LOCATION_LF = '075bca54d14ae0719c14f74a33f8e1491201132cac2e10b9283fee52f18e8112';
-const JOURNAL_LOCATION_CRLF = 'db59465f954d15a3608da47809a0a786ae294dea178be62992128624a3e767ed';
+// 009B changed the file under S4-1, so both forms are the current ones; the runner's observed pair is in the header.
+const JOURNAL_LOCATION_LF = 'e4a4b9eb7db72d8ae304245e35e116d7af0964e325b0d0ae0252db790a40f0c4';
+const JOURNAL_LOCATION_CRLF = '4934a7a440b9ad6ee92d0b59fc4a80a4745c160bab0645da037fa634264254fc';
 
-test('A-032-04 the hosted runner\'s two hashes of journal-location.ts are the LF and CRLF forms of the same source', () => {
+test('A-032-04 the LF and CRLF checkouts of journal-location.ts have two raw hashes and one normalized identity', () => {
   const lf = lfOf('src/workroot/journal-location.ts');
   const cr = crlf(lf);
   // Old behaviour (raw bytes): the two checkouts disagree, exactly as observed.
   assert.equal(rawSha(lf), JOURNAL_LOCATION_LF);
   assert.equal(rawSha(cr), JOURNAL_LOCATION_CRLF);
-  // New behaviour: one normalized identity, equal to the unchanged pin.
+  // New behaviour: one normalized identity, equal to the T-12 pin.
   assert.equal(sourceSha256Of(lf), JOURNAL_LOCATION_LF);
   assert.equal(sourceSha256Of(cr), JOURNAL_LOCATION_LF);
   assert.equal(sourceSha256(nodePath.join(REPO, 'src/workroot/journal-location.ts')), JOURNAL_LOCATION_LF, 'this checkout');

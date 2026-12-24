@@ -191,8 +191,9 @@ test('path budget: container L+31, base L+58, longest target L+67 within 100 uni
   }
 });
 
-test('T-12 production contract J, G9, the journal location and the readiness classifications are unchanged by design R', () => {
-  // Content identity of the production modules as merged in PR #14 (05f637c): design R adds G10 for fixtures only.
+test('T-12 production contract J, G9 and the journal location change only by an approved assignment', () => {
+  // Content identity of the production modules. 009B re-pinned the location and evidence modules for the approved
+  // amendment S4-1 (D-3: AM-1 with AM-4/G10); sddl.ts (G9, contracts A to D) is still the PR #14 (05f637c) content.
   // 005B.3F.3G (A-032-04): hashed with LF line endings (the source fingerprint's convention), so a CRLF
   // checkout of unchanged source matches; any other byte change still fails. The pins are unchanged.
   for (const [f, want] of Object.entries(JOURNAL_PINS)) {
@@ -203,21 +204,18 @@ test('T-12 production contract J, G9, the journal location and the readiness cla
     for (const f of hostFs.readdirSync(nodePath.join(REPO, dir), { recursive: true }) as string[]) {
       if (!f.endsWith('.ts')) continue;
       const t = hostFs.readFileSync(nodePath.join(REPO, dir, f), 'utf8');
-      // 009A: the advisory S4 preview states the proposed rule; it is the only exception, it never imports the
-      // fixture module, and only the assessment (which reports it) uses it.
-      if (toRepoPath(f) === 'readiness/s4-preview.ts') {
-        assert.doesNotMatch(t, /from '[^']*test\//);
-        continue;
-      }
-      if (/s4-preview\.ts'/.test(t)) assert.equal(`${dir}/${toRepoPath(f)}`, 'src/readiness/assess.ts', 'the preview has one consumer');
-      assert.doesNotMatch(t, /evaluateCreationRights|native-s3\/support\/g10|\bG10\b/, `${dir}/${f}: G10 is fixture-only`);
+      const at = `${dir}/${toRepoPath(f)}`;
+      // The fixture module stays fixture-only; production G10 lives in one pure module, used by contract J only (009B).
+      assert.doesNotMatch(t, /evaluateCreationRights|native-s3\/support\/g10|from '[^']*test\//, `${at}: never the fixture rule`);
+      if (/creation-rights\.ts'/.test(t)) assert.equal(at, 'src/readiness/journal-evidence.ts', 'G10 has one consumer');
+      if (/\bG10\b/.test(t)) assert.ok(['src/readiness/creation-rights.ts', 'src/readiness/journal-evidence.ts', 'src/workroot/journal-location.ts'].includes(at), `${at}: names G10`);
     }
   }
 });
 
-/** SHA-256 of the production contract J modules at 05f637c (PR #14 merged), with LF line endings as committed. */
+/** SHA-256 of the production contract J modules, with LF line endings as committed (sddl.ts: 05f637c; the others: 009B). */
 const JOURNAL_PINS: Record<string, string> = {
-  'src/workroot/journal-location.ts': '075bca54d14ae0719c14f74a33f8e1491201132cac2e10b9283fee52f18e8112',
-  'src/readiness/journal-evidence.ts': '4ac38f1ed06b4e908d1f333c032d087a81328ce247e4f57d8971a028428e82ae',
+  'src/workroot/journal-location.ts': 'e4a4b9eb7db72d8ae304245e35e116d7af0964e325b0d0ae0252db790a40f0c4',
+  'src/readiness/journal-evidence.ts': '125757697a38db37fbb46c86a7fb1b53a620b32f8ae00cff618ab82eaa4632f8',
   'src/readiness/sddl.ts': '1abca373dea7f52ede1a181db715748811aa25aceb7c13de92c51518ba977c6a',
 };

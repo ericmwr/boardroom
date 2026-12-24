@@ -17,8 +17,8 @@
  *      plus a fixed descriptor and fault name), a minimal environment, and
  *      a HelperSession that enforces the line rules of protocol 2.
  *
- * Nothing here is connected to a user-facing command (S4) or to the
- * readiness tool (005B.3D). Nothing here runs on the cloud host except
+ * Since 009B (S4) the only production user is production.ts, behind
+ * `npm run workroot`; the readiness tool never uses it (005B.3D). Nothing here runs on the cloud host except
  * with an injected spawn function in tests: a Windows binary is never
  * executed in the cloud, and no emulator is used.
  *

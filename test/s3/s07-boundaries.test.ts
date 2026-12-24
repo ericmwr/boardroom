@@ -3,8 +3,9 @@
  * of the assignment; S3-L41 aggregate participation; updated by 005B.3D
  * for S3.3). Static checks: the pure modules stay pure; file access only
  * in the helper wrapper, the journal store and the creation integration;
- * no environment read; the integration and the store are wired into no
- * command; readiness stays read-only; no new dependency.
+ * no environment read; since 009B the integration, the store and the helper
+ * wrapper are composed in production.ts only, which only `npm run workroot`
+ * uses; readiness stays read-only; no new dependency.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SUITES } from '../../tools/test-all/run.ts';
+import { toRepoPath } from './support/repo-paths.ts';
 import { READINESS_ASSIGNMENT_ID, READINESS_SCHEMA_VERSION, READINESS_TOOL_VERSION } from '../../tools/readiness/report.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -21,7 +23,7 @@ const sources = fs.readdirSync(SRC).filter((f) => f.endsWith('.ts')).map((f) => 
 const PURE = ['creation.ts', 'helper-protocol.ts', 'journal-schema.ts', 'journal.ts', 'opened-file.ts', 'readiness-view.ts', 'replay.ts'];
 
 test('S3.1 boundaries (updated 005B.3D): the journal, replay and creation logic never touches the file system or starts a process', () => {
-  assert.deepEqual(sources.map((s) => s.f).sort(), [...PURE, 'file-identity.ts', 'helper-native.ts', 'integration.ts', 'journal-file.ts', 'journal-location.ts', 'writer-lock.ts'].sort());
+  assert.deepEqual(sources.map((s) => s.f).sort(), [...PURE, 'app-folder.ts', 'production.ts', 'file-identity.ts', 'helper-native.ts', 'integration.ts', 'journal-file.ts', 'journal-location.ts', 'writer-lock.ts'].sort());
   for (const { f, text } of sources.filter((s) => PURE.includes(s.f))) {
     const imports = [...text.matchAll(/from '([^']+)'/g)].map((m) => m[1]!);
     // 005B.3C: helper-protocol.ts evaluates the helper's SDDL with the pure S2 parser (src/readiness/sddl.ts, no imports).
@@ -32,27 +34,31 @@ test('S3.1 boundaries (updated 005B.3D): the journal, replay and creation logic 
   // node:net only in the writer lock (Linux abstract socket for tests; Windows named pipe, 005B.3D).
   assert.deepEqual(sources.filter((s) => s.text.includes("'node:net'")).map((s) => s.f), ['writer-lock.ts']);
   // File access: the helper wrapper (reads, starts the helper), the journal store, the integration's two writes; file-identity takes types only.
-  assert.deepEqual(sources.filter((s) => /^import (?!type )[^;]*from 'node:fs'|child_process/m.test(s.text)).map((s) => s.f).sort(), ['helper-native.ts', 'integration.ts', 'journal-file.ts']);
+  assert.deepEqual(sources.filter((s) => /^import (?!type )[^;]*from 'node:fs'|child_process/m.test(s.text)).map((s) => s.f).sort(), ['helper-native.ts', 'integration.ts', 'journal-file.ts', 'production.ts']);
+  // production.ts reads metadata only (009B): every write stays in the store, the integration and the helper.
+  assert.equal((sources.find((s) => s.f === 'production.ts')!.text.match(/\bfs\.\w+/g) ?? []).sort().join(','), 'fs.lstatSync,fs.readdirSync,fs.realpathSync');
   assert.match(sources.find((s) => s.f === 'file-identity.ts')!.text, /import type fs from 'node:fs'/);
   // Nothing reads the real environment: the journal location takes injected values (a getter), never process.env.
   for (const { f, text } of sources) assert.doesNotMatch(text, /process\.env/, f);
-  // Only the integration composes the wrapper with the store; it is not wired into any command (S3.3 has no user-facing creation).
-  assert.deepEqual(sources.filter((s) => s.f !== 'helper-native.ts' && /from '[^']*helper-native/.test(s.text)).map((s) => s.f), []);
+  // 009B (S4): one production composition, one command.
+  const WRITER = /from '[^']*\/(integration|journal-file|helper-native|app-folder)\.ts'/;
+  const importers: Record<string, string[]> = { writer: [], production: [] };
   for (const dir of ['src', 'tools']) {
     for (const f of fs.readdirSync(path.join(REPO, dir), { recursive: true }) as string[]) {
       if (!f.endsWith('.ts')) continue;
-      const text = fs.readFileSync(path.join(REPO, dir, f), 'utf8');
-      assert.doesNotMatch(text, /from '[^']*workroot\/integration\.ts'|from '\.\/integration\.ts'/, `${dir}/${f}: the creation integration is not wired into any command`);
-      if (!f.endsWith('journal-file.ts')) assert.doesNotMatch(text, /from '[^']*journal-file\.ts'/, `${dir}/${f}: only tests construct the writer's journal store`);
+      const code = fs.readFileSync(path.join(REPO, dir, f), 'utf8').replace(/^import type .*$/gm, '');
+      if (WRITER.test(code)) importers.writer!.push(`${dir}/${toRepoPath(f)}`);
+      if (/from '[^']*\/production\.ts'/.test(code)) importers.production!.push(`${dir}/${toRepoPath(f)}`);
     }
   }
+  assert.deepEqual(importers, { writer: ['src/workroot/production.ts'], production: ['tools/workroot/run.ts'] });
 });
 
 test('S3.3 boundaries: readiness is read-only and never takes the lock, starts a process or writes', () => {
-  for (const f of ['journal-evidence.ts', 'work-root.ts', 'assess.ts', 'fs-guard.ts', 's4-preview.ts']) {
+  for (const f of ['journal-evidence.ts', 'work-root.ts', 'assess.ts', 'fs-guard.ts', 'creation-rights.ts']) {
     const text = fs.readFileSync(path.join(REPO, 'src', 'readiness', f), 'utf8');
     assert.doesNotMatch(text, /mkdirSync|writeFileSync|appendFileSync|writeSync|renameSync|unlinkSync|rmSync|rmdirSync|chmodSync|O_CREAT|O_APPEND|O_WRONLY|O_RDWR|tryAcquire|child_process|spawn\(/, `${f}: read-only`);
-    assert.doesNotMatch(text, /journal-file|helper-native|integration\.ts|runWorkRootTransaction/, `${f}: no writer, store, helper or creation`);
+    assert.doesNotMatch(text, /journal-file|helper-native|integration\.ts|app-folder|production\.ts|runWorkRootTransaction/, `${f}: no writer, store, helper or creation`);
   }
 });
 
@@ -70,21 +76,15 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   assert.ok(spawn.indexOf('childEnv.LOCALAPPDATA') > spawn.indexOf('} else {'), 'LOCALAPPDATA reaches only the test variant');
   for (const line of text.split('\n').filter((l) => l.includes('LOCALAPPDATA'))) assert.match(line, /^\s*(\*|\/\/|\/\*\*)|x\.toUpperCase\(\) === 'LOCALAPPDATA'|childEnv\.LOCALAPPDATA = local;/, line);
   assert.equal((text.match(/fs\.\w+/g) ?? []).sort().join(','), 'fs.Stats,fs.lstatSync,fs.readFileSync', 'reads only');
-  for (const dir of ['src', 'tools']) {
-    for (const f of fs.readdirSync(path.join(REPO, dir), { recursive: true }) as string[]) {
-      if (!f.endsWith('.ts') || f.endsWith('helper-native.ts')) continue;
-      assert.doesNotMatch(fs.readFileSync(path.join(REPO, dir, f), 'utf8'), /from '[^']*helper-native/, `${dir}/${f}: the wrapper is not wired into any command (S3.3/S4)`);
-    }
-  }
 });
 
-test('S3.1 boundaries (updated 009A): no new dependency; readiness tool 0.5.0, schema 5; only readiness modules use the S3 modules', () => {
+test('S3.1 boundaries (updated 009B): no new dependency; readiness tool 0.6.0, schema 6; only readiness modules use the S3 modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
-  assert.equal(READINESS_TOOL_VERSION, '0.5.0');
-  assert.equal(READINESS_ASSIGNMENT_ID, '009A');
-  assert.equal(READINESS_SCHEMA_VERSION, 5);
+  assert.equal(READINESS_TOOL_VERSION, '0.6.0');
+  assert.equal(READINESS_ASSIGNMENT_ID, '009B');
+  assert.equal(READINESS_SCHEMA_VERSION, 6);
   const users = new Map<string, string[]>();
   for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {
     for (const f of fs.readdirSync(path.join(REPO, dir))) {
@@ -94,8 +94,6 @@ test('S3.1 boundaries (updated 009A): no new dependency; readiness tool 0.5.0, s
   }
   assert.deepEqual(Object.fromEntries(users), {
     'src/readiness/journal-evidence.ts': ['journal', 'journal-location', 'journal-schema', 'readiness-view', 'replay', 'writer-lock'],
-    // 009A: the advisory S4 preview takes the location type and the size bound only.
-    'src/readiness/s4-preview.ts': ['journal-location', 'journal-schema'],
     'src/readiness/work-root.ts': ['file-identity', 'journal-schema', 'opened-file', 'replay'],
     'src/readiness/fs-guard.ts': ['opened-file'],
     'src/readiness/assess.ts': ['writer-lock'],

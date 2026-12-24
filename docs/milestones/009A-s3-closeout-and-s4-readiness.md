@@ -11,6 +11,11 @@
 Labels: **[Fact]** checked in code or recorded evidence; **[Assumption]**
 not yet verified; **[Recommendation]** Claude's proposal.
 
+> **009B note (2026-12-24, text below unchanged).** PR #33 is merged
+> (`99fd5d6`). Eric approved S4-1 to S4-4; S4-5 is not authorized. Section 4 is
+> implemented in [009B](009B-s4-activation-record.md), which removed the
+> advisory preview.
+
 ## 1. What blocks S4 today
 
 **[Fact]** The accepted contract J requires the profile, `AppData` and

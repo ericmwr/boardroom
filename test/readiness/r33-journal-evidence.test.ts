@@ -153,7 +153,7 @@ test('S3-L33: schema 5 report with a TRUSTED journal and an OK root: sanitized, 
   const md = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.md'))!), 'utf8');
   const jsonText = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.json'))!), 'utf8');
   const json = JSON.parse(jsonText) as { schemaVersion: number; selfCheck: { status: string; findings: string[] }; assessment: { environment: { workRoot: { status: string; ownershipEvidence: string }; workRootJournal: { trust: string; rootIdPrefix: string; recordCount: number; recovery: { r: string } } } } };
-  assert.equal(json.schemaVersion, 5);
+  assert.equal(json.schemaVersion, 6);
   assert.equal(json.selfCheck.status, 'PASS', json.selfCheck.findings.join(', '));
   const wr = json.assessment.environment.workRoot;
   const j = json.assessment.environment.workRootJournal;

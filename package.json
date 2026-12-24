@@ -15,6 +15,7 @@
     "test:report": "node tools/diagnostics/test-report.ts",
     "verify:windows": "node tools/diagnostics/verify-windows.ts",
     "readiness": "node tools/readiness/run.ts",
+    "workroot": "node tools/workroot/run.ts",
     "test:readiness": "node --test --test-concurrency=1 \"test/readiness/*.test.ts\"",
     "test:s3": "node --test --test-concurrency=1 \"test/s3/*.test.ts\"",
     "test:ci": "node --test --test-concurrency=1 \"test/ci/*.test.ts\"",

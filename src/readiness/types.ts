@@ -442,8 +442,6 @@ export interface EnvironmentReport {
   workRoot: WorkRootReport;
   /** Schema 4 (005B.3D): the work-root ownership journal, sanitized. */
   workRootJournal: WorkRootJournalReport;
-  /** Schema 5 (009A): advisory only; never an input to any status. */
-  s4Preview: S4PreviewReport;
   workingDirectory: WorkingDirectoryReport;
   probe: { name: string; ran: boolean; error: string | null };
 }
@@ -482,34 +480,6 @@ export interface WorkRootJournalReport {
   findings: string[];
   /** The safe next action. Never recommends deleting, renaming or changing a folder of unknown provenance. */
   nextAction: string;
-}
-
-// ---------------------------------------------------------------------------
-// S4 preview (schema 5, Assignment 009A)
-// ---------------------------------------------------------------------------
-
-/**
- * Whether the real work root could be created under the PROPOSED rules
- * (s4-preview.ts). Advisory: it carries no authority and changes no other
- * field. Fixed codes and plain sentences only; never a path or a SID.
- */
-export interface S4PreviewReport {
-  authoritative: false;
-  creationAuthorized: false;
-  evaluation: 'evaluated' | 'not-evaluated';
-  /** The accepted contract J, which stays in force. */
-  currentChain: 'HOLDS' | 'FAILS' | 'UNCERTAIN' | 'NOT_EVALUATED';
-  /** The proposed contract J (decision D-3). */
-  proposedChain: { status: 'HOLDS' | 'FAILS' | 'UNCERTAIN' | 'NOT_EVALUATED'; reason: string };
-  /** Creation rights of other principals on %LOCALAPPDATA% (PASS = none). */
-  creationRights: 'PASS' | 'FAIL' | 'UNCERTAIN' | 'NOT_EVALUATED';
-  /** %LOCALAPPDATA%\Boardroom: absent, acceptable as it is, or refused (never repaired). */
-  boardroomFolder: 'absent' | 'private' | 'refused' | 'not-evaluated';
-  feasibility: 'FEASIBLE_IF_APPROVED' | 'NOT_FEASIBLE' | 'UNDETERMINED' | 'NOT_EVALUATED';
-  reasons: string[];
-  /** What S4 would do; empty unless feasible. */
-  steps: string[];
-  decisionsNeeded: string[];
 }
 
 // ---------------------------------------------------------------------------

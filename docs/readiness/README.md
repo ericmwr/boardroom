@@ -44,12 +44,14 @@ code 1; `--work-root` needs a value and may be given once. A value that
 breaks the work-root rules (for example a relative path) is reported as
 `INVALID` and blocks every provider; it is never replaced by a default.
 
-**S4 preview (009A, report schema 5).** With `--work-root` on Windows the
-report also says whether Boardroom could create the real work root under
-the **proposed**, not approved, rules (`FEASIBLE_IF_APPROVED`,
-`NOT_FEASIBLE`, `UNDETERMINED`). It is advisory: it authorizes and creates
-nothing and changes no other result
-([009A record](../milestones/009A-s3-closeout-and-s4-readiness.md)).
+**Creating the work root (009B, S4).** `npm run workroot -- --work-root
+<path>` is a separate command. By default it only previews. Creation needs
+`--create --confirm=<fingerprint>` and, on Eric's PC, decision **S4-5, which is
+not given**. After an interruption use the
+[manual recovery procedure](work-root-manual-recovery.md). Since report
+schema 6 the journal's parent folders are judged by the amended contract J
+([ADR-008](../decisions/ADR-008-journal-trust-anchor-and-private-application-folder.md));
+the advisory S4 preview of schema 5 is gone.
 
 **Runtime work root (005B.2B, ADR-007 Proposed).** Configured only with
 `--work-root`: there is no default, no environment variable and no
@@ -58,8 +60,8 @@ working-directory isolation is `UNAVAILABLE`, and no provider reaches the
 top readiness level (E-10). The tool only reads (rules V1 to V12,
 permission contracts A to D, G9 for parent folders, through the same
 single PowerShell 5.1 probe, E-7); it never creates, changes, adopts or
-repairs a folder. Until the creation step exists (S3, S4) an existing
-folder is reported `EXISTS_NOT_OWNED` or `FOREIGN` and blocks. Statuses
+repairs a folder. An existing folder without Boardroom's own trusted
+journal record is reported `EXISTS_NOT_OWNED` or `FOREIGN` and blocks. Statuses
 and their readiness effect: [005B.2B implementation record](../milestones/005B.2B-S2-implementation-record.md);
 native steps: [005B.2B Windows verification guide](../milestones/005B.2B-windows-verification-guide.md).
 

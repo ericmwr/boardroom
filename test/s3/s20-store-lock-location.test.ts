@@ -65,7 +65,7 @@ test('journal location: derived from the injected anchor only; outside the profi
   assert.ok(l.ok);
   assert.equal(path.basename(l.location.file), 'work-root.jsonl');
   assert.deepEqual(l.location.folders.map((f) => path.basename(f)), ['Boardroom', 'state']);
-  assert.deepEqual(l.location.chain.map((c) => c.role), ['ancestor', 'ancestor', 'ancestor', 'private', 'private', 'private', 'private', 'private']);
+  assert.deepEqual(l.location.chain.map((c) => c.role), ['ancestor', 'ancestor', 'ancestor', 'ancestor', 'ancestor', 'anchor', 'private', 'private']);
   for (const c of l.location.chain) assert.doesNotMatch(c.label, /Users|\/x\b/);
   assert.deepEqual(journalLocationAt('/elsewhere/Local', '/x/Users/u', 'win32'), { ok: false, reason: 'outside-profile' });
   assert.deepEqual(journalLocationAt('relative', '/x/Users/u', 'win32'), { ok: false, reason: 'not-absolute' });

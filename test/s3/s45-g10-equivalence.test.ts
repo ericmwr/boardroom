@@ -1,13 +1,13 @@
 /**
- * s45 (Assignment 009A): the G10 rule of the advisory S4 preview
- * (src/readiness/s4-preview.ts) gives the same verdict as the accepted
+ * s45 (Assignments 009A, 009B): the production G10 rule of contract J
+ * (src/readiness/creation-rights.ts) gives the same verdict as the accepted
  * fixture rule, which stays byte-identical with the accepted S3 evidence.
  * Pure functions on synthetic access lists (EC-2). It lives in the S3 suite
  * because the readiness suite may not import the native suite (s24).
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluateParentCreation } from '../../src/readiness/s4-preview.ts';
+import { evaluateParentCreation } from '../../src/readiness/creation-rights.ts';
 import { evaluateCreationRights } from '../native-s3/support/g10.ts';
 import { SID, TOKEN } from '../readiness/helpers.ts';
 

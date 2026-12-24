@@ -12,8 +12,13 @@
  *   - bootstrap: the anchor (%LOCALAPPDATA%) must already exist and is
  *     never created; Boardroom\ and state\ are created one at a time with a
  *     non-recursive mkdir, only when the store was constructed with
- *     mayCreateFolders (fixtures in S3; S4 later), and each must be a plain
- *     folder afterwards; the journal file is created exclusively (wx);
+ *     mayCreateFolders (fixtures only), and each must be a plain folder
+ *     afterwards; the journal file is created exclusively (wx);
+ *   - production bootstrap (S4-2, 009B): with a JournalBootstrap the store
+ *     never makes Boardroom\ itself (an ordinary mkdir there would inherit
+ *     foreign read rights): the bootstrap creates it privately with the
+ *     verified helper, and every folder is verified by it before anything
+ *     is created beneath it, and the journal right after its creation;
  *   - contract J: the injected chain verdict (the probe's access lists in
  *     production) and, as the second detection, Node's lstat of every
  *     existing component (plain folder, not a link) and of the file
@@ -105,6 +110,17 @@ function errno(e: unknown): string {
   return (e as NodeJS.ErrnoException).code ?? 'error';
 }
 
+/**
+ * The production bootstrap (app-folder.ts, 009B). Every call throws a coded
+ * error on anything but full success; nothing is repaired or removed.
+ */
+export interface JournalBootstrap {
+  /** Boardroom\ is absent: create it privately with the verified helper and verify it. */
+  createApplicationFolder(): Promise<void>;
+  /** Fresh verification of what exists, before (folders) or after (journal) the next creation. */
+  verify(stage: 'application-folder' | 'state-folder' | 'journal'): Promise<void>;
+}
+
 export interface FileJournalStoreOptions {
   location: JournalLocation;
   /**
@@ -115,6 +131,8 @@ export interface FileJournalStoreOptions {
   chainVerdict: () => Promise<ContractJEvidence>;
   /** Creates Boardroom\ and state\ when absent. False by default: no folder is ever created. */
   mayCreateFolders?: boolean;
+  /** Production only (009B); replaces mayCreateFolders. */
+  bootstrap?: JournalBootstrap;
   fsOps?: JournalFsOps;
 }
 
@@ -136,6 +154,7 @@ export class FileJournalStore implements JournalStore {
   private readonly fsx: JournalFsOps;
   private readonly chainVerdict: () => Promise<ContractJEvidence>;
   private readonly mayCreateFolders: boolean;
+  private readonly bootstrap: JournalBootstrap | null;
   private pinned: { dev: bigint; ino: bigint; birthtimeNs: bigint } | null = null;
   private expectedSize = 0n;
   private fd: number | null = null;
@@ -147,6 +166,7 @@ export class FileJournalStore implements JournalStore {
     this.fsx = o.fsOps ?? NODE_JOURNAL_FS;
     this.chainVerdict = o.chainVerdict;
     this.mayCreateFolders = o.mayCreateFolders === true;
+    this.bootstrap = o.bootstrap ?? null;
   }
 
   private lstatOrNull(p: string): fs.BigIntStats | null {
@@ -199,6 +219,7 @@ export class FileJournalStore implements JournalStore {
   async ensureFolders(): Promise<void> {
     const a = this.lstatOrNull(this.loc.anchor);
     if (a === null || a.isSymbolicLink() || !a.isDirectory()) throw new JournalStoreError('anchor-missing');
+    if (this.bootstrap !== null) return this.ensureFoldersVerified(this.bootstrap);
     for (const dir of this.loc.folders) {
       let st = this.lstatOrNull(dir);
       if (st === null) {
@@ -213,6 +234,29 @@ export class FileJournalStore implements JournalStore {
       }
       if (st === null || st.isSymbolicLink() || !st.isDirectory()) throw new JournalStoreError('state-folder-not-plain');
     }
+  }
+
+  /** Production (009B): Boardroom\ only through the helper; state\ by mkdir only beneath a verified private Boardroom\. */
+  private async ensureFoldersVerified(b: JournalBootstrap): Promise<void> {
+    const [app, state] = this.loc.folders;
+    const plain = (dir: string): boolean => {
+      const st = this.lstatOrNull(dir);
+      if (st === null) return false;
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new JournalStoreError('state-folder-not-plain');
+      return true;
+    };
+    if (!plain(app!)) {
+      this.log.push(`helper-create ${app}`);
+      await b.createApplicationFolder();
+      if (!plain(app!)) throw new JournalStoreError('state-folder-absent');
+    }
+    await b.verify('application-folder');
+    if (!plain(state!)) {
+      this.log.push(`mkdir ${state}`);
+      this.fsx.mkdir(state!); // EEXIST (it appeared meanwhile) stops the bootstrap
+      if (!plain(state!)) throw new JournalStoreError('state-folder-absent');
+    }
+    await b.verify('state-folder');
   }
 
   /** The store's file operations as the shared opened-file validation needs them (every call logged). */
@@ -259,6 +303,7 @@ export class FileJournalStore implements JournalStore {
 
   /** T2: the empty journal, created exclusively; flushed before it is used. */
   async createExclusive(): Promise<void> {
+    if (this.bootstrap !== null) await this.bootstrap.verify('state-folder');
     this.log.push(`create ${this.loc.file}`);
     const fd = this.fsx.open(this.loc.file, CREATE_FLAGS, 0o600);
     try {
@@ -266,6 +311,7 @@ export class FileJournalStore implements JournalStore {
     } finally {
       this.fsx.close(fd);
     }
+    if (this.bootstrap !== null) await this.bootstrap.verify('journal');
   }
 
   /** One append write of one record line, to the pinned file only. */
