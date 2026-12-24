@@ -19,8 +19,8 @@ provider adapters, coordinator, terminal demo); `src/server/` and `web/`
 hold the M3 local browser application (Assignment 007A); there is no
 real provider integration yet. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
-utilities and the S3 work-root work; these are feasibility tools, not
-the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
+utilities and the S3 work-root work (accepted 2026-12-24); these are
+feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
 state.
 
 ## Roles
@@ -143,9 +143,9 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`), S3 suite (`npm run test:s3`, since 005B.3B) and CI workflow static suite (`npm run test:ci`, since 005B.3F.3E); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
-| `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 4, with a work-root journal section since 005B.3D) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
-| `npm run test:readiness` | Readiness regression suite R01 to R36 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D; R34 the Windows CI Run 1 regressions, 005B.3F.3G; R35 the CI Run 2 numeric SID regressions, 005B.3F.3H; R36 the Review 033 regressions, 005B.3F.3H.1) |
-| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07); since 005B.3F.3D the legacy name classification and location separation (s36, L-01 to L-14, A-029-01); since 005B.3F.3D.1 the Review 030 regressions (s37, A-030-01, A-030-02); since 005B.3F.3G line-ending independence of source checks (s38, A-032-03, A-032-04); since 005B.3F.4A the Stage D Run 1 regressions (s39: probe file expectations A-034-01, file rule F-3F4A-1, W30 not-authorized answer; since 005B.3F.4B.1 also the repository path separator regression A-035-01); since 005B.3F.4D the read-only W10 recovery diagnostic on a synthetic in-memory Windows world (s40) and its runner refusals (s41); since 008A the approved 4C corrections of the native suite (s42: retired native descriptors, structural cleanability screen, W11/W12/W14 coverage, S3-W24 ordering and per-claim credit, exit 6 semantics, inventory); since 008D the ancestor pin access, the W16 signal and its evidence rule (s43); since 008F the W05 causes, journal states and continuation rules (s44). Never executes a Windows binary and never runs the native suite |
+| `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 5: work-root journal section since 005B.3D, advisory S4 preview since 009A) in `diagnostics-output/`. Never runs a provider. `-- --init` previews changes; `-- --init --apply` is **not authorized** on Eric's PC |
+| `npm run test:readiness` | Readiness regression suite R01 to R37 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D; R34 the Windows CI Run 1 regressions, 005B.3F.3G; R35 the CI Run 2 numeric SID regressions, 005B.3F.3H; R36 the Review 033 regressions, 005B.3F.3H.1; R37 the advisory S4 preview, 009A) |
+| `npm run test:s3` | S3 work-root suite (005B.3B, S3.1): journal, replay, writer lock, simulated creation, A-022-01 to A-022-06 and F-3B-3; EC-2 only (simulated helper, injected observations; Linux multi-process tests use an abstract-socket lock and `br-s3-*` fixtures); since 005B.3C (S3.2) also the native helper's wrapper and protocol over real pipes with a fake Node helper (s13, s14), host-compiled pure C at -O0, -O2 and with sanitizers (s15) and binary/rebuild checks (s16); since 005B.3D (S3.3) also the journal file store, the named-pipe lock (injected net only), creation through the integrated ports with a fake helper and every recovery state through readiness (s18 to s20), and the Review 024 regressions (s21, 005B.3D.1); since 005B.3E (S3.4) also the native fixture boundary (s22) and cleanup (s23) simulations and the native suite's authorization separation (s24); since 005B.3E.1 the Review 025 regressions (s25 cleanup ancestors and junctions, s26 creation ownership and null-DACL exclusion, s27 process settlement and stage C evidence); since 005B.3E.2 completion classes and the final inventory reconciliation (s28) and the S3-W24 evidence branches (s29); since 005B.3F.3A the host-independence regressions of Native Regression Run 1 (s34, A-028-01 to A-028-05); since 005B.3F.3B the fixture ownership and provenance regressions (s35, A-028-06, A-028-07); since 005B.3F.3D the legacy name classification and location separation (s36, L-01 to L-14, A-029-01); since 005B.3F.3D.1 the Review 030 regressions (s37, A-030-01, A-030-02); since 005B.3F.3G line-ending independence of source checks (s38, A-032-03, A-032-04); since 005B.3F.4A the Stage D Run 1 regressions (s39: probe file expectations A-034-01, file rule F-3F4A-1, W30 not-authorized answer; since 005B.3F.4B.1 also the repository path separator regression A-035-01); since 005B.3F.4D the read-only W10 recovery diagnostic on a synthetic in-memory Windows world (s40) and its runner refusals (s41); since 008A the approved 4C corrections of the native suite (s42: retired native descriptors, structural cleanability screen, W11/W12/W14 coverage, S3-W24 ordering and per-claim credit, exit 6 semantics, inventory); since 008D the ancestor pin access, the W16 signal and its evidence rule (s43); since 008F the W05 causes, journal states and continuation rules (s44); since 009A the G10 equivalence of the S4 preview and the fixture rule (s45). Never executes a Windows binary and never runs the native suite |
 | `npm run test:ci` | Static policy tests of the manual Windows CI workflow (005B.3F.3E, CI-00 to CI-10s): strict dependency-free YAML subset reader plus mutation tests; reads files only, never runs the workflow |
 | `npm run recovery:w10 -- --evidence=<folder> --confirm-read-only=<fingerprint> ...` | W10 read-only recovery diagnostic (005B.3F.4D, RC-2; **used by Eric under RC-3; the recovery is closed (008A), so there is nothing left for it to observe and it is not run again**): reads the Stage D Run 2 evidence and observes the retained container, its W10 base and `w10e` without changing anything; console output only. Windows only, from this npm script only. **Never run it without Eric's RC-3 authorization** ([operator procedure](docs/milestones/005B.3F.4D-recovery-diagnostic-operator-procedure.md)) |
 | `npm run native:s3 -- --list` | Print the S3 native inventory S3-W01 to S3-W30 (005B.3E, S3.4); runs nothing |
@@ -272,8 +272,8 @@ the marker goes through the shared opened-file validation
 and change checks on the opened file itself, and an identity recorded for
 bytes always comes from the same opened file; after creation, every fact
 comes from the guarded observation, never from a direct call made after
-it (A-024-01 to A-024-03). The named-pipe lock is unverified on
-Windows (S3-W22 to S3-W27); never infer Windows guarantees from the
+it (A-024-01 to A-024-03). The named-pipe lock was verified on
+Windows by the accepted native rows (008G); never infer Windows guarantees from the
 Linux abstract-socket tests.
 
 S3 native suite rules (005B.3E, S3.4 prepared; corrected in 005B.3E.1
@@ -324,13 +324,25 @@ when observed (`support/w24-evidence.ts`, A-025-08); termination is never
 inferred from elapsed time or an absent folder. Fixture
 anchors stand in for the profile in integrated rows, so the native rows
 never prove real-location separation (S4).
-S3.5 status (005B.3F.1): stages A and B passed on `79c62a1`; stages C and
-D are paused because `%TEMP%` on Eric's PC fails G9 and is not private
-(Codex sandbox grants). Never treat `CodexSandboxUsers`, unresolved SIDs
-or capability principals as trusted, and never change existing access
-lists; the proposed corrections (AM-1 to AM-6 in
-`docs/milestones/005B.3F.1-proposed-architecture-amendments.md`) are not
-approved.
+S3 status: **accepted by Eric on 2026-12-24** after native run 008G on
+fingerprint `9886459f6387c6f2`
+([record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md)); two
+S3-W24 claims rest on simulation only, never call them natively observed.
+Do not reopen accepted S3 work without a material new finding, and do not
+change `test/native-s3/`, `tools/native-s3/` or the helper sources without
+an assignment that names it. Never treat `CodexSandboxUsers`, unresolved
+SIDs or capability principals as trusted, and never change existing access
+lists.
+S4 rules (009A): the accepted contract J stays in force and refuses the
+real profile chain on Eric's PC until Eric approves S4-1 (D-3: AM-1 only
+together with AM-4/G10) and an assignment implements it.
+`src/readiness/s4-preview.ts` is advisory: read-only, `creationAuthorized`
+always false, used only by `assess.ts` for the report; never let a status,
+readiness class, journal trust or the writer read it. `Boardroom\` below
+Local must be private from its creation (S4-2, not approved): an ordinary
+`mkdir` there inherits foreign read rights, so never initialize provider
+homes before S4. Decisions S4-1 to S4-5 and the plan are in the
+[009A record](docs/milestones/009A-s3-closeout-and-s4-readiness.md).
 Native procedure (005B.3F.3I): the consolidated
 [guide](docs/milestones/005B.3E-S3.4-windows-verification-guide.md) is the
 only operational procedure (Windows PowerShell 5.1, `npm.cmd`, steps 0 to
@@ -348,8 +360,9 @@ fingerprint stopped at C1, A-035-01); their re-issue for fingerprint
 identity; 005B.3F.4C; removed by the owner-executed recovery closed in
 008A). Those for `6df3502a9bb1598a` were given and **consumed** by 008B
 and 008C (stage D exit 1: S3-W16), those for `42fd2ce00f39f997` by 008E
-(stage D exit 1: S3-W05; W16 passed). No D-7 or D-8 is currently valid; the
-next native run needs new ones for the 008F.1 fingerprint.
+(stage D exit 1: S3-W05; W16 passed). Those for
+`9886459f6387c6f2` were given and **consumed** by 008G (all passed). No D-7
+or D-8 is valid; none is needed unless a new native run is assigned.
 Fixture world rules (008F): V5 and V8 are evaluated for the fixture, never
 for the real folders above the run container (`support/fixture-io.ts`:
 only V8's listed names, only directly in those folders; never widen it,
@@ -492,7 +505,7 @@ the simulation host-independent instead. The integration worlds and the
 M0A/readiness fixtures are not removed (separate maintenance issue).
 Production contract J, G9, the journal location and readiness are
 unchanged by design R; the contract J amendment (D-3) is separate.
-D-7 (stage C) and D-8 (E-2 (ii), stage D) are not approved.
+Every D-7 (stage C) and D-8 (E-2 (ii), stage D) given so far is consumed.
 Legacy `%TEMP%` classification (005B.3F.3D; O-L1 to O-L6 approved,
 A-029-01): only `support/legacy-names.ts` decides, by name only, from the
 names a guarded listing returned. A name is acknowledged only in the legacy

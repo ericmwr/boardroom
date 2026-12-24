@@ -7,6 +7,14 @@
 - **Supersedes, on acceptance:** ADR-005 section 1a (provisional working-directory rule) and the "Working directory" row of ADR-005 section 1. Until then both stay in force as the description of the current readiness tool.
 - **Owner decisions:** E-1 to E-12, grouped by when they are needed, in [005B.2A-owner-decision-package.md](../milestones/005B.2A-owner-decision-package.md). Decided for S2 design only (2026-12-19): E-10 (a), E-7 (a), E-3 (a), E-4 (a); E-8 (a) settled by the PR #7 merge. All other E-items pending
 
+> **009A note (2026-12-24, added without rewriting the text below).** S2 and
+> S3 are implemented, verified on Windows and accepted (S3 by Eric on
+> 2026-12-24, [008G record](../reviews/M0B-prep/008G-native-run-evidence-record.md)),
+> so the "Not implemented" entries for S2 and S3 in section 14 are history.
+> For S4 the [009A record](../milestones/009A-s3-closeout-and-s4-readiness.md#3-owner-decisions-for-s4)
+> proposes S4-1 to S4-5, including an amended contract J. This ADR remains
+> **Proposed**.
+
 ## How to read this record
 
 Every requirement carries one of four labels:

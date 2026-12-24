@@ -1,5 +1,9 @@
 # 008A — Remaining S3 Windows verification: consolidated operator plan
 
+> **Completed (009A, 2026-12-24).** Verified natively in run 008G and
+> accepted by Eric: [008G record](../reviews/M0B-prep/008G-native-run-evidence-record.md).
+> D-7 and D-8 are consumed. Text below unchanged.
+
 > **Superseded (008D, then 008F).** Steps 1 to 7 ran in 008B; stage D ran
 > in 008C and failed at S3-W16, and in 008E failed at S3-W05. Use the
 > [008F record, section 8](008F-w05-correction-and-stage-d-consolidation.md#8-minimum-remaining-windows-verification)

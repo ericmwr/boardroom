@@ -49,7 +49,7 @@ test('S3.1 boundaries (updated 005B.3D): the journal, replay and creation logic 
 });
 
 test('S3.3 boundaries: readiness is read-only and never takes the lock, starts a process or writes', () => {
-  for (const f of ['journal-evidence.ts', 'work-root.ts', 'assess.ts', 'fs-guard.ts']) {
+  for (const f of ['journal-evidence.ts', 'work-root.ts', 'assess.ts', 'fs-guard.ts', 's4-preview.ts']) {
     const text = fs.readFileSync(path.join(REPO, 'src', 'readiness', f), 'utf8');
     assert.doesNotMatch(text, /mkdirSync|writeFileSync|appendFileSync|writeSync|renameSync|unlinkSync|rmSync|rmdirSync|chmodSync|O_CREAT|O_APPEND|O_WRONLY|O_RDWR|tryAcquire|child_process|spawn\(/, `${f}: read-only`);
     assert.doesNotMatch(text, /journal-file|helper-native|integration\.ts|runWorkRootTransaction/, `${f}: no writer, store, helper or creation`);
@@ -78,13 +78,13 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   }
 });
 
-test('S3.1 boundaries (updated 005B.3F.3H.1): no new dependency; readiness tool 0.4.4, schema 4; only readiness modules use the S3 modules', () => {
+test('S3.1 boundaries (updated 009A): no new dependency; readiness tool 0.5.0, schema 5; only readiness modules use the S3 modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
-  assert.equal(READINESS_TOOL_VERSION, '0.4.4');
-  assert.equal(READINESS_ASSIGNMENT_ID, '005B.3F.3H.1');
-  assert.equal(READINESS_SCHEMA_VERSION, 4);
+  assert.equal(READINESS_TOOL_VERSION, '0.5.0');
+  assert.equal(READINESS_ASSIGNMENT_ID, '009A');
+  assert.equal(READINESS_SCHEMA_VERSION, 5);
   const users = new Map<string, string[]>();
   for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {
     for (const f of fs.readdirSync(path.join(REPO, dir))) {
@@ -94,6 +94,8 @@ test('S3.1 boundaries (updated 005B.3F.3H.1): no new dependency; readiness tool 
   }
   assert.deepEqual(Object.fromEntries(users), {
     'src/readiness/journal-evidence.ts': ['journal', 'journal-location', 'journal-schema', 'readiness-view', 'replay', 'writer-lock'],
+    // 009A: the advisory S4 preview takes the location type and the size bound only.
+    'src/readiness/s4-preview.ts': ['journal-location', 'journal-schema'],
     'src/readiness/work-root.ts': ['file-identity', 'journal-schema', 'opened-file', 'replay'],
     'src/readiness/fs-guard.ts': ['opened-file'],
     'src/readiness/assess.ts': ['writer-lock'],
