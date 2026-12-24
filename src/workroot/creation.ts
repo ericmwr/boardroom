@@ -431,7 +431,8 @@ async function underLock(
     result.reportedStatus = 'OK';
     return result;
   }
-  if (classification.continuation === 'none') return refuse('not-continuable', `${classification.r}${classification.d === null ? '' : `/${classification.d}`}:${classification.finding}`);
+  // 008F: an uncertain disk state names its reason; the refusal itself is unchanged.
+  if (classification.continuation === 'none') return refuse('not-continuable', `${classification.r}${classification.d === null ? '' : `/${classification.d}`}:${classification.finding}${disk.path === 'uncertain' ? ` (${disk.reason})` : ''}`);
 
   // T7: the operation. Each branch first re-establishes the current safety
   // conditions (A-022-03) and the journal capacity (A-022-04), then mutates.

@@ -8,6 +8,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 008F — W05 correction, stage D consolidation (new PR, from `57f2756`)
+
+- 008E (`D-20261223T101606Z`): S3-W16 passed on Windows; S3-W05 failed.
+- F-008F-1 (test harness): rule V8 found the real profile's provider files
+  above the fixture work root, so every writer was refused, correctly. New
+  fixture-only read access (`test/native-s3/support/fixture-io.ts`).
+- F-008F-2 (test harness): the created folder was registered before the
+  journal proved it; F-008F-3: a half-written marker stayed without proof.
+- Reporting: an uncertain work root names its rule in the T6 refusal; writer
+  children report refusal and stop details; an empty journal is no longer
+  shown like a torn one. The refusal policy is unchanged.
+- 008F.1 (Review 042, A-042-01): `--keep-going` continues only past a failure
+  explicitly named continuable (a writer refused before it did anything:
+  `writer-busy`, or rule V8 alone), after the run container is confirmed
+  intact and empty. Every other or unclassified failure stops the stage.
+- F-008F-4: S3-W24 normally keeps nothing on Windows; stage D then ends with
+  exit 0 instead of 6. Simulation evidence accepted for its two unobservable
+  claims (Review 042); native credit stays separate.
+- Tests: new s44; s27 and s42 updated. Native suite 0.8.1; source fingerprint
+  `9886459f6387c6f2` (277 files); no binary changed. D-7 and D-8 for
+  `42fd2ce00f39f997` are consumed.
+- Record: `docs/milestones/008F-w05-correction-and-stage-d-consolidation.md`.
+
 ### Assignment 008D — W16 ancestor pinning correction (new PR, from `d405a17`)
 
 - Native Stage D `D-20261222T160336Z` (008C) failed S3-W16: an ancestor the

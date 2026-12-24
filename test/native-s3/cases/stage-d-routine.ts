@@ -14,6 +14,8 @@
  * Only the environment anchors are fixture values (implementation record
  * section 5.4): the separation rules are evaluated against a fixture
  * profile, because the fixtures live inside the real profile on purpose.
+ * For the same reason the instruction-name rule (V8) is not evaluated in
+ * the folders above the run container (008F, support/fixture-io.ts).
  *
  * A C0 refusal caused by the real chain above %TEMP% (ancestor rights or
  * owners) is reported BLOCKED with its reason, not FAIL: it is an
@@ -28,6 +30,8 @@ import { runWorkRootTransaction, type TransactionResult } from '../../../src/wor
 import { createProductionHelperLauncher, createTestVariantHelperLauncher, type TestVariantOptions } from '../../../src/workroot/helper-native.ts';
 import { Blocked, type CaseContext, expect, HarnessError, type NativeCase } from '../support/case.ts';
 import { currentLedger } from '../support/processes.ts';
+import { classOfRefusal, refusedBeforeStarting, type WriterFacts } from '../support/failure-class.ts';
+import { describeJournal, journalText } from '../support/journal-state.ts';
 import { claimAssertion, creditW24Claims, runW24Scenario } from '../support/w24-evidence.ts';
 import { requireTier } from '../support/gate.ts';
 import { guardDescriptor } from '../support/descriptor-guard.ts';
@@ -44,7 +48,8 @@ async function transaction(w: FixtureWorld, v: Variant = { variant: 'production'
   const ports = worldPorts(w, l.launcher, l.c0, {
     checkpoint: (n) => {
       // A-025-02: the work root is registered with the journal's workroot-created identity (the helper's own result).
-      if (n === 'after-created' || n === 'after-result') registerJournaledRoot(w, name, 'private');
+      // 008F (F-008F-2): only once that record exists; at after-result there is no evidence yet.
+      if (n === 'after-created') registerJournaledRoot(w, name, 'private');
     },
   });
   const digest = workRootPathDigest(w.workRoot, 'win32');
@@ -57,37 +62,42 @@ async function transaction(w: FixtureWorld, v: Variant = { variant: 'production'
   }
 }
 
+/** 008F: the precise reason behind a refusal or stop (fixed rule texts and codes, no paths; the report is sanitized as well). */
+function reasonOf(o: { refusalDetail?: unknown; stopDetail?: unknown }): string {
+  const parts = [o.refusalDetail, o.stopDetail].filter((x): x is string => typeof x === 'string' && x !== '').map((x) => x.slice(0, 300));
+  return parts.length === 0 ? '' : ` [${parts.join('; ')}]`;
+}
+
 function summary(r: TransactionResult): string {
-  return `${r.outcome}${r.refusal !== null ? ` ${r.refusal}` : ''}${r.stop !== null ? ` stop ${r.stop.cause}` : ''}; T6 ${r.classification?.r ?? '-'}; records ${r.appended.map((a) => a.kind.replace('workroot-', '')).join(',') || 'none'}`;
+  return `${r.outcome}${r.refusal !== null ? ` ${r.refusal}` : ''}${r.stop !== null ? ` stop ${r.stop.cause}` : ''}${reasonOf({ refusalDetail: r.refusalDetail, stopDetail: r.stop?.detail })}; T6 ${r.classification?.r ?? '-'}; records ${r.appended.map((a) => a.kind.replace('workroot-', '')).join(',') || 'none'}`;
+}
+
+/** 008F.1: the facts the failure class is judged from (a child's report already has this form). */
+const facts = (r: TransactionResult): WriterFacts => ({ outcome: r.outcome, refusal: r.refusal, refusalDetail: r.refusalDetail, r: r.classification?.r ?? null, appended: r.appended.map((a) => a.kind) });
+
+/** 008F: the same account of a transaction a test-owned writer child reported. */
+function childSummary(o: Record<string, unknown>): string {
+  if (typeof o.crashed === 'string') return `stopped at ${o.crashed}`;
+  if (typeof o.waiting === 'string') return `waiting at ${o.waiting}`;
+  return `${String(o.outcome)}${typeof o.refusal === 'string' ? ` ${o.refusal}` : ''}${typeof o.stop === 'string' ? ` stop ${o.stop}` : ''}${reasonOf(o)}; T6 ${String(o.r ?? '-')}`;
+}
+
+/** 008F: a writer child that was refused before the state the case needs (C0 or bootstrap: BLOCKED, with the child's own detail). */
+function childBlockedByPreflight(o: Record<string, unknown>): void {
+  if (o.outcome === 'refused' && typeof o.refusal === 'string') blockedByPreflight({ outcome: 'refused', refusal: o.refusal as TransactionResult['refusal'], refusalDetail: typeof o.refusalDetail === 'string' ? o.refusalDetail : null });
 }
 
 /** A C0 refusal from the real chain is an environmental precondition (BLOCKED), not a product failure. */
-function blockedByPreflight(r: TransactionResult): void {
+function blockedByPreflight(r: Pick<TransactionResult, 'outcome' | 'refusal' | 'refusalDetail'>): void {
   if (r.outcome === 'refused' && r.refusal !== null && r.refusal.startsWith('c0-') && r.refusal !== 'c0-target-exists') throw new Blocked(`C0 preflight refused (${r.refusal}${r.refusalDetail !== null ? `: ${r.refusalDetail}` : ''}); see stage B`);
-  if (r.outcome === 'refused' && r.refusal === 'bootstrap-failed') throw new Blocked('the fixture journal could not be bootstrapped (contract J on the fixture chain); see stage B');
+  if (r.outcome === 'refused' && r.refusal === 'bootstrap-failed') throw new Blocked(`the fixture journal could not be bootstrapped (contract J on the fixture chain${r.refusalDetail !== null ? `: ${r.refusalDetail}` : ''}); see stage B`);
 }
 
 async function readyWorld(ctx: CaseContext, w: FixtureWorld): Promise<void> {
   const r = await transaction(w);
   ctx.note(`creation ${path.win32.basename(w.workRoot)}: ${summary(r)}`);
   blockedByPreflight(r);
-  expect(r.outcome === 'ready', 'the fixture creation did not reach ready');
-}
-
-function records(w: FixtureWorld): { kinds: string[]; whole: boolean } {
-  const b = journalBytes(w);
-  if (b === null) return { kinds: [], whole: true };
-  const text = b.toString('utf8');
-  const lines = text.split('\n');
-  const whole = text.endsWith('\n') && lines.slice(0, -1).every((l) => {
-    try {
-      JSON.parse(l);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-  return { kinds: lines.filter((l) => l !== '').map((l) => (JSON.parse(l) as { kind: string }).kind), whole };
+  expect(r.outcome === 'ready', 'the fixture creation did not reach ready', classOfRefusal(facts(r)));
 }
 
 const sha = (b: Buffer | null): string => (b === null ? 'absent' : createHash('sha256').update(b).digest('hex'));
@@ -110,14 +120,19 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       ctx.process('writer A', await a.exited.then(() => true));
       ctx.process('writer B', await b.exited.then(() => true));
       adoptWorldObjects(w, undefined, [a, b]);
-      ctx.note(`A: ${String(oa.outcome)} ${String(oa.refusal)} (T6 ${String(oa.r)}); B: ${String(ob.outcome)} ${String(ob.refusal)} (T6 ${String(ob.r)})`);
-      for (const o of [oa, ob]) if (o.outcome === 'refused' && typeof o.refusal === 'string' && o.refusal.startsWith('c0-') && o.refusal !== 'c0-target-exists') throw new Blocked(`C0 preflight refused (${o.refusal}); see stage B`);
-      const rec = records(w);
+      ctx.note(`A: ${childSummary(oa)}`);
+      ctx.note(`B: ${childSummary(ob)}`);
+      const rec = journalText(journalBytes(w));
       const created = rec.kinds.filter((k) => k === 'workroot-created').length;
-      ctx.note(`journal: ${rec.kinds.length} records, ${created} workroot-created, lines ${rec.whole ? 'whole' : 'NOT WHOLE'}`);
-      expect([oa.outcome, ob.outcome].filter((x) => x === 'ready').length === 1, 'not exactly one creation reached ready');
+      ctx.note(`journal: ${describeJournal(rec)}`);
+      for (const o of [oa, ob]) if (String(o.refusal).startsWith('c0-')) childBlockedByPreflight(o);
+      const ready = [oa, ob].filter((o) => o.outcome === 'ready').length;
+      // 008F.1: the safety-critical facts first; only "both writers were refused before starting" is continuable.
+      expect(rec.state !== 'torn-tail' && rec.state !== 'malformed-line', 'an interleaved or partial line in the journal');
+      expect(ready <= 1 && created <= 1, 'more than one creation');
+      expect(ready === 1, 'not exactly one creation reached ready', rec.kinds.length === 0 ? classOfRefusal(oa, ob) : 'safety-critical');
       expect(created === 1, 'not exactly one workroot-created record');
-      expect(rec.whole, 'an interleaved or partial line in the journal');
+      expect(rec.state === 'whole', 'an interleaved or partial line in the journal');
       const rd = await fixtureReadiness(w);
       ctx.note(`readiness: ${rd.status}, journal ${rd.trust}, ${rd.r ?? '-'}`);
       expect(rd.trust === 'TRUSTED' && rd.status === 'OK', 'the journal is not TRUSTED or the root is not OK');
@@ -148,10 +163,10 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         const o = childLine(await c.firstLine);
         ctx.process(`writer stopping at ${at}`, await c.exited.then(() => true));
         adoptWorldObjects(ws, [name], [c]);
-        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
+        childBlockedByPreflight(o);
         const rd = await fixtureReadiness(ws);
-        ctx.note(`${at}: child ${String(o.crashed ?? o.outcome)}; readiness ${rd.status} ${rd.r ?? '-'}${rd.d !== null ? ` ${rd.d}` : ''}`);
-        expect(o.crashed === at, `the writer did not stop at ${at}`);
+        ctx.note(`${at}: child ${childSummary(o)}; readiness ${rd.status} ${rd.r ?? '-'}${rd.d !== null ? ` ${rd.d}` : ''}`);
+        expect(o.crashed === at, `the writer did not stop at ${at}`, classOfRefusal(o));
         expect(ok(rd), `${at}: unexpected classification`);
         if (at === 'during-marker') {
           const marker = ws.base.abs(`${name}\\boardroom-work-root.json`);
@@ -164,7 +179,7 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         if (at === 'after-marker') {
           const again = await transaction(ws);
           ctx.note(`resume after C5: ${summary(again)}`);
-          expect(again.outcome === 'ready' && again.operation === 'resume-c6', 'C6 was not resumed');
+          expect(again.outcome === 'ready' && again.operation === 'resume-c6', 'C6 was not resumed', classOfRefusal(facts(again)));
         }
       }
       return { outcome: 'PASS' };
@@ -208,8 +223,9 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const w = await prepareWorld(base!);
       const c = startOwnChild(childArgs(ctx, base!, { mode: 'wait-at', at: 'after-intent', world: childWorld(w) }));
       const o = childLine(await c.firstLine);
-      if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
-      expect(o.waiting === 'after-intent', 'the writer did not reach the open transaction');
+      childBlockedByPreflight(o);
+      if (o.waiting !== 'after-intent') ctx.note(`writer: ${childSummary(o)}`);
+      expect(o.waiting === 'after-intent', 'the writer did not reach the open transaction', classOfRefusal(o));
       adoptWorldObjects(w, [], [c]);
       const snap = (): string => JSON.stringify(base!.registered().map((x) => x.rel).sort()) + sha(journalBytes(w));
       const before = snap();
@@ -237,15 +253,25 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       ctx.process('writer wr', await a.exited.then(() => true));
       ctx.process('writer wr2', await b.exited.then(() => true));
       adoptWorldObjects(w, ['wr', 'wr2'], [a, b]);
-      for (const o of [oa, ob]) if (o.outcome === 'refused' && typeof o.refusal === 'string' && o.refusal.startsWith('c0-')) throw new Blocked(`C0 preflight refused (${o.refusal}); see stage B`);
-      ctx.note(`wr: ${String(oa.outcome)} ${String(oa.refusal)}; wr2: ${String(ob.outcome)} ${String(ob.refusal)}`);
+      ctx.note(`wr: ${childSummary(oa)}`);
+      ctx.note(`wr2: ${childSummary(ob)}`);
+      for (const o of [oa, ob]) if (String(o.refusal).startsWith('c0-')) childBlockedByPreflight(o);
       // writer-busy is allowed for one of them if the other's transaction outlasted the 5-second bound; then it is retried once.
-      if (oa.outcome !== 'ready') ctx.note(`retry wr: ${summary(await transaction(w))}`);
-      if (ob.outcome !== 'ready') ctx.note(`retry wr2: ${summary(await transaction(w2))}`);
-      const rec = records(w);
+      const last: [WriterFacts, WriterFacts] = [oa, ob];
+      for (const [i, name, ws] of [[0, 'wr', w], [1, 'wr2', w2]] as const) {
+        if (last[i].outcome === 'ready') continue;
+        const again = await transaction(ws);
+        ctx.note(`retry ${name}: ${summary(again)}`);
+        last[i] = facts(again);
+      }
+      const rec = journalText(journalBytes(w));
       const [r1, r2] = [await fixtureReadiness(w), await fixtureReadiness(w2)];
-      ctx.note(`journal ${rec.kinds.length} records, lines ${rec.whole ? 'whole' : 'NOT WHOLE'}; wr ${r1.status}, wr2 ${r2.status}, trust ${r1.trust}`);
-      expect(rec.whole, 'an interleaved or partial line');
+      ctx.note(`journal ${describeJournal(rec)}; wr ${r1.status}, wr2 ${r2.status}, trust ${r1.trust}`);
+      // 008F.1: the safety-critical facts first; only "a writer was still refused before starting" is continuable.
+      expect(rec.state !== 'torn-tail' && rec.state !== 'malformed-line', 'an interleaved or partial line');
+      const refused = last.map(refusedBeforeStarting);
+      expect([r1, r2].every((r, i) => refused[i] || (r.status === 'OK' && r.trust === 'TRUSTED')), 'a root that was not refused is not OK on a TRUSTED journal');
+      expect(!refused.includes(true), 'a writer was refused twice', classOfRefusal(...[oa, ob].filter((o) => o.outcome !== 'ready'), ...last.filter((_, i) => refused[i])));
       expect(r1.status === 'OK' && r2.status === 'OK' && r1.trust === 'TRUSTED', 'both roots are not OK on a TRUSTED journal');
       return { outcome: 'PASS' };
     },
@@ -262,7 +288,8 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
       const o = childLine(await c.firstLine);
       ctx.process('writer that tears its append', await c.exited.then(() => true));
       adoptWorldObjects(sibling(w, 'w28t'), ['w28t'], [c]);
-      expect(o.crashed === 'torn-append', 'the writer did not tear an append');
+      if (o.crashed !== 'torn-append') ctx.note(`writer: ${childSummary(o)}`);
+      expect(o.crashed === 'torn-append', 'the writer did not tear an append', classOfRefusal(o));
       const h0 = sha(journalBytes(w));
       for (let i = 1; i <= 3; i++) {
         const r = await transaction(sibling(w, `w28n${i}`));
@@ -289,8 +316,9 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         const o = childLine(await c.firstLine);
         ctx.process(`writer stopping at ${at}`, await c.exited.then(() => true));
         adoptWorldObjects(ws, [name], [c]);
-        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
-        expect(o.crashed === at, `the writer did not stop at ${at}`);
+        childBlockedByPreflight(o);
+        if (o.crashed !== at) ctx.note(`writer: ${childSummary(o)}`);
+        expect(o.crashed === at, `the writer did not stop at ${at}`, classOfRefusal(o));
         const rd = await fixtureReadiness(ws);
         const again = await transaction(ws);
         ctx.note(`${at}: readiness ${rd.status} ${rd.r ?? '-'} ${rd.d ?? '-'}; continuation attempt: ${summary(again)}`);
@@ -306,7 +334,9 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
     stage: 'D',
     needsBase: true,
     // The only declared preservation of stage D (4C-4, P-b): w24b, made by the orphaned helper after its writer was
-    // ended; its creation cannot be proven by design. Its base and the run container are retained with it (exit 6).
+    // ended; its creation cannot be proven by design. Its base and the run container are then retained with it (exit 6).
+    // 008F (F-008F-4): on Windows Node keeps its children in a kill-on-close job, so ending the writer normally ends its
+    // helper too; then no folder appears, nothing is preserved and stage D ends with exit 0 instead.
     mayPreserve: ['w24b'],
     body: async (ctx, base) => {
       requireTier(ctx.auth, 'ec3b');
@@ -317,7 +347,8 @@ export const STAGE_D_ROUTINE_CASES: readonly NativeCase[] = [
         const recordsBefore = journalHelperRecords(ws).length;
         const c = startOwnChild(childArgs(ctx, base!, { mode: 'wait-at', at, world: childWorld(ws), helper: { variant: 'test', descriptor: 'private', fault: 'pause-after-pin' } }));
         const o = childLine(await c.firstLine);
-        if (o.outcome === 'refused') blockedByPreflight({ outcome: 'refused', refusal: o.refusal, refusalDetail: null } as TransactionResult);
+        childBlockedByPreflight(o);
+        if (o.waiting !== at) ctx.note(`${at}: writer: ${childSummary(o)}`);
         const helpers = journalHelperRecords(ws).slice(recordsBefore);
         const childEnded = await endOwnChild(c);
         ctx.process(`writer ended by the test at ${at}`, childEnded);

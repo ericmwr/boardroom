@@ -1,5 +1,11 @@
 # 008D — W16 ancestor pinning: root cause, correction and remaining Windows verification
 
+> **Update (008F).** Merged with PR #31 (`57f2756`). S3-W16 **passed on
+> Windows** in 008E (2026-12-23), so F-008D-1 is closed. Sections 6 and 7 are
+> superseded by the
+> [008F record](008F-w05-correction-and-stage-d-consolidation.md); its D-7 and
+> D-8 texts are consumed. Text below unchanged.
+
 | Item | Value |
 |---|---|
 | Assignment | 008D — Correct W16 Windows ancestor pinning |

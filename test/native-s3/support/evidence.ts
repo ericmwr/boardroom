@@ -29,11 +29,12 @@ import path from 'node:path';
 import { identifyingUserName, redact, scanForSecrets } from '../../../src/m0/redact.ts';
 import type { Stage, Tier } from './gate.ts';
 import type { LedgerEvent } from './boundary.ts';
+import type { FailureClass } from './failure-class.ts';
 import { type BaseAccount, type ContainerAccount, decideCompletion, type InventoryResult, type Reconciliation, type RunCompletion } from './completion.ts';
 
 export const NATIVE_SUITE_TOOL = 'boardroom-s3-native-suite';
-export const NATIVE_SUITE_VERSION = '0.7.0';
-export const NATIVE_SUITE_ASSIGNMENT = '008D';
+export const NATIVE_SUITE_VERSION = '0.8.1';
+export const NATIVE_SUITE_ASSIGNMENT = '008F.1';
 /**
  * Schema 4 (005B.3F.2, design R): run container and two-level reconciliation; gate.json records the stage C private-creation authorization.
  * Schema 5 (005B.3F.3D): `acknowledgedHistorical` (acknowledged historical regression names of the legacy %TEMP% listing, separate from the blocking `leftovers`) and `reconciliation.acknowledged`.
@@ -96,6 +97,8 @@ export interface CaseRecord {
   detail: string[];
   /** The case's own failure, kept apart from any cleanup failure. */
   bodyError: string | null;
+  /** 008F.1 (A-042-01): only `continuable` may be continued past; a missing value, a safety-critical expectation and any other exception always stop the stage. */
+  failureKind?: FailureClass | 'exception';
   cleanupError: string | null;
   fixtures: FixtureAccounting;
   /** Processes this case started and whether each was positively observed to end (the body's own account). */
