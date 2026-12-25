@@ -225,7 +225,7 @@ test('R21 combined regression command (C2)', async (t) => {
     assert.equal(runWith([0, 0]), 0);
     assert.equal(runWith([1, 0]), 1);
     assert.equal(order.length, SUITES.length, 'the readiness suite (and, since 005B.3B, the S3 suite) still runs after an M0A failure');
-    assert.equal(SUITES.length, 4, '005B.3B: M0A, readiness and S3; 005B.3F.3E: plus the CI workflow static suite');
+    assert.equal(SUITES.length, 5, '005B.3B: M0A, readiness and S3; 005B.3F.3E: plus the CI workflow static suite; 010B: plus the attempt-folder suite');
     assert.equal(runWith([0, 1]), 1);
     assert.equal(runWith([0, 0, 1]), 1, '005B.3B: an S3 failure fails the command');
     assert.equal(runWith([null, 0]), 1, 'a suite that cannot start is a failure');

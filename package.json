@@ -19,6 +19,7 @@
     "test:readiness": "node --test --test-concurrency=1 \"test/readiness/*.test.ts\"",
     "test:s3": "node --test --test-concurrency=1 \"test/s3/*.test.ts\"",
     "test:ci": "node --test --test-concurrency=1 \"test/ci/*.test.ts\"",
+    "test:attempts": "node --test --test-concurrency=1 \"test/attempts/*.test.ts\"",
     "test:app": "node --test --test-concurrency=1 \"test/app/*.test.ts\"",
     "test:all": "node tools/test-all/run.ts",
     "native:s3": "node tools/native-s3/run.ts",

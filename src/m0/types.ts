@@ -71,7 +71,10 @@ export type Outcome =
   | 'blocked_unresolved_work'
   | 'budget_exhausted'
   | 'run_paused'
-  | 'rejected_input';
+  | 'rejected_input'
+  // Added in Assignment 010B (ADR-007 section 9, step 4c): the runtime work root
+  // or an earlier attempt folder does not allow a launch; nothing is reserved.
+  | 'blocked_isolation';
 
 /** Outcomes decided before dispatch: no process was created for them. */
 export const PRE_DISPATCH_OUTCOMES: readonly Outcome[] = [
@@ -83,6 +86,7 @@ export const PRE_DISPATCH_OUTCOMES: readonly Outcome[] = [
   'budget_exhausted',
   'run_paused',
   'rejected_input',
+  'blocked_isolation',
 ];
 
 export interface ProcessIdentity {
@@ -200,7 +204,42 @@ export interface AttemptResult {
   /** Parsed reply (success) or refusal text. Absent for every other outcome. */
   replyText?: string;
   cwd: string | null;
+  /**
+   * Attempt-folder verdict (010B). Absent when the launch ran without attempt
+   * isolation (M0A tests and diagnostics) or no folder was begun. With
+   * isolation, accepted and replyText exist only when eligible is true, which
+   * is durable in the attempt journal before this result is returned.
+   */
+  workdir?: WorkdirResult;
   diagnostics: RedactedDiagnostics;
+}
+
+/** Identity of an attempt folder: volume serial, file ID and creation time (hex, hex, FILETIME). */
+export interface WorkdirIdentity {
+  volumeSerial: string;
+  fileId: string;
+  creationTime: string;
+}
+
+/**
+ * Condition of an attempt folder (ADR-007 section 12):
+ * A1 locked, A2 read-only, A3 other deletion error; U1 inventory bound, U2
+ * unreadable or unclassifiable entry; B1 identity, B2 permissions, B3 reparse,
+ * B4 hard link, B5 unverifiable; C1 unbound folder, C4 unresolved processes.
+ */
+export const WORKDIR_CLASSES = ['none', 'A1', 'A2', 'A3', 'U1', 'U2', 'B1', 'B2', 'B3', 'B4', 'B5', 'C1', 'C4'] as const;
+export type WorkdirClass = (typeof WORKDIR_CLASSES)[number];
+export type WorkdirVerdict = 'verified' | 'failed' | 'unknown';
+
+export interface WorkdirResult {
+  verdict: WorkdirVerdict;
+  class: WorkdirClass;
+  /** Fixed reason code; never a name or path. */
+  reason: string;
+  /** The attempt folder was removed. */
+  removed: boolean;
+  eligible: boolean;
+  eligibilityReason: string;
 }
 
 /**
