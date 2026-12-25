@@ -11,6 +11,7 @@ again. These are **never** part of a recovery:
 | Keep | Where |
 |---|---|
 | Provider homes and sign-ins | `%LOCALAPPDATA%\Boardroom\providers` |
+| The provider-home creation record | `%LOCALAPPDATA%\Boardroom\provider-homes.jsonl` |
 | The Boardroom folder itself | `%LOCALAPPDATA%\Boardroom` |
 | Conversation history | `data\` in the Boardroom application folder |
 | Everything else in `C:\` and `%LOCALAPPDATA%` | |
@@ -40,18 +41,36 @@ npm.cmd run --silent workroot -- --work-root C:\BoardroomRuntime
 ```
 
 Copy the output into a text file. Use the same source version that made the
-interrupted creation. Then use the first row that matches:
+interrupted creation.
+
+**First look at the journal. Damaged or untrusted evidence ends the
+recovery, whatever else the output says**, also when a folder is present,
+absent, or shown as matching (Architect Review 045). Continue to the second
+table only when the check line `Journal` says `OK` and the section
+`Ownership facts` has a line `journal TRUSTED` or `journal ABSENT`.
+
+| The output says about the evidence | Go to |
+|---|---|
+| The check line `Journal` says `REFUSED` or `UNKNOWN` (also for inconsistent record times), or `Ownership facts` says `journal CORRUPT`, `TAIL_UNRESOLVED`, `UNTRUSTED`, `UNCERTAIN` or anything other than `TRUSTED` or `ABSENT` | **STOP**, send the output for review. Not case A, B or C |
+| A finding that begins with `journal-` or is `inspection-uncertain` | **STOP**, as above |
+| No `Ownership facts` at all, or any `REFUSED` or `UNKNOWN` for Session, Journal permissions, Boardroom folder, State folder or Other writer | **STOP**, as above |
+
+A stop means: change nothing, rename nothing, remove nothing, create nothing,
+also not at another location. Then use the first row that matches:
 
 | The output says | Meaning | Go to |
 |---|---|---|
 | `ALREADY CREATED AND COMPLETE` | Nothing is wrong | Stop. Nothing to recover |
 | `CAN BE CREATED` | The interruption left nothing in the way | Stop. A new creation needs its own authorization |
-| Any `REFUSED` or `UNKNOWN` for Session, Journal permissions, Boardroom folder, State folder or Other writer | Ownership cannot be judged | **STOP**, send the output for review |
 | `folder identity matches the journal: yes` | Boardroom's own record names exactly this folder | Case A |
 | `folder identity matches the journal: NO` | Another folder now has this name | Case B |
 | `folder present` and `not applicable` | A folder exists, but no record names it | Case B |
 | `folder absent`, state `R7` or finding `creation-unresolved` | Only the journal is in the way | Case C |
-| The journal is `CORRUPT`, `TAIL_UNRESOLVED` or `UNTRUSTED` | The evidence is damaged | **STOP**, send the output for review |
+| Anything else | Not covered here | **STOP**, send the output for review |
+
+Every case below needs the check line `Journal` `OK` and `journal TRUSTED`
+(case B: `TRUSTED` or `ABSENT`) **in the newest preview**. If a later preview shows anything else,
+**STOP** at that point.
 
 ## Case A. The folder is proven to be Boardroom's
 
@@ -71,7 +90,8 @@ interrupted creation. Then use the first row that matches:
    new authorization from Eric for that source fingerprint.
 6. Remove the two `-set-aside` folders only after a new work root has been
    created and confirmed (`R6`), and only if their contents are still those of
-   points 1 and 2.
+   points 1 and 2. Until `state-set-aside` is gone from the Boardroom folder,
+   the provider-home initialization (010A) refuses with `[unexpected-entry]`.
 
 ## Case B. The folder is not proven to be Boardroom's
 

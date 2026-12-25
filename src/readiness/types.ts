@@ -223,7 +223,7 @@ export interface ProvidersRootInfo {
   status: RootStatus;
   reason: string;
   exists: boolean;
-  /** Directories that initialization would have to create above the provider homes, outermost first. */
+  /** Folders above the providers root that do not exist, outermost first. */
   missingAncestors: string[];
 }
 
@@ -482,62 +482,7 @@ export interface WorkRootJournalReport {
   nextAction: string;
 }
 
-// ---------------------------------------------------------------------------
-// Initialization
-// ---------------------------------------------------------------------------
-
-export type InitAction = 'create-directory' | 'create-file' | 'keep' | 'skip';
-
-export interface InitStep {
-  action: InitAction;
-  path: string;
-  /** null = shared Boardroom folders (the providers root and the folders above it). */
-  provider: ReadinessProvider | null;
-  reason: string;
-  /** For create-file: the template written (identifier only). */
-  template?: string;
-  bytes?: number;
-  /** Short content hash (16 hex characters) of the file to be written. */
-  contentHash?: string;
-}
-
-/**
- * A directory condition recorded when the plan is made and re-checked
- * immediately before any write (F-009). Internal: never written to a report.
- */
-export interface DirectoryPrecondition {
-  path: string;
-  state: 'absent' | 'directory';
-  /** Device and file identity ("dev:ino") of an existing directory. */
-  identity: string | null;
-  /** Exact entry names expected (Boardroom-owned directories), or null when only the targets must stay absent. */
-  entries: string[] | null;
-  /** Short hash of the marker file content when the plan relies on an existing marker. */
-  markerHash: string | null;
-  provider: ReadinessProvider | null;
-}
-
-export interface InitPlan {
-  root: ProvidersRootInfo;
-  steps: InitStep[];
-  /** Providers for which nothing will be written, with the reason. */
-  blocked: { provider: ReadinessProvider | null; reason: string }[];
-  /** Internal; stripped from reports. */
-  preconditions: DirectoryPrecondition[];
-}
-
-export type InitStepOutcome = 'created' | 'already-exists' | 'kept' | 'skipped' | 'failed' | 'not-attempted';
-
-export interface InitResult {
-  /** Revalidation before the first write (F-009). When it fails nothing is written. */
-  preflight: { ok: boolean; problems: string[] };
-  steps: (InitStep & { outcome: InitStepOutcome; detail: string })[];
-  created: number;
-  failed: number;
-}
-
 export interface ReadinessAssessment {
   environment: EnvironmentReport;
   providers: ProviderReport[];
-  initPlan: InitPlan;
 }

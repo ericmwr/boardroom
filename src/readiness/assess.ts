@@ -13,7 +13,7 @@ import { applyProbe, collectCandidates, selectExecutable, withIdentity } from '.
 import { blockingNamesFor, createEnvView, type EnvView } from './env-access.ts';
 import { buildEnvironmentReport, gitCandidatePaths } from './environment.ts';
 import { buildProbeTree, FsGuard } from './fs-guard.ts';
-import { homeNeedsPrivacyCheck, homePath, homesGuard, homesProbeTargets, inspectHome, planInitialization, providersRootLocation, resolveProvidersRoot, HOME_PRIVACY_NOT_EVALUATED, type RootOptions } from './homes.ts';
+import { homeNeedsPrivacyCheck, homePath, homesGuard, homesProbeTargets, inspectHome, providersRootLocation, resolveProvidersRoot, HOME_PRIVACY_NOT_EVALUATED, type RootOptions } from './homes.ts';
 import { inspectWorkingDirectory } from './isolation.ts';
 import { evaluateContractD } from './sddl.ts';
 import { prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOwnershipEvidence } from './work-root.ts';
@@ -189,8 +189,8 @@ function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment,
     default:
       break;
   }
-  if (home.status === 'ABSENT' || home.status === 'EMPTY' || home.status === 'MODIFIED') out.push('Review the proposed file-system changes; initialization runs only when separately authorized (--init, then --init --apply).');
-  if (home.status === 'FOREIGN') out.push('The dedicated home location holds content not created by Boardroom. Decide whether to move it yourself or choose another root; Boardroom will not touch it.');
+  if (home.status === 'ABSENT' || home.status === 'EMPTY' || home.status === 'MODIFIED') out.push(`Preview the initialization of this home (--init --provider ${provider}); it runs only when separately authorized.`);
+  if (home.status === 'FOREIGN') out.push('The dedicated home location holds content not created by Boardroom. Boardroom will not touch it; have it reviewed before anything else.');
   if (home.status === 'INVALID' || home.status === 'UNAVAILABLE') out.push(`Fix the dedicated home or providers root: ${home.reason}`);
   if (home.status === 'UNVERIFIED') out.push(`The dedicated home or a folder above it could not be verified, so nothing inside it was inspected (${home.reason}). Run the diagnostic on native Windows from a normal (not elevated) window.`);
   if (home.status === 'MODIFIED') out.push('Configuration drift: compare the isolation files with docs/readiness/README.md by hand; Boardroom never overwrites them.');
@@ -279,44 +279,6 @@ function profileDirFor(o: ReadinessOptions, view: EnvView): string {
 
 function rootOptions(o: ReadinessOptions, view: EnvView): RootOptions {
   return { platform: o.platform, env: view, homeDir: o.homeDir, repoRoot: o.repoRoot, ...(o.providersRootOverride !== undefined ? { override: o.providersRootOverride } : {}) };
-}
-
-/**
- * The providers root's chain and the homes, read by one probe run and then
- * inspected through the ordered guard (A-019-03). Used after an explicit
- * initialization (--init --apply only): a second, read-only probe run covers
- * the folders and files that initialization just created.
- */
-async function probeHomesOnly(o: ReadinessOptions, view: EnvView): Promise<ReturnType<typeof homesGuard>> {
-  const probe = o.probe ?? NULL_PROBE;
-  const nodes = o.platform === 'win32' ? buildProbeTree(homesProbeTargets(rootOptions(o, view))) : [];
-  let answer: ProbeAnswer | null = null;
-  if (o.platform === 'win32' && probe.available && nodes.length > 0) {
-    const out = await probe.probe([], { nodes, volumeRoot: null });
-    answer = { nodes, result: out.security ?? null };
-  }
-  return homesGuard(o.platform, answer);
-}
-
-/**
- * After an explicit initialization: re-inspect the providers root and the
- * homes (read-only) and recompute each provider's classification. Executable
- * and environment facts are kept from the original pass.
- */
-export async function refreshHomes(a: ReadinessAssessment, o: ReadinessOptions): Promise<ReadinessAssessment> {
-  const view = createEnvView(o.env, o.platform);
-  const guard = await probeHomesOnly(o, view);
-  const root = resolveProvidersRoot(rootOptions(o, view), guard);
-  // The work root is unchanged by initialization (it is never created by it); its result is kept.
-  // Contract D of a newly created home is not re-evaluated here: it stays NOT_EVALUATED (unresolved).
-  const workRoot = a.environment.workRoot;
-  const work = a.environment.workingDirectory;
-  const providers = a.providers.map((p) => {
-    const fresh = inspectHome(root, p.provider, guard);
-    const home = fresh.status === p.home.status && fresh.path === p.home.path ? { ...fresh, privacy: p.home.privacy } : fresh;
-    return { ...p, home, ...providerFields({ ...p, home }, work, workRoot) };
-  });
-  return { environment: { ...a.environment, providersRoot: root }, providers, initPlan: a.initPlan };
 }
 
 export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAssessment> {
@@ -429,5 +391,5 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
     };
   });
 
-  return { environment: findings, providers, initPlan: planInitialization(root, homes, guard) };
+  return { environment: findings, providers };
 }

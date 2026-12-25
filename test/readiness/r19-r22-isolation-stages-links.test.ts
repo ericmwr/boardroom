@@ -15,7 +15,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { assessReadiness } from '../../src/readiness/assess.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
-import { applyInitialization, inspectHome, resolveProvidersRoot } from '../../src/readiness/homes.ts';
+import { inspectHome, resolveProvidersRoot } from '../../src/readiness/homes.ts';
 import { sha256Of } from './sha.ts';
 import { ANCESTOR_NAMES, ISOLATION_LIMITATIONS, scanDirectory } from '../../src/readiness/isolation.ts';
 import { HOME_MARKER_FILE } from '../../src/readiness/templates.ts';
@@ -23,7 +23,7 @@ import type { ProviderReport } from '../../src/readiness/types.ts';
 import { READINESS_ASSIGNMENT_ID } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
 import { defaultRunner, runSuites, SUITES } from '../../tools/test-all/run.ts';
-import { ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, readyOptions, REPO_ROOT, securityFixture, SENTINELS, snapshotTree, tempDir, WORK_ROOT, writeFile, nodeGuard } from './helpers.ts';
+import { ANTHROPIC_VALID, buildHomes, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, IS_WINDOWS, makeDirLink, mockProbe, PERSONAL_SENTINEL, readyOptions, REPO_ROOT, securityFixture, SENTINELS, snapshotTree, tempDir, WORK_ROOT, writeFile, nodeGuard } from './helpers.ts';
 
 type W = ReturnType<typeof fakeWindows>;
 const rootOf = (w: W): string => path.join(w.localAppData, 'Boardroom', 'providers');
@@ -33,16 +33,14 @@ const withWorkRoot = (w: W, extra: Parameters<typeof fakeOpts>[1] = {}) => asses
 const PARENT_WORK_ROOT = 'C:\\Parent\\BoardroomRuntime';
 
 test('R19 working-directory isolation: derived from the runtime work root, presence-only parent scan (C8, 005B.2B)', async (t) => {
-  await t.test('the working directory is the runtime work root; initialization neither plans nor creates it', async () => {
+  await t.test('the working directory is the runtime work root; the assessment never creates it', async () => {
     const w = fakeWindows('r19-create');
     const a = await withWorkRoot(w);
     assert.equal(a.environment.workingDirectory.source, 'work-root');
     assert.equal(a.environment.workingDirectory.path, WORK_ROOT);
     assert.equal(a.environment.workingDirectory.status, 'ABSENT');
     assert.equal(a.environment.workingDirectory.isolation, 'NO_CONTAMINATION_FOUND');
-    assert.ok(!a.initPlan.steps.some((s) => /BoardroomRuntime|[\\/]work$/.test(s.path)), 'no working-directory step');
-    applyInitialization(a.initPlan);
-    assert.equal(fs.existsSync(driveOf(w).hostOf(WORK_ROOT)), false, 'initialization never creates the work root');
+    assert.equal(fs.existsSync(driveOf(w).hostOf(WORK_ROOT)), false, 'never created');
     assert.equal(fs.existsSync(path.join(w.localAppData, 'Boardroom', 'work')), false, 'nor the legacy directory');
   });
 
@@ -107,7 +105,6 @@ test('R19 working-directory isolation: derived from the runtime work root, prese
     assert.equal(a.environment.workRoot.status, 'FOREIGN');
     assert.equal(a.environment.workRoot.entryCount, 1);
     assert.doesNotMatch(JSON.stringify(a), /leftover-secret-name/);
-    applyInitialization(a.initPlan);
     assert.deepEqual(fs.readdirSync(drive.hostOf(WORK_ROOT)), ['leftover-secret-name.txt']);
   });
 
@@ -177,7 +174,7 @@ test('R20 six-stage reporting never implies authentication, billing, subscriptio
     const w = fakeWindows('r20-ready');
     const exe = installFakeClaudeNpm(w);
     const opts = readyOptions(w, exe, sha256Of(fs.readFileSync(exe)));
-    applyInitialization((await assessReadiness(opts)).initPlan);
+    buildHomes(rootOf(w));
     const a = await assessReadiness(opts);
     assert.equal(a.environment.workRoot.status, 'OK');
     const c = a.providers.find((p) => p.provider === 'claude')!;
@@ -203,7 +200,7 @@ test('R20 six-stage reporting never implies authentication, billing, subscriptio
     assert.doesNotMatch(json, /[0-9a-f]{64}/, 'no full SHA-256 in the report');
     assert.doesNotMatch(json, /"preconditions"/, 'internal plan conditions are not reported');
     const report = JSON.parse(json) as { schemaVersion: number; assignment: string; summary: { executionAuthorized: boolean; identity: string; workRoot: string }[] };
-    assert.equal(report.schemaVersion, 6);
+    assert.equal(report.schemaVersion, 7);
     assert.ok(report.summary.every((s) => s.workRoot === 'NOT_CONFIGURED'));
     assert.match(md, /## Runtime work root/);
     assert.equal(report.assignment, READINESS_ASSIGNMENT_ID);
@@ -278,16 +275,14 @@ test('R22 links and junctions are refused at every level (C6)', async (t) => {
     assert.equal(resolveRoot(w).status, 'INVALID');
   });
 
-  await t.test('an individual provider home is a link: INVALID, skipped, and nothing is written through it', async () => {
+  await t.test('an individual provider home is a link: INVALID, and its target is not touched', async () => {
     const w = fakeWindows('r22-home');
     const target = tempDir('r22-home-target');
     fs.mkdirSync(rootOf(w), { recursive: true });
     makeDirLink(target, path.join(rootOf(w), 'claude'));
     const a = await assessReadiness(fakeOpts(w));
     assert.equal(a.providers.find((p) => p.provider === 'claude')!.home.status, 'INVALID');
-    applyInitialization(a.initPlan);
     assert.deepEqual(fs.readdirSync(target), []);
-    assert.ok(fs.existsSync(path.join(rootOf(w), 'codex', HOME_MARKER_FILE)), 'other providers proceed');
   });
 
   await t.test('the Boardroom folder above the root is a link', () => {
@@ -308,33 +303,6 @@ test('R22 links and junctions are refused at every level (C6)', async (t) => {
     assert.match(r.reason, /link or junction/);
   });
 
-  await t.test('a link introduced after planning: nothing is written through it', async () => {
-    const w = fakeWindows('r22-late');
-    fs.mkdirSync(rootOf(w), { recursive: true });
-    const plan = (await assessReadiness(fakeOpts(w))).initPlan;
-    const target = tempDir('r22-late-target');
-    makeDirLink(target, path.join(rootOf(w), 'grok'));
-    const before = snapshotTree(w.root);
-    const r = applyInitialization(plan);
-    assert.equal(r.preflight.ok, false);
-    assert.equal(r.created, 0);
-    assert.deepEqual(fs.readdirSync(target), []);
-    assert.deepEqual(snapshotTree(w.root), before);
-  });
-
-  await t.test('the root replaced by a link after planning', async () => {
-    const w = fakeWindows('r22-late-root');
-    fs.mkdirSync(rootOf(w), { recursive: true });
-    const plan = (await assessReadiness(fakeOpts(w))).initPlan;
-    const target = tempDir('r22-late-root-target');
-    fs.rmdirSync(rootOf(w));
-    makeDirLink(target, rootOf(w));
-    const r = applyInitialization(plan);
-    assert.equal(r.preflight.ok, false);
-    assert.ok(r.preflight.problems.some((p) => /link or junction/.test(p)));
-    assert.deepEqual(fs.readdirSync(target), []);
-  });
-
   await t.test('the work root, attempts\\ or an ancestor is a link (RW-L08)', async () => {
     for (const [what, link] of [['work root', WORK_ROOT], ['ancestor', 'C:\\Parent'], ['attempts', `${WORK_ROOT}\\attempts`]] as const) {
       const w = fakeWindows('r22-work');
@@ -351,7 +319,7 @@ test('R22 links and junctions are refused at every level (C6)', async (t) => {
 
   await t.test('an isolation file replaced by a link is drift and is not followed', { skip: IS_WINDOWS ? 'file links need Developer Mode or privileges on Windows' : false }, async () => {
     const w = fakeWindows('r22-file');
-    applyInitialization((await assessReadiness(fakeOpts(w))).initPlan);
+    buildHomes(rootOf(w));
     const cfg = path.join(rootOf(w), 'codex', 'config.toml');
     const elsewhere = writeFile(path.join(tempDir('r22-file-target'), 'config.toml'), 'personal\n');
     fs.rmSync(cfg);
@@ -359,7 +327,6 @@ test('R22 links and junctions are refused at every level (C6)', async (t) => {
     const h = inspectHome(resolveRoot(w), 'codex', nodeGuard());
     assert.equal(h.status, 'MODIFIED');
     assert.deepEqual(h.templateFiles, [{ name: 'config.toml', state: 'not-a-regular-file' }]);
-    applyInitialization((await assessReadiness(fakeOpts(w))).initPlan);
     assert.equal(fs.readFileSync(elsewhere, 'utf8'), 'personal\n');
   });
 });

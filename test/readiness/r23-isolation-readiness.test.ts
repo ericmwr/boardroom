@@ -13,10 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { assessReadiness, classifyProvider, type ReadinessOptions } from '../../src/readiness/assess.ts';
-import { applyInitialization } from '../../src/readiness/homes.ts';
 import { stageTable } from '../../src/readiness/stages.ts';
 import type { ProviderReport, ReadinessAssessment, WorkingDirectoryReport, WorkRootReport } from '../../src/readiness/types.ts';
-import { ANTHROPIC_VALID, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, readyOptions, withProcessRecorder, WORK_ROOT, writeFile } from './helpers.ts';
+import { buildHomes, providersRootOf, ANTHROPIC_VALID, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, readyOptions, withProcessRecorder, WORK_ROOT, writeFile } from './helpers.ts';
 import { sha256Of } from './sha.ts';
 
 type W = ReturnType<typeof fakeWindows>;
@@ -37,7 +36,7 @@ async function fullyPrepared(prefix: string, arrange: (w: W) => Partial<Readines
   const w = fakeWindows(prefix);
   const exe = installFakeClaudeNpm(w);
   const base = readyOptions(w, exe, sha256Of(fs.readFileSync(exe)));
-  applyInitialization((await assessReadiness(base)).initPlan);
+  buildHomes(providersRootOf(w));
   const extra = arrange(w) ?? {};
   const opts = { ...base, ...extra };
   const a = await assessReadiness(opts);

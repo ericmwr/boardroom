@@ -1,5 +1,10 @@
 # 010A and 010B: implementation-ready scopes
 
+> **Status 2026-12-25.** Eric approved all six decisions named here (E-11,
+> 10A-1, E-5, E-6, AM-5, ADR-007) and assigned both. 010A is implemented
+> ([record](010A-provider-home-initialization-record.md)); 010B runs
+> independently. The text below is the plan as it was approved.
+
 Prepared in Assignment 009B. **Neither assignment is started or authorized.**
 Both are cloud work with simulated parts only. Both should start from `main`
 after 009B is merged, and can then run at the same time.

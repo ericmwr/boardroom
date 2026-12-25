@@ -78,13 +78,13 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   assert.equal((text.match(/fs\.\w+/g) ?? []).sort().join(','), 'fs.Stats,fs.lstatSync,fs.readFileSync', 'reads only');
 });
 
-test('S3.1 boundaries (updated 009B): no new dependency; readiness tool 0.6.0, schema 6; only readiness modules use the S3 modules', () => {
+test('S3.1 boundaries (updated 010A): no new dependency; readiness tool 0.7.0, schema 7; only readiness modules use the S3 modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
-  assert.equal(READINESS_TOOL_VERSION, '0.6.0');
-  assert.equal(READINESS_ASSIGNMENT_ID, '009B');
-  assert.equal(READINESS_SCHEMA_VERSION, 6);
+  assert.equal(READINESS_TOOL_VERSION, '0.7.0');
+  assert.equal(READINESS_ASSIGNMENT_ID, '010A');
+  assert.equal(READINESS_SCHEMA_VERSION, 7);
   const users = new Map<string, string[]>();
   for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {
     for (const f of fs.readdirSync(path.join(REPO, dir))) {
@@ -97,6 +97,9 @@ test('S3.1 boundaries (updated 009B): no new dependency; readiness tool 0.6.0, s
     'src/readiness/work-root.ts': ['file-identity', 'journal-schema', 'opened-file', 'replay'],
     'src/readiness/fs-guard.ts': ['opened-file'],
     'src/readiness/assess.ts': ['writer-lock'],
+    // 010A: the provider-home initialization shares the identity rules, the journal location and the writer lock; never a writer of the work-root journal.
+    'src/readiness/home-init.ts': ['file-identity', 'journal-location', 'journal-schema', 'writer-lock'],
+    'src/readiness/home-record.ts': ['journal-schema'],
     'tools/readiness/run.ts': ['writer-lock'],
   });
 });

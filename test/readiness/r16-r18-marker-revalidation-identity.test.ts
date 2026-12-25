@@ -1,6 +1,7 @@
 /**
- * Assignment 004B.2: ownership markers (F-008), revalidation before writes
- * (F-009) and executable content identity (C7, F-010).
+ * Assignment 004B.2: ownership markers (F-008) and executable content
+ * identity (C7, F-010). Revalidation before writes (F-009, once R17 here)
+ * is part of the initialization since 010A: R38.
  * Disposable fixtures and synthetic executables only.
  */
 import assert from 'node:assert/strict';
@@ -9,23 +10,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { assessReadiness } from '../../src/readiness/assess.ts';
-import { applyInitialization, inspectHome, resolveProvidersRoot, revalidatePlan, validateMarker } from '../../src/readiness/homes.ts';
+import { inspectHome, resolveProvidersRoot, validateMarker } from '../../src/readiness/homes.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { APPROVED_EXECUTABLE_IDENTITIES, authorizationFor, computeExecutableIdentity, verifyIdentityBeforeExecution } from '../../src/readiness/identity.ts';
 import { HOME_MARKER_FILE, MARKER_SCHEMA, markerContent, templateSetHash, templateSetId } from '../../src/readiness/templates.ts';
-import { READINESS_PROVIDERS, type ApprovedExecutableIdentity, type InitPlan } from '../../src/readiness/types.ts';
-import { ANTHROPIC_VALID, fakeOpts, fakeWindows, IS_WINDOWS, installFakeClaudeNpm, mockProbe, probeResult, REPO_ROOT, snapshotTree, tempDir, withProcessRecorder, writeFakeExe, writeFile, nodeGuard } from './helpers.ts';
+import { READINESS_PROVIDERS, type ApprovedExecutableIdentity } from '../../src/readiness/types.ts';
+import { ANTHROPIC_VALID, buildHomes, fakeOpts, fakeWindows, IS_WINDOWS, installFakeClaudeNpm, mockProbe, probeResult, REPO_ROOT, snapshotTree, tempDir, withProcessRecorder, writeFakeExe, writeFile, nodeGuard } from './helpers.ts';
 
 const rootOf = (w: ReturnType<typeof fakeWindows>): string => path.join(w.localAppData, 'Boardroom', 'providers');
 const rootInfo = (w: ReturnType<typeof fakeWindows>) => resolveProvidersRoot({ platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT }, nodeGuard());
 const sha = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
-
-async function initialized(prefix: string) {
-  const w = fakeWindows(prefix);
-  const r = applyInitialization((await assessReadiness(fakeOpts(w))).initPlan);
-  assert.equal(r.failed, 0);
-  return w;
-}
 
 test('R16 ownership marker: schema, identity, template set and strict validation (F-008)', async (t) => {
   await t.test('the marker carries schema version, Boardroom and provider identity, and the template-set identity', () => {
@@ -72,7 +66,7 @@ test('R16 ownership marker: schema, identity, template set and strict validation
     ['conflicting marker', markerContent('grok'), 'INVALID'],
     ['marker of another template set', JSON.stringify({ ...JSON.parse(markerContent('claude')), templateSet: 'claude-templates-v0', templateSetHash: '0123456789abcdef' }, null, 2), 'MODIFIED'],
   ] as const) {
-    await t.test(`a home with a ${label} is ${expectedStatus}, blocked, and nothing in it changes`, async () => {
+    await t.test(`a home with a ${label} is ${expectedStatus}, and nothing in it changes`, async () => {
       const w = fakeWindows('r16-home');
       const home = path.join(rootOf(w), 'claude');
       writeFile(path.join(home, HOME_MARKER_FILE), content);
@@ -80,13 +74,7 @@ test('R16 ownership marker: schema, identity, template set and strict validation
       const a = await assessReadiness(fakeOpts(w));
       const c = a.providers.find((p) => p.provider === 'claude')!;
       assert.equal(c.home.status, expectedStatus);
-      assert.ok(a.initPlan.blocked.some((b) => b.provider === 'claude'));
-      assert.ok(!a.initPlan.steps.some((s) => s.provider === 'claude' && (s.action === 'create-file' || s.action === 'create-directory')));
-      const r = applyInitialization(a.initPlan);
-      assert.equal(r.failed, 0);
       assert.deepEqual(snapshotTree(home), before);
-      assert.equal(fs.existsSync(path.join(home, 'settings.json')), false);
-      assert.ok(fs.existsSync(path.join(rootOf(w), 'codex', HOME_MARKER_FILE)), 'other providers proceed');
     });
   }
 
@@ -97,12 +85,11 @@ test('R16 ownership marker: schema, identity, template set and strict validation
     const a = await assessReadiness(fakeOpts(w));
     assert.equal(a.providers.find((p) => p.provider === 'codex')!.home.status, 'FOREIGN');
     assert.equal(a.providers.find((p) => p.provider === 'grok')!.home.status, 'INVALID');
-    applyInitialization(a.initPlan);
-    assert.deepEqual(fs.readdirSync(path.join(rootOf(w), 'codex')), ['notes.txt']);
   });
 
-  await t.test('template drift: an isolation file that differs or is missing is reported and never overwritten', async () => {
-    const w = await initialized('r16-drift');
+  await t.test('template drift: an isolation file that differs or is missing is reported', async () => {
+    const w = fakeWindows('r16-drift');
+    buildHomes(rootOf(w));
     const cfg = path.join(rootOf(w), 'grok', 'config.toml');
     fs.appendFileSync(cfg, '\n[extra]\nx = 1\n');
     const h = inspectHome(rootInfo(w), 'grok', nodeGuard());
@@ -110,91 +97,7 @@ test('R16 ownership marker: schema, identity, template set and strict validation
     assert.match(h.reason, /drift/i);
     assert.deepEqual(h.templateFiles, [{ name: 'config.toml', state: 'differs' }]);
     const a = await assessReadiness(fakeOpts(w));
-    applyInitialization(a.initPlan);
-    assert.match(fs.readFileSync(cfg, 'utf8'), /\[extra\]/);
     assert.ok(a.providers.find((p) => p.provider === 'grok')!.nextActions.some((n) => /drift/i.test(n)));
-  });
-});
-
-test('R17 revalidation immediately before writes (F-009)', async (t) => {
-  await t.test('the plan records conditions, and an unchanged plan revalidates cleanly', async () => {
-    const w = fakeWindows('r17-ok');
-    const a = await assessReadiness(fakeOpts(w));
-    assert.ok(a.initPlan.preconditions.length > 0);
-    assert.deepEqual(revalidatePlan(a.initPlan), []);
-    const r = applyInitialization(a.initPlan);
-    assert.equal(r.preflight.ok, true);
-    assert.equal(r.failed, 0);
-  });
-
-  const scenario = async (prefix: string, prepare: (w: ReturnType<typeof fakeWindows>) => Promise<void> | void, mutate: (w: ReturnType<typeof fakeWindows>, plan: InitPlan) => void, pattern: RegExp) => {
-    const w = fakeWindows(prefix);
-    await prepare(w);
-    const plan = (await assessReadiness(fakeOpts(w))).initPlan;
-    mutate(w, plan);
-    const before = snapshotTree(w.root);
-    const r = applyInitialization(plan);
-    assert.equal(r.preflight.ok, false);
-    assert.ok(r.preflight.problems.some((p) => pattern.test(p)), r.preflight.problems.join(' | '));
-    assert.equal(r.created, 0);
-    assert.ok(r.steps.filter((s) => s.action === 'create-directory' || s.action === 'create-file').every((s) => s.outcome === 'not-attempted'));
-    assert.deepEqual(snapshotTree(w.root), before, 'nothing written');
-  };
-
-  await t.test('a directory that appears after planning stops everything', () =>
-    scenario('r17-appear', () => undefined, (w) => fs.mkdirSync(path.join(rootOf(w), 'claude'), { recursive: true }), /now exists/));
-
-  await t.test('a file added to an empty home after planning stops everything', () =>
-    scenario('r17-file', (w) => void fs.mkdirSync(path.join(rootOf(w), 'codex'), { recursive: true }), (w) => writeFile(path.join(rootOf(w), 'codex', 'new.txt'), 'x'), /entries changed/));
-
-  await t.test('a providers root replaced by a different directory stops everything', () =>
-    scenario(
-      'r17-replace',
-      (w) => void fs.mkdirSync(rootOf(w), { recursive: true }),
-      (w) => {
-        fs.renameSync(rootOf(w), `${rootOf(w)}-old`);
-        fs.mkdirSync(rootOf(w));
-      },
-      /replaced/,
-    ));
-
-  await t.test('a marker changed after planning stops everything', async () => {
-    const w = await initialized('r17-marker');
-    fs.rmSync(path.join(rootOf(w), 'codex', 'config.toml'));
-    const plan = (await assessReadiness(fakeOpts(w))).initPlan;
-    fs.writeFileSync(path.join(rootOf(w), 'codex', HOME_MARKER_FILE), markerContent('grok'));
-    const r = applyInitialization(plan);
-    assert.equal(r.preflight.ok, false);
-    assert.ok(r.preflight.problems.some((p) => /marker/.test(p)));
-    assert.equal(fs.existsSync(path.join(rootOf(w), 'codex', 'config.toml')), false);
-  });
-
-  await t.test('steps account for directories and files created earlier in the same plan', async () => {
-    const w = fakeWindows('r17-chain');
-    const a = await assessReadiness(fakeOpts(w));
-    const r = applyInitialization(a.initPlan);
-    assert.equal(r.failed, 0);
-    assert.equal(r.created, a.initPlan.steps.filter((s) => s.action !== 'keep' && s.action !== 'skip').length);
-  });
-
-  await t.test('per-step checks: a template is never written without a valid marker beside it', async () => {
-    const w = fakeWindows('r17-nomarker');
-    const plan = (await assessReadiness(fakeOpts(w))).initPlan;
-    const reduced: InitPlan = { ...plan, steps: plan.steps.filter((s) => !(s.provider === 'claude' && s.template === 'boardroom-home-marker')) };
-    const r = applyInitialization(reduced);
-    const failed = r.steps.find((s) => s.outcome === 'failed')!;
-    assert.match(failed.detail, /marker/);
-    assert.equal(fs.existsSync(path.join(rootOf(w), 'claude', 'settings.json')), false);
-    assert.ok(r.steps.slice(r.steps.indexOf(failed) + 1).every((s) => s.outcome === 'not-attempted'), 'fail closed after the first failure');
-  });
-
-  await t.test('per-step checks: a parent the plan does not cover is refused', async () => {
-    const w = fakeWindows('r17-uncovered');
-    const plan = (await assessReadiness(fakeOpts(w))).initPlan;
-    const stray: InitPlan = { ...plan, steps: [{ action: 'create-directory', path: path.join(w.root, 'elsewhere', 'x'), provider: null, reason: 'test' }] };
-    const r = applyInitialization(stray);
-    assert.equal(r.steps[0]!.outcome, 'failed');
-    assert.equal(fs.existsSync(path.join(w.root, 'elsewhere')), false);
   });
 });
 

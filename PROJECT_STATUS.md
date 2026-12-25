@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-24 (Assignment 009B)
+Last updated: 2026-12-25 (Assignment 010A.1)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -22,12 +22,12 @@ of every assignment.
 | Item | Value |
 |---|---|
 | Development phase | **M0B preparation, step S4** (creation of the real work root), after S3 acceptance. The M1 engine and the M3 browser application are on `main` with simulated providers only; no live provider integration yet |
-| Current milestone | **M0A: accepted and closed** (PR #4, `1f3a892`). **M1: accepted and merged** (PR #27, `2e30fe7`). **M3: merged** (PR #28, `2b831a8`). **M0B preparation: S1, S2 and S3 accepted; S4-1 to S4-4 approved by Eric (2026-12-24) and implemented in 009B; S4-5, the real creation, not authorized.** M0B itself is not authorized; M2 not started |
-| Current assignment | **009B: production work-root creation (S4)** (branch `claude/project-thread-k8nuvo`, base `99fd5d6`): amended contract J, private `Boardroom\` folder, `npm run workroot`, manual recovery procedure, scopes for 010A and 010B ([record](docs/milestones/009B-s4-activation-record.md)). Cloud and simulated evidence only; helper binaries and native suite unchanged. **Stopped for Architect review; not merged.** Previous: 009A (PR #33, merged `99fd5d6`) |
+| Current milestone | **M0A: accepted and closed** (PR #4, `1f3a892`). **M1: accepted and merged** (PR #27, `2e30fe7`). **M3: merged** (PR #28, `2b831a8`). **M0B preparation: S1, S2 and S3 accepted; S4-1 to S4-4 approved by Eric (2026-12-24) and implemented in 009B (PR #34, `455b60f`); the preview and creation on the PC (009C, decision S4-5) are conducted by Eric and the Architect, and no result is recorded here yet.** M0B itself is not authorized; M2 not started |
+| Current assignment | **010A.1: final correction to provider-home initialization** (PR #35, branch `claude/project-thread-j9nmhq`, base `455b60f`): hardened one-provider initialization, A-020-01 closed in code, six owner decisions recorded, recovery procedure corrected ([record](docs/milestones/010A-provider-home-initialization-record.md)). Architect Review 046 accepted the creation record, the interruption policy, the refusal to rewrite changed files and Claude-only initialization; A-046-01 (complete check again before every record line) is corrected in 010A.1. `main` with 010B is merged into the branch. Cloud and simulated evidence only. **Stopped for final Architect verification; not merged.** Separate: 009C (Eric's PC). Previous: 010B (PR #36, merged `d818555`) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
-| Code in the repository | On `main`: M0A harness (`src/m0/`, `test/m0a/`), diagnostics (`tools/diagnostics/`), containment launcher (`native/win-job-launcher/`), readiness diagnostic (`src/readiness/`, `tools/readiness/`, `test/readiness/`), S3 journal, writer and helper (`src/workroot/`, `native/win-workroot-helper/`, `test/s3/`; creation only through `npm run workroot`, on the 009B branch), S3 native suite (`test/native-s3/`, `tools/native-s3/`), read-only W10 diagnostic (`tools/recovery-w10/`, finished), Windows CI policy tests (`test/ci/`), M1 engine (`src/app/`, `test/app/`), M3 server and browser client (`src/server/`, `web/`, `test/web/`, `test/e2e/`). Simulated providers only. On the 009B branch: `src/workroot/production.ts`, `src/workroot/app-folder.ts`, `src/readiness/creation-rights.ts`, `tools/workroot/`; the 009A preview is removed |
+| Code in the repository | On `main`: M0A harness (`src/m0/`, `test/m0a/`), diagnostics (`tools/diagnostics/`), containment launcher (`native/win-job-launcher/`), readiness diagnostic (`src/readiness/`, `tools/readiness/`, `test/readiness/`), S3 journal, writer and helper (`src/workroot/`, `native/win-workroot-helper/`, `test/s3/`; creation only through `npm run workroot`), S3 native suite (`test/native-s3/`, `tools/native-s3/`), read-only W10 diagnostic (`tools/recovery-w10/`, finished), Windows CI policy tests (`test/ci/`), M1 engine (`src/app/`, `test/app/`), M3 server and browser client (`src/server/`, `web/`, `test/web/`, `test/e2e/`). attempt folders (`src/attempts/`, `test/attempts/`; not used by the application yet). Simulated providers only. On the 010A branch: `src/readiness/home-init.ts`, `home-record.ts`, `inherited-file.ts` |
 | M0B live provider verification | **NOT AUTHORIZED** |
 
 Note on Boardroom-v0.3.md: its header still reads "Pending baseline
@@ -106,7 +106,10 @@ on purpose (decision D10), and this file records the approval.
 | 008F, 008F.1 | W05 correction and stage D consolidation (PR #32) | F-008F-1 (V8 saw the real profile), F-008F-2 (registration before proof), F-008F-3 (half-written marker without proof); F-008F-4 accepted (Review 042: simulation evidence for two W24 claims); A-042-01 continuation classification corrected in 008F.1; s44; suite 0.8.1; fingerprint `9886459f6387c6f2`; binaries unchanged. **Merged by Eric with PR #32 on 2026-12-24 (`6acb6f4`)** |
 | 008G | Final native Windows run on `6acb6f4` (`9886459f6387c6f2`; reports inspected by the Architect) | A, C1, stage C (4 cases), stage D `D-20261224T102124Z` (17 cases, exit 0) and stage E PASS; stage B carried forward from 008B; nothing left. D-7 and D-8 consumed. **Eric accepted S3** ([record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md)) |
 | 009A | S3 acceptance closeout and S4 readiness preparation (PR #33, merged `99fd5d6`) | S3 accepted in all status documents; advisory S4 preview; decisions S4-1 to S4-5; forward plan ([record](docs/milestones/009A-s3-closeout-and-s4-readiness.md)). Accepted by merge; S4-1 to S4-4 approved |
-| 009B | Production work-root creation, S4 (new PR, cloud only) | Contract J amended (S4-1), private `Boardroom\` folder (S4-2), `npm run workroot`, manual recovery (S4-4), [009C procedure](docs/milestones/009C-windows-creation-procedure.md), [010A and 010B scopes](docs/milestones/010A-010B-implementation-scopes.md) ([record](docs/milestones/009B-s4-activation-record.md)). Stopped for Architect review |
+| 009B | Production work-root creation, S4 (new PR, cloud only) | Contract J amended (S4-1), private `Boardroom\` folder (S4-2), `npm run workroot`, manual recovery (S4-4), [009C procedure](docs/milestones/009C-windows-creation-procedure.md), [010A and 010B scopes](docs/milestones/010A-010B-implementation-scopes.md) ([record](docs/milestones/009B-s4-activation-record.md)). **Merged by Eric with PR #34 on 2026-12-25 (`455b60f`)** |
+| 010A | Production provider-home initialization (new PR, cloud only) | One provider per run below the existing private `Boardroom\` folder; full re-check with both detections before every write; creation record; 30 refusal codes; Architect Review 045 recovery correction; decisions E-11, 10A-1, E-5, E-6, AM-5 and ADR-007 recorded; delivered on fingerprint `8f4a515ad3c63ab5` ([record](docs/milestones/010A-provider-home-initialization-record.md), [010C procedure](docs/milestones/010C-windows-claude-home-procedure.md)). Architect Review 046: accepted except A-046-01 |
+| 010A.1 | Final correction to PR #35 (cloud only) | A-046-01: complete check with both detections also between an object's creation and its record line; 15 new regression cases; merged with `main` after 010B; fingerprint `6944d8b9c7077490`. Stopped for final Architect verification |
+| 010B | Attempt isolation and process containment (cloud only) | Private folder and `TEMP` per attempt, complete inventory before removal, quarantine and restart rules, simulated Windows parts only; Windows verification open, 011A not started ([record](docs/milestones/010B-attempt-isolation-implementation-record.md)). **Merged by Eric with PR #36 on 2026-12-25 (`d818555`)** |
 | 005B.3F.3E.1 | Review 031 corrections (same PR #19) | Public development recorded (A-031-01); run name from `github.sha` only and expression placement enforced (A-031-02, CI-11s); workflow identity and Git blob SHA-256 convention (A-031-03); Review 031 record. Stopped for final Architect review; no workflow run |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
@@ -134,22 +137,20 @@ plus one reporting defect; no safety defect). The record is in
 | Local Windows environment | **Verified for the offline harness** | Run 2 on 2026-12-18 (Windows 11, Node.js 24.20.0, 002.3 code, fingerprint `712a7f121f9d9069` matching `67b4174`): `npm run verify:windows` Overall PASS; 140 tests, 135 passed, 0 failed, 5 platform skips; diagnostics 18 PASS, 4 FAIL, 7 UNKNOWN, 1 N/A, no unresolved processes. Supplied and reviewed by Eric and ChatGPT ([evidence](docs/reviews/M0/M0A-windows-verification-evidence.md)). Run 1 (002.2 code) failures are all resolved |
 | Windows process-tree control and isolation (T14, T15, T22) | **Job Object launcher: verified (run 4), accepted by Eric (004A.5) and merged (PR #4, `1f3a892`)** | Run 4 (2026-12-18, 004A.3 code, fingerprint `83525dff63162dc2`, matching `90e6fbc` and `ff7303b`; Windows 11 build 26300, Node.js 24.20.0): `npm run verify:windows` Overall PASS, Containment verdict ACCEPTED (21 of 21 required checks), 161 tests: 148 passed, 0 failed, 13 documented skips; 0 control-channel violations, 0 unresolved processes; the unobserved grandchild was listed as a member of Boardroom's job and confirmed gone 374 ms after Stop. Reviewed by the Architect, Claude and Grok (Review 009A: no blocking findings) ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)). Run 3 findings are all resolved ([analysis](docs/reviews/M0/M0A-windows-run-3-analysis.md)) |
 | Installed provider CLIs (Codex, Claude Code, Grok Build) | **Discovered offline only; never run** | Readiness discovery on Windows (004B code, fingerprint `8a6e66d006f32dd9`): Claude Code native `claude.exe` behind the npm shim, Authenticode Valid, "Anthropic, PBC", 2.1.322 (`NATIVE_VERIFIED`); Codex and Grok not found. For executable selection the readiness diagnostic supersedes the M0A `PROV-*` checks (C9; M0A run 4 saw only the `.cmd` shim). No execution identity is approved; executing any provider is not authorized |
-| Dedicated provider homes and working directory | Not created on Eric's PC (not authorized) | ADR-005 and ADR-007 (Proposed). The work root is validated read-only with `--work-root`; approved location `C:\BoardroomRuntime` (S4-3), not created. The private `Boardroom\` folder of S4 must exist before the homes are initialized; A-020-01 is to be fixed first ([010A scope](docs/milestones/010A-010B-implementation-scopes.md)) |
+| Dedicated provider homes and working directory | Homes: not created on Eric's PC (not authorized; 010C). Work root: 009C, no result recorded here yet | ADR-005 and ADR-007 (Accepted 2026-12-25). Approved work-root location `C:\BoardroomRuntime` (S4-3). The homes need the private `Boardroom\` folder first, enforced in code since 010A; A-020-01 is closed in code, not yet seen on Windows |
 | S3 native verification (S3.5) | **Accepted by Eric on 2026-12-24** after run 008G on fingerprint `9886459f6387c6f2` | [008G record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md): all executed stages PASS, nothing left. Accepted under the agreed coverage decisions: W10, W14 and W12 part a by simulation, and two W24 claims by simulation only (not observed natively). The earlier runs and their corrected findings are in the completed-assignments table above and in [docs/reviews/M0B-prep](docs/reviews/M0B-prep/README.md) |
 | Windows CI (GitHub-hosted, elevated) | **Run 4 on `fc4cd60`: PASS (1,343 passed, 0 failed, 25 skipped), accepted by the Architect (005B.3F.4C); Run 3 on `5e54089`: PASS (1,327/0/25); offline regression baseline technically accepted by the Architect (005B.3F.3I)** | Run 4 `50713208814` (2026-12-21): M0A 161/148/0/13, readiness 318/313/0/5, S3 875/868/0/7 (s39 on Windows for the first time), CI 14/14, postconditions held. Run 3 `50698194444` (2026-12-21): M0A 161/148/0/13, readiness 318/313/0/5, S3 859/852/0/7, CI 14/14, postconditions held; R30 resolved one relative alias (`LA`) with a consistent numeric view; A-032-02, A-033-01 to A-033-03 resolved within scope. Run 1 `50680241630` on `6fc51e2`: 7 failures (A-032-01 to A-032-04). Run 2 `50692216350` on `9d5b95f`: one failure (R30, alias `LA`) ([evidence record](docs/reviews/M0B-prep/005B.3F.3H-windows-ci-evidence-record.md)). Elevated hosted runner only: never native evidence from Eric's PC. F-3F3G-2 open |
 | Individual subscription authentication and billing behaviour | Not verified (UNKNOWN) | Software cannot verify account-side settings; requires M0B and Eric's evidence. Run 4 observation, separate from M0A containment: one API-key variable name is set in the environment (`OPENAI_API_KEY`, name only; value never read), so BILL-CODEX is FAIL until it is removed or excluded for provider runs |
 
 ## Outstanding blockers
 
-1. **The runtime work root does not exist yet (S4).** The creation path is
-   implemented in 009B (in review). The real creation is 009C and needs
-   **S4-5** after a preview on Eric's PC.
-   Until a work root is created by Boardroom and verified, every
-   provider stays below the top readiness level.
-2. **The amended contract J is not yet verified on the real profile chain
-   of Eric's PC.** It should accept that chain according to the recorded stage
-   B permissions; the 009C preview (read-only) will show it. On `main` the
-   old rule refuses until 009B is merged.
+1. **The runtime work root (S4).** The creation path is on `main` (009B). The
+   real creation is 009C and needs **S4-5** after its preview; Eric and the
+   Architect conduct it independently. Until a work root is created by
+   Boardroom and verified, every provider stays below the top readiness level.
+2. **The amended contract J and the provider-home initialization are not yet
+   verified on Eric's PC.** The 009C and 010C previews (both read-only) will
+   show it.
 3. Provider eligibility for personal scripted use and billing
    precedence are unverified for all three providers (blocks M0B live
    tests and M2). Run 4 also showed an API-key variable name set on
@@ -173,10 +174,12 @@ plus one reporting defect; no safety defect). The record is in
 |---|---|---|
 | 1 | ~~Accept the offline readiness diagnostic and merge PR #3~~ **Done**: accepted and merged by Eric on 2026-12-19 (`72de17b`) | Eric |
 | 2 | Code signing for the launcher (Azure Artifact Signing or an OV/EV certificate) if Smart App Control is ever enabled | Eric |
-| 3 | Accept ADR-005 (dedicated provider homes and working-directory isolation), Proposed; the Architect approved the design subject to F-011 and Windows evidence; Grok Review 011 found it suitable after F-011; Grok Review 013 approved the preferred runtime-directory direction (Option B). Formal acceptance is Eric's | Eric |
-| 3c | Accept ADR-007 (Proposed); recommended now that S4-1 to S4-4 are approved (ADR-008). Settled: E-3, E-4, E-7, E-8, E-10, E-12 (all option a); **E-2 (ii) (fixtures) used and consumed with D-8**. Open: E-1 is settled by S4-3, E-2 (i) is S4-5; E-5, E-6 before the attempt lifecycle; E-9, E-11 later ([decision package](docs/milestones/005B.2A-owner-decision-package.md)) | Eric / Architect |
-| **S4** | ~~S4-1 to S4-4~~ **approved by Eric on 2026-12-24** ([ADR-008](docs/decisions/ADR-008-journal-trust-anchor-and-private-application-folder.md)). **Open: S4-5**, the one real creation, after 009B is merged and the [009C preview](docs/milestones/009C-windows-creation-procedure.md) is reviewed; it names one fingerprint | Eric / Architect |
-| 10 | Before 010A and 010B: E-11, 10A-1, E-5, E-6, AM-5 and ADR-007, with recommendations in the [scopes](docs/milestones/010A-010B-implementation-scopes.md) | Eric / Architect |
+| 3 | ~~Accept ADR-005~~ **Done**: accepted by Eric (E-11) on 2026-12-25, with 10A-1 (Claude Code first) | Eric |
+| 3c | ~~Accept ADR-007~~ **Done**: accepted by Eric with ADR-008 on 2026-12-25; E-5, E-6 and AM-5 approved. Settled before: E-3, E-4, E-7, E-8, E-10, E-12, E-1 (S4-3), E-2 (ii). **Open:** E-2 (i) is S4-5; E-9 (stored sessions) before the first real Ask | Eric / Architect |
+| **S4** | ~~S4-1 to S4-4~~ **approved by Eric on 2026-12-24** ([ADR-008](docs/decisions/ADR-008-journal-trust-anchor-and-private-application-folder.md)). **Open: S4-5**, the one real creation, after the [009C preview](docs/milestones/009C-windows-creation-procedure.md) is reviewed; it names one fingerprint | Eric / Architect |
+| 10 | ~~Before 010A and 010B: E-11, 10A-1, E-5, E-6, AM-5, ADR-007~~ **Done**: all approved by Eric on 2026-12-25 | Eric |
+| 11 | **010C**: create Claude Code's home on the PC, for one fingerprint, after 009C, the merge of 010A and the reviewed preview ([procedure](docs/milestones/010C-windows-claude-home-procedure.md)) | Eric / Architect |
+| 12 | Before the first real Ask: D8, E-9, the approved Claude executable identity, a sign-in assignment and the call budget ([list](docs/milestones/010C-windows-claude-home-procedure.md#after-010c-what-is-still-missing-before-the-first-real-ask)) | Eric / Architect |
 | 3d | 005B.3F.1/1A decisions: D-2 (design R) approved and implemented; D-1, D-4, D-5 settled; ~~D-7, D-8~~ consumed, none valid. **D-3 (S4-1) approved.** D-6 (Codex attempt-folder contract, AM-6) before Codex runs | Architect / Eric |
 | 3f | 005B.3F.3E: authorize (or not) each manual Windows CI run after the Architect review, Grok Review 031 and the A-029-03 checklist (plan, remaining compute, payment method, budget with stop usage); before each run, confirm the workflow identity at the commit to be run (A-031-03); reassess billing if visibility changes (A-031-01); consider repository settings that make the owner control real (collaborators, rules for `main` and `.github/workflows`, Actions settings; F-3F3E-2); O-C5 (short temporary path) after the first run | Eric |
 | 3g | 005B.3F.3G: ~~one more manual CI run~~ **done** (run 2, `50692216350`, by Eric); A-032-02 cause confirmed and addressed by A-033-01 (option b' in 005B.3F.3H); F-3F3G-2 (preflight short-name check) still open | Architect / Eric |
@@ -204,20 +207,19 @@ containment integrity conditions; attempt accounting is preserved
 
 ## Next planned assignment
 
-**Next activity:** Architect review of 009B.
+**Next activity:** final Architect verification of PR #35 (010A.1). 010B is
+merged; 009C proceeds independently.
 
-**Recommended next assignment: 009C**, on Eric's PC: a read-only preview,
-then the single creation under S4-5
-([procedure](docs/milestones/009C-windows-creation-procedure.md)). The provider
-home corrections (010A) and the attempt lifecycle (010B) can run in the
-cloud at the same time, after 009B is merged, if assigned
-([scopes](docs/milestones/010A-010B-implementation-scopes.md)). The full sequence to a real Council is
-in [section 5 of the record](docs/milestones/009A-s3-closeout-and-s4-readiness.md#5-shortest-path-to-a-real-council).
+**Recommended next step after the merge and after 009C: 010C**, on Eric's PC: a
+read-only preview, then the single creation of Claude Code's home
+([procedure](docs/milestones/010C-windows-claude-home-procedure.md)). The full
+sequence to a real Council is in
+[section 5 of the 009A record](docs/milestones/009A-s3-closeout-and-s4-readiness.md#5-shortest-path-to-a-real-council).
 
 Unchanged limits: M0B is **NOT AUTHORIZED**. Creating the work root,
 initializing homes, installing providers, any provider command and
-sign-in each need their own authorization. ADR-005 and ADR-007 remain
-**Proposed**. Each Windows CI run needs Eric's authorization. The 20
+sign-in each need their own authorization. ADR-005 and ADR-007 are
+**Accepted**; acceptance authorizes no action by itself. Each Windows CI run needs Eric's authorization. The 20
 acknowledged `%TEMP%` entries stay untouched (O-L6). Open maintenance
 items that block nothing are listed in the
 [008G record, section 3](docs/reviews/M0B-prep/008G-native-run-evidence-record.md#3-findings-closed-by-this-run).

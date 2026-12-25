@@ -25,7 +25,7 @@ import { assessReadiness } from '../../src/readiness/assess.ts';
 import { NULL_PROBE, type SecurityPathResult, type SecurityProbeRequest } from '../../src/readiness/metadata-probe.ts';
 import { validateWorkRootOffline } from '../../src/readiness/work-root.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
-import {
+import { buildHomes, providersRootOf,
   buildWorkRoot,
   driveOf,
   fakeOpts,
@@ -244,7 +244,7 @@ test('R31 D: provider homes and the providers root are inspected only after the 
     assert.ok(!ops.some((o) => o.op === 'readdir' && o.path === home));
     assertOrdered(ops, [driveRegion(w), homesRegion(w)], answers);
   });
-  await t.test('a home whose attributes cannot be read: UNVERIFIED, a missing prerequisite (not BLOCKED), skipped by initialization', async () => {
+  await t.test('a home whose attributes cannot be read: UNVERIFIED, a missing prerequisite (not BLOCKED)', async () => {
     const w = fakeWindows('r31-d-unread');
     const root = prepareHomes(w);
     const home = path.join(root, 'codex');
@@ -253,8 +253,6 @@ test('R31 D: provider homes and the providers root are inspected only after the 
     assert.equal(pr.home.status, 'UNVERIFIED');
     assert.equal(pr.home.privacy.privacy, 'NOT_EVALUATED', 'unverified permission evidence never establishes success');
     assert.deepEqual(opsUnder(ops, home, false), [], 'not even its own lstat');
-    assert.ok(a.initPlan.steps.some((s) => s.provider === 'codex' && s.action === 'skip'));
-    assert.ok(!a.initPlan.steps.some((s) => s.provider === 'codex' && (s.action === 'create-file' || s.action === 'create-directory')));
     assertOrdered(ops, [driveRegion(w), homesRegion(w)], answers);
   });
   await t.test('the providers root\'s parent unreadable: every home UNVERIFIED, nothing beneath it', async () => {
@@ -265,7 +263,6 @@ test('R31 D: provider homes and the providers root are inspected only after the 
     assert.equal(a.environment.providersRoot.status, 'UNVERIFIED');
     for (const p of a.providers) assert.equal(p.home.status, 'UNVERIFIED');
     assert.deepEqual(opsUnder(ops, boardroom, false), []);
-    assert.ok(a.initPlan.blocked.length > 0 && !a.initPlan.steps.some((s) => s.action === 'create-file' || s.action === 'create-directory'));
   });
   await t.test('a home that is a real link (lstat and probe): INVALID, its target never touched', async () => {
     const w = fakeWindows('r31-d-link');
@@ -283,8 +280,7 @@ test('R31 D: provider homes and the providers root are inspected only after the 
     const w = fakeWindows('r31-d-keep');
     const a0 = await assessReadiness(fakeOpts(w));
     for (const p of a0.providers) assert.equal(p.home.status, 'ABSENT');
-    const { applyInitialization } = await import('../../src/readiness/homes.ts');
-    assert.equal(applyInitialization(a0.initPlan).failed, 0);
+    buildHomes(providersRootOf(w));
     const { a, ops, answers } = await run(w, {});
     for (const p of a.providers) assert.equal(p.home.status, 'INITIALIZED', p.provider);
     assert.ok(ops.some((o) => o.op === 'open' && o.path.endsWith('boardroom-home.json')), 'markers read through the verified read');

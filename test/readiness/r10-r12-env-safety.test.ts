@@ -92,11 +92,12 @@ test('R11 no genuine provider client is launched and readiness failures never in
     const { result, calls } = await withProcessRecorder(async () => {
       const codes = [];
       codes.push(await runReadiness(['--root', root, '--out', out], io, { env, platform: 'linux', homeDir: env.HOME }));
-      codes.push(await runReadiness(['--init', '--root', root], io, { env, platform: 'linux', homeDir: env.HOME }));
-      codes.push(await runReadiness(['--init', '--apply', '--root', root, '--out', out], io, { env, platform: 'linux', homeDir: env.HOME }));
+      codes.push(await runReadiness(['--init', '--provider', 'claude'], io, { env, platform: 'linux', homeDir: env.HOME }));
+      codes.push(await runReadiness(['--init', '--provider', 'claude', '--apply', '--confirm=0123456789abcdef', '--out', out], io, { env, platform: 'linux', homeDir: env.HOME, fingerprint: () => '0123456789abcdef' }));
       return codes;
     });
-    assert.deepEqual(result, [0, 0, 0]);
+    assert.deepEqual(result, [0, 3, 3], 'initialization is refused outside Windows');
+    assert.equal(fs.existsSync(root), false);
     assert.deepEqual(calls, [], 'no child_process function was called');
     assert.equal(fs.existsSync(marker), false, 'no stand-in executable ran (provider, npm, winget, git or powershell)');
   });
@@ -139,7 +140,6 @@ test('R11 no genuine provider client is launched and readiness failures never in
       assert.equal(p.readiness, 'UNAVAILABLE');
       assert.ok(p.nextActions.some((n) => /approv|D1/.test(n)));
     }
-    assert.ok(a.initPlan.steps.every((s) => ['create-directory', 'create-file', 'keep', 'skip'].includes(s.action)));
   });
 });
 
@@ -175,32 +175,16 @@ test('R12 reports are sanitized; initialization is explicit', async (t) => {
     assert.match(md, /%LOCALAPPDATA%[\\/]Boardroom[\\/]providers/);
     assert.match(md, /OPENAI_API_KEY/);
     assert.match(md, /NOT VERIFIED/);
-    const report = JSON.parse(json) as { selfCheck: { status: string }; summary: { readiness: string }[]; assessment: { providers: { authentication: string }[] }; initialization: { applied: boolean } };
+    const report = JSON.parse(json) as { selfCheck: { status: string }; summary: { readiness: string }[]; assessment: { providers: { authentication: string }[] }; initialization: null };
     assert.equal(report.selfCheck.status, 'PASS');
-    assert.equal(report.initialization.applied, false);
+    assert.equal(report.initialization, null);
     assert.ok(report.assessment.providers.every((p) => p.authentication === 'NOT_VERIFIED'));
   });
 
-  await t.test('--init alone is a preview that writes nothing', async () => {
-    lines.length = 0;
-    const before = fs.readdirSync(out).length;
-    assert.equal(await runReadiness(['--init'], io, deps), 0);
+  await t.test('--init needs one provider, --apply needs the fingerprint, --root is refused with --init', async () => {
+    for (const bad of [['--init'], ['--init', '--provider', 'all'], ['--provider', 'claude'], ['--init', '--provider', 'claude', '--provider', 'grok'], ['--init', '--provider', 'claude', '--apply'], ['--init', '--provider', 'claude', `--confirm=${'0'.repeat(16)}`], ['--init', '--provider', 'claude', '--apply', '--confirm=yes'], ['--init', '--provider', 'claude', '--root', w.root]]) {
+      assert.equal(await runReadiness(bad, io, deps), 1, bad.join(' '));
+    }
     assert.equal(fs.existsSync(path.join(w.localAppData, 'Boardroom')), false);
-    assert.equal(fs.readdirSync(out).length, before, 'no report written by the preview');
-    const text = lines.join('');
-    assert.match(text, /PREVIEW/);
-    assert.match(text, /create-file\s+<providers-root>[\\/]claude[\\/]settings\.json/);
-    assert.ok(!text.includes(w.root));
-  });
-
-  await t.test('--init --apply creates the homes and reports them', async () => {
-    lines.length = 0;
-    assert.equal(await runReadiness(['--init', '--apply', '--out', out], io, deps), 0);
-    for (const p of READINESS_PROVIDERS) assert.ok(fs.existsSync(path.join(root, p)));
-    const latest = fs.readdirSync(out).filter((f) => f.endsWith('.json')).sort().at(-1)!;
-    const report = JSON.parse(fs.readFileSync(path.join(out, latest), 'utf8')) as { initialization: { applied: boolean; result: { failed: number } }; assessment: { providers: { home: { status: string } }[] } };
-    assert.equal(report.initialization.applied, true);
-    assert.equal(report.initialization.result.failed, 0);
-    assert.ok(report.assessment.providers.every((p) => p.home.status === 'INITIALIZED'));
   });
 });

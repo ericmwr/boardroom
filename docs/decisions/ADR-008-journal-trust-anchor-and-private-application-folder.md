@@ -6,6 +6,11 @@
 - **Related:** [ADR-007](ADR-007-runtime-work-root-and-attempt-isolation.md) (runtime work root; still **Proposed**), [ADR-005](ADR-005-dedicated-provider-homes.md) (provider homes; still **Proposed**)
 - **Amends:** contract J of the [005B.3A proposal](../milestones/005B.3A-S3-architecture-proposal.md), section 6.2
 
+> **010A note (2026-12-25).** Eric accepted ADR-007 together with this record,
+> and ADR-005 (E-11). Where the text here calls them Proposed, that is history.
+> The provider homes now require the private application folder of S4-2 and
+> never create it.
+
 ## Context
 
 Boardroom proves that it created the runtime work root with a journal in

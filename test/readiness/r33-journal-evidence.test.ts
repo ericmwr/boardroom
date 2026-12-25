@@ -11,11 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { assessReadiness, workRootActions } from '../../src/readiness/assess.ts';
+import { FakeLockRegistry } from '../../src/workroot/writer-lock.ts';
 import { operatorMessage, type Classification, type Finding } from '../../src/workroot/replay.ts';
 import { readinessSelfCheck } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
 import { readiness, readinessOptions, ROOT_ID, world } from '../s3/support/integration-world.ts';
-import { ANTHROPIC_VALID, bindDrive, buildWorkRoot, fakeOpts, installFakeClaudeNpm, mockProbe, REPARSE, SDDL_A, SID, securityFixture, syntheticEvidence, tempDir, withFsRecorder, WORK_ROOT } from './helpers.ts';
+import { ANTHROPIC_VALID, bindDrive, buildWorkRoot, fakeOpts, installFakeClaudeNpm, mockProbe, REPARSE, SDDL_A, SDDL_B, SID, securityFixture, syntheticEvidence, tempDir, withFsRecorder, WORK_ROOT } from './helpers.ts';
 
 /** Records every file-system call that could change anything (the calls still happen). */
 async function withWriteSpy<T>(fn: () => Promise<T>): Promise<{ result: T; writes: string[] }> {
@@ -153,7 +154,7 @@ test('S3-L33: schema 5 report with a TRUSTED journal and an OK root: sanitized, 
   const md = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.md'))!), 'utf8');
   const jsonText = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.json'))!), 'utf8');
   const json = JSON.parse(jsonText) as { schemaVersion: number; selfCheck: { status: string; findings: string[] }; assessment: { environment: { workRoot: { status: string; ownershipEvidence: string }; workRootJournal: { trust: string; rootIdPrefix: string; recordCount: number; recovery: { r: string } } } } };
-  assert.equal(json.schemaVersion, 6);
+  assert.equal(json.schemaVersion, 7);
   assert.equal(json.selfCheck.status, 'PASS', json.selfCheck.findings.join(', '));
   const wr = json.assessment.environment.workRoot;
   const j = json.assessment.environment.workRootJournal;
@@ -182,15 +183,14 @@ test('S3-L34: --init preview and --init --apply leave the journal and the work r
   const bytes = fs.readFileSync(x.loc.file);
   const st = fs.lstatSync(x.loc.file, { bigint: true });
   const rootEntries = fs.readdirSync(x.drive.hostOf(WORK_ROOT)).sort();
-  for (const args of [['--init'], ['--init', '--apply']]) {
-    const out = tempDir('r33-l34-out');
+  const locks = new FakeLockRegistry();
+  const paths = { [x.loc.folders[0]!]: { sddl: SDDL_A }, [x.loc.folders[1]!]: { sddl: SDDL_B } };
+  for (const args of [[], ['--apply', '--confirm=0123456789abcdef']]) {
     const lines: string[] = [];
     const io = { stdout: (t: string) => lines.push(t), stderr: (t: string) => lines.push(t) };
-    const deps = { env: x.w.env, platform: 'win32' as const, homeDir: x.w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID, null, securityFixture()), x.drive), workRootIo: x.drive, journalWriterPresence: async () => ({ kind: 'none' as const }) };
-    assert.equal(await runReadiness([...args, '--work-root', WORK_ROOT, '--out', out], io, deps), 0);
-    const planText = args.length === 1 ? lines.join('') : fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.endsWith('.json'))!), 'utf8');
-    assert.doesNotMatch(planText, /create-(directory|file)\s+\S*([\\/]state\b|work-root\.jsonl)/, 'no journal step in the plan');
-    assert.match(lines.join(''), /never created by initialization|Initialization requested/);
+    const deps = { env: x.w.env, platform: 'win32' as const, homeDir: x.w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID, null, securityFixture({ paths })), x.drive), workRootIo: x.drive, journalWriterPresence: async () => ({ kind: 'none' as const }), homeInit: { lock: () => locks.provider('writer'), realpath: (p: string) => p }, fingerprint: () => '0123456789abcdef' };
+    assert.equal(await runReadiness(['--init', '--provider', 'claude', ...args, '--work-root', WORK_ROOT, '--out', tempDir('r33-l34-out')], io, deps), 0, lines.join(''));
+    assert.match(lines.join(''), /never created by initialization/);
     assert.deepEqual(fs.readFileSync(x.loc.file), bytes);
     const now = fs.lstatSync(x.loc.file, { bigint: true });
     assert.deepEqual([now.ino, now.size, now.mtimeNs], [st.ino, st.size, st.mtimeNs]);

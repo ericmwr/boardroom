@@ -112,11 +112,11 @@ test('R25 --root sets only the providers root (RW-L03)', async () => {
   const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: mockProbe(() => ANTHROPIC_VALID, null, null), workRootIo: driveOf(w) };
   assert.equal(await runReadiness(['--root', altRoot, '--out', outA], io, deps), 0);
   assert.equal(await runReadiness(['--root', altRoot, '--work-root', WORK_ROOT, '--out', outB], io, deps), 0);
-  const read = (d: string) => JSON.parse(fs.readFileSync(path.join(d, fs.readdirSync(d).find((f) => f.endsWith('.json'))!), 'utf8')) as { assessment: { initPlan: { root: { path: string } }; environment: { workRoot: { status: string; path: string | null } } } };
+  const read = (d: string) => JSON.parse(fs.readFileSync(path.join(d, fs.readdirSync(d).find((f) => f.endsWith('.json'))!), 'utf8')) as { assessment: { environment: { providersRoot: { path: string }; workRoot: { status: string; path: string | null } } } };
   const a = read(outA);
   const b = read(outB);
   assert.equal(a.assessment.environment.workRoot.status, 'NOT_CONFIGURED', '--root alone never configures a work root');
-  assert.equal(a.assessment.initPlan.root.path, b.assessment.initPlan.root.path, 'the providers root is the same with or without --work-root');
+  assert.equal(a.assessment.environment.providersRoot.path, b.assessment.environment.providersRoot.path, 'the providers root is the same with or without --work-root');
   assert.equal(b.assessment.environment.workRoot.path, '<work-root>');
   // The mock probe answers no security section here, so Windows-only checks stay open.
   assert.equal(b.assessment.environment.workRoot.status, 'UNCERTAIN');

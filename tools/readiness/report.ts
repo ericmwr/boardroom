@@ -19,18 +19,22 @@
  * Schema 6 (009B) removes the advisory S4 preview that schema 5 (009A) had
  * added: its rules are contract J itself now, and the creation preview
  * belongs to `npm run workroot`. Every schema 4 field is unchanged.
+ *
+ * Schema 7 (010A) removes the initialization plan and its results
+ * (initPlan, initialization.applied/result); initialization is null, or what
+ * one confirmed run created and whether this assessment confirms it.
  */
 import { redact } from '../../src/m0/redact.ts';
 import { listNames } from '../../src/readiness/assess.ts';
 import type { EnvView } from '../../src/readiness/env-access.ts';
 import { LAUNCH_REQUIREMENTS, shortHash, TEMPLATES } from '../../src/readiness/templates.ts';
-import { READINESS_PROVIDERS, type Fact, type InitResult, type ReadinessAssessment } from '../../src/readiness/types.ts';
+import { READINESS_PROVIDERS, type Fact, type ReadinessAssessment, type ReadinessProvider } from '../../src/readiness/types.ts';
 import { selfCheck } from '../diagnostics/report.ts';
 
-export const READINESS_SCHEMA_VERSION = 6;
+export const READINESS_SCHEMA_VERSION = 7;
 export const READINESS_TOOL_NAME = 'boardroom-provider-readiness';
-export const READINESS_TOOL_VERSION = '0.6.0';
-export const READINESS_ASSIGNMENT_ID = '009B';
+export const READINESS_TOOL_VERSION = '0.7.0';
+export const READINESS_ASSIGNMENT_ID = '010A';
 
 /**
  * Fields never written to a report: full SHA-256 values (reports carry the
@@ -47,6 +51,14 @@ export const READINESS_ASSIGNMENT_ID = '009B';
  */
 export const OMITTED_REPORT_KEYS: ReadonlySet<string> = new Set(['sha256', 'preconditions', 'canonical']);
 
+/** What one confirmed run created, by fixed object labels (never a path). */
+export interface InitializationReport {
+  provider: ReadinessProvider;
+  created: readonly string[];
+  /** The complete assessment in this report found the home INITIALIZED and its permissions PRIVATE. */
+  confirmed: boolean;
+}
+
 export interface ReadinessReport {
   schemaVersion: number;
   tool: string;
@@ -62,7 +74,8 @@ export interface ReadinessReport {
   summary: { provider: string; readiness: string; executable: string; signature: string; identity: string; version: string; home: string; homePermissions: string; billingEnvironment: string; workRoot: string; isolation: string; executionAuthorized: false }[];
   assessment: ReadinessAssessment;
   templates: { provider: string; id: string; fileName: string; bytes: number; contentHash: string }[];
-  initialization: { applied: boolean; result: InitResult | null };
+  /** Only after --init --apply created something (010A). */
+  initialization: InitializationReport | null;
   selfCheck: { status: 'PASS' | 'FAIL'; findings: string[] };
 }
 
@@ -313,18 +326,10 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
   if (env.envFindings.length === 0) L.push('No credential, routing, provider-specific or proxy variable names are set.');
   for (const e of env.envFindings) L.push(`- ${e.name} (${e.category}${e.provider !== null ? `, ${e.provider}` : ''}): ${e.effect}`);
 
-  L.push('', '## Proposed file-system changes (preview)', '');
-  L.push(r.initialization.applied ? 'Initialization was explicitly requested; results follow the plan.' : 'Nothing below has been done. Initialization runs only with --init --apply, and only when separately authorized.');
-  L.push('');
-  if (a.initPlan.steps.length === 0) L.push('No steps.');
-  for (const s of a.initPlan.steps) L.push(`- ${s.action}: ${s.path}${s.bytes !== undefined ? ` (${s.bytes} bytes, hash ${s.contentHash}, template ${s.template})` : ''} — ${s.reason}`);
-  for (const b of a.initPlan.blocked) L.push(`- blocked (${b.provider ?? 'root'}): ${b.reason}`);
-  if (r.initialization.result !== null) {
-    L.push('', '## Initialization results', '');
-    L.push(`Revalidation before writing: ${r.initialization.result.preflight.ok ? 'passed' : 'FAILED — nothing was written'}`);
-    for (const pr of r.initialization.result.preflight.problems) L.push(`- changed: ${pr}`);
-    for (const s of r.initialization.result.steps) L.push(`- ${s.outcome}: ${s.action} ${s.path} — ${s.detail}`);
-    L.push('', `Created: ${r.initialization.result.created}; failed: ${r.initialization.result.failed}. Nothing was overwritten or deleted.`);
+  if (r.initialization !== null) {
+    L.push('', '## Provider-home initialization', '');
+    L.push(`Provider: ${r.initialization.provider}. Confirmed by this assessment: ${r.initialization.confirmed ? 'yes' : 'NO'}. Nothing existing was overwritten, changed or deleted.`, '');
+    for (const c of r.initialization.created) L.push(`- created: ${c}`);
   }
   L.push('', '## Isolation templates', '', '| Provider | Template | File | Bytes | Hash |', '|---|---|---|---|---|');
   for (const t of r.templates) L.push(`| ${t.provider} | ${t.id} | ${t.fileName} | ${t.bytes} | ${t.contentHash} |`);
