@@ -18,9 +18,9 @@ import type { SessionBlock } from './session.ts';
  */
 export const SCHEMA_VERSION = 3;
 export const TOOL_NAME = 'boardroom-m0a-diagnostics';
-export const TOOL_VERSION = '0.5.0';
+export const TOOL_VERSION = '0.5.1';
 /** The assignment whose code produced the report. Update with every assignment that changes the harness or the tools. */
-export const ASSIGNMENT_ID = '004A.3';
+export const ASSIGNMENT_ID = '010B';
 
 export interface DiagnosticReport {
   schemaVersion: number;

@@ -130,3 +130,19 @@ export function buildChildEnv(options: ChildEnvOptions): ChildEnvPlan {
   droppedNames.sort();
   return { env, passedNames, droppedNames, addedNames };
 }
+
+const TEMP_NAMES: readonly string[] = ['TEMP', 'TMP', 'TMPDIR'];
+
+/**
+ * The same plan with the attempt's own temporary folder (AM-5, 010B). Every
+ * spelling of the parent's TEMP, TMP and TMPDIR is removed; TEMP and TMP are
+ * always set, so Windows process creation adds no inherited TEMP
+ * (WINDOWS_RUNTIME_ADDED_NAMES), and TMPDIR only where the plan had one.
+ */
+export function withAttemptTemp(plan: ChildEnvPlan, tempDir: string): ChildEnvPlan {
+  const isTemp = (n: string): boolean => TEMP_NAMES.includes(n.toUpperCase());
+  const env = Object.fromEntries(Object.entries(plan.env).filter(([n]) => !isTemp(n)));
+  const set = Object.keys(plan.env).some((n) => n.toUpperCase() === 'TMPDIR') ? TEMP_NAMES : TEMP_NAMES.slice(0, 2);
+  for (const n of set) env[n] = tempDir;
+  return { env, passedNames: plan.passedNames.filter((n) => !isTemp(n)), droppedNames: plan.droppedNames, addedNames: [...plan.addedNames.filter((n) => !isTemp(n)), ...set] };
+}

@@ -201,8 +201,8 @@ test('npm scripts and suites: nothing but native:s3 reaches test/native-s3; no i
   }
   assert.deepEqual(
     SUITES.map((x) => x.args.at(-1)),
-    ['test/m0a/*.test.ts', 'test/readiness/*.test.ts', 'test/s3/*.test.ts', 'test/ci/*.test.ts'],
-    'test:all runs exactly the four *.test.ts globs (005B.3F.3E added the CI workflow static suite)',
+    ['test/m0a/*.test.ts', 'test/readiness/*.test.ts', 'test/s3/*.test.ts', 'test/ci/*.test.ts', 'test/attempts/*.test.ts'],
+    'test:all runs exactly these *.test.ts globs (005B.3F.3E added the CI workflow static suite, 010B the attempt-folder suite)',
   );
   for (const x of SUITES) assert.doesNotMatch(x.args.join(' '), /native/, x.name);
   // Every test glob is a *.test.ts glob of its own folder; test/native-s3 holds no *.test.ts file.
