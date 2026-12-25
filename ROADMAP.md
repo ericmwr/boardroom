@@ -86,7 +86,7 @@ Accepted) in steps, each separately authorized:
 | S2 | Read-only validation, `--work-root` | Accepted, verified on Windows (005B.2B to 005B.2H) |
 | S3 | Creation helper, journal and native fixture tests | **Accepted 2026-12-24** (005B.3A to 008G) |
 | S4 | The real work root on Eric's PC | Implemented and merged (009B); creation (009C) needs S4-5 |
-| S5 | Attempt folders and containment | Assigned as 010B ([scope](docs/milestones/010A-010B-implementation-scopes.md)); E-5, E-6 and AM-5 approved |
+| S5 | Attempt folders and containment | Implemented in the cloud and merged (010B, `d818555`, [record](docs/milestones/010B-attempt-isolation-implementation-record.md)); Windows verification open; 011A not started |
 | Homes | Dedicated provider homes, Claude Code first | Implemented in 010A (in review); creation on the PC is [010C](docs/milestones/010C-windows-claude-home-procedure.md), not authorized |
 | S6 | Integration evidence | Not started |
 

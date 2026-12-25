@@ -8,11 +8,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Assignment 010A: production provider-home initialization (new PR, from `455b60f`)
+### Assignment 010A.1: final correction to PR #35 (Architect Review 046)
+
+- **A-046-01:** adding a line to the creation record is now preceded by its own
+  complete check: both link detections, identities, permissions and the exact
+  record contents. Only the object this run has just created may be without a
+  line. The identity check on the opened record file stays.
+- 15 new regression cases in R38. No new refusal code, dependency or native change.
+- `main` merged after 010B; its text added to the shared documents.
+
+### Assignment 010B: attempt isolation and process containment (PR #36, merged `d818555`)
+
+- Each attempt can run in its own private folder with its own `TEMP`/`TMP`;
+  complete inventory before an object-by-object removal; quarantine and restart
+  rules of ADR-007 ([record](docs/milestones/010B-attempt-isolation-implementation-record.md)).
+- New suite `npm run test:attempts`, the fifth part of `test:all`. Simulated
+  Windows parts only; the application does not use it yet.
+
+### Assignment 010A: production provider-home initialization (PR #35, from `455b60f`)
 
 - **Owner decisions approved by Eric** (2026-12-25): E-11 (ADR-005 Accepted),
   10A-1, E-5, E-6, AM-5, and ADR-007 (Accepted with ADR-008).
-- **A-020-01 closed in code.** Before every single write, the whole chain and
+- **A-020-01 closed in code** (completed in 010A.1). Before every single write, the whole chain and
   every object made so far are checked again with both link detections.
 - Initialization needs the existing private `Boardroom\` folder and never
   creates, adopts or repairs it.

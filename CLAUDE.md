@@ -142,7 +142,8 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run diagnostics` | Offline diagnostic utility; sanitized Markdown and JSON reports in `diagnostics-output/` (git-ignored) |
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
-| `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`), S3 suite (`npm run test:s3`, since 005B.3B) and CI workflow static suite (`npm run test:ci`, since 005B.3F.3E); all always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
+| `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`), S3 suite (`npm run test:s3`, since 005B.3B), CI workflow static suite (`npm run test:ci`, since 005B.3F.3E) and attempt-folder suite (`npm run test:attempts`, since 010B); all five always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
+| `npm run test:attempts` | Attempt-folder suite (010B, AT-01 to AT-43); simulated Windows parts, fake launcher and fake provider; part of `test:all` |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B, 010A): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 7: work-root journal section since 005B.3D, amended contract J since 009B, one-provider initialization since 010A) in `diagnostics-output/`. Never runs a provider. `-- --init --provider <p>` previews one provider home (console only); `-- --init --provider <p> --apply --confirm=<fingerprint>` creates it and is **not authorized** on Eric's PC ([010C procedure](docs/milestones/010C-windows-claude-home-procedure.md)) |
 | `npm run workroot -- --work-root <path>` | S4 (009B): read-only preview of the runtime work root's creation. `--create --confirm=<fingerprint>` creates it once and is **not authorized** (S4-5). Console output only; never a provider |
 | `npm run test:readiness` | Readiness regression suite R01 to R38 (synthetic fixtures; R15, the R22 junction tests and R30 native fixtures run only on Windows; R31 records the file-system operation order; R32 covers fixture path classification and safe fixture removal; R33 the work-root journal evidence, 005B.3D; R34 the Windows CI Run 1 regressions, 005B.3F.3G; R35 the CI Run 2 numeric SID regressions, 005B.3F.3H; R36 the Review 033 regressions, 005B.3F.3H.1; R37 the amended contract J on the profile chain, 009B; R38 the provider-home initialization, 010A) |
@@ -188,19 +189,31 @@ Provider-home initialization rules (010A; E-11, 10A-1):
 `src/readiness/home-init.ts` is the only code that creates provider homes, one
 provider per run, in the default location only, and only below an existing
 `Boardroom\` folder that meets contract A; it never creates, adopts or repairs
-that folder. Every write follows a complete fresh `observe()` (one new probe run,
+that folder. Every write, each record line included (A-046-01), follows a complete
+fresh `observe()` (one new probe run,
 both detections root to leaf, contract J, contract A, record, identities,
 inherited permissions, entries, content); never shorten it to the parent only,
 never reuse an earlier probe answer. An object is Boardroom's only through its
-line in `provider-homes.jsonl` (`home-record.ts`), appended right after its
-exclusive creation; an unrecorded, changed, replaced or missing one is refused,
-never adopted, recreated or repaired. It shares the work-root writer lock. A new
+line in `provider-homes.jsonl` (`home-record.ts`), appended after its exclusive
+creation and one more complete check. In that check only the object just created
+by this run passes without a line, as `pending`, by its own identity and content;
+never widen that, and keep the identity check on the opened record file. Any
+other unrecorded, changed, replaced or missing one is refused, never adopted, recreated or repaired. It shares the work-root writer lock. A new
 refusal gets a code and sentence in `HOME_INIT_REFUSALS` and a test in R38 (the
 last R38 test fails otherwise). A new entry in `Boardroom\` must be added to
 `APP_ENTRIES`. A template change makes existing homes refuse
 (`content-changed`): plan it before 010C or with a migration. `homeInit` and
 `fingerprint` in `RunDeps` are for tests only. Creating the real home (010C),
 sign-in and provider starts are separate authorizations.
+
+Attempt-folder rules (010B, `src/attempts/`): any launch outside the M0A
+tests and diagnostics supplies `isolation`; only `root.ts` reaches the file
+system, with single `lstat`, `readdir`, `mkdir`, `unlink` and `rmdir` calls;
+never add recursion, a retry, or an attribute, permission or rename call; a
+folder is removed only after settled processes, a complete inventory and
+unchanged identities; journal each step before the next; never release a
+reply before a durable `eligibility: true`; reasons are fixed codes, never a
+name or path. Cloud results never prove Windows behaviour.
 
 Runtime work root rules (ADR-007, Accepted 2026-12-25 with E-5, E-6 and AM-5; TA-1 (S1) and read-only
 validation (S2, 005B.2B) implemented): the work root comes only from

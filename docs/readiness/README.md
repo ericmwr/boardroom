@@ -196,7 +196,7 @@ completed offline, and `COMPLETE_OFFLINE` never means authorized to run.
 
 ## 5. Dedicated provider homes
 
-Decision record: [ADR-005](../decisions/ADR-005-dedicated-provider-homes.md) (Proposed).
+Decision record: [ADR-005](../decisions/ADR-005-dedicated-provider-homes.md) (Accepted).
 
 Default root: `%LOCALAPPDATA%\Boardroom\providers`, with one folder per
 provider:
@@ -252,15 +252,17 @@ Grok Build: marker 495 `068fe0f2d10c7a4e`, `config.toml` 838
 `748c95cb3095f732`. Content comes from the reviewed templates only; no personal
 file is opened or copied.
 
-**Before every single write**, everything is read again: session, attributes
+**Before every single write**, lines of the creation record included (010A.1),
+everything is read again: session, attributes
 and permissions by the Windows probe, then Node's own check from the drive root
 to the last object; the permission rules of ADR-008 for the folders above and
 the exact private form for the Boardroom folder; and for each object already
 created its type, identity, inherited permissions, entries and content. So
-every object is verified before the next one is made. This closes A-020-01.
+every object is verified before it is recorded and before the next one is made;
+only the object this run has just created may be without a line then. This closes A-020-01.
 
-**The creation record** gets one line with the new object's identity right
-after each creation. Only recorded objects are ever continued from:
+**The creation record** gets one line with the new object's identity
+after each creation and that check. Only recorded objects are ever continued from:
 
 | Situation | Result |
 |---|---|

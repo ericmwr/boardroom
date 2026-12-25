@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-25 (Assignment 010A)
+Last updated: 2026-12-25 (Assignment 010A.1)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,11 +23,11 @@ of every assignment.
 |---|---|
 | Development phase | **M0B preparation, step S4** (creation of the real work root), after S3 acceptance. The M1 engine and the M3 browser application are on `main` with simulated providers only; no live provider integration yet |
 | Current milestone | **M0A: accepted and closed** (PR #4, `1f3a892`). **M1: accepted and merged** (PR #27, `2e30fe7`). **M3: merged** (PR #28, `2b831a8`). **M0B preparation: S1, S2 and S3 accepted; S4-1 to S4-4 approved by Eric (2026-12-24) and implemented in 009B (PR #34, `455b60f`); the preview and creation on the PC (009C, decision S4-5) are conducted by Eric and the Architect, and no result is recorded here yet.** M0B itself is not authorized; M2 not started |
-| Current assignment | **010A: production provider-home initialization** (branch `claude/project-thread-j9nmhq`, base `455b60f`): hardened one-provider initialization, A-020-01 closed in code, six owner decisions recorded, recovery procedure corrected ([record](docs/milestones/010A-provider-home-initialization-record.md)). Cloud and simulated evidence only. **Stopped for Architect review; not merged.** In parallel, not part of this branch: 010B (attempt lifecycle, cloud) and 009C (Eric's PC). Previous: 009B (PR #34, merged `455b60f`) |
+| Current assignment | **010A.1: final correction to provider-home initialization** (PR #35, branch `claude/project-thread-j9nmhq`, base `455b60f`): hardened one-provider initialization, A-020-01 closed in code, six owner decisions recorded, recovery procedure corrected ([record](docs/milestones/010A-provider-home-initialization-record.md)). Architect Review 046 accepted the creation record, the interruption policy, the refusal to rewrite changed files and Claude-only initialization; A-046-01 (complete check again before every record line) is corrected in 010A.1. `main` with 010B is merged into the branch. Cloud and simulated evidence only. **Stopped for final Architect verification; not merged.** Separate: 009C (Eric's PC). Previous: 010B (PR #36, merged `d818555`) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
-| Code in the repository | On `main`: M0A harness (`src/m0/`, `test/m0a/`), diagnostics (`tools/diagnostics/`), containment launcher (`native/win-job-launcher/`), readiness diagnostic (`src/readiness/`, `tools/readiness/`, `test/readiness/`), S3 journal, writer and helper (`src/workroot/`, `native/win-workroot-helper/`, `test/s3/`; creation only through `npm run workroot`), S3 native suite (`test/native-s3/`, `tools/native-s3/`), read-only W10 diagnostic (`tools/recovery-w10/`, finished), Windows CI policy tests (`test/ci/`), M1 engine (`src/app/`, `test/app/`), M3 server and browser client (`src/server/`, `web/`, `test/web/`, `test/e2e/`). Simulated providers only. On the 010A branch: `src/readiness/home-init.ts`, `home-record.ts`, `inherited-file.ts` |
+| Code in the repository | On `main`: M0A harness (`src/m0/`, `test/m0a/`), diagnostics (`tools/diagnostics/`), containment launcher (`native/win-job-launcher/`), readiness diagnostic (`src/readiness/`, `tools/readiness/`, `test/readiness/`), S3 journal, writer and helper (`src/workroot/`, `native/win-workroot-helper/`, `test/s3/`; creation only through `npm run workroot`), S3 native suite (`test/native-s3/`, `tools/native-s3/`), read-only W10 diagnostic (`tools/recovery-w10/`, finished), Windows CI policy tests (`test/ci/`), M1 engine (`src/app/`, `test/app/`), M3 server and browser client (`src/server/`, `web/`, `test/web/`, `test/e2e/`). attempt folders (`src/attempts/`, `test/attempts/`; not used by the application yet). Simulated providers only. On the 010A branch: `src/readiness/home-init.ts`, `home-record.ts`, `inherited-file.ts` |
 | M0B live provider verification | **NOT AUTHORIZED** |
 
 Note on Boardroom-v0.3.md: its header still reads "Pending baseline
@@ -107,7 +107,9 @@ on purpose (decision D10), and this file records the approval.
 | 008G | Final native Windows run on `6acb6f4` (`9886459f6387c6f2`; reports inspected by the Architect) | A, C1, stage C (4 cases), stage D `D-20261224T102124Z` (17 cases, exit 0) and stage E PASS; stage B carried forward from 008B; nothing left. D-7 and D-8 consumed. **Eric accepted S3** ([record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md)) |
 | 009A | S3 acceptance closeout and S4 readiness preparation (PR #33, merged `99fd5d6`) | S3 accepted in all status documents; advisory S4 preview; decisions S4-1 to S4-5; forward plan ([record](docs/milestones/009A-s3-closeout-and-s4-readiness.md)). Accepted by merge; S4-1 to S4-4 approved |
 | 009B | Production work-root creation, S4 (new PR, cloud only) | Contract J amended (S4-1), private `Boardroom\` folder (S4-2), `npm run workroot`, manual recovery (S4-4), [009C procedure](docs/milestones/009C-windows-creation-procedure.md), [010A and 010B scopes](docs/milestones/010A-010B-implementation-scopes.md) ([record](docs/milestones/009B-s4-activation-record.md)). **Merged by Eric with PR #34 on 2026-12-25 (`455b60f`)** |
-| 010A | Production provider-home initialization (new PR, cloud only) | One provider per run below the existing private `Boardroom\` folder; full re-check with both detections before every write; creation record; 30 refusal codes; Architect Review 045 recovery correction; decisions E-11, 10A-1, E-5, E-6, AM-5 and ADR-007 recorded; fingerprint `8f4a515ad3c63ab5` ([record](docs/milestones/010A-provider-home-initialization-record.md), [010C procedure](docs/milestones/010C-windows-claude-home-procedure.md)). Stopped for Architect review |
+| 010A | Production provider-home initialization (new PR, cloud only) | One provider per run below the existing private `Boardroom\` folder; full re-check with both detections before every write; creation record; 30 refusal codes; Architect Review 045 recovery correction; decisions E-11, 10A-1, E-5, E-6, AM-5 and ADR-007 recorded; delivered on fingerprint `8f4a515ad3c63ab5` ([record](docs/milestones/010A-provider-home-initialization-record.md), [010C procedure](docs/milestones/010C-windows-claude-home-procedure.md)). Architect Review 046: accepted except A-046-01 |
+| 010A.1 | Final correction to PR #35 (cloud only) | A-046-01: complete check with both detections also between an object's creation and its record line; 15 new regression cases; merged with `main` after 010B; fingerprint `6944d8b9c7077490`. Stopped for final Architect verification |
+| 010B | Attempt isolation and process containment (cloud only) | Private folder and `TEMP` per attempt, complete inventory before removal, quarantine and restart rules, simulated Windows parts only; Windows verification open, 011A not started ([record](docs/milestones/010B-attempt-isolation-implementation-record.md)). **Merged by Eric with PR #36 on 2026-12-25 (`d818555`)** |
 | 005B.3F.3E.1 | Review 031 corrections (same PR #19) | Public development recorded (A-031-01); run name from `github.sha` only and expression placement enforced (A-031-02, CI-11s); workflow identity and Git blob SHA-256 convention (A-031-03); Review 031 record. Stopped for final Architect review; no workflow run |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
@@ -205,8 +207,8 @@ containment integrity conditions; attempt accounting is preserved
 
 ## Next planned assignment
 
-**Next activity:** Architect review of 010A. 010B and 009C proceed
-independently.
+**Next activity:** final Architect verification of PR #35 (010A.1). 010B is
+merged; 009C proceeds independently.
 
 **Recommended next step after the merge and after 009C: 010C**, on Eric's PC: a
 read-only preview, then the single creation of Claude Code's home
