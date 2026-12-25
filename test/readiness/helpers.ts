@@ -16,6 +16,8 @@ import { type FileProbeResult, type MetadataProbe, type SecurityPathResult, type
 import type { WorkRootIo, WorkRootOwnershipEvidence } from '../../src/readiness/work-root.ts';
 import { NATIVE_VERIFIED_BYTES_IO, NATIVE_VERIFIED_READ_IO, type FsGuard } from '../../src/readiness/fs-guard.ts';
 import { homesGuard } from '../../src/readiness/homes.ts';
+import { HOME_MARKER_FILE, markerContent, TEMPLATES } from '../../src/readiness/templates.ts';
+import { READINESS_PROVIDERS, type ReadinessProvider } from '../../src/readiness/types.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, '..', '..');
@@ -154,6 +156,22 @@ export function fakeWindows(prefix: string, extraEnv: Record<string, string> = {
   };
   return { root, profile, appData, localAppData, npmPrefix, systemRoot, env };
 }
+
+/**
+ * Fixture setup only (010A): complete dedicated homes below a providers root,
+ * written directly. It says nothing about the initialization, which the r38
+ * tests cover; inspection tests need homes that merely exist.
+ */
+export function buildHomes(root: string, providers: readonly ReadinessProvider[] = READINESS_PROVIDERS): string {
+  for (const p of providers) {
+    writeFile(path.join(root, p, HOME_MARKER_FILE), markerContent(p));
+    for (const t of TEMPLATES[p]) writeFile(path.join(root, p, t.fileName), t.content);
+  }
+  return root;
+}
+
+/** The default providers root of a fake Windows profile. */
+export const providersRootOf = (w: FakeWindows): string => path.join(w.localAppData, 'Boardroom', 'providers');
 
 /** Claude installed through npm, as observed on Eric's PC (paths built from the fake roots). */
 export function installFakeClaudeNpm(w: FakeWindows, version = '2.1.322'): string {

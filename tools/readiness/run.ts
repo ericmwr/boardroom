@@ -1,20 +1,23 @@
 /**
  * Boardroom offline provider-readiness diagnostic (Assignments 004B, 004B.2,
- * 005B.2B).
+ * 005B.2B) and provider-home initialization (010A).
  *
- *   node tools/readiness/run.ts                 read-only discovery; writes sanitized reports
- *   node tools/readiness/run.ts --init          preview of the proposed file-system changes; writes nothing
- *   node tools/readiness/run.ts --init --apply  create the absent Boardroom-owned provider homes and
- *                                               isolation files (never overwrites; separately authorized)
+ *   npm run readiness                                read-only discovery; writes sanitized reports
+ *   npm run readiness -- --init --provider <p>       preview: checks everything and shows what would be
+ *                                                    created for this one provider; writes nothing at all
+ *   npm run readiness -- --init --provider <p> --apply --confirm=<fingerprint>
+ *                                                    creates that provider's home once, then confirms it by a
+ *                                                    complete readiness report (separately authorized)
  *
  * Options:
  *   --exe <provider>=<absolute path>   explicit native executable (provider: codex, claude, grok)
  *   --root <absolute path>             providers root instead of %LOCALAPPDATA%\Boardroom\providers
- *                                      (holds the dedicated homes only; it never decides where providers run)
+ *                                      (holds the dedicated homes only; it never decides where providers run).
+ *                                      Discovery only: homes are initialized in the default location only
  *   --work-root <absolute path>        runtime work root to validate, read-only (ADR-007, step S2). No
  *                                      default, no environment variable: without it the work root is
  *                                      NOT_CONFIGURED. Never created, changed or adopted by this tool,
- *                                      including by --init --apply.
+ *                                      including by --init.
  *   --out <absolute path>              report folder instead of diagnostics-output/
  *   --help
  *
@@ -27,21 +30,24 @@
  * attributes and access lists of the work root's folders and the dedicated
  * homes, the work root's volume type and the current token's SIDs.
  *
- * Exit codes: 0 = done (read the report); 1 = usage error or failure;
- * 2 = reports withheld because the self-check found sensitive content.
+ * Exit codes: 0 = done (read the report); 1 = usage error or failure, or an
+ * initialization that started and did not finish or was not confirmed;
+ * 2 = output withheld because the self-check found sensitive content;
+ * 3 = initialization refused, nothing was created.
  */
 import type { Presence } from '../../src/workroot/writer-lock.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assessReadiness, refreshHomes, type ReadinessOptions } from '../../src/readiness/assess.ts';
+import { assessReadiness, type ReadinessOptions } from '../../src/readiness/assess.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
-import { applyInitialization } from '../../src/readiness/homes.ts';
+import { applyHomeInit, HOME_INIT_REFUSALS, type HomeInitHooks, type HomeInitInputs, type HomeInitPreview, type HomeInitRefusal, previewHomeInit } from '../../src/readiness/home-init.ts';
+import { providersRootLocation } from '../../src/readiness/homes.ts';
 import { createWindowsProbe, NULL_PROBE, type MetadataProbe } from '../../src/readiness/metadata-probe.ts';
-import type { InitResult, ReadinessProvider } from '../../src/readiness/types.ts';
+import type { ReadinessProvider } from '../../src/readiness/types.ts';
 import type { WorkRootIo } from '../../src/readiness/work-root.ts';
-import { sourceInfo } from '../diagnostics/source-info.ts';
+import { sourceFingerprint, sourceInfo } from '../diagnostics/source-info.ts';
 import {
   READINESS_ASSIGNMENT_ID,
   READINESS_SCHEMA_VERSION,
@@ -53,6 +59,7 @@ import {
   sanitizeReport,
   summarize,
   templateSummary,
+  type InitializationReport,
   type ReadinessReport,
 } from './report.ts';
 
@@ -62,6 +69,9 @@ export const REPO_ROOT = path.resolve(here, '..', '..');
 export interface CliOptions {
   init: boolean;
   apply: boolean;
+  /** The one provider whose home --init is about. */
+  provider?: ReadinessProvider;
+  confirm?: string;
   help: boolean;
   root?: string;
   workRoot?: string;
@@ -77,7 +87,16 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
     if (a === '--init') o.init = true;
     else if (a === '--apply') o.apply = true;
     else if (a === '--help' || a === '-h') o.help = true;
-    else if (a === '--root' || a === '--out') {
+    else if (a === '--provider') {
+      const v = value();
+      if (v !== 'codex' && v !== 'claude' && v !== 'grok') return { error: '--provider needs codex, claude or grok' };
+      if (o.provider !== undefined) return { error: '--provider may be given only once; each home is initialized on its own' };
+      o.provider = v;
+    } else if (a.startsWith('--confirm=')) {
+      if (o.confirm !== undefined) return { error: '--confirm may be given only once' };
+      o.confirm = a.slice('--confirm='.length);
+      if (!/^[0-9a-f]{16}$/.test(o.confirm)) return { error: '--confirm needs the 16-character fingerprint from the preview' };
+    } else if (a === '--root' || a === '--out') {
       const v = value();
       if (v === undefined || !path.isAbsolute(v)) return { error: `${a} needs an absolute path` };
       if (a === '--root') o.root = v;
@@ -96,14 +115,18 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
       o.exe[m[1] as ReadinessProvider] = m[2]!;
     } else return { error: `unknown argument: ${a.slice(0, 40)}` };
   }
-  if (o.apply && !o.init) return { error: '--apply is only valid together with --init' };
+  if ((o.apply || o.provider !== undefined || o.confirm !== undefined) && !o.init) return { error: '--provider, --apply and --confirm are only valid together with --init' };
+  if (o.init && o.provider === undefined) return { error: '--init needs --provider <codex|claude|grok>' };
+  if (o.apply !== (o.confirm !== undefined)) return { error: '--apply and --confirm=<fingerprint> must be given together' };
+  if (o.init && o.root !== undefined) return { error: '--init works only in the default location; --root is for discovery' };
   return o;
 }
 
 const HELP = `Boardroom provider readiness (offline)
-  node tools/readiness/run.ts                 read-only discovery and sanitized reports
-  node tools/readiness/run.ts --init          show the proposed file-system changes (writes nothing)
-  node tools/readiness/run.ts --init --apply  create absent Boardroom provider homes (separately authorized)
+  npm run readiness                               read-only discovery and sanitized reports
+  npm run readiness -- --init --provider <p>      preview one provider home (writes nothing)
+  npm run readiness -- --init --provider <p> --apply --confirm=<fingerprint>
+                                                  create that home once (only when separately authorized)
 Options: --exe <codex|claude|grok>=<absolute path>  --root <absolute path>  --out <absolute path>
          --work-root <absolute path>  runtime work root to validate (read-only; no default; never created here)
 `;
@@ -131,6 +154,16 @@ export interface RunDeps {
    * it; production probes the writer's named pipe (R24).
    */
   journalWriterPresence?: () => Promise<Presence>;
+  /** Test only (010A): parts of the home initialization on confined fixtures. The command's own entry point never supplies them. */
+  homeInit?: HomeInitHooks;
+  fingerprint?: () => string;
+}
+
+const refusalText = (r: HomeInitRefusal): string => `${r.where}: ${HOME_INIT_REFUSALS[r.code]} [${r.code}${r.detail === null ? '' : `: ${r.detail}`}]`;
+
+function previewLines(p: HomeInitPreview): string[] {
+  if (p.refusal !== null) return [`  ${refusalText(p.refusal)}`];
+  return p.steps.map((s) => `  ${s.action.padEnd(7)} ${s.type.padEnd(10)} ${s.object}${s.bytes === null ? '' : ` (${s.bytes} bytes, hash ${s.contentHash})`}`);
 }
 
 export async function runReadiness(argv: readonly string[], io: RunIo, deps: RunDeps): Promise<number> {
@@ -148,6 +181,7 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
   const view = createEnvView(deps.env, deps.platform);
   const systemRoot = view.get('SYSTEMROOT');
   const probe = deps.probe ?? (deps.platform === 'win32' && systemRoot !== undefined ? createWindowsProbe({ systemRoot, parentEnv: deps.env }) : NULL_PROBE);
+  const tmpDir = os.tmpdir();
   io.stdout(`Boardroom provider readiness ${READINESS_TOOL_VERSION} (Assignment ${READINESS_ASSIGNMENT_ID})\n`);
   io.stdout('Offline: no provider is started, no sign-in, no model or API request, nothing is installed, no credential value is read.\n\n');
 
@@ -163,36 +197,62 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
     ...(deps.workRootIo !== undefined ? { workRootIo: deps.workRootIo } : {}),
     ...(deps.journalWriterPresence !== undefined ? { journalWriterPresence: deps.journalWriterPresence } : {}),
   };
-  const assessment = await assessReadiness(options);
-  const tokenize = rootTokenizer(view, deps.platform, assessment.initPlan.root.path, parsed.workRoot ?? null);
-  const tmpDir = os.tmpdir();
-  const clean = (s: string): string => sanitizeReport(s, tokenize, tmpDir);
-
-  if (parsed.init && !parsed.apply) {
-    io.stdout('Initialization PREVIEW. Nothing has been created or changed.\n\n');
-    io.stdout(`Providers root: ${clean(assessment.initPlan.root.path ?? 'unavailable')} (${assessment.initPlan.root.status}: ${clean(assessment.initPlan.root.reason)})\n`);
-    for (const s of assessment.initPlan.steps) io.stdout(`  ${s.action.padEnd(16)} ${clean(s.path)}${s.bytes !== undefined ? ` (${s.bytes} bytes, hash ${s.contentHash})` : ''}\n`);
-    for (const b of assessment.initPlan.blocked) io.stdout(`  blocked (${b.provider ?? 'shared'}): ${clean(b.reason)}\n`);
-    const changes = assessment.initPlan.steps.filter((s) => s.action === 'create-directory' || s.action === 'create-file').length;
-    io.stdout(`\n${changes} change(s) proposed. Existing files are never overwritten; nothing is ever deleted.\n`);
-    io.stdout('The runtime work root is never created by initialization (separately authorized step S4).\n');
-    io.stdout('To carry them out (only when authorized): node tools/readiness/run.ts --init --apply\n');
-    return 0;
-  }
-
-  let result: InitResult | null = null;
-  let finalAssessment = assessment;
-  if (parsed.init && parsed.apply) {
-    io.stdout('Initialization requested (--init --apply). Creating only absent Boardroom-owned items.\n');
-    result = applyInitialization(assessment.initPlan);
-    if (!result.preflight.ok) {
-      io.stdout('Revalidation FAILED: conditions changed since inspection. Nothing was written.\n');
-      for (const pr of result.preflight.problems) io.stdout(`  changed: ${clean(pr)}\n`);
+  // Initialization first; its report is then a complete, independent assessment of what exists.
+  let initialization: InitializationReport | null = null;
+  if (parsed.init) {
+    const input: HomeInitInputs = { provider: parsed.provider!, platform: deps.platform, env: view, homeDir: deps.homeDir, repoRoot: REPO_ROOT, probe };
+    const fingerprint = deps.fingerprint ?? (() => sourceFingerprint(REPO_ROOT).fingerprint);
+    const rootPath = providersRootLocation({ platform: deps.platform, env: view, homeDir: deps.homeDir, repoRoot: REPO_ROOT }).root;
+    const clean = rootTokenizer(view, deps.platform, rootPath, parsed.workRoot ?? null);
+    let started = false;
+    /** Everything printed about the initialization passes here: tokenized, redacted, then checked as a whole. */
+    const print = (lines: readonly string[], code: number): number => {
+      const text = sanitizeReport(lines.join('\n'), clean, tmpDir);
+      if (readinessSelfCheck([text]).length > 0) {
+        io.stderr(`Output withheld: the self-check found possibly sensitive content. ${started ? 'An initialization HAD started; run the preview before anything else.' : 'Nothing was created.'}\n`);
+        return 2;
+      }
+      io.stdout(`${text}\n`);
+      return code;
+    };
+    const running = fingerprint();
+    const top = [`Provider-home initialization: ${input.provider} only. Mode: ${parsed.apply ? 'APPLY' : 'PREVIEW (read-only)'}`, `Source fingerprint: ${running}`, 'The runtime work root and the Boardroom folder are never created by initialization.', ''];
+    if (!parsed.apply) {
+      const p = await previewHomeInit(input, deps.homeInit);
+      const verdict = {
+        CAN_INITIALIZE: 'RESULT: CAN BE INITIALIZED. Nothing was changed. Creating it needs its own authorization.',
+        CAN_CONTINUE: 'RESULT: CAN BE CONTINUED. What exists is proven, valid and unchanged. Nothing was changed. Continuing needs its own authorization.',
+        ALREADY_INITIALIZED: 'RESULT: ALREADY INITIALIZED. Nothing was changed.',
+        REFUSED: 'RESULT: REFUSED. Nothing was changed.',
+      }[p.state];
+      return print([...top, ...previewLines(p), '', verdict], p.state === 'REFUSED' ? 3 : 0);
     }
-    for (const s of result.steps) io.stdout(`  ${s.outcome.padEnd(15)} ${s.action.padEnd(16)} ${clean(s.path)}\n`);
-    io.stdout(`Created ${result.created}, failed ${result.failed}. Nothing was overwritten or deleted.\n\n`);
-    finalAssessment = await refreshHomes(assessment, options);
+    if (parsed.confirm !== running) return print([...top, 'RESULT: REFUSED. The confirmed fingerprint is not the fingerprint of this source. Nothing was inspected or created.'], 3);
+    const o = await applyHomeInit(
+      input,
+      () => {
+        started = fingerprint() === parsed.confirm;
+        return started;
+      },
+      deps.homeInit,
+    );
+    if (!o.started) return print([...top, ...previewLines(o.preview), '', o.preview.state === 'ALREADY_INITIALIZED' ? 'RESULT: REFUSED. This home is already initialized; it is never initialized twice.' : 'RESULT: REFUSED. Nothing was created.'], 3);
+    const made = o.created.map((c) => `  created ${c}`);
+    if (o.refusal !== null) {
+      const none = o.created.length === 0;
+      return print([...top, ...made, `  STOPPED at ${refusalText(o.refusal)}`, '', none ? 'RESULT: REFUSED. Nothing was created.' : 'RESULT: NOT COMPLETED. Nothing was removed or repaired. Do not remove, rename or repeat anything. Run the preview and keep both outputs for review.'], none ? 3 : 1);
+    }
+    const c = print([...top, ...made, '', 'Every object was verified after its creation. Confirming by a complete readiness assessment.', ''], 0);
+    if (c !== 0) return c;
+    initialization = { provider: input.provider, created: o.created, confirmed: false };
   }
+
+  const assessment = await assessReadiness(options);
+  if (initialization !== null) {
+    const h = assessment.providers.find((p) => p.provider === initialization!.provider)!.home;
+    initialization.confirmed = h.status === 'INITIALIZED' && h.privacy.privacy === 'PRIVATE';
+  }
+  const tokenize = rootTokenizer(view, deps.platform, assessment.environment.providersRoot.path, parsed.workRoot ?? null);
 
   let src: ReadinessReport['source'] = null;
   try {
@@ -219,17 +279,17 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
       'Executable discovery cannot establish authentication, subscription eligibility or billing behaviour; they are NOT VERIFIED.',
       'Executable files were read to compute a SHA-256 content identity; reports show a 16-character prefix. A hash identifies content only: it is not an approved execution identity and grants no authority to run anything.',
       'Parent folders of the runtime work root were checked for instruction and configuration names by presence only; no such file was opened.',
-      'The runtime work root and the dedicated homes were validated read-only (attributes first; access lists never read through a reparse point). Nothing was created, changed, adopted or repaired, and no permission was changed. The access-list check is not a complete effective-access calculation.',
+      'The runtime work root and the dedicated homes were validated read-only (attributes first; access lists never read through a reparse point). Nothing existing was changed, adopted or repaired, and no permission was changed; only an explicitly confirmed initialization creates anything, and then only what this report lists. The access-list check is not a complete effective-access calculation.',
       'Environment-variable name checks are not account-side billing verification.',
       'M0B live provider verification is NOT AUTHORIZED and is not authorized by this report.',
     ],
     summary: [],
-    assessment: finalAssessment,
+    assessment,
     templates: templateSummary(),
-    initialization: { applied: result !== null, result },
+    initialization,
     selfCheck: { status: 'PASS', findings: [] },
   };
-  draft.summary = summarize(finalAssessment);
+  draft.summary = summarize(assessment);
   const report = sanitizeReport(draft, tokenize, tmpDir);
   const json = JSON.stringify(report, null, 2);
   const md = renderReadinessMarkdown(report);
@@ -252,6 +312,10 @@ export async function runReadiness(argv: readonly string[], io: RunIo, deps: Run
   io.stdout('Authentication, subscription eligibility and billing behaviour: NOT VERIFIED (not attempted).\n');
   io.stdout('Execution authorized: no. M0B live verification: NOT AUTHORIZED.\n');
   io.stdout(`\nReports written (review them before sharing):\n  ${path.relative(process.cwd(), mdPath) || mdPath}\n  ${path.relative(process.cwd(), jsonPath) || jsonPath}\n`);
+  if (initialization !== null) {
+    io.stdout(initialization.confirmed ? `\nRESULT: ${initialization.provider} HOME CREATED AND CONFIRMED. No sign-in was made and no provider is authorized.\n` : '\nRESULT: CREATED BUT NOT CONFIRMED by readiness. Do not use, change or remove it; keep this output for review.\n');
+    return initialization.confirmed ? 0 : 1;
+  }
   return 0;
 }
 

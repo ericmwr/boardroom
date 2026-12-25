@@ -23,19 +23,18 @@ The only configuration files Boardroom ever creates are, per provider,
 is written anywhere else: not in `~/.claude`, `~/.claude.json`,
 `~/.codex`, `~/.grok`, `%APPDATA%`, the registry or the environment.
 
-To undo only the configuration (for example to replace a drifted
-template), delete those two files in the affected home by hand; the next
-`npm run readiness -- --init` shows the home as `EMPTY` or `MODIFIED`
-and proposes recreating them. Do this before a provider sign-in, or the
-home is no longer empty and is reported `FOREIGN` (it will not be
-adopted again automatically).
+Do not delete or edit single files in a home. Since 010A Boardroom keeps a
+record of everything it created there and refuses a home in which one of
+those files is missing, changed or replaced; it never writes them again.
+To start over, set the whole home aside as described in section 3.
 
 ## 3. Dedicated provider homes and the working directory
 
 `%LOCALAPPDATA%\Boardroom` holds `providers\codex`, `providers\claude`
 and `providers\grok` (and `work` only if an initialization of the 004B
 to 005B.1 code created it). Since 009B it can also hold `state\` with the
-work-root journal. **Never remove the whole `Boardroom` folder**: that would
+work-root journal, and since 010A `provider-homes.jsonl`, the creation record
+of the homes. **Never remove the whole `Boardroom` folder**: that would
 also destroy the journal that proves the work root is Boardroom's.
 
 Since 005B.2B (step S2) the readiness tool creates no working directory:
@@ -46,15 +45,25 @@ with its own [recovery procedure](work-root-manual-recovery.md). Before removing
 that provider with its home set (category 4), because the home also
 holds Boardroom's sign-in for that provider.
 
-Manual removal (PowerShell 5.1, not as Administrator), only after
-checking the path:
+### An interrupted or refused home initialization (010A)
 
-```
-Remove-Item -LiteralPath "$env:LOCALAPPDATA\Boardroom\providers" -Recurse
-```
+Run the preview first; it changes nothing:
+`npm.cmd run --silent readiness -- --init --provider claude`.
 
-Use `-LiteralPath`, check the path first, and do not run it against any
-other folder.
+| The preview says | What to do |
+|---|---|
+| `CAN BE CONTINUED` | Nothing by hand. The next authorized apply continues |
+| `ALREADY INITIALIZED` | Nothing |
+| `REFUSED` | **STOP.** Change nothing and send the output for review |
+
+Only after that review, and **only if no provider was ever signed in to any
+of the homes**, Eric may start over: in Explorer rename
+`%LOCALAPPDATA%\Boardroom\providers` to `providers-set-aside` and
+`provider-homes.jsonl` to `provider-homes-set-aside.jsonl`, then **move both**
+out of the `Boardroom` folder to a new, empty folder (Boardroom refuses unknown
+names inside its folder). Never touch `state`. The record covers all homes, so
+one home cannot be set aside alone. Removing the set-aside copies is a later,
+separate decision.
 
 ## 4. Provider authentication and session revocation
 

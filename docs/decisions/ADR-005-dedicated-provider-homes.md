@@ -1,10 +1,31 @@
-# ADR-005 — Dedicated provider homes and working-directory isolation
+# ADR-005 — Dedicated provider homes
 
-- **Status:** Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification; Grok Review 013 approved the 004B.5 investigation and the preferred runtime-directory direction (section 1a). Windows readiness run 2 (004B.6 code, `b222080`) passed W-R1 to W-R15, and Grok Review 014 supports the merge after that native evidence. **Formal acceptance is Eric's** (E-11). Assignment 005B.2A added the alignment with proposed ADR-007 (revision notes below); the status is unchanged.
+- **Status:** **Accepted** (owner decision E-11, Eric, 2026-12-25, Assignment 010A). See the 010A note below. Before that: Proposed. The Architect approved the design in its 004B.2 implementation review, subject to the F-011 correction (004B.3) and successful native Windows evidence. Grok Review 011 found it suitable for acceptance after the F-011 clarification; Grok Review 013 approved the 004B.5 investigation and the preferred runtime-directory direction (section 1a). Windows readiness run 2 (004B.6 code, `b222080`) passed W-R1 to W-R15, and Grok Review 014 supports the merge after that native evidence. **Formal acceptance is Eric's** (E-11). Assignment 005B.2A added the alignment with proposed ADR-007 (revision notes below); the status is unchanged.
 - **Date:** 2026-12-19 (drafted 004B.2; updated 004B.3, 004B.6, 004B.8 and 005B.2A)
-- **Proposed title (E-8 (a), with ADR-007):** "Dedicated provider homes". The current title is kept until Eric accepts ADR-007, because the readiness tool still derives the working directory as described here.
+- **Title:** "Dedicated provider homes" since the acceptance of ADR-007 (E-8 (a)); before: "Dedicated provider homes and working-directory isolation".
 - **Source:** Proposal 003B (section 6, option 6.4 A; decision D5), Assignment 004B (readiness diagnostic), Assignment 004B.1 assessment (findings F-1 to F-9), Assignment 004B.2 with Architect and Grok Review 010 conditions (C1 to C9, F-008 to F-010)
 - **Related:** ADR-003 (project independence), ADR-006 (Windows containment)
+
+## Acceptance note (010A, 2026-12-25)
+
+Eric accepted this ADR (**E-11**) and decided **10A-1**: Claude Code's home is
+initialized first, each home on its own. What the acceptance covers:
+
+- **In force:** the dedicated homes (section 1), their templates and marker,
+  and the read-only checks. The working-directory parts (section 1, row
+  "Working directory", and section 1a) are superseded by ADR-007.
+- **Replaced by 010A:** the initialization described below (`--init --apply`
+  with one plan for all providers, a preflight and `lstat` re-checks). The
+  current rules are in the [readiness README, section 5](../readiness/README.md):
+  one provider per run, an existing private Boardroom folder as a
+  precondition ([ADR-008](ADR-008-journal-trust-anchor-and-private-application-folder.md)),
+  both link detections before every write, and a creation record. A-020-01 is
+  closed in code.
+- **Not decided by it:** creating a home on Eric's PC (010C), any sign-in and
+  any provider start. Each needs its own authorization.
+
+The text below is unchanged history where it says "Proposed" or "waits for
+Eric".
 
 ## Revision notes (005B.2A): alignment with proposed ADR-007
 

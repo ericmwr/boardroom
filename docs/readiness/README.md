@@ -7,7 +7,7 @@
 | Source proposal | 003B Provider Readiness Proposal, step 1; 004B.1 assessment; Architect and Grok Review 010 conditions |
 | Authorization | Offline implementation only. No provider installation, initialization of Eric's real homes, sign-in or execution |
 | Code | `src/readiness/`, `tools/readiness/`, `tools/test-all/`, `test/readiness/` |
-| Decision record | [ADR-005](../decisions/ADR-005-dedicated-provider-homes.md) (Proposed) |
+| Decision record | [ADR-005](../decisions/ADR-005-dedicated-provider-homes.md) (Accepted, 2026-12-25) |
 | Rollback | [rollback.md](rollback.md) |
 | Provider directions | [M0B provider directions D1 to D9](../milestones/M0B-provider-directions.md) |
 
@@ -28,9 +28,9 @@ and M0B as **NOT AUTHORIZED**.
 | Command | What it does | Writes |
 |---|---|---|
 | `npm run readiness` | Read-only discovery. Sanitized Markdown and JSON reports | `diagnostics-output/boardroom-readiness-<time>.md/.json` (git-ignored) |
-| `npm run readiness -- --init` | **Preview** of every proposed file-system change | Nothing |
-| `npm run readiness -- --init --apply` | Creates absent Boardroom-owned provider homes and isolation files, after revalidation. Since 005B.2B it never plans or creates a working directory or the runtime work root. **Do not run until separately authorized** | Only the items listed by `--init` |
-| `npm run test:readiness` | Readiness regression suite R01 to R37 (synthetic fixtures only; work-root reads confined to a simulated drive inside each fixture, 004B.6 and 005B.2B; R30 runs native junction fixtures on Windows only; R31 checks the inspection order, 005B.2C; R32 fixture path classification and safe fixture removal, 005B.2E) | Temporary folders only |
+| `npm run readiness -- --init --provider <codex\|claude\|grok>` | **Preview** for one provider home (010A): checks everything and lists what would be created. Prints the source fingerprint | Nothing |
+| `npm run readiness -- --init --provider <p> --apply --confirm=<fingerprint>` | Creates that one home below the existing private Boardroom folder, or continues an interrupted one, then confirms it with a full report. **Do not run until separately authorized** ([010C procedure](../milestones/010C-windows-claude-home-procedure.md)) | Only the items the preview lists, and the two reports |
+| `npm run test:readiness` | Readiness regression suite R01 to R38 (synthetic fixtures only; work-root reads confined to a simulated drive inside each fixture, 004B.6 and 005B.2B; R30 runs native junction fixtures on Windows only; R31 checks the inspection order, 005B.2C; R32 fixture path classification and safe fixture removal, 005B.2E) | Temporary folders only |
 | `npm run test:all` | M0A suite (`npm test`) **and** readiness suite; both always run; fails if either fails | Temporary folders only |
 
 `node tools/readiness/run.ts` still works directly. Options:
@@ -226,60 +226,65 @@ Either way nothing is written into that home. The marker is an
 organizational safeguard, **not a security boundary**: anyone who can
 write the folder can write a valid marker.
 
-### Initialization rules (`--init --apply`)
+### Initialization (`--init`, rewritten in 010A)
 
-- Creates only absent directories (one level at a time) and absent files
-  (exclusive create: an existing file is never replaced).
-- Writes the ownership marker first; a template file is written only
-  beside a valid marker.
-- Never adopts a folder that has content but no Boardroom marker
-  (`FOREIGN`); never follows links; never deletes anything.
-- In a Boardroom home with a valid marker, recreates a missing template
-  file but leaves an edited one alone (`MODIFIED`, reported for review).
-- Other entries in a home (for example a sign-in store created later by
-  the provider) are counted only; their names and contents are never
-  reported.
+One provider per run, always chosen with `--provider`; Claude Code is first
+(owner decision 10A-1). Windows only, default location only (`--root` is
+refused with `--init`). Code: `src/readiness/home-init.ts`,
+`home-record.ts`, `inherited-file.ts`.
 
-### Revalidation immediately before writes (F-009)
+**Before anything:** the private `%LOCALAPPDATA%\Boardroom` folder must exist.
+Only the work-root creation makes it (009B). Initialization never creates,
+adopts or repairs it.
 
-The plan records the conditions it relies on: the identity (device and
-file ID) and type of every existing directory it writes into, the exact
-entries of Boardroom-owned directories, the marker content it relies on,
-and the absence of every path it will create. `--init --apply`:
+**What is created, in this order** (Claude Code):
 
-1. **Preflight:** re-checks all of them, plus links and junctions on the
-   whole ancestor chain. If anything changed since inspection, **nothing
-   is written** and the report lists what changed.
-2. **Before each write:** re-checks the parent's identity, type and
-   ancestors, and that it holds exactly the expected entries (recorded
-   ones plus those created by earlier steps of the same plan).
-3. **Fail closed:** the first failure stops the whole initialization;
-   later steps are "not-attempted". Nothing is rolled back by deleting.
+| Object | Bytes | SHA-256, first 16 hex |
+|---|---|---|
+| `Boardroom\provider-homes.jsonl` (the creation record) | grows | |
+| `Boardroom\providers\` | | |
+| `Boardroom\providers\claude\` | | |
+| `…\claude\boardroom-home.json` | 507 | `d0ca10a337ac37b8` |
+| `…\claude\settings.json` | 423 | `a5851e6acfc9cb3f` |
 
-Behaviour change from 004B: a file or directory that appears between the
-preview and the apply used to be reported as "already-exists" while the
-other steps continued; it now stops the whole run.
+Codex: marker 498 `ef7196e0b7a937ab`, `config.toml` 411 `eb07124aea9b0417`.
+Grok Build: marker 495 `068fe0f2d10c7a4e`, `config.toml` 838
+`748c95cb3095f732`. Content comes from the reviewed templates only; no personal
+file is opened or copied.
 
-### Exact proposed file-system changes (fresh PC, default root)
+**Before every single write**, everything is read again: session, attributes
+and permissions by the Windows probe, then Node's own check from the drive root
+to the last object; the permission rules of ADR-008 for the folders above and
+the exact private form for the Boardroom folder; and for each object already
+created its type, identity, inherited permissions, entries and content. So
+every object is verified before the next one is made. This closes A-020-01.
 
-| # | Action | Path | Bytes | Hash (SHA-256, first 16 hex) |
-|---|---|---|---|---|
-| 1 | create directory | `%LOCALAPPDATA%\Boardroom` | | |
-| 2 | create directory | `%LOCALAPPDATA%\Boardroom\providers` | | |
-| 3 | ~~create directory~~ | ~~`%LOCALAPPDATA%\Boardroom\work`~~ (removed in 005B.2B: initialization no longer plans a working directory; 11 changes remain) | | |
-| 4 | create directory | `...\providers\codex` | | |
-| 5 | create file | `...\providers\codex\boardroom-home.json` | 498 | `ef7196e0b7a937ab` |
-| 6 | create file | `...\providers\codex\config.toml` | 411 | `eb07124aea9b0417` |
-| 7 | create directory | `...\providers\claude` | | |
-| 8 | create file | `...\providers\claude\boardroom-home.json` | 507 | `d0ca10a337ac37b8` |
-| 9 | create file | `...\providers\claude\settings.json` | 423 | `a5851e6acfc9cb3f` |
-| 10 | create directory | `...\providers\grok` | | |
-| 11 | create file | `...\providers\grok\boardroom-home.json` | 495 | `068fe0f2d10c7a4e` |
-| 12 | create file | `...\providers\grok\config.toml` | 838 | `748c95cb3095f732` |
+**The creation record** gets one line with the new object's identity right
+after each creation. Only recorded objects are ever continued from:
 
-Nothing else is created anywhere. `--init` prints this list for the
-actual PC (steps for items that already exist become "keep" or "skip").
-Template files are unchanged from 004B; the markers changed (schema 2).
+| Situation | Result |
+|---|---|
+| Interrupted, and everything that exists is recorded and unchanged | `CAN BE CONTINUED` |
+| Something exists that the record does not name (also an object whose record line was not written before a crash) | Refused, `not-recorded` |
+| Something recorded is missing, replaced, edited, linked or has other permissions | Refused; the output names the object and the reason |
+| The record itself is damaged | Refused, `record-damaged` |
+| The home is complete | `ALREADY INITIALIZED`; never initialized twice |
+
+The first doubt stops the run. Nothing is overwritten, repaired, renamed or
+removed. A complete home may later hold the provider's own files, such as its
+sign-in; they are never named or read. The full list of refusals with their
+sentences is `HOME_INIT_REFUSALS` in `home-init.ts`.
+
+One writer at a time: initialization and work-root creation share one lock.
+Exit codes: 0 possible, complete, or created and confirmed; 1 usage error, or
+started and not finished or not confirmed; 2 output withheld; 3 refused,
+nothing created.
+
+**Limit (fact).** Windows gives Node.js no way to hold a folder while something
+is created in it. A replacement in the short moment between a check and the
+write is therefore found by the next check, not prevented. The private
+permissions leave that moment only to Eric's own programs, SYSTEM and
+Administrators.
 
 ## 6. Isolation configuration templates
 
@@ -473,6 +478,9 @@ variables (including `OPENAI_API_KEY`) and Windows security settings and
 permissions. No provider is started.
 
 ### Preview versus initialization
+
+> History of run 2 (004B.6). The commands changed in 010A: see section 1 and
+> "Initialization" in section 5.
 
 | Command | Status | Effect |
 |---|---|---|

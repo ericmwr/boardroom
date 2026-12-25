@@ -14,10 +14,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { assessReadiness, type ReadinessOptions } from '../../src/readiness/assess.ts';
 import { NULL_PROBE } from '../../src/readiness/metadata-probe.ts';
-import { applyInitialization } from '../../src/readiness/homes.ts';
 import { readinessSelfCheck } from '../../tools/readiness/report.ts';
 import { runReadiness } from '../../tools/readiness/run.ts';
-import { ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, readyOptions, SDDL_A, SDDL_DEFAULT_INHERITED, securityFixture, SID, syntheticEvidence, tempDir, TOKEN, WORK_ROOT, type SecurityFixtureOptions, bindDrive } from './helpers.ts';
+import { buildHomes, providersRootOf, ANTHROPIC_VALID, buildWorkRoot, driveOf, fakeOpts, fakeWindows, installFakeClaudeNpm, mockProbe, readyOptions, SDDL_A, SDDL_DEFAULT_INHERITED, securityFixture, SID, syntheticEvidence, tempDir, TOKEN, WORK_ROOT, type SecurityFixtureOptions, bindDrive } from './helpers.ts';
 import { sha256Of } from './sha.ts';
 
 type W = ReturnType<typeof fakeWindows>;
@@ -181,7 +180,7 @@ async function prepared(prefix: string, security: SecurityFixtureOptions = {}, e
   const w: W = fakeWindows(prefix);
   const exe = installFakeClaudeNpm(w);
   const base = readyOptions(w, exe, sha256Of(fs.readFileSync(exe)), extra, security);
-  applyInitialization((await assessReadiness(base)).initPlan);
+  buildHomes(providersRootOf(w));
   return assessReadiness(base);
 }
 
@@ -192,7 +191,7 @@ test('R28 home confidentiality (I-3, contract D) is per provider', async (t) => 
     const w: W = fakeWindows('r28-home3');
     const exe = installFakeClaudeNpm(w);
     const opts = readyOptions(w, exe, sha256Of(fs.readFileSync(exe)));
-    applyInitialization((await assessReadiness(opts)).initPlan);
+    buildHomes(providersRootOf(w));
     const first = await assessReadiness(opts);
     const home = first.providers.find((p) => p.provider === 'claude')!.home.path!;
     const probe = mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null), null, securityFixture({ paths: { [home]: { sddl: SDDL_DEFAULT_INHERITED } } }));
@@ -209,7 +208,7 @@ test('R28 home confidentiality (I-3, contract D) is per provider', async (t) => 
     const w: W = fakeWindows('r28-home-unread');
     const exe = installFakeClaudeNpm(w);
     const opts = readyOptions(w, exe, sha256Of(fs.readFileSync(exe)));
-    applyInitialization((await assessReadiness(opts)).initPlan);
+    buildHomes(providersRootOf(w));
     const home = (await assessReadiness(opts)).providers.find((p) => p.provider === 'claude')!.home.path!;
     const probe = mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null), null, securityFixture({ paths: { [home]: { sddl: null, error: 'acl-unavailable' } } }));
     const claude = (await assessReadiness({ ...opts, probe })).providers.find((p) => p.provider === 'claude')!;
@@ -225,7 +224,7 @@ test('R28 home confidentiality (I-3, contract D) is per provider', async (t) => 
   });
 });
 
-test('R28 nothing is created implicitly; initialization never plans the work root', async () => {
+test('R28 nothing is created implicitly; initialization refuses before the private Boardroom folder exists', async () => {
   const w = fakeWindows('r28-create');
   installFakeClaudeNpm(w);
   const drive = driveOf(w);
@@ -234,10 +233,13 @@ test('R28 nothing is created implicitly; initialization never plans the work roo
   const io = { stdout: (s: string) => lines.push(s), stderr: (s: string) => lines.push(s) };
   const deps = { env: w.env, platform: 'win32' as const, homeDir: w.profile, probe: bindDrive(mockProbe(() => ANTHROPIC_VALID, null, securityFixture()), drive), workRootIo: drive };
   assert.equal(await runReadiness(['--work-root', WORK_ROOT, '--out', out], io, deps), 0);
-  assert.equal(await runReadiness(['--init', '--work-root', WORK_ROOT], io, deps), 0);
-  assert.match(lines.join(''), /runtime work root is never created by initialization/);
-  assert.ok(!/create-directory\s+.*BoardroomRuntime/.test(lines.join('')));
-  assert.equal(await runReadiness(['--init', '--apply', '--work-root', WORK_ROOT, '--out', out], io, deps), 0);
+  const init = ['--init', '--provider', 'claude', '--work-root', WORK_ROOT];
+  const test010 = { ...deps, fingerprint: () => '0123456789abcdef' };
+  assert.equal(await runReadiness(init, io, test010), 3);
+  assert.equal(await runReadiness([...init, '--apply', '--confirm=0123456789abcdef', '--out', out], io, test010), 3);
+  assert.match(lines.join(''), /never created by initialization/);
+  assert.match(lines.join(''), /\[app-folder-missing\]/);
+  assert.equal(fs.existsSync(path.join(w.localAppData, 'Boardroom')), false);
   assert.equal(fs.existsSync(drive.hostOf(WORK_ROOT)), false, 'the work root is never created');
   assert.deepEqual(fs.readdirSync(drive.hostOf('C:\\')), [], 'nothing written on the simulated drive');
 });
@@ -257,9 +259,9 @@ test('R28 schema 4 report: work-root and journal sections, consistent JSON and M
   const md = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.md'))!), 'utf8');
   const jsonText = fs.readFileSync(path.join(out, files.find((f) => f.endsWith('.json'))!), 'utf8');
   const json = JSON.parse(jsonText) as { schemaVersion: number; toolVersion: string; assignment: string; selfCheck: { status: string }; summary: { workRoot: string; homePermissions: string }[]; assessment: { environment: { workRoot: { status: string; path: string }; workRootJournal: { evaluation: string; trust: string; location: string } } } };
-  assert.equal(json.schemaVersion, 6);
-  assert.equal(json.toolVersion, '0.6.0');
-  assert.equal(json.assignment, '009B');
+  assert.equal(json.schemaVersion, 7);
+  assert.equal(json.toolVersion, '0.7.0');
+  assert.equal(json.assignment, '010A');
   assert.equal(json.assessment.environment.workRootJournal.evaluation, 'evaluated');
   assert.equal(json.assessment.environment.workRootJournal.trust, 'ABSENT', 'no journal: S2 behaviour');
   assert.equal(json.assessment.environment.workRootJournal.location, '%LOCALAPPDATA%\\Boardroom\\state\\work-root.jsonl');

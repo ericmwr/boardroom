@@ -1,6 +1,6 @@
 # ADR-007 — Runtime work root and per-attempt working-directory isolation
 
-- **Status:** **Proposed** (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, with the 005B.2C inspection-ordering corrections; technically verified on native Windows in run 3; PR #8 merged by Eric 2026-12-19, `5bf58d0`; see the notes below). S3 planning (PR #9, `cae5fc0`) and S3.1 (pure journal logic, PR #10, `f75a4c7`) are merged; Eric approved E-12 option A on 2026-12-19 and S3.2 (native creation helper, built and cloud-tested only, never executed) is implemented in Assignment 005B.3C. This record authorizes no folder creation, permission change, initialization or provider command.
+- **Status:** **Accepted** together with [ADR-008](ADR-008-journal-trust-anchor-and-private-application-folder.md) (Eric, 2026-12-25, Assignment 010A). See the 010A note below. Before that: Proposed (Assignment 005B.2A; PR #7 merged by Eric 2026-12-19, `988f462`; Grok Review 018 approved it). Formal acceptance is Eric's. Implemented so far: the TA-1 wording (step S1, Assignment 005B.1, PR #6) and the read-only work-root configuration and validation (step S2, Assignment 005B.2B, with the 005B.2C inspection-ordering corrections; technically verified on native Windows in run 3; PR #8 merged by Eric 2026-12-19, `5bf58d0`; see the notes below). S3 planning (PR #9, `cae5fc0`) and S3.1 (pure journal logic, PR #10, `f75a4c7`) are merged; Eric approved E-12 option A on 2026-12-19 and S3.2 (native creation helper, built and cloud-tested only, never executed) is implemented in Assignment 005B.3C. This record authorizes no folder creation, permission change, initialization or provider command.
 - **Date:** 2026-12-19
 - **Source:** Accepted planning baseline [005A proposal](../milestones/005A-runtime-working-directory-proposal.md) (Assignments 005A, 005A.1, 005A.2; PR #5, merge `efdb120`), its reviews (Architect; Grok Reviews 015 and 016), [runtime-working-directory-direction.md](../milestones/runtime-working-directory-direction.md) (Option B, Grok Review 013), Windows readiness runs 1 and 2
 - **Related:** [ADR-005](ADR-005-dedicated-provider-homes.md) (dedicated provider homes, Proposed), [ADR-006](ADR-006-windows-job-object-containment.md) (containment launcher, Accepted), ADR-003 (project independence), [Boardroom-v0.3.md](../../Boardroom-v0.3.md) rule 3
@@ -19,6 +19,22 @@
 > [ADR-008](ADR-008-journal-trust-anchor-and-private-application-folder.md),
 > which amends contract J, and implemented in Assignment 009B. S4-5 (the real
 > creation) is not authorized. This ADR remains **Proposed**.
+>
+> **010A note (2026-12-25): accepted.** Eric accepted this ADR with ADR-008
+> and decided the open items of the attempt lifecycle:
+>
+> | Decision | Approved |
+> |---|---|
+> | **E-5** | (a) A completed attempt folder is removed after its result is decided, subject to quarantine |
+> | **E-6** | (a) The quarantine classes of section 12, as written |
+> | **AM-5** | Every attempt gets its own temporary folder; the user's `TEMP` and `TMP` are not passed on ([amendment](../milestones/005B.3F.1-proposed-architecture-amendments.md)) |
+>
+> It supersedes the working-directory parts of ADR-005 (its section 1a and the
+> "Working directory" row). Labels "[Proposed]", "[Eric: E-5]" and
+> "[Eric: E-6, …]" below are history: the recommended text applies. **Still
+> open:** E-9 (stored sessions), AM-6 (Codex attempt folders). Acceptance
+> authorizes no folder creation, removal or provider start by itself; 010B
+> implements the lifecycle in the cloud.
 
 ## How to read this record
 

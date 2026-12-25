@@ -357,5 +357,21 @@ test('S4-C11 the written recovery procedure: each case is recognizable in the pr
     assert.match(p.out, /folder absent/);
     fs.renameSync(state(x), `${state(x)}-set-aside`);
     assert.match((await preview(x)).out, /RESULT: CAN BE CREATED/);
+  });  await t.test('damaged evidence comes before every case (Architect Review 045): the output alone would also fit case B or C', async () => {
+    const doc = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'readiness', 'work-root-manual-recovery.md'), 'utf8').replace(/\r\n/g, '\n');
+    const at = (t: string): number => {
+      assert.ok(doc.includes(t), t);
+      return doc.indexOf(t);
+    };
+    for (const word of ['`journal CORRUPT`', '`TAIL_UNRESOLVED`', '`UNTRUSTED`', '`UNCERTAIN`']) assert.ok(at(word) < at('| Case A |') && at(word) < at('| Case B |') && at(word) < at('| Case C |'), word);
+    for (const [when, folder] of [['after-marker', 'present'], ['after-helper-record', 'absent']] as const) {
+      const x = await interrupted(when);
+      fs.truncateSync(x.loc.file, fs.statSync(x.loc.file).size - 5);
+      const p = await preview(x);
+      assert.equal(p.code, 3);
+      assert.match(p.out, new RegExp(`folder ${folder}`));
+      assert.match(p.out, /REFUSED\s+Journal: /, p.out);
+      assert.match(p.out, /journal (CORRUPT|TAIL_UNRESOLVED)/, 'the words the first table names');
+    }
   });
 });
