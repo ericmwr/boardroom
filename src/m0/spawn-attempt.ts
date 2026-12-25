@@ -10,6 +10,8 @@
  *                                 budget_exhausted / run_paused
  *   4b. Windows only (004A): containment available -> unsupported
  *      (launcher present, SHA-256 pinned, Windows 10 or later)
+ *   4c. With attempt isolation (010B, ADR-007 section 9): the work root is
+ *      verified now and no earlier folder blocks -> blocked_isolation
  * Then: empty per-attempt cwd, spawn with shell: false and an allowlisted env,
  * bounded stdin/stdout/stderr, a deadline, manual Stop, descendant tracking,
  * tree termination with verification, late-output rejection, and one result.
@@ -24,6 +26,12 @@
  * established fails closed with 'unsupported' and a reason code: there is no
  * uncontained fallback and no Windows PID-based kill on this path.
  *
+ * Attempt isolation (010B): with ctx.isolation the attempt runs in its own
+ * verified folder with its own TEMP and TMP. After the attempt the folder is
+ * released only by finish(), which gets this module's process-settlement
+ * evidence, and the reply is returned only after a durable 'eligible' entry.
+ * Without it (M0A tests and diagnostics) a plain folder is made in workRoot.
+ *
  * There is no retry and no provider switching anywhere in this module.
  */
 import { spawn } from 'node:child_process';
@@ -32,6 +40,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AttemptRegistry } from './attempt-registry.ts';
 import { checkBillingGuard } from './billing-guard.ts';
+import { withAttemptTemp } from './child-env.ts';
 import { classifyOutcome, parseOutput } from './output-parse.ts';
 import { DescendantTracker, getIdentity, pidExists, probeStates, terminateTree, type InspectDeps, type TerminateDeps } from './process-tree.ts';
 import { excerpt, redact } from './redact.ts';
@@ -48,6 +57,7 @@ import {
   type RedactedDiagnostics,
   type TerminationTarget,
   type TreeTerminationEvidence,
+  type WorkdirResult,
 } from './types.ts';
 import {
   buildLauncherInvocation,
@@ -65,10 +75,40 @@ import {
   type TerminateReason,
 } from './windows-containment.ts';
 
+/**
+ * How the attempt's processes ended, as far as this process can prove it:
+ * no-process (none was ever created), job-empty (the launcher reported the
+ * job empty and every observed process is gone), unresolved (the registry
+ * holds unresolved work) or unproven (anything else). Never inferred from
+ * elapsed time.
+ */
+export type ProcessSettlement = 'no-process' | 'job-empty' | 'unresolved' | 'unproven';
+
+export interface AttemptFolder {
+  readonly cwd: string;
+  readonly tempDir: string;
+  /** Last, synchronous check directly before dispatch: a refusal code or null. */
+  confirm(): string | null;
+}
+
+/** The attempt-folder lifecycle (010B); implemented by src/attempts/attempt-folders.ts. */
+export interface AttemptIsolation {
+  /** Step 4c, before anything is reserved: a refusal code or null. */
+  admit(): Promise<string | null>;
+  /** Steps 5a to 5c for a reserved attempt. A refusal still needs finish(). */
+  prepare(attemptId: string): Promise<AttemptFolder | { refused: string }>;
+  /** Steps 8 to 11, once per prepared attempt, after it is closed. */
+  finish(attemptId: string, o: { settlement: ProcessSettlement; replyCandidate: boolean; stopRequested: () => boolean }): Promise<WorkdirResult>;
+  /** An unexpected error left an attempt undecided: refuse launches until a new process replayed the journal. */
+  fault(): void;
+}
+
 export interface HarnessContext {
   registry: AttemptRegistry;
   policy: ExecutionPolicy;
-  /** Directory under which a new empty working directory is created per attempt. */
+  /** Verified attempt folders (010B). Any use beyond the M0A tests and diagnostics must supply it. */
+  isolation?: AttemptIsolation;
+  /** Directory under which a new empty working directory is created per attempt; not used with isolation. */
   workRoot: string;
   /** Optional JSON-lines event log (redacted; never prompts, arguments or env values). */
   logPath?: string;
@@ -124,6 +164,8 @@ export function getLaunchLog(): readonly LaunchRecord[] {
 
 /** Stop functions of attempts that are running in this process (application shutdown). */
 const liveAttempts = new Map<string, () => void>();
+/** Counts shutdown requests, so an isolated attempt that has no process yet (or no more) sees them too (010B). */
+let shutdownRequests = 0;
 
 /**
  * Application termination: stops every running attempt (outcome 'cancelled').
@@ -132,6 +174,7 @@ const liveAttempts = new Map<string, () => void>();
  * instead, kill-on-close ends every job without any cooperation.)
  */
 export function stopAllAttempts(): number {
+  shutdownRequests++;
   const stops = [...liveAttempts.values()];
   for (const s of stops) s();
   return stops.length;
@@ -436,7 +479,45 @@ async function jobEvidence(o: {
   };
 }
 
+/** Launcher setup stages that end before the provider process is created (PROTOCOL.md). */
+const STAGES_WITHOUT_PROVIDER: readonly string[] = ['control-channel', 'arguments', 'create-job', 'set-limits', 'verify-limits', 'stdio', 'attributes', 'create-process'];
+
+function settlementOf(r: AttemptResult, registry: AttemptRegistry): ProcessSettlement {
+  if (registry.unresolved().some((u) => u.attemptId === r.attemptId)) return 'unresolved';
+  if (!r.dispatched) return 'no-process';
+  const c = r.diagnostics.containment;
+  if (c === null || c.protocolViolation !== null) return 'unproven';
+  if (c.setupFailedStage === 'launcher-start') return 'no-process'; // the launcher itself was never created
+  // setupFailedWin32 is set only from the launcher's own report; 'not-needed' means its exit was observed.
+  if (c.setupFailedStage !== null) return c.setupFailedWin32 !== null && STAGES_WITHOUT_PROVIDER.includes(c.setupFailedStage) && r.treeTerminated === 'not-needed' ? 'no-process' : 'unproven';
+  return c.basis === 'job-empty' && c.launcherHashVerified && c.providerInJob === true && r.diagnostics.termination?.status === 'contained' ? 'job-empty' : 'unproven';
+}
+
+interface IsolatedRun {
+  isolation: AttemptIsolation;
+  stopRequested: () => boolean;
+  begun: boolean;
+}
+
 export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise<AttemptResult> {
+  const isolation = ctx.isolation;
+  if (isolation === undefined) return launchAttempt(spec, ctx, null);
+  const before = shutdownRequests;
+  const run: IsolatedRun = { isolation, stopRequested: () => spec.signal?.aborted === true || shutdownRequests !== before, begun: false };
+  try {
+    const r = await launchAttempt(spec, ctx, run);
+    if (!run.begun) return r;
+    const { replyText, ...rest } = r;
+    const workdir = await isolation.finish(r.attemptId!, { settlement: settlementOf(r, ctx.registry), replyCandidate: r.accepted && replyText !== undefined, stopRequested: run.stopRequested });
+    writeLog(ctx, { event: 'workdir', attemptId: r.attemptId, runId: r.runId, ...workdir });
+    return { ...rest, accepted: workdir.eligible, ...(workdir.eligible && replyText !== undefined ? { replyText } : {}), workdir };
+  } catch (e) {
+    isolation.fault();
+    throw e;
+  }
+}
+
+async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: IsolatedRun | null): Promise<AttemptResult> {
   const platform = ctx.platform ?? process.platform;
   const startedAt = nowIso();
   const diagnostics = emptyDiagnostics(spec);
@@ -497,12 +578,35 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
     if ('refused' in probe) return refuse('unsupported', [`containment-unavailable: ${probe.refused}`]);
   }
 
+  // 4c. The work root and earlier attempt folders allow a launch now (010B).
+  if (isolated !== null) {
+    const blocked = await isolated.isolation.admit();
+    if (isolated.stopRequested()) return refuse('cancelled', ['stop requested before dispatch']);
+    if (blocked !== null) return refuse('blocked_isolation', [blocked]);
+  }
+
   // 5. Reservation (journaled before dispatch).
   const reservation = ctx.registry.reserve(spec.runId, spec.turnKey);
   if (!reservation.ok) return refuse(reservation.outcome, [reservation.reason]);
   const attemptId = reservation.attemptId;
 
-  const cwd = fs.mkdtempSync(path.join(ctx.workRoot, 'attempt-'));
+  let cwd: string;
+  let env = spec.env.env;
+  let folder: AttemptFolder | null = null;
+  const abandon = (outcome: 'unsupported' | 'cancelled', reason: string): AttemptResult => {
+    ctx.registry.close(attemptId, outcome);
+    return refuse(outcome, [reason], attemptId);
+  };
+  if (isolated === null) cwd = fs.mkdtempSync(path.join(ctx.workRoot, 'attempt-'));
+  else {
+    // 5a to 5c: the attempt's own folder, never retried under another name.
+    isolated.begun = true;
+    const prepared = await isolated.isolation.prepare(attemptId);
+    if ('refused' in prepared) return abandon('unsupported', prepared.refused);
+    folder = prepared;
+    cwd = prepared.cwd;
+    env = withAttemptTemp(spec.env, prepared.tempDir).env;
+  }
   const posixGroup = platform !== 'win32';
 
   let invocation: LauncherInvocation | null = null;
@@ -524,6 +628,12 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
   let termination: Promise<TreeTerminationEvidence> | null = null;
   let trackerRef: DescendantTracker | null = null;
 
+  if (isolated !== null && folder !== null) {
+    if (isolated.stopRequested()) return abandon('cancelled', 'stop requested before dispatch');
+    const problem = folder.confirm();
+    if (problem !== null) return abandon('unsupported', problem);
+  }
+
   // Durable marker: from here on a process may exist (F-003). Recovery treats an
   // attempt with this entry but no PID entry as possibly launched.
   ctx.registry.recordDispatch(attemptId);
@@ -535,7 +645,7 @@ export async function runAttempt(spec: LaunchSpec, ctx: HarnessContext): Promise
     shell: false,
     windowsHide: true,
     cwd,
-    env: spec.env.env,
+    env,
     stdio: invocation?.stdio ?? ['pipe', 'pipe', 'pipe'],
     detached: posixGroup,
   });

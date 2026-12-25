@@ -235,7 +235,7 @@ test('CI-10s repository guards: no lifecycle scripts, test:all never includes th
   assert.equal(pkg.scripts.typecheck, 'tsc -p tsconfig.json');
   assert.equal(pkg.scripts['test:ci'], 'node --test --test-concurrency=1 "test/ci/*.test.ts"');
   const globs = SUITES.map((s) => s.args[s.args.length - 1]);
-  assert.deepEqual(globs, ['test/m0a/*.test.ts', 'test/readiness/*.test.ts', 'test/s3/*.test.ts', 'test/ci/*.test.ts']);
+  assert.deepEqual(globs, ['test/m0a/*.test.ts', 'test/readiness/*.test.ts', 'test/s3/*.test.ts', 'test/ci/*.test.ts', 'test/attempts/*.test.ts']);
   for (const s of SUITES) assert.ok(!s.args.some((a) => /native/.test(a)), `${s.name} never selects the native suite`);
   assert.equal(fs.readdirSync(path.join(REPO_ROOT, 'test', 'native-s3'), { recursive: true }).filter((f) => String(f).endsWith('.test.ts')).length, 0);
 });

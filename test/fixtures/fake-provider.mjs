@@ -17,6 +17,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -141,6 +142,16 @@ async function main() {
       const names = Object.keys(process.env).sort();
       const sentinelValueCount = Object.values(process.env).filter((v) => typeof v === 'string' && v.includes('SENTINEL')).length;
       reply(JSON.stringify({ names, sentinelValueCount }));
+      return;
+    }
+    case 'work-files': {
+      // 010B: leaves ordinary files in the working directory and in TEMP, and reports where they went.
+      const tmp = process.env.TEMP ?? '';
+      fs.writeFileSync('note.txt', 'working file');
+      fs.mkdirSync('sub/inner', { recursive: true });
+      fs.writeFileSync('sub/inner/deep.txt', 'deep');
+      fs.writeFileSync(path.join(tmp, 'scratch.bin'), 'scratch');
+      reply(JSON.stringify({ cwd: process.cwd(), entries: fs.readdirSync('.').sort(), TEMP: tmp, TMP: process.env.TMP ?? '', osTmp: os.tmpdir(), git: Object.keys(process.env).filter((k) => k.startsWith('GIT_')).length }));
       return;
     }
     case 'args-echo': {

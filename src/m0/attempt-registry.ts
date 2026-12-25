@@ -30,10 +30,16 @@
  *   block launches; the journal file is never rewritten or truncated, so the
  *   evidence is preserved. An incomplete final write can be acknowledged by
  *   the operator; a corrupt journal cannot, and must be archived and replaced.
+ *
+ * Assignment 010B (ADR-007 sections 10 and 11): the attempt folder's own
+ * entries (workdir-*, eligibility). They hold identities, classes, counts and
+ * reason codes, never a name from inside a folder or a path. An entry out of
+ * order is refused when written and makes the journal corrupt on replay. A
+ * journal without them stays valid.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import type { Outcome, ProcessIdentity } from './types.ts';
+import { WORKDIR_CLASSES, type Outcome, type ProcessIdentity, type WorkdirClass, type WorkdirIdentity, type WorkdirVerdict } from './types.ts';
 
 export type AttemptState = 'reserved' | 'running' | 'closed' | 'interrupted';
 
@@ -59,6 +65,48 @@ export interface ContainmentRecord {
   providerCreated: string;
 }
 
+export interface WorkdirVerdictRecord {
+  verdict: WorkdirVerdict;
+  class: WorkdirClass;
+  reason: string;
+}
+
+/** What the journal says about one attempt folder (010B). */
+export interface WorkdirRecord {
+  /** The work root the folder belongs to. */
+  rootId: string;
+  /** null until the created folder's identity is journaled: an unbound folder is never touched. */
+  identity: WorkdirIdentity | null;
+  /** The pre-launch validation passed. */
+  verified: boolean;
+  /** Provisional verdict; exists only once process settlement was decided. */
+  integrity: WorkdirVerdictRecord | null;
+  /** Removal of the contents began. */
+  cleanupStarted: boolean;
+  deferred: { class: WorkdirClass; reason: string } | null;
+  quarantined: { class: WorkdirClass; reason: string } | null;
+  removed: boolean;
+  /** An operator removed the folder by hand and acknowledged it. */
+  acknowledged: boolean;
+  /** Never changes once written. */
+  final: WorkdirVerdictRecord | null;
+  /** Never changes once written. */
+  eligibility: { eligible: boolean; reason: string } | null;
+}
+
+export type WorkdirEvent =
+  | { e: 'workdir-intent'; attemptId: string; rootId: string }
+  | { e: 'workdir'; attemptId: string; identity: WorkdirIdentity }
+  | { e: 'workdir-verified'; attemptId: string }
+  | { e: 'workdir-integrity'; attemptId: string; verdict: WorkdirVerdict; class: WorkdirClass; reason: string; files: number; folders: number; links: number }
+  | { e: 'workdir-cleanup'; attemptId: string }
+  | { e: 'workdir-cleanup-deferred'; attemptId: string; class: WorkdirClass; reason: string; remaining: number }
+  | { e: 'workdir-quarantined'; attemptId: string; class: WorkdirClass; reason: string }
+  | { e: 'workdir-removed'; attemptId: string; entriesRemoved: number }
+  | { e: 'workdir-ack'; attemptId: string; note: string }
+  | { e: 'workdir-final'; attemptId: string; verdict: WorkdirVerdict; class: WorkdirClass; reason: string }
+  | { e: 'eligibility'; attemptId: string; eligible: boolean; reason: string };
+
 export interface AttemptRecord {
   attemptId: string;
   runId: string;
@@ -75,6 +123,8 @@ export interface AttemptRecord {
   resultAccepted: boolean;
   interruption: InterruptionKind | null;
   containment: ContainmentRecord | null;
+  /** Attempt folder (010B); null when the attempt has none. */
+  workdir: WorkdirRecord | null;
 }
 
 export interface RunRecord {
@@ -137,7 +187,8 @@ type JournalEvent =
   | { e: 'acknowledged'; attemptId: string; note: string }
   | { e: 'interrupted'; attemptId: string; kind: InterruptionKind }
   | { e: 'torn'; line: number; sha256Prefix: string }
-  | { e: 'integrity-ack'; lines: number[]; note: string };
+  | { e: 'integrity-ack'; lines: number[]; note: string }
+  | WorkdirEvent;
 
 const UNRESOLVED_REASONS: readonly string[] = ['survivors', 'identity-uncertain', 'interrupted-running', 'launch-unaccounted', 'identity-unrecorded', 'containment-evidence-invalid'];
 const INTERRUPTION_KINDS: readonly string[] = ['never-dispatched', 'launch-unaccounted', 'identity-unrecorded', 'running'];
@@ -151,6 +202,78 @@ function isPid(v: unknown): v is number {
 function isIdentity(v: unknown): v is ProcessIdentity {
   const o = v as Record<string, unknown> | null;
   return typeof o === 'object' && o !== null && isPid(o.pid) && (o.startToken === null || typeof o.startToken === 'string');
+}
+
+const WORKDIR_VERDICTS: readonly string[] = ['verified', 'failed', 'unknown'];
+const REASON_CODE = /^[a-z0-9:-]{1,80}$/;
+function isCount(v: unknown): boolean {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+function isClassified(o: Record<string, unknown>): boolean {
+  return typeof o.class === 'string' && (WORKDIR_CLASSES as readonly string[]).includes(o.class) && typeof o.reason === 'string' && REASON_CODE.test(o.reason);
+}
+function isWorkdirIdentity(v: unknown): boolean {
+  const o = v as Record<string, unknown> | null;
+  const hex = (x: unknown): boolean => typeof x === 'string' && /^[0-9a-f]{1,32}$/.test(x);
+  return typeof o === 'object' && o !== null && hex(o.volumeSerial) && hex(o.fileId) && typeof o.creationTime === 'string' && /^\d{1,20}$/.test(o.creationTime);
+}
+
+/** Applies one folder entry, or throws when it is out of order (010B). */
+function applyWorkdirEvent(a: AttemptRecord, ev: WorkdirEvent): void {
+  const need = (ok: boolean): void => {
+    if (!ok) throw new Error(`${ev.e} recorded out of order`);
+  };
+  if (ev.e === 'workdir-intent') {
+    need(a.workdir === null && a.state === 'reserved' && !a.dispatched);
+    a.workdir = { rootId: ev.rootId, identity: null, verified: false, integrity: null, cleanupStarted: false, deferred: null, quarantined: null, removed: false, acknowledged: false, final: null, eligibility: null };
+    return;
+  }
+  const w = a.workdir;
+  if (w === null) throw new Error(`${ev.e} recorded without workdir-intent`);
+  const ended = a.state === 'closed' || a.state === 'interrupted';
+  const open = !w.removed && !w.acknowledged;
+  switch (ev.e) {
+    case 'workdir':
+      need(w.identity === null && !a.dispatched && !ended);
+      w.identity = { ...ev.identity };
+      break;
+    case 'workdir-verified':
+      need(w.identity !== null && !w.verified && !a.dispatched && !ended);
+      w.verified = true;
+      break;
+    case 'workdir-integrity':
+      need(ended && w.integrity === null && w.final === null && w.eligibility === null);
+      w.integrity = { verdict: ev.verdict, class: ev.class, reason: ev.reason };
+      break;
+    case 'workdir-cleanup':
+      need(open && w.identity !== null && w.integrity?.verdict === 'verified' && w.quarantined === null);
+      w.cleanupStarted = true;
+      break;
+    case 'workdir-cleanup-deferred':
+      need(open && w.integrity?.verdict === 'verified' && w.quarantined === null);
+      w.deferred = { class: ev.class, reason: ev.reason };
+      break;
+    case 'workdir-quarantined':
+      need(open && ended);
+      w.quarantined = { class: ev.class, reason: ev.reason };
+      break;
+    case 'workdir-removed':
+      need(open && w.cleanupStarted && w.quarantined === null);
+      w.removed = true;
+      break;
+    case 'workdir-ack':
+      need(open && ended);
+      w.acknowledged = true;
+      break;
+    case 'workdir-final':
+      need(ended && w.integrity !== null && w.final === null && w.eligibility === null);
+      w.final = { verdict: ev.verdict, class: ev.class, reason: ev.reason };
+      break;
+    case 'eligibility':
+      need(ended && w.eligibility === null && (!ev.eligible || (a.resultAccepted && w.final?.verdict === 'verified')));
+      w.eligibility = { eligible: ev.eligible, reason: ev.reason };
+      break;
+  }
 }
 
 /** Structural validation of one journal entry (F-004). */
@@ -188,6 +311,27 @@ function validEvent(v: unknown): v is JournalEvent {
       return isPid(o.line) && isStr(o.sha256Prefix);
     case 'integrity-ack':
       return Array.isArray(o.lines) && o.lines.every(isPid) && typeof o.note === 'string';
+    case 'workdir-intent':
+      return isStr(o.attemptId) && isStr(o.rootId);
+    case 'workdir':
+      return isStr(o.attemptId) && isWorkdirIdentity(o.identity);
+    case 'workdir-verified':
+    case 'workdir-cleanup':
+      return isStr(o.attemptId);
+    case 'workdir-integrity':
+      return isStr(o.attemptId) && WORKDIR_VERDICTS.includes(o.verdict as string) && isClassified(o) && [o.files, o.folders, o.links].every(isCount);
+    case 'workdir-final':
+      return isStr(o.attemptId) && WORKDIR_VERDICTS.includes(o.verdict as string) && isClassified(o);
+    case 'workdir-cleanup-deferred':
+      return isStr(o.attemptId) && isClassified(o) && isCount(o.remaining);
+    case 'workdir-quarantined':
+      return isStr(o.attemptId) && isClassified(o);
+    case 'workdir-removed':
+      return isStr(o.attemptId) && isCount(o.entriesRemoved);
+    case 'workdir-ack':
+      return isStr(o.attemptId) && isStr(o.note);
+    case 'eligibility':
+      return isStr(o.attemptId) && typeof o.eligible === 'boolean' && typeof o.reason === 'string' && REASON_CODE.test(o.reason);
     default:
       return false;
   }
@@ -248,7 +392,7 @@ export class AttemptRegistry {
   }
 
   static #copy(a: AttemptRecord): AttemptRecord {
-    return { ...a, root: a.root === null ? null : { ...a.root }, descendants: a.descendants.map((d) => ({ ...d })), containment: a.containment === null ? null : { ...a.containment } };
+    return { ...a, root: a.root === null ? null : { ...a.root }, descendants: a.descendants.map((d) => ({ ...d })), containment: a.containment === null ? null : { ...a.containment }, workdir: structuredClone(a.workdir) };
   }
 
   /** True when anything blocks new launches: unresolved processes or an unreliable journal. */
@@ -317,6 +461,7 @@ export class AttemptRegistry {
       resultAccepted: false,
       interruption: null,
       containment: null,
+      workdir: null,
     });
   }
 
@@ -382,6 +527,16 @@ export class AttemptRegistry {
     this.#write({ e: 'accept', attemptId });
     a.resultAccepted = true;
     return true;
+  }
+
+  /** One attempt-folder entry (010B): order checked first, then durable, then applied. */
+  recordWorkdir(ev: WorkdirEvent): void {
+    const a = this.#mustGet(ev.attemptId);
+    const kind = ev.e;
+    if (!validEvent(ev)) throw new Error(`invalid ${kind} entry`);
+    applyWorkdirEvent(AttemptRegistry.#copy(a), ev);
+    this.#write(ev);
+    applyWorkdirEvent(a, ev);
   }
 
   pauseRun(runId: string, reason: string): void {
@@ -500,6 +655,8 @@ export class AttemptRegistry {
       case 'integrity-ack':
         integrityAcks.push(ev.lines);
         break;
+      default:
+        this.recordWorkdir(ev);
     }
   }
 
