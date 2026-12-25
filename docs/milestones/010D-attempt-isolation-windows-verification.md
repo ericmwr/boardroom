@@ -75,7 +75,7 @@ processes; drive, permissions probe, helper and launcher are simulated.
 | Failures injected on purpose (AT-45 to AT-50) | The right claim fails; independent failures are all collected; safety failures and exceptions stop at once; fixtures stay while a process is not proven ended |
 | Gate, separation, timing arithmetic (AT-51 to AT-55) | Pass |
 | `npm run typecheck` | Pass |
-| `npm run test:all` | All 5 suites pass: M0A 195 of 196 (1 skip), readiness 429 of 435 (6), S3 1,055 of 1,058 (3), CI policy 14, attempts 104; 0 failures, the skips are Windows-only |
+| `npm run test:all` | All 5 suites pass: M0A 195 of 196 (1 skip), readiness 429 of 435 (6), S3 1,055 of 1,058 (3), CI policy 14, attempts 104; 0 failures, the 10 skips need Windows, a non-root account or the cross compiler, which this host does not have |
 | `npm run test:app`, `npm run test:web` | 35 of 35, 25 of 25 |
 
 Not exercised anywhere yet: the suite's Windows-only parts (`native-platform.ts`,
