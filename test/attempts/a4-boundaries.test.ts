@@ -37,7 +37,7 @@ test('AT-41 it reads the work root through readiness only; nothing reaches a wri
 
 test('AT-42 the harness does not depend on it, and no application, server or tool uses it yet (011A)', () => {
   for (const dir of ['src/m0', 'src/app', 'src/server', 'src/readiness', 'src/workroot', 'tools']) {
-    for (const f of sources(dir)) assert.ok(!imports(f).some((i) => i.includes('attempts/')), f);
+    for (const f of sources(dir)) assert.ok(!imports(f).some((i) => /(^|\/)attempts\//.test(i)), f);
   }
 });
 

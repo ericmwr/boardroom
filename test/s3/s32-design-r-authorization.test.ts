@@ -80,7 +80,8 @@ test('stages A, B and E never create a run container or a case base; only the ru
   // 005B.3F.3A (A-028-04): entries are normalized to '/' before any comparison (Node lists them with the host separator).
   const users = listRepoFiles(path.join(REPO, 'test')).concat(listRepoFiles(path.join(REPO, 'tools')).map((x) => `../tools/${x}`)).filter((f) => f.endsWith('.ts') && !f.startsWith('s3/') && !f.includes('support/container.ts'));
   const creators = users.filter((f) => /createRunContainer\(|createCaseBase\(/.test(fs.readFileSync(hostPathOf(path.join(REPO, 'test'), f), 'utf8')));
-  assert.deepEqual(creators.sort(), ['../tools/native-s3/run.ts'], 'outside the cloud simulations, only the native runner creates fixtures');
+  // 010D: the Windows attempt suite creates its fixtures with the same functions, behind its own gate.
+  assert.deepEqual(creators.sort(), ['../tools/native-attempts/run.ts', '../tools/native-s3/run.ts'], 'outside the cloud simulations, only the two native runners create fixtures');
   const run = fs.readFileSync(path.join(REPO, 'tools', 'native-s3', 'run.ts'), 'utf8');
   assert.match(run, /if \(stop === null && createsFixtures\) \{/, 'the container is prepared only for stages C and D');
   assert.match(run, /const createsFixtures = stage === 'C' \|\| stage === 'D';/);

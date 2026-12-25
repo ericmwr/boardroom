@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 010D: Windows verification suite for attempt isolation (from `b4bcb88`)
+
+- New command `npm run native:attempts` (`--list`, `--preview`, `--run --confirm=…`):
+  one offline Windows session with a fake provider for the seven open points of the
+  010B record. **Never run on Windows yet; needs Eric's authorization.**
+- Independent failures are collected in one session; safety failures stop it.
+  Reports carry traces and phase timings, and never mix simulated and Windows evidence.
+- Cloud rehearsal and regression tests AT-44 to AT-55 in `npm run test:attempts`.
+- No change to production code, native binaries, dependencies or the S3 suite.
+- 009C recorded: the production work root exists and the Architect accepted S4.
+
 ### Assignment 010A.1: final correction to PR #35 (Architect Review 046)
 
 - **A-046-01:** adding a line to the creation record is now preceded by its own
