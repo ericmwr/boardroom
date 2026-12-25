@@ -16,7 +16,10 @@
  * probe run, then Node's own detection root to leaf (FsGuard), contract J on
  * the chain, contract A on the Boardroom folder, and for every object already
  * created its type, recorded identity, exact inherited access list, exact
- * entries and content. So every object is verified before the next one is
+ * entries and content. A line in the creation record is such a write too
+ * (A-046-01): the object just created is verified by a complete observation,
+ * as the one object awaiting its line, before that line is appended. So every
+ * object is verified before it is recorded and before the next one is
  * created, and the last one before success is reported.
  *
  * The Boardroom folder is a precondition: it is never created, adopted or
@@ -150,7 +153,7 @@ export const NODE_HOME_WRITE_IO: HomeWriteIo = {
   },
 };
 
-export type HomeInitPoint = 'observed' | 'created' | 'recorded';
+export type HomeInitPoint = 'observed' | 'created' | 'verified' | 'recorded';
 
 /** Test only: confined fixtures. The command's own entry point never supplies any of these. */
 export interface HomeInitHooks {
@@ -158,7 +161,7 @@ export interface HomeInitHooks {
   lock?: (userSidDigest: string) => LockProvider;
   realpath?: (p: string) => string;
   sleep?: (ms: number) => Promise<void>;
-  /** Called around every creation: after its observation, after the creation, after its record line. */
+  /** Called around every creation: after its observation, after the creation, after the check before its record line, after that line. */
   checkpoint?: (point: HomeInitPoint, object: string) => void;
 }
 
@@ -271,8 +274,12 @@ function readPlain(guard: FsGuard, p: string, max: number, where: string): { byt
 /**
  * One complete fresh observation. Returns only when everything that exists is
  * proven, valid and unchanged; otherwise throws the first refusal. Reads only.
+ *
+ * `pending`: the one object this run has just created and not yet recorded.
+ * It passes only as exactly that object (key, identity, content) under the
+ * same rules as a recorded one; every other unrecorded object stays refused.
  */
-async function observe(i: HomeInitInputs, h: HomeInitHooks): Promise<Observation> {
+async function observe(i: HomeInitInputs, h: HomeInitHooks, pending: CreatedObject | null = null): Promise<Observation> {
   const loc = locate(i);
   const app = appOf(loc);
   const base = { api: loc.api, caseInsensitive: loc.caseInsensitive };
@@ -318,7 +325,11 @@ async function observe(i: HomeInitInputs, h: HomeInitHooks): Promise<Observation
     if (!identityEquals(content.appFolder, chain.at(-1)!)) throw new HomeInitRefusal('record-other-folder', RECORD);
     record = { ...r, content };
   }
-  const created: ReadonlyMap<string, CreatedObject> = record?.content.created ?? new Map();
+  const created = new Map<string, CreatedObject>(record?.content.created);
+  if (pending !== null) {
+    if (record === null || created.has(pending.key)) throw new HomeInitRefusal('record-changed', RECORD);
+    created.set(pending.key, pending);
+  }
 
   // Type, provenance, identity and permissions, then (files) content.
   const check = (o: HomeObject): boolean => {
@@ -352,7 +363,7 @@ async function observe(i: HomeInitInputs, h: HomeInitHooks): Promise<Observation
     if (extra > 0) throw new HomeInitRefusal('unexpected-entry', PROVIDERS_OBJECT, `${extra} not created by Boardroom`);
   }
   // A home still being created holds only Boardroom's files. A complete one may also hold the provider's own (never named or read).
-  if (missing.length > 0 && !missing.some((o) => o.type === 'directory')) {
+  if ((missing.length > 0 || pending !== null) && !missing.some((o) => o.type === 'directory')) {
     const own = objects.filter((o) => o.type === 'file').map((o) => o.key.split('/')[1]!);
     const extra = listOf(pathOf(loc, i.provider), i.provider).filter((e) => !own.includes(e)).length;
     if (extra > 0) throw new HomeInitRefusal('unexpected-entry', i.provider, `${extra} not created by Boardroom`);
@@ -423,8 +434,8 @@ async function create(i: HomeInitInputs, h: HomeInitHooks, first: Observation, c
   let entries = first.appEntries;
   let record: { bytes: Buffer; identity: FileIdentity } | null = first.record === null ? null : { bytes: Buffer.from(first.record.bytes), identity: first.record.identity };
 
-  const next = async (): Promise<Observation> => {
-    const o = await observe(i, h);
+  const next = async (pending: CreatedObject | null = null): Promise<Observation> => {
+    const o = await observe(i, h, pending);
     if (o.chain.length !== first.chain.length || !o.chain.every((x, k) => identityEquals(x, first.chain[k]!))) throw new HomeInitRefusal('chain-changed', APP);
     if ((o.record === null) !== (record === null) || (o.record !== null && record !== null && (!identityEquals(o.record.identity, record.identity) || !record.bytes.equals(o.record.bytes)))) throw new HomeInitRefusal('record-changed', RECORD);
     if (!same(o.appEntries, entries)) throw new HomeInitRefusal('app-folder-changed', APP);
@@ -470,7 +481,10 @@ async function create(i: HomeInitInputs, h: HomeInitHooks, first: Observation, c
     created.push(x.key);
     if (x.key === PROVIDERS_OBJECT) entries = [...entries, PROVIDERS_OBJECT].sort();
     at('created', x.key);
-    // Recorded at once: only a recorded object can ever be continued from. The next observation verifies it.
+    // The append is a write of its own: chain, record and the new object are checked afresh right before it.
+    o = await next(made);
+    at('verified', x.key);
+    // Only a recorded object can ever be continued from.
     const line = Buffer.from(createdLine(o.record!.content.lines, made), 'utf8');
     const expected: { bytes: Buffer; identity: FileIdentity } = record;
     try {

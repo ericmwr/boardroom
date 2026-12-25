@@ -263,12 +263,12 @@ test('R38 changed identities, permissions, reparse points, content and entries: 
 
 class Crash extends Error {}
 type Point = Parameters<NonNullable<HomeInitHooks['checkpoint']>>[0];
-const POINTS: Point[] = ['observed', 'created', 'recorded'];
+const POINTS: Point[] = ['observed', 'created', 'verified', 'recorded'];
 const STEPS = ['creation record', ...CLAUDE];
 
 test('R38 interrupted between any two writes: continued only from proven objects, otherwise refused', async (t) => {
   for (const step of STEPS) {
-    for (const point of POINTS.filter((p) => !(step === 'creation record' && p === 'recorded'))) {
+    for (const point of POINTS.filter((p) => !(step === 'creation record' && (p === 'verified' || p === 'recorded')))) {
       await t.test(`${point} ${step}`, async () => {
         const x = world('crash');
         x.hooks.checkpoint = (p, o) => {
@@ -277,7 +277,7 @@ test('R38 interrupted between any two writes: continued only from proven objects
         await assert.rejects(apply(x), Crash);
         delete x.hooks.checkpoint;
         assert.equal(x.locks.isHeld('writer'), false);
-        if (point === 'created' && step !== 'creation record') {
+        if ((point === 'created' || point === 'verified') && step !== 'creation record') {
           // It exists, but nothing proves that Boardroom created it.
           await refusesBefore(x, 'not-recorded', step);
           return;
@@ -330,7 +330,7 @@ test('R38 changes during a run are found before the next write; the run stops, k
     const none = !/^ {2}created /m.test(r.out);
     assert.equal(r.code, none ? 3 : 1, r.out);
     assert.match(r.out, none ? /RESULT: REFUSED\. Nothing was created/ : /RESULT: NOT COMPLETED\. Nothing was removed or repaired\. Do not remove, rename or repeat anything/);
-    if (point === 'recorded') assert.deepEqual(snapshotTree(x.w.root), frozen, 'no write after the change');
+    if (point === 'recorded' || point === 'created' || point === 'verified') assert.deepEqual(snapshotTree(x.w.root), frozen, 'no write after the change');
     assert.equal(x.locks.isHeld('writer'), false, 'the lock is released');
     assert.deepEqual(fs.readdirSync(r.reports), []);
     return x;
@@ -345,9 +345,25 @@ test('R38 changes during a run are found before the next write; the run stops, k
     ['a known name appears in the Boardroom folder', 'recorded', 'providers', (x) => fs.mkdirSync(path.join(x.app, 'state')), 'app-folder-changed', 'Boardroom folder', { state: false }],
     ['an unknown entry appears in the home', 'recorded', `claude/${HOME_MARKER_FILE}`, (x) => writeFile(path.join(x.at('claude'), 'x'), ''), 'unexpected-entry', 'claude'],
     ['the record is replaced by an identical copy', 'recorded', 'claude', (x) => replaceFile(x.at(HOME_RECORD_FILE)), 'record-changed', 'creation record'],
-    ['the record is replaced right before a line is added', 'created', 'claude', (x) => replaceFile(x.at(HOME_RECORD_FILE)), 'record-write-failed', 'claude'],
-    ['a new folder is replaced before it is recorded and verified', 'created', 'providers', (x) => { x.sec.paths[x.at('providers')] = { sddl: withGroup(SDDL_HOME, 'OICIID') }; }, 'permissions-differ', 'providers'],
+    ['the record is replaced after the check: the opened file itself is checked before the first byte', 'verified', 'claude', (x) => replaceFile(x.at(HOME_RECORD_FILE)), 'record-write-failed', 'claude'],
+    ['a new folder has other permissions', 'created', 'providers', (x) => { x.sec.paths[x.at('providers')] = { sddl: withGroup(SDDL_HOME, 'OICIID') }; }, 'permissions-differ', 'providers'],
     ['a new file is edited before it is verified', 'created', settings, (x) => fs.appendFileSync(x.at(settings), 'x'), 'content-changed', settings],
+    // A-046-01: between an object's creation and its record line.
+    ['unrecorded: Local is replaced', 'created', 'claude', (x) => replaceDir(x.w.localAppData), 'chain-changed', 'Boardroom folder'],
+    ['unrecorded: a folder above becomes a reparse point (probe only)', 'created', 'claude', (x) => { x.sec.paths[x.w.localAppData] = REPARSE; }, 'chain-refused', 'Boardroom folder'],
+    ['unrecorded: others may write to a folder above', 'created', settings, (x) => { x.sec.paths[x.w.localAppData] = { sddl: LOCAL_SDDL.replace('0x1200a9', 'FA') }; }, 'chain-refused', 'Boardroom folder'],
+    ['unrecorded: the Boardroom folder loses its private list', 'created', 'claude', (x) => { x.sec.paths[x.app] = { sddl: SDDL_HOME }; }, 'app-folder-not-private', 'Boardroom folder'],
+    ['unrecorded: the parent folder is replaced', 'created', 'claude', (x) => replaceDir(x.at('providers')), 'identity-changed', 'providers'],
+    ['unrecorded: the parent folder is a link (lstat)', 'created', settings, (x) => { const to = path.join(x.w.root, 'elsewhere'); fs.renameSync(x.at('claude'), to); makeDirLink(to, x.at('claude')); }, 'reparse-point', 'claude'],
+    ['unrecorded: the new file is readable by another group', 'created', settings, (x) => { x.sec.paths[x.at(settings)] = { sddl: withGroup(SDDL_PRIVATE_FILE, 'ID') }; }, 'permissions-differ', settings],
+    ['unrecorded: the record is replaced by an identical copy', 'created', 'claude', (x) => replaceFile(x.at(HOME_RECORD_FILE)), 'record-changed', 'creation record'],
+    ['unrecorded: the record gains a valid line', 'created', 'claude', (x) => fs.appendFileSync(x.at(HOME_RECORD_FILE), createdLine(2, { key: 'claude', type: 'directory', identity: { volumeSerial: '1', fileId: '2', creationTime: '3' }, sha256: null })), 'record-changed', 'creation record'],
+    ['unrecorded: the record is readable by another group', 'created', 'claude', (x) => { x.sec.paths[x.at(HOME_RECORD_FILE)] = { sddl: withGroup(SDDL_PRIVATE_FILE, 'ID') }; }, 'permissions-differ', 'creation record'],
+    ['unrecorded: the new folder itself is replaced', 'created', 'claude', (x) => replaceDir(x.at('claude')), 'identity-changed', 'claude'],
+    ['unrecorded: the new file itself is replaced by an identical one', 'created', settings, (x) => replaceFile(x.at(settings)), 'identity-changed', settings],
+    ['unrecorded: another home appears beside the new object', 'created', 'claude', (x) => fs.mkdirSync(x.at('codex')), 'not-recorded', 'codex'],
+    ['unrecorded: a file of a known name appears in the new home', 'created', 'claude', (x) => writeFile(x.at(settings), TEMPLATES.claude[0]!.content), 'not-recorded', settings],
+    ['unrecorded: an unknown entry appears beside the last file', 'created', CLAUDE.at(-1)!, (x) => writeFile(path.join(x.at('claude'), 'x'), ''), 'unexpected-entry', 'claude'],
     ['the record file appears at the last moment', 'observed', 'creation record', (x) => writeFile(x.at(HOME_RECORD_FILE), 'x'), 'appeared-before-creation', 'creation record'],
     ['the home appears at the last moment', 'observed', 'claude', (x) => fs.mkdirSync(x.at('claude')), 'appeared-before-creation', 'claude'],
     ['a file appears at the last moment', 'observed', settings, (x) => writeFile(x.at(settings), 'theirs'), 'appeared-before-creation', settings],
@@ -403,7 +419,7 @@ test('R38 changes during a run are found before the next write; the run stops, k
   });
 });
 
-test('R38 every write follows its own fresh probe answer and complete root-to-leaf check, and is verified before the next', async () => {
+test('R38 every write, record lines included (A-046-01), follows its own fresh probe answer and complete root-to-leaf check, and is verified before the next', async () => {
   const x = world('fresh');
   const log: string[] = [];
   const io = NODE_HOME_WRITE_IO;
@@ -413,8 +429,8 @@ test('R38 every write follows its own fresh probe answer and complete root-to-le
   x.hooks.write = { mkdir: (p) => (log.push('write'), io.mkdir(p)), createFile: (p, b) => (log.push('write'), io.createFile(p, b)), append: (p, b, c) => (log.push('append'), io.append(p, b, c)) };
   assert.equal((await apply(x)).code, 0);
   const sequence = log.slice(0, log.lastIndexOf('checked') + 1).join(' ');
-  const objects = Array.from({ length: CLAUDE.length }, () => 'write append probe checked').join(' ');
-  // Preview part, first check under the lock, the record, every object, each followed by a complete check.
+  const objects = Array.from({ length: CLAUDE.length }, () => 'write probe checked append probe checked').join(' ');
+  // Preview part, first check under the lock, the record, every object: complete checks before the creation, before its record line and after it.
   assert.equal(sequence, `probe checked probe checked write probe checked ${objects}`);
   assert.deepEqual(x.locks.log, ['acquire:acquired', 'release']);
 });
