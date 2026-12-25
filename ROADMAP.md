@@ -10,7 +10,7 @@ are kept in `docs/milestones/`.
 | Milestone | Current state |
 |---|---|
 | M0A | **Accepted and closed** (Eric's acceptance in 004A.5; PR #4 merged 2026-12-18, `1f3a892`). Offline harness verified on native Windows (002.4); Windows Job Object containment implemented (004A, 004A.3) and verified in Windows run 4: containment verdict ACCEPTED, 21 of 21 ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)) |
-| M0B | **Not authorized.** Offline preparation: S1 (`075abe3`), S2 read-only work-root validation (`5bf58d0`) and **S3 work-root creation on fixtures accepted**, S3 by Eric on 2026-12-24 after native run 008G ([record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md)). **S4, the real work root, is next** and waits for decisions S4-1 to S4-5 ([009A record](docs/milestones/009A-s3-closeout-and-s4-readiness.md)). ADR-005 and ADR-007 Proposed. History by assignment: [PROJECT_STATUS.md](PROJECT_STATUS.md) |
+| M0B | **Not authorized.** Offline preparation: S1 (`075abe3`), S2 read-only work-root validation (`5bf58d0`) and **S3 work-root creation on fixtures accepted**, S3 by Eric on 2026-12-24 after native run 008G ([record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md)). **S4, the real work root:** S4-1 to S4-4 approved, creation path implemented in 009B (in review); the real creation (009C) needs S4-5 ([009B record](docs/milestones/009B-s4-activation-record.md)). ADR-008 Accepted; ADR-005 and ADR-007 Proposed. History by assignment: [PROJECT_STATUS.md](PROJECT_STATUS.md) |
 | M1 | **Accepted and merged** (006A, 006A.1; PR #27, `2e30fe7`; [record](docs/milestones/006A-M1-implementation-record.md)). Simulated adapters only |
 | M2 | Not started. First adapter: Claude Code (009A plan) |
 | M3 | **Implemented and merged** (007A, 007A.1; PR #28, `2b831a8`; [record](docs/milestones/007A-M3-browser-application-record.md)). Project Context (007B) and GitHub context stay planned |
@@ -85,8 +85,8 @@ Proposed) in steps, each separately authorized:
 | S1 | Diagnostic wording | Accepted (005B.1) |
 | S2 | Read-only validation, `--work-root` | Accepted, verified on Windows (005B.2B to 005B.2H) |
 | S3 | Creation helper, journal and native fixture tests | **Accepted 2026-12-24** (005B.3A to 008G) |
-| S4 | The real work root on Eric's PC | Prepared in 009A; needs S4-1 to S4-5 |
-| S5 | Attempt folders and containment | Not started; its cloud part can run beside S4 |
+| S4 | The real work root on Eric's PC | Implemented in 009B (in review), not used; creation needs S4-5 |
+| S5 | Attempt folders and containment | Not started; [scope 010B](docs/milestones/010A-010B-implementation-scopes.md) prepared |
 | S6 | Integration evidence | Not started |
 
 The sequence from here to the first real Ask and Council is in the

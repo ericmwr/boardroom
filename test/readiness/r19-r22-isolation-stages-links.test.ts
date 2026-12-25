@@ -203,7 +203,7 @@ test('R20 six-stage reporting never implies authentication, billing, subscriptio
     assert.doesNotMatch(json, /[0-9a-f]{64}/, 'no full SHA-256 in the report');
     assert.doesNotMatch(json, /"preconditions"/, 'internal plan conditions are not reported');
     const report = JSON.parse(json) as { schemaVersion: number; assignment: string; summary: { executionAuthorized: boolean; identity: string; workRoot: string }[] };
-    assert.equal(report.schemaVersion, 5);
+    assert.equal(report.schemaVersion, 6);
     assert.ok(report.summary.every((s) => s.workRoot === 'NOT_CONFIGURED'));
     assert.match(md, /## Runtime work root/);
     assert.equal(report.assignment, READINESS_ASSIGNMENT_ID);

@@ -17,8 +17,9 @@
  *      detection component by component; nothing below a component that did
  *      not pass both detections is touched;
  *   3. contract J is evaluated from the probe's access lists and Node's
- *      metadata (owner classes for the ancestors above the profile, A-3A-1;
- *      contract D shape from the profile down to state\ and on the file);
+ *      metadata (S4-1, 009B: G9 and the A-3A-1 owner classes from the drive
+ *      root down to %LOCALAPPDATA%, G10 on %LOCALAPPDATA% itself, contract
+ *      D shape on Boardroom\, state\ and the file);
  *   4. only when contract J holds are the journal's bytes read, through the
  *      shared opened-file validation (005B.3D.1, A-024-03): the opened file
  *      itself must be regular, single-link, within the bound, the same
@@ -36,6 +37,7 @@ import fs from 'node:fs';
 import { buildProbeTree, FsGuard, NATIVE_VERIFIED_BYTES_IO, readVerifiedBytes, type ProbeTarget, type VerifiedBytesIo } from './fs-guard.ts';
 import type { EnvView } from './env-access.ts';
 import type { MetadataProbe, SecurityProbeResult } from './metadata-probe.ts';
+import { evaluateParentCreation } from './creation-rights.ts';
 import { ancestorOwnerClass, evaluateAncestorRights, evaluateContractD, ownerClassAllowed, type EvaluationContext } from './sddl.ts';
 import type { WorkRootJournalReport, WorkRootReport } from './types.ts';
 import { applyJournalVerdict, type PreparedWorkRoot, type ProbeAnswer, type WorkRootOutcome, workRootPathDigest } from './work-root.ts';
@@ -85,7 +87,7 @@ export function planJournal(platform: NodeJS.Platform, env: EnvView, homeDir: st
 }
 
 // ---------------------------------------------------------------------------
-// Contract J (proposal section 6.2; A-3A-1)
+// Contract J (proposal section 6.2; A-3A-1; amended by S4-1: AM-1 with AM-4/G10)
 // ---------------------------------------------------------------------------
 
 export interface ChainVerdict {
@@ -134,20 +136,25 @@ export function evaluateContractJ(loc: JournalLocation, guard: FsGuard, token: S
     if (v.state === 'not-a-directory') return fails('not-regular-file', `${c.label} is not a folder.`);
     if (v.state !== 'directory') return unsure('unverified-component', `The folder ${c.label} could not be verified (${v.state}).`);
     const sddl = v.probe?.sddl ?? null;
-    if (c.role === 'ancestor') {
+    if (c.role !== 'private') {
       const g9 = evaluateAncestorRights(sddl, ctx);
       if (g9.verdict === 'FAIL') return fails('ancestor-rights', `G9: the folder ${c.label} could be deleted or replaced by another principal.`);
       if (g9.verdict !== 'PASS') return unsure('acl-unavailable', `G9 could not be evaluated on ${c.label}.`);
       const owner = ownerClassAllowed(ancestorOwnerClass(sddl, ctx));
       if (owner === 'outside-allowed-set') return fails('ancestor-owner', `A-3A-1: the owner of ${c.label} is outside the accepted set (current user, SYSTEM, Administrators, TrustedInstaller).`);
       if (owner === 'unknown') return unsure('ancestor-owner-unknown', `A-3A-1: the owner of ${c.label} could not be established.`);
+      if (c.role === 'anchor') {
+        const g10 = evaluateParentCreation(sddl, ctx);
+        if (g10 === 'FAIL') return fails('foreign-create-rights', 'G10: another principal may create entries in %LOCALAPPDATA%.');
+        if (g10 !== 'PASS') return unsure('acl-unavailable', 'G10 could not be evaluated on %LOCALAPPDATA%.');
+      }
     } else {
       const p = privateVerdict(sddl, ctx, `the folder ${c.label}`);
       if (p !== null) return p;
     }
   }
   const f = guard.leaf(loc.file);
-  if (f.state === 'absent') return holds(true, 'absent', 'The journal chain is private; the journal does not exist (no evidence).');
+  if (f.state === 'absent') return holds(true, 'absent', 'Every folder passes contract J; the journal does not exist (no evidence).');
   if (f.state === 'link' || f.state === 'reparse-point') return fails('reparse-point', 'The journal is a link or other reparse point.');
   if (f.state === 'not-a-directory') return fails('not-regular-file', 'The journal is not a regular file.');
   if (f.state === 'directory') return fails('not-regular-file', 'The journal path is a folder.');
@@ -156,7 +163,7 @@ export function evaluateContractJ(loc: JournalLocation, guard: FsGuard, token: S
   if (f.stats.size > MAX_JOURNAL_BYTES) return fails('oversize', 'The journal is larger than its 1 MiB bound.');
   const p = privateVerdict(f.probe?.sddl ?? null, ctx, 'the journal file');
   if (p !== null) return { ...p, stateDirVerified: true };
-  return holds(true, 'present', 'Contract J holds: every ancestor passes G9 with an accepted owner; the profile, the journal folders and the journal are private to the current user.');
+  return holds(true, 'present', 'Contract J holds: every folder down to %LOCALAPPDATA% passes G9 with an accepted owner, nobody else may create entries in %LOCALAPPDATA% (G10), and Boardroom\\, state\\ and the journal are private to the current user.');
 }
 
 /**
@@ -166,13 +173,25 @@ export function evaluateContractJ(loc: JournalLocation, guard: FsGuard, token: S
  * it has just created are inspected again, never assumed.
  */
 export async function probeContractJ(probe: MetadataProbe, loc: JournalLocation, io: Pick<JournalReadIo, 'lstat'> = NATIVE_JOURNAL_READ_IO): Promise<ContractJEvidence> {
-  if (!probe.available) return { status: 'uncertain', reason: 'probe-unavailable' };
+  const o = await observeJournalChain(probe, loc, io);
+  return o === null ? { status: 'uncertain', reason: 'probe-unavailable' } : o.verdict.evidence;
+}
+
+/** One fresh observation of the journal chain: the verdict, the guard that produced it and the token (009B). Null without a probe answer. */
+export interface JournalChainObservation {
+  verdict: ChainVerdict;
+  guard: FsGuard;
+  token: SecurityProbeResult['token'];
+}
+
+export async function observeJournalChain(probe: MetadataProbe, loc: JournalLocation, io: Pick<JournalReadIo, 'lstat'> = NATIVE_JOURNAL_READ_IO): Promise<JournalChainObservation | null> {
+  if (!probe.available) return null;
   const nodes = buildProbeTree([{ path: loc.file, api: loc.api, caseInsensitive: loc.caseInsensitive, acl: 'chain', fileAcl: true }]);
   const out = await probe.probe([], { nodes, volumeRoot: null });
   const result = out.security ?? null;
-  if (result === null) return { status: 'uncertain', reason: 'probe-unavailable' };
+  if (result === null) return null;
   const guard = new FsGuard({ api: loc.api, caseInsensitive: loc.caseInsensitive, lstat: (p) => io.lstat(p), probe: { nodes, result } });
-  return evaluateContractJ(loc, guard, result.token).evidence;
+  return { verdict: evaluateContractJ(loc, guard, result.token), guard, token: result.token };
 }
 
 // ---------------------------------------------------------------------------

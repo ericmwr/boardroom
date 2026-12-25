@@ -27,11 +27,10 @@
  * the descriptor that wrote and flushed it) and must equal the identity of
  * the opened file whose bytes were verified on read-back.
  *
- * Nothing here is reachable from a command: no CLI option, no --init path,
- * no readiness call builds these ports (S3.3 has no user-facing creation;
- * S4 and S3.5 are separate authorizations). The integration is exercised
- * only by the cloud tests with simulated Windows observations and a
- * simulated helper process (s18).
+ * Since 009B (S4) exactly one production module builds these ports:
+ * production.ts, used only by `npm run workroot`. No readiness call and no
+ * --init path builds them. The cloud tests exercise them with simulated
+ * Windows observations and a simulated helper process (s18, s46, s47).
  */
 import fs from 'node:fs';
 import { buildProbeTree } from '../readiness/fs-guard.ts';

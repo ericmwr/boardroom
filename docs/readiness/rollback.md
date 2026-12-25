@@ -34,14 +34,15 @@ adopted again automatically).
 
 `%LOCALAPPDATA%\Boardroom` holds `providers\codex`, `providers\claude`
 and `providers\grok` (and `work` only if an initialization of the 004B
-to 005B.1 code created it). Removing the folder removes everything the
-readiness tool created.
+to 005B.1 code created it). Since 009B it can also hold `state\` with the
+work-root journal. **Never remove the whole `Boardroom` folder**: that would
+also destroy the journal that proves the work root is Boardroom's.
 
 Since 005B.2B (step S2) the readiness tool creates no working directory:
 the runtime work root is given with `--work-root`, is only **read**, and
 is never created, changed or removed by the tool. Nothing needs rolling
 back for it. Its creation is a later, separately authorized step (S4)
-with its own rollback. Before removing a provider's home, sign out of
+with its own [recovery procedure](work-root-manual-recovery.md). Before removing a provider's home, sign out of
 that provider with its home set (category 4), because the home also
 holds Boardroom's sign-in for that provider.
 
@@ -49,7 +50,7 @@ Manual removal (PowerShell 5.1, not as Administrator), only after
 checking the path:
 
 ```
-Remove-Item -LiteralPath "$env:LOCALAPPDATA\Boardroom" -Recurse
+Remove-Item -LiteralPath "$env:LOCALAPPDATA\Boardroom\providers" -Recurse
 ```
 
 Use `-LiteralPath`, check the path first, and do not run it against any

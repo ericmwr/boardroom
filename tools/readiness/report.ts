@@ -16,8 +16,9 @@
  * also refuses any SID-shaped text. Reports of schema 2 (Windows readiness
  * runs 1 and 2) stay historical evidence and are not rewritten.
  *
- * Schema 5 (009A) adds the advisory S4 preview (s4-preview.ts); every
- * schema 4 field is unchanged.
+ * Schema 6 (009B) removes the advisory S4 preview that schema 5 (009A) had
+ * added: its rules are contract J itself now, and the creation preview
+ * belongs to `npm run workroot`. Every schema 4 field is unchanged.
  */
 import { redact } from '../../src/m0/redact.ts';
 import { listNames } from '../../src/readiness/assess.ts';
@@ -26,10 +27,10 @@ import { LAUNCH_REQUIREMENTS, shortHash, TEMPLATES } from '../../src/readiness/t
 import { READINESS_PROVIDERS, type Fact, type InitResult, type ReadinessAssessment } from '../../src/readiness/types.ts';
 import { selfCheck } from '../diagnostics/report.ts';
 
-export const READINESS_SCHEMA_VERSION = 5;
+export const READINESS_SCHEMA_VERSION = 6;
 export const READINESS_TOOL_NAME = 'boardroom-provider-readiness';
-export const READINESS_TOOL_VERSION = '0.5.0';
-export const READINESS_ASSIGNMENT_ID = '009A';
+export const READINESS_TOOL_VERSION = '0.6.0';
+export const READINESS_ASSIGNMENT_ID = '009B';
 
 /**
  * Fields never written to a report: full SHA-256 values (reports carry the
@@ -296,18 +297,6 @@ export function renderReadinessMarkdown(r: ReadinessReport): string {
     L.push('', 'Journal findings:');
     for (const fd of j.findings) L.push(`- ${fd}`);
   }
-  const s4 = env.s4Preview;
-  L.push('', '## S4 preview (advisory)', '');
-  L.push('What the creation of the real work root would meet under the **proposed**, not approved, rules (Assignment 009A). It authorizes nothing, creates nothing and changes no other result in this report; the accepted contract J above stays in force.', '');
-  L.push('| Item | Value |', '|---|---|');
-  L.push(`| Feasibility | **${s4.feasibility}** |`);
-  L.push(`| Accepted contract J (in force) | ${s4.currentChain} |`);
-  L.push(`| Proposed contract J | ${s4.proposedChain.status} — ${cell(s4.proposedChain.reason)} |`);
-  L.push(`| No other principal may create entries in %LOCALAPPDATA% | ${s4.creationRights} |`);
-  L.push(`| %LOCALAPPDATA%\\Boardroom | ${s4.boardroomFolder} |`, '');
-  for (const x of s4.reasons) L.push(`- ${x}`);
-  if (s4.steps.length > 0) L.push('', 'S4 would (only after approval):', '', ...s4.steps.map((x, i) => `${i + 1}. ${x}`));
-  L.push('', 'Decisions needed first:', '', ...s4.decisionsNeeded.map((x) => `- ${x}`));
   const wd = env.workingDirectory;
   L.push('', '## Working directory and parent-folder isolation', '');
   L.push('Providers will run in a fresh attempts\\a-<id> folder below the runtime work root (step S5). Nothing is derived from the providers root.', '');

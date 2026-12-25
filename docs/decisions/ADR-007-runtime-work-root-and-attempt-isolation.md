@@ -14,6 +14,11 @@
 > For S4 the [009A record](../milestones/009A-s3-closeout-and-s4-readiness.md#3-owner-decisions-for-s4)
 > proposes S4-1 to S4-5, including an amended contract J. This ADR remains
 > **Proposed**.
+>
+> **009B note (2026-12-24).** Eric approved S4-1 to S4-4; they are recorded in
+> [ADR-008](ADR-008-journal-trust-anchor-and-private-application-folder.md),
+> which amends contract J, and implemented in Assignment 009B. S4-5 (the real
+> creation) is not authorized. This ADR remains **Proposed**.
 
 ## How to read this record
 

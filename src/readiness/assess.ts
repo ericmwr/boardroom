@@ -17,8 +17,7 @@ import { homeNeedsPrivacyCheck, homePath, homesGuard, homesProbeTargets, inspect
 import { inspectWorkingDirectory } from './isolation.ts';
 import { evaluateContractD } from './sddl.ts';
 import { prepareWorkRoot, type ProbeAnswer, type WorkRootIo, type WorkRootOwnershipEvidence } from './work-root.ts';
-import { evaluateJournalEvidence, journalNotEvaluated, NATIVE_JOURNAL_READ_IO, planJournal } from './journal-evidence.ts';
-import { s4Preview, s4PreviewNotEvaluated } from './s4-preview.ts';
+import { evaluateJournalEvidence, journalNotEvaluated, planJournal } from './journal-evidence.ts';
 import type { Presence } from '../workroot/writer-lock.ts';
 import { listNames } from './names.ts';
 import { stageTable } from './stages.ts';
@@ -134,7 +133,7 @@ export function workRootActions(work: WorkingDirectoryReport, wr: WorkRootReport
       out.push(`Configure the runtime work root: run the diagnostic again with --work-root <absolute path>, a folder outside your user profile, every repository and the providers root (Option B, ADR-007). There is no default location. This tool only checks it; it never creates it. ${NO_ROOT_MOVE}`);
       break;
     case 'ABSENT':
-      out.push('The configured runtime work root does not exist yet. Creating it with a private, protected access list is a separate, authorized step (S4) that this tool never performs. Do not create the folder by hand: a folder Boardroom did not create is never adopted.');
+      out.push('The configured runtime work root does not exist yet. Creating it with a private, protected access list is a separate, authorized step (S4) that this tool never performs; npm run workroot previews it. Do not create the folder by hand: a folder Boardroom did not create is never adopted.');
       break;
     case 'UNCERTAIN':
       out.push(`The runtime work root could not be fully verified (${wr.reason}) Run the diagnostic on native Windows from a normal (not elevated) window. Until it is verified, providers cannot reach the top readiness level.`);
@@ -375,12 +374,6 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
             ? 'No --work-root is configured, so no journal evidence is needed.'
             : 'The configured work root was refused before any file-system access.',
     );
-  // 009A: advisory only. Computed last from the answers above; nothing below reads it except the report.
-  const previewLocation = journalPlan?.location;
-  const s4 =
-    evaluated !== null && previewLocation?.ok === true && answer !== null && answer.result !== null
-      ? s4Preview(previewLocation.location, () => new FsGuard({ api: previewLocation.location.api, caseInsensitive: previewLocation.location.caseInsensitive, lstat: NATIVE_JOURNAL_READ_IO.lstat, probe: { nodes: answer.nodes, result: answer.result } }), answer.result.token, wrOutcome)
-      : s4PreviewNotEvaluated('The preview needs Windows, a valid --work-root, a journal location inside the profile and a probe answer.');
   const work = inspectWorkingDirectory({ workRoot, findings: wrOutcome.findings, ancestorsInspected: wrOutcome.ancestorsInspected, ancestorsComplete: wrOutcome.ancestorsComplete });
   const guard = homesGuard(o.platform, answer);
   const root = resolveProvidersRoot(rootOpts, guard);
@@ -403,7 +396,6 @@ export async function assessReadiness(o: ReadinessOptions): Promise<ReadinessAss
     providersRoot: root,
     workRoot,
     workRootJournal,
-    s4Preview: s4,
     workingDirectory: work,
     system: probed?.system ?? null,
     probe: { name: probe.name, ran: probed !== null, error: probed?.error ?? (probe.available ? null : 'not available on this platform') },
