@@ -51,7 +51,8 @@ test('S3.1 boundaries (updated 005B.3D): the journal, replay and creation logic 
       if (/from '[^']*\/production\.ts'/.test(code)) importers.production!.push(`${dir}/${toRepoPath(f)}`);
     }
   }
-  assert.deepEqual(importers, { writer: ['src/workroot/production.ts'], production: ['tools/workroot/run.ts'] });
+  // 010D: the Windows attempt suite starts the pinned test variant (private descriptor, no fault) for its fixture folders; AT-53 pins that call.
+  assert.deepEqual(importers, { writer: ['src/workroot/production.ts', 'tools/native-attempts/run.ts'], production: ['tools/workroot/run.ts'] });
 });
 
 test('S3.3 boundaries: readiness is read-only and never takes the lock, starts a process or writes', () => {

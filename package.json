@@ -23,6 +23,7 @@
     "test:app": "node --test --test-concurrency=1 \"test/app/*.test.ts\"",
     "test:all": "node tools/test-all/run.ts",
     "native:s3": "node tools/native-s3/run.ts",
+    "native:attempts": "node tools/native-attempts/run.ts",
     "recovery:w10": "node tools/recovery-w10/run.ts",
     "demo": "node src/app/cli/demo.ts",
     "boardroom": "node src/server/main.ts",

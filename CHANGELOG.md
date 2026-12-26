@@ -8,6 +8,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 010D.1: final verification safeguards (Architect Review 049, PR #37)
+
+- **A-049-01:** foundational claims (privacy, confinement, process containment, hard
+  links, mandatory launch refusal) stop the Windows session at once, also when they
+  are never decided. A failed folder check starts no provider.
+- **A-049-02:** before every fixture change and every retry, the object and the whole
+  way to it are checked again. The read-only flag is changed only through the open
+  handle of the verified file. On doubt the object is preserved and reported.
+- AT-46 and AT-47 reworked, AT-56 to AT-60 new. No production, native or dependency change.
+
+### Assignment 010D: Windows verification suite for attempt isolation (from `b4bcb88`)
+
+- New command `npm run native:attempts` (`--list`, `--preview`, `--run --confirm=…`):
+  one offline Windows session with a fake provider for the seven open points of the
+  010B record. **Never run on Windows yet; needs Eric's authorization.**
+- Independent failures are collected in one session; safety failures stop it.
+  Reports carry traces and phase timings, and never mix simulated and Windows evidence.
+- Cloud rehearsal and regression tests AT-44 to AT-55 in `npm run test:attempts`.
+- No change to production code, native binaries, dependencies or the S3 suite.
+- 009C recorded: the production work root exists and the Architect accepted S4.
+
 ### Assignment 010A.1: final correction to PR #35 (Architect Review 046)
 
 - **A-046-01:** adding a line to the creation record is now preceded by its own
