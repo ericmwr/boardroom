@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 010D.1: final verification safeguards (Architect Review 049, PR #37)
+
+- **A-049-01:** foundational claims (privacy, confinement, process containment, hard
+  links, mandatory launch refusal) stop the Windows session at once, also when they
+  are never decided. A failed folder check starts no provider.
+- **A-049-02:** before every fixture change and every retry, the object and the whole
+  way to it are checked again. The read-only flag is changed only through the open
+  handle of the verified file. On doubt the object is preserved and reported.
+- AT-46 and AT-47 reworked, AT-56 to AT-60 new. No production, native or dependency change.
+
 ### Assignment 010D: Windows verification suite for attempt isolation (from `b4bcb88`)
 
 - New command `npm run native:attempts` (`--list`, `--preview`, `--run --confirm=…`):

@@ -1,8 +1,9 @@
-/** AT-51, AT-53 to AT-55: start condition, separation and arithmetic of the Windows attempt verification suite (Assignment 010D). */
+/** AT-51, AT-53 to AT-55 and AT-60: start condition, separation and arithmetic of the Windows attempt verification suite (Assignment 010D). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { CASES } from '../native-attempts/inventory.ts';
 import { Claims } from '../native-attempts/support/claims.ts';
 import { COMMAND, evaluateGate, type GateInput, SCRIPT } from '../native-attempts/support/gate.ts';
 import { type Marks, sampleOf, spread, timingReport } from '../native-attempts/support/timing.ts';
@@ -53,7 +54,10 @@ test('AT-53: the suite has no recursive, permission, ownership or alternative-de
     // The one exception is the output folder below the repository.
     const s = readSourceText(path.join(REPO_ROOT, f)).replace('fs.mkdirSync(parts.outputRoot, { recursive: true });', '');
     assert.doesNotMatch(s, /recursive: true|rmSync|icacls|takeown|Set-Acl|chownSync|empty-dacl|no-user-entry|null-dacl|taskkill/, f);
-    assert.equal(/chmodSync/.test(s), f === 'test/native-attempts/cases.ts', `${f}: only the read-only case changes an attribute`);
+    assert.equal(/chmodSync/.test(s), f === 'test/native-attempts/support/bench.ts', `${f}: only Bench.setReadOnly changes an attribute`);
+    assert.doesNotMatch(s, /\bchmodSync/, `${f}: only through the open handle of the verified file`);
+    // A retry is a new try only through AttemptBase.change, which checks again (A-049-02).
+    assert.equal((s.match(/\bpatiently\(/g) ?? []).length, f === 'test/native-attempts/support/base.ts' ? 1 : 0, f);
     assert.doesNotMatch(s, /BoardroomRuntime|C:\\\\Users/, `${f}: no production location`);
     assert.doesNotMatch(f, /\.test\.ts$/, 'never discovered as a test');
   }
@@ -87,6 +91,21 @@ test('AT-54: claims: undecided and failed ones fail the case, a failure stays, a
   assert.throws(() => c.settle(), /1 claim/);
   assert.throws(() => fresh().safe('a', false, 'x'), { failureClass: 'safety-critical' });
   assert.throws(() => c.ok('z', true, ''), /unknown claim/);
+  // A-049-01: a safety claim stops the run however it fails: reported by ok(), or never decided.
+  const strict = [defs[0]!, { id: 's', area: 0, text: '', safety: true as const }];
+  assert.throws(() => new Claims(strict, () => undefined).ok('s', false, 'x'), { failureClass: 'safety-critical' });
+  c = new Claims(strict, () => undefined);
+  c.ok('a', true, 'x');
+  assert.throws(() => c.settle(), { failureClass: 'safety-critical', message: /s$/ });
+  c.ok('s', true, 'x');
+  c.settle();
+});
+
+test('AT-60: the foundational claims are the reviewed ones (A-049-01)', () => {
+  assert.deepEqual(
+    CASES.flatMap((c) => c.claims.filter((k) => k.safety === true).map((k) => k.id)),
+    ['folder-contract-c', 'content-inherits', 'private-temp', 'verified-first', 'real-containment', 'cancelled-processes', 'timed-out-processes', 'junction-targets', 'symlink-targets', 'hard-link-outside', 'hard-link-inside', 'hard-link-blocks', 'acknowledge-early', 'hard-link-target', 'crash-processes', 'crash-running', 'crash-acknowledge-early', 'foreign-entry'],
+  );
 });
 
 test('AT-55: timing arithmetic', () => {

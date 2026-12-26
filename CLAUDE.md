@@ -143,7 +143,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run test:report` | Same tests as `npm test`, with a sanitized copy of the output saved to `diagnostics-output/` |
 | `npm run verify:windows` | One-command offline verification (prerequisites, typecheck, diagnostics, tests) with a consolidated sanitized summary in `diagnostics-output/`; the test step is skipped while diagnostic fake processes are unresolved. Overall PASS also requires the containment verdict ACCEPTED, which only a native Windows run can reach (004A.3) |
 | `npm run test:all` | M0A suite (`npm test`), readiness suite (`npm run test:readiness`), S3 suite (`npm run test:s3`, since 005B.3B), CI workflow static suite (`npm run test:ci`, since 005B.3F.3E) and attempt-folder suite (`npm run test:attempts`, since 010B); all five always run; non-zero exit if any fails; never runs the S3 native suite. Use before pushing any change |
-| `npm run test:attempts` | Attempt-folder suite (010B, AT-01 to AT-43) and the cloud rehearsal and gate tests of the Windows attempt suite (010D, AT-44 to AT-55); simulated Windows parts, fake launcher and fake provider; part of `test:all` |
+| `npm run test:attempts` | Attempt-folder suite (010B, AT-01 to AT-43) and the cloud rehearsal and gate tests of the Windows attempt suite (010D, 010D.1, AT-44 to AT-60); simulated Windows parts, fake launcher and fake provider; part of `test:all` |
 | `npm run native:attempts -- --list` / `--preview` / `--run --confirm=<fingerprint>:<helper>` | Windows verification of attempt isolation (010D, NA-01 to NA-09): `--list` prints the claims, `--preview` only reads, `--run` is one offline session with a fake provider. **Never use `--run` without Eric's authorization for that fingerprint** ([procedure](docs/milestones/010D-attempt-isolation-windows-verification.md)) |
 | `npm run readiness` | Offline provider-readiness diagnostic (004B, 004B.2, 005B.2B, 010A): discovery, publisher and SHA-256 identity, dedicated homes and their permissions, runtime work root (`-- --work-root <absolute path>`, read-only; no default), working-directory isolation, six-stage report; sanitized reports (schema 7: work-root journal section since 005B.3D, amended contract J since 009B, one-provider initialization since 010A) in `diagnostics-output/`. Never runs a provider. `-- --init --provider <p>` previews one provider home (console only); `-- --init --provider <p> --apply --confirm=<fingerprint>` creates it and is **not authorized** on Eric's PC ([010C procedure](docs/milestones/010C-windows-claude-home-procedure.md)) |
 | `npm run workroot -- --work-root <path>` | S4 (009B): read-only preview of the runtime work root's creation. `--create --confirm=<fingerprint>` created it once in 009C (S4-5, used); never again without a new authorization. Console output only; never a provider |
@@ -224,8 +224,12 @@ ledger and cleanup, with the private descriptor and no fault; never a
 permission, ownership or restrictive-descriptor change. A case acts only at a
 step of the production code (`Bench` hooks), never after a delay, and undoes
 every lock, handle and attribute in a `finally`. `claims.ok` failures are
-independent and the session continues; use `claims.safe` for anything that says
-the run may not go on; `claims.unseen` only for claims marked optional. The same
+independent and the session continues, except for claims marked `safety` in
+`inventory.ts` (privacy, confinement, containment, mandatory launch refusal;
+A-049-01): never unmark one (AT-60); use `claims.safe` for any other fact that says
+the run may not go on; every change to a fixture object goes through
+`AttemptBase.change` (or `Bench.setReadOnly`), which checks identity, type and the
+whole path again before every try and preserves on doubt (A-049-02); `claims.unseen` only for claims marked optional. The same
 case bodies run in the cloud rehearsal (`test/attempts/native-sim/`): never fork
 them per system, and never label its result Windows evidence. Files here are
 never named `*.test.ts`.

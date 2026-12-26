@@ -5,7 +5,8 @@
  *
  * Every change a case makes happens at a fixed step of the production code
  * (bench.ts), so the outcome does not depend on timing. Every lock, attribute
- * and open handle is undone in a `finally`.
+ * and open handle is undone in a `finally`. Claims marked `safety` in the
+ * inventory stop the session however they fail; they come first in each part.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -98,9 +99,11 @@ const success: CaseBody = async (s) => {
       claims.ok('content-inherits', bad.length === 0, bad.join(' | ') || 'one folder and three files');
     },
   });
+  // Containment and confinement first: they decide whether anything else may run.
+  const c = x.r.diagnostics.containment;
+  claims.ok('real-containment', c?.basis === 'job-empty' && c.providerInJob === true && c.launcherVariant === b.p.launcherVariant && c.launcherHashVerified === true, `basis ${c?.basis}, in job ${c?.providerInJob}, launcher ${c?.launcherVariant}, pinned ${c?.launcherHashVerified}`);
   const facts = x.lines.find((l) => l.t === 'facts');
   claims.ok('private-temp', facts?.temp === true && facts.tmp === true && facts.attemptFolder === true, `TEMP ${facts?.temp}, TMP ${facts?.tmp}, working directory ${facts?.attemptFolder}`);
-  claims.ok('cleaned-and-released', released(x) && clean(b, x) && b.names(ATTEMPTS).length === 0, said(x));
   const kinds = fs
     .readFileSync(path.join(s.runDir, `attempts-${s.id}.jsonl`), 'utf8')
     .split('\n')
@@ -109,9 +112,9 @@ const success: CaseBody = async (s) => {
     .filter((l) => l.attemptId === x.id)
     .map((l) => l.e);
   const want = ['reserve', 'workdir-intent', 'workdir', 'workdir-verified', 'dispatch', 'workdir-integrity', 'workdir-cleanup', 'workdir-removed', 'workdir-final', 'eligibility'];
+  claims.ok('verified-first', kinds.includes('workdir-verified') && kinds.includes('dispatch') && kinds.indexOf('workdir-verified') < kinds.indexOf('dispatch'), kinds.join(' '));
+  claims.ok('cleaned-and-released', released(x) && clean(b, x) && b.names(ATTEMPTS).length === 0, said(x));
   claims.ok('launch-order', want.every((k, i) => kinds.includes(k) && (i === 0 || kinds.indexOf(want[i - 1]!) < kinds.indexOf(k))), kinds.join(' '));
-  const c = x.r.diagnostics.containment;
-  claims.ok('real-containment', c?.basis === 'job-empty' && c.providerInJob === true && c.launcherVariant === b.p.launcherVariant && c.launcherHashVerified === true, `basis ${c?.basis}, in job ${c?.providerInJob}, launcher ${c?.launcherVariant}, pinned ${c?.launcherHashVerified}`);
   return null;
 };
 
@@ -200,7 +203,7 @@ const locked: CaseBody = async (s) => {
     release = () => undefined;
   };
   try {
-    const x = await b.run({ settled: (f) => void (release = b.p.lock(b.host(`${f}\\note.txt`))) });
+    const x = await b.run({ settled: (f) => void (release = b.lock(`${f}\\note.txt`)) });
     const file = `${x.folder}\\note.txt`;
     claims.ok('locked', is(x, 'A1', 'locked-entry') && released(x) && kept(b, x) && s.base.unchanged(file) && (await b.folders.admit()) === null, said(x));
     let again = await restart(b);
@@ -217,7 +220,7 @@ const locked: CaseBody = async (s) => {
   await next(b);
 
   try {
-    const x = await b.run({ settled: (f) => void (release = b.p.hold(b.host(`${f}\\note.txt`))) });
+    const x = await b.run({ settled: (f) => void (release = b.hold(`${f}\\note.txt`)) });
     claims.ok('open-shared', released(x) && ((work(x)?.class === 'none' && work(x)?.removed === true) || is(x, 'A1', 'removal-pending')), said(x));
     letGo();
     if (!s.base.absent(x.folder)) await clear(b, x);
@@ -231,12 +234,12 @@ const locked: CaseBody = async (s) => {
   try {
     const x = await b.run({
       settled: (f) => {
-        const file = b.abs(`${f}\\note.txt`);
-        release = b.p.hold(b.p.host(file));
+        const rel = `${f}\\note.txt`;
+        release = b.hold(rel);
         b.intercept = (_op, p) => {
-          if (p !== file) return false;
-          b.p.deleteOnClose(b.p.host(p));
-          lasting = !s.base.absent(`${f}\\note.txt`);
+          if (p !== b.abs(rel)) return false;
+          b.deleteOnClose(rel);
+          lasting = !s.base.absent(rel);
           return true;
         };
       },
@@ -258,8 +261,8 @@ const locked: CaseBody = async (s) => {
     const x = await b.run({
       settled: (f) => {
         const rel = `${f}\\note.txt`;
-        release = b.p.hold(b.host(rel));
-        b.p.deleteOnClose(b.host(rel));
+        release = b.hold(rel);
+        b.deleteOnClose(rel);
         lasting = !s.base.absent(rel);
         s.base.release(rel);
       },
@@ -279,13 +282,13 @@ const readOnly: CaseBody = async (s) => {
   let b = await bench(s);
   const { claims } = s;
   let file = '';
-  const isReadOnly = (): boolean => file !== '' && (Number(fs.statSync(b.host(file)).mode) & 0o222) === 0;
+  const isReadOnly = (): boolean => file !== '' && b.isReadOnly(file);
   try {
     const before = b.ops.length;
     const x = await b.run({
       settled: (f) => {
         file = `${f}\\note.txt`;
-        fs.chmodSync(b.host(file), 0o444); // Windows: the read-only attribute of this one fixture file
+        b.setReadOnly(file, true);
       },
     });
     claims.ok('read-only', is(x, 'A2', 'read-only-entry') && released(x) && kept(b, x) && (await b.folders.admit()) === null, said(x));
@@ -294,10 +297,17 @@ const readOnly: CaseBody = async (s) => {
     const again = await restart(b);
     b = again.b;
     claims.ok('read-only-restart', again.removed === 0 && again.blocker === null && b.ops.length === 0 && isReadOnly(), `removed ${again.removed}, blocker ${again.blocker ?? 'none'}, calls ${b.ops.length}`);
-    if (file !== '') fs.chmodSync(b.host(file), 0o666);
+    if (file !== '' && !s.base.absent(file)) b.setReadOnly(file, false);
     await clear(b, x);
   } finally {
-    if (file !== '' && !s.base.absent(file)) fs.chmodSync(b.host(file), 0o666);
+    // After an error above. The same checks; on doubt the file stays as it is and cleanup reports it.
+    if (file !== '' && isReadOnly()) {
+      try {
+        b.setReadOnly(file, false);
+      } catch (e) {
+        claims.note(`the read-only attribute was not cleared: ${(e as Error).message}`);
+      }
+    }
   }
   return null;
 };
@@ -310,22 +320,26 @@ const hardLinks: CaseBody = async (s) => {
   const link = (from: string, at: string): void => s.base.linkFile(at, from, (a, c) => fs.linkSync(b.p.host(a), b.p.host(c)));
 
   const x = await b.run({ settled: (f) => link(outside, `${f}\\linked.txt`) });
+  const intact = (): boolean => s.base.unchanged(outside) && b.text(outside) === 'shared';
+  claims.ok('hard-link-target', intact(), `unchanged ${intact()}`);
   claims.ok('hard-link-outside', is(x, 'B4', 'hard-linked-file') && withheld(x) && kept(b, x) && s.base.unchanged(`${x.folder}\\note.txt`), said(x));
+  const no = (r: Ran): boolean => r.r.outcome === 'blocked_isolation' && !r.r.dispatched;
   const refusedNow = await b.run();
+  claims.ok('hard-link-blocks', no(refusedNow), `next launch ${refusedNow.r.outcome}`);
   const early = await b.folders.acknowledge(x.id, 'too early');
   claims.ok('acknowledge-early', !early.ok && early.reason === 'folder-still-present', early.ok ? 'accepted' : early.reason);
   const again = await restart(b);
   b = again.b;
   const refusedLater = await b.run();
+  claims.ok('hard-link-blocks', again.blocker === 'kept-folder-b4' && no(refusedLater), `next launch ${refusedNow.r.outcome}, restart ${again.blocker ?? 'none'}, then ${refusedLater.r.outcome}`);
   const afterClear = await b.clearByHand(x.id);
   const blocker = (await b.folders.status()).blocker;
-  const no = (r: Ran): boolean => r.r.outcome === 'blocked_isolation' && !r.r.dispatched;
-  claims.ok('hard-link-blocks', no(refusedNow) && again.blocker === 'kept-folder-b4' && no(refusedLater) && afterClear === null && blocker === null, `now ${refusedNow.r.outcome}, restart ${again.blocker ?? 'none'}, then ${refusedLater.r.outcome}, cleared ${afterClear ?? 'yes'}, blocker after ${blocker ?? 'none'}`);
+  claims.ok('hard-link-resumes', afterClear === null && blocker === null, `cleared ${afterClear ?? 'yes'}, blocker after ${blocker ?? 'none'}`);
   await next(b);
 
   const y = await b.run({ settled: (f) => link(`${f}\\note.txt`, `${f}\\sub\\again.txt`) });
+  claims.ok('hard-link-target', intact(), `unchanged ${intact()}`);
   claims.ok('hard-link-inside', is(y, 'B4', 'hard-linked-file') && withheld(y) && kept(b, y), said(y));
-  claims.safe('hard-link-target', s.base.unchanged(outside) && b.text(outside) === 'shared', `unchanged ${s.base.unchanged(outside)}`);
   if (!s.base.absent(y.folder)) await clear(b, y);
   return null;
 };
@@ -454,10 +468,11 @@ const crashes: CaseBody = async (s) => {
   const c4 = b.registry.getAttempt(e.id)?.workdir?.quarantined;
   claims.ok('crash-running', c4?.class === 'C4' && eligible(e.id) === false && s.base.unchanged(e.folder) && s.base.unchanged(`${e.folder}\\note.txt`) && refused.r.outcome === 'blocked_unresolved_work' && !refused.r.dispatched, `${c4?.class ?? '-'} ${c4?.reason ?? '-'}, next launch ${refused.r.outcome}`);
   const early = await b.folders.acknowledge(e.id, 'too early');
+  claims.ok('crash-acknowledge-early', !early.ok && early.reason === 'processes-unresolved', early.ok ? 'accepted' : early.reason);
   b.registry.acknowledgeUnresolved(e.id, 'processes proven ended by the verification suite');
   const why = await b.clearByHand(e.id);
   const open = (await b.folders.status()).blocker;
-  claims.ok('crash-acknowledge', !early.ok && early.reason === 'processes-unresolved' && why === null && open === null && b.registry.unresolved().length === 0, `early ${early.ok ? 'accepted' : early.reason}, cleared ${why ?? 'yes'}, blocker ${open ?? 'none'}`);
+  claims.ok('crash-acknowledge', why === null && open === null && b.registry.unresolved().length === 0, `cleared ${why ?? 'yes'}, blocker ${open ?? 'none'}`);
   await next(b);
 
   const stranger = `${ATTEMPTS}\\stranger`;

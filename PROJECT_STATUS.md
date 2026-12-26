@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-25 (Assignment 010D)
+Last updated: 2026-12-26 (Assignment 010D.1)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,7 +23,7 @@ of every assignment.
 |---|---|
 | Development phase | **M0B preparation, after S4 acceptance** (the real work root exists). The M1 engine and the M3 browser application are on `main` with simulated providers only; no live provider integration yet |
 | Current milestone | **M0A: accepted and closed** (PR #4, `1f3a892`). **M1: accepted and merged** (PR #27, `2e30fe7`). **M3: merged** (PR #28, `2b831a8`). **M0B preparation: S1, S2 and S3 accepted; S4-1 to S4-4 approved by Eric (2026-12-24) and implemented in 009B (PR #34, `455b60f`); the real work root was created and verified on Eric's PC in 009C and the Architect accepted S4 ([record](docs/reviews/M0B-prep/009C-work-root-creation-evidence-record.md)).** M0B itself is not authorized; M2 not started |
-| Current assignment | **010D: Windows verification suite for attempt isolation** (branch `claude/project-thread-giut3z`, base `b4bcb88`): one offline session with a fake provider, `npm run native:attempts`, covering the seven open points of the 010B record; rehearsed in the cloud only ([record and procedure](docs/milestones/010D-attempt-isolation-windows-verification.md)). **Stopped for Architect review; not merged; the Windows run is not authorized.** Separate: 010C (Eric and the Architect). Previous: 010A (PR #35, merged `b4bcb88`), 010B (PR #36, merged `d818555`) |
+| Current assignment | **010D and 010D.1: Windows verification suite for attempt isolation** (PR #37, branch `claude/project-thread-giut3z`, base `b4bcb88`): one offline session with a fake provider, `npm run native:attempts`, covering the seven open points of the 010B record; rehearsed in the cloud only ([record and procedure](docs/milestones/010D-attempt-isolation-windows-verification.md)). Architect Review 049 accepted the design; A-049-01 and A-049-02 are corrected in 010D.1. **Stopped for final Architect verification; not merged; the Windows run is not authorized.** Separate: 010C (Eric and the Architect). Previous: 010A (PR #35, merged `b4bcb88`), 010B (PR #36, merged `d818555`) |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
@@ -111,7 +111,8 @@ on purpose (decision D10), and this file records the approval.
 | 010A.1 | Final correction to PR #35 (cloud only) | A-046-01: complete check with both detections also between an object's creation and its record line; 15 new regression cases; merged with `main` after 010B; fingerprint `6944d8b9c7077490`. **Merged by Eric with PR #35 on 2026-12-25 (`b4bcb88`)** |
 | 009C | Creation of the production work root on Eric's PC (Eric-supplied result) | `C:\BoardroomRuntime` created; readiness `OK`, R6; journal trusted (six records), marker complete, no unexpected entry, identity matches. **S4 accepted by the Architect** ([record](docs/reviews/M0B-prep/009C-work-root-creation-evidence-record.md)) |
 | 010B | Attempt isolation and process containment (cloud only) | Private folder and `TEMP` per attempt, complete inventory before removal, quarantine and restart rules, simulated Windows parts only; Windows verification open, 011A not started ([record](docs/milestones/010B-attempt-isolation-implementation-record.md)). **Merged by Eric with PR #36 on 2026-12-25 (`d818555`)** |
-| 010D | Windows verification suite for attempt isolation (cloud only) | `npm run native:attempts`: nine cases, 010B section 5 plus general behaviour; AT-44 to AT-55; fingerprint `3245710375a345a8`; no production or native change. Stopped for Architect review; never run on Windows |
+| 010D | Windows verification suite for attempt isolation (cloud only) | `npm run native:attempts`: nine cases, 010B section 5 plus general behaviour; AT-44 to AT-55; delivered on fingerprint `3245710375a345a8`; no production or native change. Architect Review 049: accepted except A-049-01 and A-049-02 |
+| 010D.1 | Final verification safeguards (same PR #37, cloud only) | A-049-01: foundational claims stop the session; A-049-02: identity, type and confinement checked before every fixture change and retry; AT-56 to AT-60; fingerprint `728f5f39703f83af`. Stopped for final Architect verification; never run on Windows |
 | 005B.3F.3E.1 | Review 031 corrections (same PR #19) | Public development recorded (A-031-01); run name from `github.sha` only and expression placement enforced (A-031-02, CI-11s); workflow identity and Git blob SHA-256 convention (A-031-03); Review 031 record. Stopped for final Architect review; no workflow run |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
@@ -207,7 +208,7 @@ containment integrity conditions; attempt accounting is preserved
 
 ## Next planned assignment
 
-**Next activity:** Architect review of 010D.
+**Next activity:** final Architect verification of 010D.1 (PR #37).
 
 **Recommended next step after its merge:** the one Windows session of
 [010D, section 5](docs/milestones/010D-attempt-isolation-windows-verification.md#5-proposed-windows-session-one-sitting),

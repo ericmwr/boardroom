@@ -20,7 +20,7 @@ import { NamedPipeWriterLock } from '../../../src/workroot/writer-lock.ts';
 import { HarnessError } from '../../native-s3/support/case.ts';
 import { fixtureWorkRootIo } from '../../native-s3/support/fixture-io.ts';
 import { adoptWorldObjects, fixtureReadiness, type FixtureWorld, prepareWorld, registerJournaledRoot, rememberOwnPid, runProbe, TEST_PROCESS_ORACLE, windowsRemovePorts, worldPorts } from '../../native-s3/support/native-env.ts';
-import { type AttemptBase, patiently } from './base.ts';
+import type { AttemptBase } from './base.ts';
 import type { Platform } from './platform.ts';
 
 /** UV_FS_O_EXLOCK (libuv, include/uv/win.h): the file is opened with share mode 0. */
@@ -73,7 +73,7 @@ export function nativePlatform(s: NativeSpec, explain: () => Promise<string> = a
       return a.kind === 'process' ? { state: 'alive', created: a.creationTime, createdMs: Number(BigInt(a.creationTime) / 10_000n - 11_644_473_600_000n) } : { state: a.kind === 'no-process' ? 'ended' : 'unknown', created: null, createdMs: null };
     },
     lock: (p) => {
-      const fd = patiently(() => fs.openSync(p, fs.constants.O_RDONLY | O_EXCLUSIVE_LOCK));
+      const fd = fs.openSync(p, fs.constants.O_RDONLY | O_EXCLUSIVE_LOCK);
       return () => fs.closeSync(fd);
     },
     hold: (p) => {

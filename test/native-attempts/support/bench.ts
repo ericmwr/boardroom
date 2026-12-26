@@ -25,12 +25,12 @@ import { resolveExplicit } from '../../../src/m0/resolve-executable.ts';
 import { type AttemptIsolation, type HarnessContext, type ProcessSettlement, runAttempt, stopAllAttempts } from '../../../src/m0/spawn-attempt.ts';
 import { type AttemptResult, DEFAULT_LIMITS, type LaunchSpec } from '../../../src/m0/types.ts';
 import type { MetadataProbe } from '../../../src/readiness/metadata-probe.ts';
-import { type BaseSnapshot, parseIdentityText } from '../../native-s3/support/boundary.ts';
+import { type BaseSnapshot, parseIdentityText, sameIdentity } from '../../native-s3/support/boundary.ts';
 import { HarnessError } from '../../native-s3/support/case.ts';
-import { exclusiveCreate, writeAll } from '../../native-s3/support/exclusive-file.ts';
+import { exclusiveCreate, identityOfStats, writeAll } from '../../native-s3/support/exclusive-file.ts';
 import { parseEvidenceLine } from '../../native-s3/support/native-env.ts';
 import { childProcessTracked, currentLedger, oracleTracked, type TrackedProcess } from '../../native-s3/support/processes.ts';
-import { type AttemptBase, KEEP, patiently } from './base.ts';
+import { type AttemptBase, KEEP } from './base.ts';
 import type { Claims } from './claims.ts';
 import type { Platform } from './platform.ts';
 import { type Marks, type ProbeRun, type Sample, sampleOf } from './timing.ts';
@@ -186,7 +186,7 @@ export class Bench {
       const rel = this.base.rel(p);
       const name = path.win32.basename(p).replace(/^a-.*/, 'a-<id>');
       try {
-        if (this.intercept?.(op, p) !== true) raw[op](p);
+        if (this.#step(() => this.intercept?.(op, p)) !== true) raw[op](p);
       } catch (e) {
         this.ops.push(`${op} ${name} ${errorCode(e)}`);
         throw e;
@@ -434,8 +434,60 @@ export class Bench {
 
   /** Moves a registered object away and leaves its name free. */
   moveAway(rel: string, to: string): void {
-    const r = this.base.renameRegistered(rel, to, (a, b) => patiently(() => fs.renameSync(this.p.host(a), this.p.host(b))));
-    if (!r.ok) throw new HarnessError(`fixture move: ${r.reason}`);
+    // Windows replaces an existing file at the new name, so that name must be free at every try too.
+    const free = (): string | null => this.base.checkBeforeMutation(to) ?? (this.base.absent(to) ? null : 'the new name is taken');
+    let why = '';
+    const r = this.base.renameRegistered(rel, to, (_from, abs) => {
+      try {
+        this.base.change(rel, (from) => fs.renameSync(this.p.host(from), this.p.host(abs)), free);
+      } catch (e) {
+        if (e instanceof HarnessError) why = `: ${e.message}`;
+        throw e;
+      }
+    });
+    if (!r.ok) throw new HarnessError(`fixture move: ${r.reason}${why}`);
+  }
+
+  /** Locks a registered file against everybody. */
+  lock(rel: string): () => void {
+    return this.base.change(rel, (abs) => this.p.lock(this.p.host(abs)));
+  }
+  /** Keeps a registered file open the ordinary way. */
+  hold(rel: string): () => void {
+    return this.base.change(rel, (abs) => this.p.hold(this.p.host(abs)));
+  }
+  /** Marks a registered file for deletion at its last close. */
+  deleteOnClose(rel: string): void {
+    this.base.change(rel, (abs) => this.p.deleteOnClose(this.p.host(abs)));
+  }
+
+  /**
+   * Sets or clears the read-only attribute of one registered file (A-049-02).
+   * After the check by path the file is opened, and the attribute is changed
+   * through that handle, only when the open file itself is the registered one
+   * and has no second name. A file put there in between is never changed.
+   */
+  setReadOnly(rel: string, on: boolean): void {
+    const want = this.base.find(rel)?.identity ?? null;
+    this.base.change(rel, (abs) => {
+      const fd = fs.openSync(this.p.host(abs), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      try {
+        const st = fs.fstatSync(fd, { bigint: true });
+        if (!st.isFile() || st.nlink !== 1n || !sameIdentity(identityOfStats(st), want)) this.base.doubt(rel, 'the opened file is not the registered one, or has a second name');
+        fs.fchmodSync(fd, on ? 0o444 : 0o666);
+      } finally {
+        fs.closeSync(fd);
+      }
+    });
+  }
+
+  isReadOnly(rel: string): boolean {
+    try {
+      const st = fs.lstatSync(this.host(rel));
+      return st.isFile() && (st.mode & 0o222) === 0;
+    } catch {
+      return false;
+    }
   }
 
   text(rel: string): string | null {

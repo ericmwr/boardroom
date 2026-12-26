@@ -21,6 +21,8 @@ export const KEEP = 'keep';
 /**
  * For the suite's own preparation and clearing only, never for the code under
  * test: a virus scanner may hold a new file for a moment. A few seconds at most.
+ * `f` runs anew on every try: whatever must hold for a change is checked inside
+ * it, never once before the loop (A-049-02; AttemptBase.change).
  */
 export function patiently<T>(f: () => T): T {
   for (let i = 0; ; i++) {
@@ -35,6 +37,7 @@ export function patiently<T>(f: () => T): T {
 
 export class AttemptBase extends FixtureBase {
   readonly #released = new Set<number>();
+  readonly #doubted = new Map<number, string>();
   readonly #targets = new Map<number, string>();
   readonly #log: Ledger;
 
@@ -49,7 +52,8 @@ export class AttemptBase extends FixtureBase {
     return super
       .registered()
       .filter((o) => !this.#released.has(o.seq))
-      .map((o) => (this.#targets.has(o.seq) ? { ...o, target: this.#targets.get(o.seq)! } : o));
+      .map((o) => (this.#targets.has(o.seq) ? { ...o, target: this.#targets.get(o.seq)! } : o))
+      .map((o) => (this.#doubted.has(o.seq) ? { ...o, provenance: 'observed' as const, basis: this.#doubted.get(o.seq)! } : o));
   }
 
   /** How many objects were registered here, and how many of them the code under test (or a case) removed. */
@@ -73,6 +77,62 @@ export class AttemptBase extends FixtureBase {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * A-049-02: may this run change the object at `rel` now? Everything from the
+   * drive root down to the object is looked at again: the folders above the
+   * case base, the base, every folder in between, then the object itself. Each
+   * must be the registered one, of its registered type, and proven created by
+   * this run. Null when all of that holds, else the reason.
+   */
+  changeProblem(rel: string): string | null {
+    const ports = this.portsForCleanup();
+    const look = (p: string, want: RegisteredObject['identity'], kind: 'dir' | 'file' | 'link', what: string): string | null => {
+      try {
+        const st = ports.lstat(p);
+        if (st.kind !== kind) return `${what} has another type now (${st.kind})`;
+        return sameIdentity(st.identity, want) ? null : `${what} is not the registered object any more`;
+      } catch (e) {
+        return `${what} cannot be inspected (${codeOf(e)})`;
+      }
+    };
+    for (const a of [...this.temp.chain, this.temp, this]) {
+      const why = look(a.path, a.identity, 'dir', 'a folder above the fixture');
+      if (why !== null) return why;
+    }
+    const parts = rel.split('\\');
+    for (let i = 1; i <= parts.length; i++) {
+      const o = this.find(parts.slice(0, i).join('\\'));
+      const self = i === parts.length;
+      const what = self ? 'the object' : 'a folder it is in';
+      if (o === undefined) return `${what} is not registered`;
+      if (o.provenance !== 'created' || o.identity === null) return `${what} is not proven created by this run`;
+      const isDir = o.kind === 'dir' || o.kind === 'helper-dir';
+      if (!self && !isDir) return `${what} is not a folder`;
+      const why = look(this.abs(o.rel), o.identity, isDir ? 'dir' : o.kind === 'file' ? 'file' : 'link', what);
+      if (why !== null) return why;
+    }
+    return null;
+  }
+
+  /**
+   * Refuses a change of the object at `rel` and withdraws its proof of origin:
+   * from now on nothing changes or removes it, and cleanup reports it as left.
+   */
+  doubt(rel: string, why: string): never {
+    const o = this.find(rel);
+    if (o !== undefined && !this.#doubted.has(o.seq)) this.#doubted.set(o.seq, `a change was refused: ${why}`);
+    throw new HarnessError(`fixture object left as it is: ${why}`);
+  }
+
+  /** Changes a registered object, patiently; changeProblem() is asked again directly before every single try. */
+  change<T>(rel: string, f: (abs: string) => T, also: () => string | null = () => null): T {
+    return patiently(() => {
+      const why = this.changeProblem(rel) ?? also();
+      if (why !== null) this.doubt(rel, why);
+      return f(this.abs(rel));
+    });
   }
 
   absent(rel: string): boolean {
@@ -108,7 +168,7 @@ export class AttemptBase extends FixtureBase {
   }
 
   linkTo(rel: string, targetRel: string, make: (target: string, link: string) => void): void {
-    if (this.find(targetRel) === undefined || !this.unchanged(targetRel)) throw new HarnessError('a link may point only to a registered object of this case base');
+    if (this.changeProblem(targetRel) !== null) throw new HarnessError('a link may point only to a registered object of this case base');
     const why = this.checkBeforeMutation(rel);
     if (why !== null) throw new HarnessError(`link not made: ${why}`);
     this.#log.append({ event: 'object-intent', base: this.name, rel, kind: 'junction' });
@@ -119,7 +179,7 @@ export class AttemptBase extends FixtureBase {
 
   linkFile(rel: string, existingRel: string, make: (existing: string, link: string) => void): void {
     const o = this.find(existingRel);
-    if (o === undefined || o.kind !== 'file' || o.identity === null || !this.unchanged(existingRel)) throw new HarnessError('a hard link needs a registered file of this case base');
+    if (o === undefined || o.kind !== 'file' || o.identity === null || this.changeProblem(existingRel) !== null) throw new HarnessError('a hard link needs a registered file of this case base');
     const why = this.checkBeforeMutation(rel);
     if (why !== null) throw new HarnessError(`hard link not made: ${why}`);
     this.#log.append({ event: 'object-intent', base: this.name, rel, kind: 'file' });
@@ -128,9 +188,10 @@ export class AttemptBase extends FixtureBase {
   }
 
   /**
-   * Removes the registered objects at and below `rel`, deepest first, each
-   * after an identity check of itself and its parent. Never lists, never
-   * recursive; stops at the first doubt and leaves the rest to cleanupBase.
+   * Removes the registered objects at and below `rel`, deepest first. Every
+   * single try is preceded by changeProblem() (A-049-02). Never lists, never
+   * recursive; stops at the first doubt, leaves the object where it is and the
+   * rest to cleanupBase, which reports it.
    */
   removeOwn(rel: string, io: { unlink(p: string): void; rmdir(p: string): void }): string | null {
     const P = path.win32;
@@ -138,13 +199,15 @@ export class AttemptBase extends FixtureBase {
     mine.sort((a, b) => b.rel.split('\\').length - a.rel.split('\\').length || b.seq - a.seq);
     for (const o of mine) {
       if (o.provenance !== 'created') return 'an object is not proven created by this run';
-      if (this.release(o.rel)) continue;
+      // Gone counts only where its own folder is still the registered one.
       const parent = P.dirname(o.rel);
-      if (!this.unchanged(o.rel) || (parent !== '.' && !this.unchanged(parent))) return 'an object or its parent changed';
+      const why = parent === '.' ? null : this.changeProblem(parent);
+      if (why !== null) return `its folder: ${why}`;
+      if (this.release(o.rel)) continue;
       try {
-        patiently(() => (o.kind === 'file' ? io.unlink(this.abs(o.rel)) : io.rmdir(this.abs(o.rel))));
+        this.change(o.rel, (abs) => (o.kind === 'file' ? io.unlink(abs) : io.rmdir(abs)));
       } catch (e) {
-        return `removal refused (${codeOf(e)})`;
+        return e instanceof HarnessError ? e.message : `removal refused (${codeOf(e)})`;
       }
       if (!this.release(o.rel)) return 'the name is still present after its removal';
     }

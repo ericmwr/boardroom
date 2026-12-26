@@ -9,8 +9,8 @@ import type { EvidenceKind } from './platform.ts';
 import { PHASES, type Spread, type TimingReport } from './timing.ts';
 
 export const TOOL = 'boardroom-attempt-verification';
-export const TOOL_VERSION = '0.1.0';
-export const ASSIGNMENT = '010D';
+export const TOOL_VERSION = '0.2.0';
+export const ASSIGNMENT = '010D.1';
 
 export interface SuiteReport {
   schema: 1;

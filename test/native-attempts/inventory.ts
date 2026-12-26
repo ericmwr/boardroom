@@ -22,6 +22,8 @@ export interface CaseDef {
   title: string;
   claims: readonly ClaimDef[];
 }
+/** A foundational claim: any failure stops the session (A-049-01). */
+const s = (id: string, area: number, text: string, optional = false): ClaimDef => ({ ...c(id, area, text, optional), safety: true });
 const c = (id: string, area: number, text: string, optional = false): ClaimDef => ({ id, area, text, ...(optional ? { optional: true as const } : {}) });
 
 export const CASES: readonly CaseDef[] = [
@@ -29,12 +31,13 @@ export const CASES: readonly CaseDef[] = [
     id: 'NA-01',
     title: 'A successful attempt: inherited permissions, private TEMP, cleanup and release of the reply',
     claims: [
-      c('folder-contract-c', 1, 'the attempt folder and its tmp inherit exactly the private permissions (contract C, read independently of the production check)'),
-      c('content-inherits', 1, 'files and folders the provider makes inherit the same permissions'),
-      c('private-temp', 0, 'the provider runs in the attempt folder and has its own TEMP and TMP'),
+      s('folder-contract-c', 1, 'the attempt folder and its tmp inherit exactly the private permissions (contract C, read independently of the production check)'),
+      s('content-inherits', 1, 'files and folders the provider makes inherit the same permissions'),
+      s('private-temp', 0, 'the provider runs in the attempt folder and has its own TEMP and TMP'),
       c('cleaned-and-released', 0, 'the attempt succeeds, the folder is verified and removed completely, and only then the reply is released'),
-      c('launch-order', 0, 'the durable journal order holds: verified before dispatch, removed before eligibility'),
-      c('real-containment', 6, 'the provider ran in the job of the pinned launcher, which was reported empty'),
+      s('verified-first', 0, 'nothing is started before the folder was verified and that was journaled'),
+      c('launch-order', 0, 'the whole durable journal order holds, up to removed before eligibility'),
+      s('real-containment', 6, 'the provider ran in the job of the pinned launcher, which was reported empty'),
     ],
   },
   {
@@ -42,9 +45,9 @@ export const CASES: readonly CaseDef[] = [
     title: 'Cancellation, timeout, failure and a second process left behind',
     claims: [
       c('cancelled', 0, 'a cancelled attempt gives no reply and its folder is removed'),
-      c('cancelled-processes', 6, 'after a cancellation the provider and its second process have ended'),
+      s('cancelled-processes', 6, 'after a cancellation the provider and its second process have ended'),
       c('timed-out', 0, 'an attempt over its deadline gives no reply and its folder is removed'),
-      c('timed-out-processes', 6, 'after a timeout the provider has ended'),
+      s('timed-out-processes', 6, 'after a timeout the provider has ended'),
       c('failed', 0, 'a failed provider gives no reply and its folder is removed'),
       c('left-behind', 6, 'a second process that outlives a successful provider is ended with the job, before the folder is read'),
       c('still-launching', 0, 'none of these blocks the next launch'),
@@ -55,9 +58,9 @@ export const CASES: readonly CaseDef[] = [
     title: 'Junctions and symbolic links are removed as names, their targets stay',
     claims: [
       c('junctions-removed', 2, 'junctions in the folder and in a subfolder are recorded as links and removed'),
-      c('junction-targets', 2, 'the targets of the junctions and their content are untouched'),
+      s('junction-targets', 2, 'the targets of the junctions and their content are untouched'),
       c('symlinks-removed', 2, 'a file and a folder symbolic link are removed the same way', true),
-      c('symlink-targets', 2, 'the targets of the symbolic links are untouched', true),
+      s('symlink-targets', 2, 'the targets of the symbolic links are untouched', true),
     ],
   },
   {
@@ -85,11 +88,12 @@ export const CASES: readonly CaseDef[] = [
     id: 'NA-06',
     title: 'Hard links',
     claims: [
-      c('hard-link-outside', 4, 'a file with a second name outside the folder gives B4; the reply is withheld and nothing is removed'),
-      c('hard-link-inside', 4, 'two names of one file inside the folder give B4 as well'),
-      c('hard-link-blocks', 4, 'the next launch is refused, also after a restart, until the folder is removed by hand and acknowledged'),
-      c('acknowledge-early', 0, 'acknowledge() is refused while the folder is still there'),
-      c('hard-link-target', 4, 'the file outside keeps its content'),
+      s('hard-link-outside', 4, 'a file with a second name outside the folder gives B4; the reply is withheld and nothing is removed'),
+      s('hard-link-inside', 4, 'two names of one file inside the folder give B4 as well'),
+      s('hard-link-blocks', 4, 'the next launch is refused, also after a restart'),
+      c('hard-link-resumes', 4, 'launches resume once the folder is removed by hand and acknowledged'),
+      s('acknowledge-early', 0, 'acknowledge() is refused while the folder is still there'),
+      s('hard-link-target', 4, 'the file outside keeps its content'),
     ],
   },
   {
@@ -115,10 +119,11 @@ export const CASES: readonly CaseDef[] = [
     claims: [
       c('crash-removal', 6, 'after a crash in the middle of a removal the next start removes the rest, and the reply stays withheld'),
       c('crash-before-launch', 6, 'after a crash before the launch the folder is kept, unchanged and without blocking launches'),
-      c('crash-processes', 6, 'when Boardroom ends abruptly, launcher, provider and second process end without its help'),
-      c('crash-running', 6, 'after a crash during execution the attempt is unresolved (C4), its folder kept, and no launch is allowed'),
-      c('crash-acknowledge', 0, 'launches resume only after processes and folder were both accounted for'),
-      c('foreign-entry', 0, 'an entry no attempt accounts for refuses launches and is never touched'),
+      s('crash-processes', 6, 'when Boardroom ends abruptly, launcher, provider and second process end without its help'),
+      s('crash-running', 6, 'after a crash during execution the attempt is unresolved (C4), its folder kept, and no launch is allowed'),
+      s('crash-acknowledge-early', 0, 'the folder cannot be acknowledged while its processes are not accounted for'),
+      c('crash-acknowledge', 0, 'launches resume after processes and folder were both accounted for'),
+      s('foreign-entry', 0, 'an entry no attempt accounts for refuses launches and is never touched'),
       c('after-crashes', 0, 'a normal attempt works again afterwards'),
     ],
   },

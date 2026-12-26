@@ -314,7 +314,7 @@ function where(e: unknown): string {
 }
 
 export function listText(): string {
-  return `${CASES.map((c) => `${c.id}  ${c.title}\n${c.claims.map((k) => `    [${k.area === 0 ? '-' : k.area}] ${k.id}: ${k.text}${k.optional === true ? ' (optional: depends on Windows)' : ''}`).join('\n')}`).join('\n')}\n\nAreas: ${Object.entries(AREAS).map(([n, a]) => `[${n === '0' ? '-' : n}] ${a}`).join('; ')}\n`;
+  return `${CASES.map((c) => `${c.id}  ${c.title}\n${c.claims.map((k) => `    [${k.area === 0 ? '-' : k.area}] ${k.id}: ${k.text}${k.optional === true ? ' (optional: depends on Windows)' : ''}${k.safety === true ? ' (safety: a failure stops the session)' : ''}`).join('\n')}`).join('\n')}\n\nAreas: ${Object.entries(AREAS).map(([n, a]) => `[${n === '0' ? '-' : n}] ${a}`).join('; ')}\n`;
 }
 
 /** Read-only: what the session would find, and the command it needs. */
