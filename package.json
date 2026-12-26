@@ -28,6 +28,7 @@
     "demo": "node src/app/cli/demo.ts",
     "boardroom": "node src/server/main.ts",
     "boardroom:install": "npm --prefix web ci --ignore-scripts --no-audit --no-fund && npm --prefix web run build",
+    "test:live": "node --test \"test/live/*.test.ts\"",
     "test:web": "node --test --test-concurrency=1 \"test/web/*.test.ts\"",
     "test:e2e": "node --test --test-concurrency=1 \"test/e2e/*.test.ts\""
   },

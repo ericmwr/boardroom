@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 011A: first real Claude Code Ask integration (from `ce74396`)
+
+- Live mode in the browser: one question to Claude Code, with exact text, notice and explicit
+  approval. **Disabled:** no executable, sign-in, model or call is authorized. Zero provider calls made.
+- New `src/live/`: adapter for the unmodified Claude Code program, live gate with fourteen checks,
+  fixed arguments, private attempt journal. The harness has a second launch policy that refuses
+  without attempt isolation and the Windows launcher.
+- Runs are simulated or live for good (database migration 3). Simulated mode is unchanged.
+- New options `--work-root` and `--live-timeout-ms` for `npm run boardroom`; new suite `npm run test:live`.
+- Proposed Windows sign-in procedure and ADR-009. D8, E-9 and the 010C result recorded.
+- No new dependency; native binaries unchanged.
+
 ### Assignment 010D.1: final verification safeguards (Architect Review 049, PR #37)
 
 - **A-049-01:** foundational claims (privacy, confinement, process containment, hard

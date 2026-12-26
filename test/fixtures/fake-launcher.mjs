@@ -13,6 +13,9 @@
 //
 // Arguments: --protocol 1 --app <b64url UTF-16LE> --cmdline <b64url UTF-16LE>
 //            --attempt <id> [--fake-mode <mode>]
+//            [--fake-target <script> --fake-target-arg <text>]: start this Node
+//            script with the program's own arguments instead of the program
+//            (011A: the approved "claude.exe" of a fixture is never executed)
 // Modes:     normal (default) | setup-failed:<stage> | no-ready | ignore-terminate |
 //            skip-terminate | malformed-ready | oversized-message | wrong-variant |
 //            crash-after-ready | exit-without-report | extra-field |
@@ -89,7 +92,9 @@ if (mode === 'no-ready') {
   setInterval(() => {}, 1000);
 } else {
   // "Job": the provider leads its own process group.
-  const child = spawn(app, parsed.slice(1), { stdio: ['inherit', 'inherit', 'inherit'], detached: true, windowsHide: true });
+  const target = opt('fake-target');
+  const [file, args] = target === undefined ? [app, parsed.slice(1)] : [process.execPath, [target, opt('fake-target-arg') ?? '', ...parsed.slice(1)]];
+  const child = spawn(file, args, { stdio: ['inherit', 'inherit', 'inherit'], detached: true, windowsHide: true });
   const pgid = child.pid;
   const groupPids = () => {
     const out = [];

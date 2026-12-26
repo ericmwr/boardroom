@@ -1,6 +1,7 @@
 /** Right inspector: mode, timeline, budget, run controls, frozen context (Assignment 007A). */
 import { useState } from 'react';
-import type { ApiMessage, ApiRun } from '../../src/server/api-types.ts';
+import type { ApiLive, ApiMessage, ApiRun } from '../../src/server/api-types.ts';
+import { LivePanel } from './Live.tsx';
 import { Bubble, Check, ChevronsLeft, ChevronsRight, Cross, Doc, Folder, Pause, Play, Stop } from './icons.tsx';
 import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, STATUS_LABEL, isActive, plural } from './format.ts';
 
@@ -16,6 +17,8 @@ interface Props {
   onCommand: (kind: 'pause-run' | 'resume-run' | 'stop-run' | 'acknowledge-interrupted', runId: string) => void;
   busy: boolean;
   unresolvedWork: boolean;
+  live: ApiLive;
+  onCheckLive: () => void;
 }
 
 function excerpt(s: string, n = 90): string {
@@ -98,7 +101,7 @@ export function Inspector(p: Props) {
             <div className="insp-sub">{turnText}</div>
             <div className="participants">
               {(r.mode === 'council' ? (['codex', 'claude', 'grok'] as const) : [r.askProvider!]).map((x) => (
-                <span key={x} className={`chip chip-${x}`}>{PROVIDER_FULL[x]} <em>simulated</em></span>
+                <span key={x} className={`chip chip-${x}`}>{PROVIDER_FULL[x]} <em>{r.execution === 'live' ? 'live' : 'simulated'}</em></span>
               ))}
             </div>
             <Timeline run={r} />
@@ -149,6 +152,8 @@ export function Inspector(p: Props) {
           </div>
         </>
       )}
+
+      <LivePanel live={p.live} busy={p.busy} runActive={p.activeRun !== null || p.unresolvedWork} onCheck={p.onCheckLive} />
 
       <div className="insp-section">
         <h3 className="insp-h">Selected history</h3>

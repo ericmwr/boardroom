@@ -253,6 +253,17 @@ export class NamedPipeWriterLock extends SocketNameLock {
   }
 }
 
+/**
+ * One Boardroom process per attempt journal (011A): the same mechanism on its
+ * own pipe name, so it never touches the work-root writer's lock.
+ */
+export class NamedPipeAttemptLock extends SocketNameLock {
+  constructor(userSidDigest: string, netApi: NetApi = NODE_NET) {
+    if (!HEX64.test(userSidDigest)) throw new Error('attempt lock name needs the 64-hex digest of the user SID');
+    super(`\\\\.\\pipe\\boardroom-attempts-${userSidDigest.slice(0, 16)}`, netApi, { noneCodes: ['ENOENT'], busyCodes: ['EBUSY'] });
+  }
+}
+
 /** Why no writer lock exists on this platform (readiness reports UNCERTAIN; a writer refuses). */
 export class UnavailableWriterLock implements LockProvider {
   readonly code: string;

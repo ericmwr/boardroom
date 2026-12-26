@@ -22,20 +22,39 @@
  * still the dispatched one; anything later is recorded as rejected and never
  * becomes a message.
  */
+import { createHash } from 'node:crypto';
 import { type Db, transaction } from './db.ts';
 import { parseCommand, CommandError, type Command } from './commands.ts';
 import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
 import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, type PlannedTurn } from './plan.ts';
 import { PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
-import { store, newId, type EventRow, type RunRow, type RunStatus } from './store.ts';
+import { store, newId, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
 
 /** Spec v0.3 rule 6 defaults. */
 export const DEFAULT_TURN_DEADLINE_MS = 120_000;
 export const DEFAULT_RUN_DEADLINE_MS = 600_000;
 
+/**
+ * The live Claude Ask (011A). Absent: every live command is refused. The
+ * coordinator keeps its own checks (Ask, Claude, one attempt, approved text);
+ * readiness and authorization belong to the option and to its adapter, which
+ * checks everything again before a launch.
+ */
+export interface LiveOption {
+  /** The real adapter: id 'claude', simulated false. */
+  adapter: ProviderAdapter;
+  /** Whole operation: isolation checks before and after the provider's own deadline. */
+  deadlineMs: number;
+  sharedHistoryAllowed: boolean;
+  /** Synchronous and passive: why a live start is refused right now, or null. */
+  blocker: () => { code: string; message: string } | null;
+}
+
 export interface CoordinatorOptions {
   db: Db;
+  /** Set only by the application when a live configuration exists (011A). */
+  live?: LiveOption;
   adapters: Readonly<Record<ProviderId, ProviderAdapter>>;
   turnDeadlineMs?: number;
   runDeadlineMs?: number;
@@ -61,6 +80,9 @@ export type StartPreview =
   | {
       ok: true;
       mode: 'ask' | 'council';
+      execution: RunExecution;
+      /** SHA-256 of firstTurnInput; a live start must name it (011A). */
+      inputSha256: string;
       provider: ProviderId | null;
       attemptLimit: number;
       /** Reasons a start would be refused right now (the preview itself is still shown). */
@@ -98,6 +120,8 @@ interface ActiveAttempt {
 
 type Settlement = { kind: 'result'; result: InvokeResult } | { kind: 'error'; message: string } | { kind: 'aborted' };
 
+const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
 export class Coordinator {
   readonly db: Db;
   private readonly adapters: Readonly<Record<ProviderId, ProviderAdapter>>;
@@ -106,7 +130,7 @@ export class Coordinator {
   private readonly maxInputChars: number | undefined;
   private readonly maxReplyChars: number | undefined;
   private readonly now: () => Date;
-  private readonly policy: IntegrityPolicy = 'simulated';
+  private readonly live: LiveOption | undefined;
   private readonly instanceGuard: (() => void) | undefined;
   private readonly onBackgroundError: ((e: unknown) => void) | undefined;
   private readonly listeners = new Set<(e: RunEvent) => void>();
@@ -120,9 +144,11 @@ export class Coordinator {
     for (const p of PROVIDERS) {
       const a = opts.adapters[p];
       if (a === undefined || a.id !== p) throw new Error(`adapter for ${p} is missing or mislabelled`);
-      // M1 runs simulated adapters only: no real provider can be registered.
+      // A real provider can never stand in for a simulated one; it is accepted only as `live`.
       if (a.simulated !== true) throw new Error(`adapter ${p} is not simulated; M1 runs simulated adapters only`);
     }
+    if (opts.live !== undefined && (opts.live.adapter.id !== 'claude' || opts.live.adapter.simulated !== false)) throw new Error('the live adapter must be the real Claude adapter');
+    this.live = opts.live;
     this.db = opts.db;
     this.adapters = opts.adapters;
     this.turnDeadlineMs = opts.turnDeadlineMs ?? DEFAULT_TURN_DEADLINE_MS;
@@ -259,9 +285,9 @@ export class Coordinator {
     let cmd: Command;
     try {
       const o = (typeof input === 'object' && input !== null && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
-      const allowed = ['channelId', 'mode', 'provider', 'question', 'contextMessageIds'];
+      const allowed = ['channelId', 'mode', 'provider', 'question', 'contextMessageIds', 'execution'];
       for (const k of Object.keys(o)) if (!allowed.includes(k)) throw new CommandError('invalid_command', `unexpected field "${k}"`);
-      cmd = parseCommand({ ...o, kind: 'start-run', actor: 'human', requestId: 'preview-only' });
+      cmd = parseCommand({ ...o, kind: 'start-run', actor: 'human', requestId: 'preview-only', ...(o.execution === 'live' ? { confirmedInputSha256: '0'.repeat(64) } : {}) });
     } catch (e) {
       if (e instanceof CommandError) return { ok: false, code: e.code, message: e.message };
       throw e;
@@ -281,6 +307,10 @@ export class Coordinator {
       context.push(m);
     }
     context.sort((a, b) => a.seq - b.seq);
+    if (cmd.execution === 'live') {
+      const refused = this.liveProblem(context.length);
+      if (refused !== null) blockers.push(refused);
+    }
     const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
     const maxInputChars = this.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
     let firstTurnInput = '';
@@ -288,11 +318,7 @@ export class Coordinator {
     let omittedHistory = 0;
     let tooLarge: string | null = null;
     try {
-      const built = buildTurnInput({
-        runId: 'preview', mode: cmd.mode, planned: plan[0]!, totalTurns: plan.length,
-        frozen: context.map((m) => ({ messageId: m.id, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
-        question: { messageId: 'preview-question', text: cmd.question }, eligible: [], maxChars: maxInputChars,
-      });
+      const built = this.firstInput(cmd, context);
       firstTurnInput = built.prompt;
       sharedChars = built.items.reduce((n, i) => n + i.text.length, 0);
       omittedHistory = built.omittedHistory;
@@ -302,13 +328,30 @@ export class Coordinator {
       blockers.push({ code: 'input_too_large', message: e.message });
     }
     return {
-      ok: true, mode: cmd.mode, provider: cmd.mode === 'ask' ? cmd.provider! : null,
+      ok: true, mode: cmd.mode, execution: cmd.execution, inputSha256: sha256(firstTurnInput), provider: cmd.mode === 'ask' ? cmd.provider! : null,
       attemptLimit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT, blockers,
       context: context.map((m) => ({ messageId: m.id, seq: m.seq, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
       question: cmd.question,
       plan: plan.map((p) => ({ turn: p.turn, speaker: p.speaker, role: p.role, sees: [...p.sees], instruction: p.instruction })),
       firstTurnInput, sharedChars, maxInputChars, omittedHistory, tooLarge,
     };
+  }
+
+  /** The first turn's exact input for a start that has not happened yet. */
+  private firstInput(cmd: Extract<Command, { kind: 'start-run' }>, context: readonly MessageRow[]): BuiltInput {
+    const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
+    return buildTurnInput({
+      runId: 'preview', mode: cmd.mode, planned: plan[0]!, totalTurns: plan.length,
+      frozen: context.map((m) => ({ messageId: m.id, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
+      question: { messageId: 'preview-question', text: cmd.question }, eligible: [], maxChars: this.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS,
+    });
+  }
+
+  /** Why a live start is refused now (011A), or null. Passive: it never checks or starts anything outside this process. */
+  private liveProblem(sharedMessages: number): { code: string; message: string } | null {
+    if (this.live === undefined) return { code: 'live_unavailable', message: 'live mode is not configured for this start of Boardroom' };
+    if (sharedMessages > 0 && !this.live.sharedHistoryAllowed) return { code: 'live_no_history', message: 'the first live Ask shares no earlier messages; remove the shared context' };
+    return this.live.blocker();
   }
 
   /** Attempt IDs whose adapter call has not settled (read-only view for the interface). */
@@ -352,6 +395,21 @@ export class Coordinator {
     });
     context.sort((a, b) => a.seq - b.seq);
 
+    const isLive = cmd.execution === 'live';
+    if (isLive) {
+      const refused = this.liveProblem(context.length);
+      if (refused !== null) return { ok: false, ...refused };
+      let prompt: string;
+      try {
+        prompt = this.firstInput(cmd, context).prompt;
+      } catch (e) {
+        if (e instanceof InputTooLargeError) return { ok: false, code: 'input_too_large', message: e.message };
+        throw e;
+      }
+      if (sha256(prompt) !== cmd.confirmedInputSha256) return { ok: false, code: 'confirmation_mismatch', message: 'the text to send is not the text you approved; review the preview again' };
+    }
+    const turnDeadlineMs = isLive ? this.live!.deadlineMs : this.turnDeadlineMs;
+    const runDeadlineMs = isLive ? this.live!.deadlineMs : this.runDeadlineMs;
     const now = this.now();
     const runId = newId('run');
     this.tx(() => {
@@ -360,12 +418,13 @@ export class Coordinator {
         id: runId, request_id: cmd.requestId, channel_id: cmd.channelId, mode: cmd.mode, ask_provider: cmd.mode === 'ask' ? cmd.provider! : null,
         question_message_id: q.id, question: cmd.question, status: 'running', status_reason: null, pause_requested: 0,
         attempt_limit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT, attempts_used: 0, next_turn: 1,
-        turn_deadline_ms: this.turnDeadlineMs, run_deadline_at: new Date(now.getTime() + this.runDeadlineMs).toISOString(),
-        created_at: now.toISOString(), ended_at: null, reviewed_at: null,
+        turn_deadline_ms: turnDeadlineMs, run_deadline_at: new Date(now.getTime() + runDeadlineMs).toISOString(),
+        created_at: now.toISOString(), ended_at: null, reviewed_at: null, execution: cmd.execution,
       });
       context.forEach((m, i) => store.insertContext(this.db, { run_id: runId, position: i + 1, message_id: m.id, author_kind: m.author_kind, provider: m.provider, text: m.text }));
       this.event(runId, 'run_started', {
-        mode: cmd.mode, provider: cmd.mode === 'ask' ? cmd.provider : null, questionMessageId: q.id,
+        mode: cmd.mode, execution: cmd.execution, provider: cmd.mode === 'ask' ? cmd.provider : null, questionMessageId: q.id,
+        ...(isLive ? { confirmedInputSha256: cmd.confirmedInputSha256 } : {}),
         contextMessageIds: context.map((m) => m.id), attemptLimit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT,
       });
     });
@@ -467,6 +526,7 @@ export class Coordinator {
       const remainingTurns = plan.length - run.next_turn + 1;
       const remainingBudget = run.attempt_limit - run.attempts_used;
       if (remainingBudget < remainingTurns) return this.endIncomplete(runId, `attempt budget (${remainingBudget} left) cannot cover the ${remainingTurns} remaining required turn(s)`);
+      if (run.execution === 'live' && this.live === undefined) return this.endIncomplete(runId, 'live mode is no longer configured');
       const nowMs = this.now().getTime();
       const runDeadline = Date.parse(run.run_deadline_at);
       if (nowMs >= runDeadline) return this.endIncomplete(runId, 'run deadline reached');
@@ -526,7 +586,7 @@ export class Coordinator {
       }
     }, deadlineMs);
     let decided = false;
-    const adapter = this.adapters[planned.speaker];
+    const adapter = run.execution === 'live' ? this.live!.adapter : this.adapters[planned.speaker];
     const call: Promise<Settlement> = (async () => adapter.invoke({
       attemptId, runId: run.id, mode: run.mode, turn: planned.turn, role: planned.role, prompt: input.prompt, items: input.items, deadlineMs, signal: controller.signal,
     }))().then((result): Settlement => ({ kind: 'result', result }), (e: unknown): Settlement => ({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
@@ -549,6 +609,7 @@ export class Coordinator {
   private settleAttempt(run: RunRow, planned: PlannedTurn, attemptId: string, s: Settlement, abortReason: 'stop' | 'deadline' | null): void {
     const now = this.iso();
     const adapterDone = s.kind !== 'aborted' ? 1 : 0;
+    const policy: IntegrityPolicy = run.execution === 'live' ? 'process' : 'simulated';
     this.tx(() => {
       const current = store.run(this.db, run.id)!;
       let outcome: string;
@@ -576,15 +637,15 @@ export class Coordinator {
         reasons = ['adapter error'];
       } else {
         const r = s.result;
-        const d = decideEligibility({ result: r, expected: { attemptId, runId: run.id }, policy: this.policy, ...(this.maxReplyChars !== undefined ? { maxReplyChars: this.maxReplyChars } : {}) });
+        const d = decideEligibility({ result: r, expected: { attemptId, runId: run.id }, policy, ...(this.maxReplyChars !== undefined ? { maxReplyChars: this.maxReplyChars } : {}) });
         eligible = d.eligible;
-        reasons = d.reasons;
+        reasons = r.note === undefined || eligible ? d.reasons : [r.note, ...d.reasons];
         reply = typeof r.replyText === 'string' && r.replyText.length > 0 ? r.replyText : null;
         model = typeof r.reportedModel === 'string' ? r.reportedModel : null;
         integrity = JSON.stringify(r.integrity ?? null);
         if (r.outcome !== 'success') outcome = r.outcome;
         else if (eligible) outcome = 'success';
-        else if (evidenceProblems(r.integrity, this.policy).length > 0 || r.attemptId !== attemptId || r.runId !== run.id) outcome = 'integrity_failed';
+        else if (evidenceProblems(r.integrity, policy).length > 0 || r.attemptId !== attemptId || r.runId !== run.id) outcome = 'integrity_failed';
         else outcome = 'invalid_response';
       }
       const lateAt = s.kind === 'result' && s.result.outcome === 'success' && outcome === 'timed_out' && abortReason === null ? now : null;
@@ -604,14 +665,14 @@ export class Coordinator {
       }
 
       if (eligible) {
-        const m = store.insertMessage(this.db, { channel_id: run.channel_id, author_kind: 'agent', provider: planned.speaker, text: reply!, request_id: null, run_id: run.id, attempt_id: attemptId, simulated: 1, created_at: now });
+        const m = store.insertMessage(this.db, { channel_id: run.channel_id, author_kind: 'agent', provider: planned.speaker, text: reply!, request_id: null, run_id: run.id, attempt_id: attemptId, simulated: run.execution === 'live' ? 0 : 1, created_at: now });
         this.db.prepare('UPDATE runs SET next_turn = next_turn + 1 WHERE id = ? AND next_turn = ?').run(run.id, planned.turn);
-        this.event(run.id, 'turn_completed', { attemptId, turn: planned.turn, speaker: planned.speaker, role: planned.role, messageId: m.id, simulated: true });
+        this.event(run.id, 'turn_completed', { attemptId, turn: planned.turn, speaker: planned.speaker, role: planned.role, messageId: m.id, simulated: run.execution !== 'live' });
         return;
       }
       this.event(run.id, 'attempt_failed', { attemptId, turn: planned.turn, speaker: planned.speaker, outcome, reasons, adapterSettled: adapterDone === 1 });
       if (current.status === 'stopping' || abortReason === 'stop') {
-        const pending = adapterDone === 0 ? '; the simulated adapter has not settled yet and blocks new launches until it does' : '';
+        const pending = adapterDone === 0 ? `; ${run.execution === 'live' ? 'Claude Code' : 'the simulated adapter'} has not settled yet and blocks new launches until it does` : '';
         if (store.setRunStatus(this.db, run.id, ['stopping', 'running'], 'cancelled', `stopped by Eric during turn ${planned.turn}${pending}`, now)) {
           this.event(run.id, 'run_cancelled', { during: planned.turn, unresolvedWork: adapterDone === 0 });
         }

@@ -204,13 +204,15 @@ test('M3-08 the session key is created once, owner-only where supported, never o
   }
 });
 
-test('M3-09 no real provider: the server never imports process, network-client or harness modules and the launcher wires only simulated adapters', () => {
+test('M3-09 real provider boundary: the server never imports process, network-client or harness modules, only its start module sets up src/live, and the standard adapters stay simulated', () => {
   const dir = path.join(REPO, 'src', 'server');
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.ts'))) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
     for (const m of text.matchAll(/from '([^']+)'/g)) {
       assert.doesNotMatch(m[1]!, /^node:(child_process|https|http2|tls|dgram|dns|worker_threads|cluster|vm)$/, `${f}: ${m[1]}`);
-      assert.doesNotMatch(m[1]!, /(^|\/)m0\/|readiness\/|workroot\/|native/, `${f}: ${m[1]}`);
+      assert.doesNotMatch(m[1]!, /(^|\/)m0\/|readiness\/|workroot\/|attempts\/|native/, `${f}: ${m[1]}`);
+      // 011A: the live Ask is set up in one place only.
+      if (f !== 'main.ts') assert.doesNotMatch(m[1]!, /(^|\/)live\//, `${f}: ${m[1]}`);
     }
     assert.doesNotMatch(text, /\bfetch\(|\bspawn(Sync)?\(|(?<![.\w])exec(Sync|File)?\(|execFile|new WebSocket|process\.env/, f);
   }

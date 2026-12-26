@@ -1,10 +1,11 @@
 /**
  * Shared types for the M0A offline execution harness.
  *
- * Scope: M0A only (Assignment 002). Nothing in src/m0 talks to a real AI
- * provider. Provider labels ('codex', 'claude', 'grok') select billing-guard
- * rules and output parsers; in M0A every launch is executed by the fake
- * provider fixture (see ExecutionPolicy).
+ * Provider labels ('codex', 'claude', 'grok') select billing-guard rules and
+ * output parsers. Under the 'fake-only' policy (M0A tests and diagnostics)
+ * every launch is executed by the fake provider fixture. The
+ * 'approved-provider' policy (011A) admits one exact, reviewed command of one
+ * approved executable, always with attempt isolation (see ExecutionPolicy).
  */
 
 import type { ContainmentEvidence } from './windows-containment.ts';
@@ -203,6 +204,8 @@ export interface AttemptResult {
   treeTerminated: boolean | 'unknown' | 'not-needed';
   /** Parsed reply (success) or refusal text. Absent for every other outcome. */
   replyText?: string;
+  /** Model names the provider reported for this attempt, when its output lists them (011A). A report, not proof. */
+  reportedModels?: readonly string[];
   cwd: string | null;
   /**
    * Attempt-folder verdict (010B). Absent when the launch ran without attempt
@@ -242,12 +245,33 @@ export interface WorkdirResult {
   eligibilityReason: string;
 }
 
+/** What the harness may start. There is no other mode and no default that starts a provider. */
+export type ExecutionPolicy = FakeOnlyPolicy | ApprovedProviderPolicy;
+
 /**
- * M0A execution policy. Only 'fake-only' exists: the harness refuses to start
- * any executable other than the Node runtime running the fake provider script.
- * A live mode is deliberately not defined (M0B is not authorized).
+ * One reviewed command of one approved provider executable (011A). Built only
+ * by src/live/ after its gate passed. Windows only, always with attempt
+ * isolation, and the argument list must equal the reviewed one exactly, so no
+ * question text can ever reach the command line.
  */
-export interface ExecutionPolicy {
+export interface ApprovedProviderPolicy {
+  mode: 'approved-provider';
+  provider: 'claude';
+  /** Absolute path of the approved native executable. */
+  executablePath: string;
+  /** Full approved SHA-256; the file is hashed again directly before the launch. */
+  sha256: string;
+  /** The complete reviewed argument list. */
+  args: readonly string[];
+  /** Last synchronous check directly before the launch: a fixed refusal code or null. */
+  revalidate: () => string | null;
+}
+
+/**
+ * M0A execution policy: the harness refuses to start any executable other
+ * than the Node runtime running the fake provider script.
+ */
+export interface FakeOnlyPolicy {
   mode: 'fake-only';
   /** Absolute path of test/fixtures/fake-provider.mjs. */
   fakeProviderScript: string;
