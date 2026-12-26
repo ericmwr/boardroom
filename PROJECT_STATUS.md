@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-26 (Assignment 011A)
+Last updated: 2026-12-26 (Assignment 011A.1)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -23,7 +23,7 @@ of every assignment.
 |---|---|
 | Development phase | **M0B preparation, first live integration in review.** The real work root (009C) and Claude Code's dedicated home (010C) exist on Eric's PC. The application on `main` uses simulated providers only |
 | Current milestone | **M0A: accepted and closed** (PR #4, `1f3a892`). **M1: accepted and merged** (PR #27, `2e30fe7`). **M3: merged** (PR #28, `2b831a8`). **M0B preparation: S1, S2 and S3 accepted; S4-1 to S4-4 approved by Eric (2026-12-24) and implemented in 009B (PR #34, `455b60f`); the real work root was created and verified on Eric's PC in 009C and the Architect accepted S4 ([record](docs/reviews/M0B-prep/009C-work-root-creation-evidence-record.md)).** M0B itself is not authorized; M2: first adapter built in 011A, disabled |
-| Current assignment | **011A: first real Claude Code Ask integration** (branch `claude/project-thread-s2p5ab`, base `ce74396`): adapter, live gate, attempt journal and browser live mode, exercised only with simulated programs ([record](docs/milestones/011A-live-claude-ask-record.md)). **Live mode is off; zero provider calls authorized or made. Stopped for review; not merged.** Previous: 010D, 010D.1 (PR #37, merged `ce74396`), Windows run still pending |
+| Current assignment | **011A.1: Architect Review 050 corrections to 011A, the first real Claude Code Ask integration** (branch `claude/project-thread-s2p5ab`, base `ce74396`): adapter, live gate, attempt journal and browser live mode, exercised only with simulated programs ([record](docs/milestones/011A-live-claude-ask-record.md)). **Live mode is off; zero provider calls authorized or made. Stopped for Architect verification; not merged.** Previous: 010D, 010D.1 (PR #37, merged `ce74396`), run on Windows and accepted |
 | Approved master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md) — approved baseline since PR #1 was merged (2026-12-18, merge commit `46bf591`) |
 | Historical specification | [Boardroom-v0.2.md](Boardroom-v0.2.md) (unchanged) |
 | Milestone plan | [docs/milestones/M0-plan.md](docs/milestones/M0-plan.md) (Assignment 001 proposal with Assignment 002 decisions and review dispositions) |
@@ -112,9 +112,10 @@ on purpose (decision D10), and this file records the approval.
 | 009C | Creation of the production work root on Eric's PC (Eric-supplied result) | `C:\BoardroomRuntime` created; readiness `OK`, R6; journal trusted (six records), marker complete, no unexpected entry, identity matches. **S4 accepted by the Architect** ([record](docs/reviews/M0B-prep/009C-work-root-creation-evidence-record.md)) |
 | 010B | Attempt isolation and process containment (cloud only) | Private folder and `TEMP` per attempt, complete inventory before removal, quarantine and restart rules, simulated Windows parts only; Windows verification open, 011A not started ([record](docs/milestones/010B-attempt-isolation-implementation-record.md)). **Merged by Eric with PR #36 on 2026-12-25 (`d818555`)** |
 | 010D | Windows verification suite for attempt isolation (cloud only) | `npm run native:attempts`: nine cases, 010B section 5 plus general behaviour; AT-44 to AT-55; delivered on fingerprint `3245710375a345a8`; no production or native change. Architect Review 049: accepted except A-049-01 and A-049-02 |
-| 010D.1 | Final verification safeguards (same PR #37, cloud only) | A-049-01: foundational claims stop the session; A-049-02: identity, type and confinement checked before every fixture change and retry; AT-56 to AT-60; fingerprint `728f5f39703f83af`. **Merged by Eric with PR #37 on 2026-12-26 (`ce74396`)**; never run on Windows |
+| 010D.1 | Final verification safeguards (same PR #37, cloud only) | A-049-01: foundational claims stop the session; A-049-02: identity, type and confinement checked before every fixture change and retry; AT-56 to AT-60; fingerprint `728f5f39703f83af`. **Merged by Eric with PR #37 on 2026-12-26 (`ce74396`)**. **Run on Eric's PC and accepted by the Architect:** 9 of 9 cases, 48 claims, 300 objects created and removed, exit 0 ([record](docs/reviews/M0B-prep/010D-native-run-evidence-record.md)) |
 | 010C | Claude Code's dedicated home on Eric's PC (Eric-supplied result) | Home INITIALIZED and PRIVATE, five objects verified, billing names CLEAR, work root OK, isolation `NO_CONTAMINATION_FOUND`, Claude executable `NATIVE_VERIFIED` (prefix `345996b4bdbae21d`, history only, not an approval); second check ALREADY INITIALIZED, exit 0 |
-| 011A | First real Claude Code Ask integration (cloud only, zero calls) | Complete path from the browser to the harness, disabled by default; D8 and E-9 approved by Eric; [sign-in procedure](docs/milestones/011A-windows-claude-sign-in-procedure.md) proposed; [ADR-009](docs/decisions/ADR-009-live-provider-gate.md) proposed; fingerprint `fd1e2c0ba21dd8c3`. In review |
+| 011A | First real Claude Code Ask integration (cloud only, zero calls) | Complete path from the browser to the harness, disabled by default; D8 and E-9 approved by Eric; [sign-in procedure](docs/milestones/011A-windows-claude-sign-in-procedure.md) proposed; [ADR-009](docs/decisions/ADR-009-live-provider-gate.md) proposed; fingerprint `fd1e2c0ba21dd8c3`. Architect Review 050: conditionally approved, A-050-01 and A-050-02 |
+| 011A.1 | Review 050 corrections (same PR #38, cloud only, zero calls) | A-050-01: complete evidence of exactly the approved model, otherwise withheld; A-050-02: exactly one completed turn; strict rule only for live launches; LV-36 to LV-40, E2E-L5; [remaining Windows procedure](docs/milestones/011A-remaining-windows-procedure.md); fingerprint `952a6ceaf5473b97`. Awaiting Architect verification |
 | 005B.3F.3E.1 | Review 031 corrections (same PR #19) | Public development recorded (A-031-01); run name from `github.sha` only and expression placement enforced (A-031-02, CI-11s); workflow identity and Git blob SHA-256 convention (A-031-03); Review 031 record. Stopped for final Architect review; no workflow run |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
@@ -149,9 +150,9 @@ plus one reporting defect; no safety defect). The record is in
 
 ## Outstanding blockers
 
-1. **Attempt isolation is not yet verified on Windows.** 010D prepared one
-   session (merged); it needs Eric's authorization for one fingerprint. 011A changes
-   the harness, so the run should follow its merge.
+1. **One 010D regression run.** Attempt isolation is verified on Windows for
+   `728f5f39703f83af`. 011A changes the harness, so one more run on the merged
+   revision is needed ([procedure](docs/milestones/011A-remaining-windows-procedure.md)).
 2. **Live mode has no authorization:** no approved Claude executable, no sign-in,
    no model and no call budget (011A record, section 1).
 3. Provider eligibility for personal scripted use and billing
@@ -182,8 +183,8 @@ plus one reporting defect; no safety defect). The record is in
 | **S4** | ~~S4-1 to S4-4~~ **approved by Eric on 2026-12-24** ([ADR-008](docs/decisions/ADR-008-journal-trust-anchor-and-private-application-folder.md)). S4-5 **used** by 009C; S4 accepted by the Architect | Eric / Architect |
 | 10 | ~~Before 010A and 010B: E-11, 10A-1, E-5, E-6, AM-5, ADR-007~~ **Done**: all approved by Eric on 2026-12-25 | Eric |
 | 11 | ~~010C~~ **Done** (Eric's PC, result in 011A). Original text: create Claude Code's home on the PC, for one fingerprint, after 009C, the merge of 010A and the reviewed preview ([procedure](docs/milestones/010C-windows-claude-home-procedure.md)) | Eric / Architect |
-| 12 | Before the first real Ask: ~~D8, E-9~~ approved; open: the 010D run, the approved Claude executable identity, the [sign-in](docs/milestones/011A-windows-claude-sign-in-procedure.md), the model and the call budget ([list](docs/milestones/010C-windows-claude-home-procedure.md#after-010c-what-is-still-missing-before-the-first-real-ask)) | Eric / Architect |
-| 13 | **010D**: authorize one Windows run of `npm run native:attempts` for one fingerprint. Merged; best run after the 011A merge, with the then current fingerprint ([text](docs/milestones/010D-attempt-isolation-windows-verification.md#6-authorization-needed-from-eric)) | Eric / Architect |
+| 12 | Before the first real Ask: ~~D8, E-9~~ approved; open: the 010D regression run, the approved Claude executable identity, the [sign-in](docs/milestones/011A-windows-claude-sign-in-procedure.md), the model and the call budget ([list](docs/milestones/010C-windows-claude-home-procedure.md#after-010c-what-is-still-missing-before-the-first-real-ask)) | Eric / Architect |
+| 13 | ~~010D run~~ **Done** and accepted (`728f5f39703f83af`). Open: authorize one regression run after the 011A merge ([text](docs/milestones/011A-remaining-windows-procedure.md#authorization-texts-proposals)) and decide whether the later change of constants needs another (recommended: no) | Eric / Architect |
 | 3d | 005B.3F.1/1A decisions: D-2 (design R) approved and implemented; D-1, D-4, D-5 settled; ~~D-7, D-8~~ consumed, none valid. **D-3 (S4-1) approved.** D-6 (Codex attempt-folder contract, AM-6) before Codex runs | Architect / Eric |
 | 3f | 005B.3F.3E: authorize (or not) each manual Windows CI run after the Architect review, Grok Review 031 and the A-029-03 checklist (plan, remaining compute, payment method, budget with stop usage); before each run, confirm the workflow identity at the commit to be run (A-031-03); reassess billing if visibility changes (A-031-01); consider repository settings that make the owner control real (collaborators, rules for `main` and `.github/workflows`, Actions settings; F-3F3E-2); O-C5 (short temporary path) after the first run | Eric |
 | 3g | 005B.3F.3G: ~~one more manual CI run~~ **done** (run 2, `50692216350`, by Eric); A-032-02 cause confirmed and addressed by A-033-01 (option b' in 005B.3F.3H); F-3F3G-2 (preflight short-name check) still open | Architect / Eric |
@@ -211,15 +212,15 @@ containment integrity conditions; attempt accounting is preserved
 
 ## Next planned assignment
 
-**Next activity:** Architect and Grok review of 011A.
+**Next activity:** Architect verification of 011A.1.
 
-**Recommended next step after its merge:** the one Windows session of
-[010D, section 5](docs/milestones/010D-attempt-isolation-windows-verification.md#5-proposed-windows-session-one-sitting),
-on the merged revision and its own fingerprint, then the sign-in. The full
+**Recommended next step after its merge:** sitting 1 of the
+[remaining Windows procedure](docs/milestones/011A-remaining-windows-procedure.md)
+(the 010D regression run, then the sign-in). The full
 sequence to a real Council is in
 [section 5 of the 009A record](docs/milestones/009A-s3-closeout-and-s4-readiness.md#5-shortest-path-to-a-real-council).
 
-Unchanged limits: M0B is **NOT AUTHORIZED**. The Windows run of 010D,
+Unchanged limits: M0B is **NOT AUTHORIZED**. The 010D regression run,
 initializing homes, installing providers, any provider command and
 sign-in each need their own authorization. ADR-005 and ADR-007 are
 **Accepted**; acceptance authorizes no action by itself. Each Windows CI run needs Eric's authorization. The 20

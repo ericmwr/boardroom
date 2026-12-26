@@ -62,7 +62,22 @@ export function claudeArguments(model: string): readonly string[] {
   ]);
 }
 
-/** The reported name is the pinned model, optionally with its release date or context suffix. */
+const RELEASE_DATE = /^-20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
+
+/**
+ * The reported name is the approved model. One difference is accepted: a
+ * release date added to an undated name, because Anthropic publishes the dated
+ * name as the exact release behind the undated one. Everything else is another
+ * model, also a context suffix such as "[1m]", which Boardroom never requests.
+ */
 export function isPinnedModel(reported: string, model: string): boolean {
-  return reported.startsWith(model) && /^(?:-\d{8})?(?:\[[0-9a-z]+\])?$/.test(reported.slice(model.length));
+  if (reported === model) return true;
+  return reported.startsWith(model) && !/-\d{8}$/.test(model) && RELEASE_DATE.test(reported.slice(model.length));
+}
+
+/** Why the reported models do not prove that the approved model alone was used, or null (A-050-01). */
+export function modelProblem(reported: readonly string[] | undefined, model: string): string | null {
+  if (reported === undefined || reported.length === 0) return 'model-not-reported';
+  if (!reported.every((m) => isPinnedModel(m, model))) return reported.some((m) => isPinnedModel(m, model)) ? 'model-mixed' : 'model-not-approved';
+  return reported.length === 1 ? null : 'model-ambiguous';
 }

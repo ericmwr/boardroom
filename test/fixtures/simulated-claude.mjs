@@ -74,7 +74,7 @@ switch (plan.scenario) {
     print(answer({ num_turns: 2 }));
     break;
   case 'other-model':
-    print(answer({ modelUsage: { 'claude-other-model-9': {} } }));
+    print(answer({ modelUsage: { 'claude-other-model-9': { inputTokens: 1, outputTokens: 1 } } }));
     break;
   case 'crash':
     process.exit(7);
@@ -85,6 +85,9 @@ switch (plan.scenario) {
   case 'leftover': // a detached helper outlives the answer
     spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { detached: true, stdio: 'ignore' }).unref();
     print(answer());
+    break;
+  case 'custom': // any synthetic result: fields replaced, or removed when null-listed in plan.without
+    print(Object.fromEntries(Object.entries(answer(plan.over ?? {})).filter(([k]) => !(plan.without ?? []).includes(k))));
     break;
   default:
     process.exit(64);

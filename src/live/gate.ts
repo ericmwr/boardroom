@@ -214,21 +214,24 @@ export class LiveGate {
     this.#checks = this.#checks.map((c) => (c.id === id ? { ...c, state, detail } : c));
   }
 
-  /** The reviewed constants. Returns true when nothing is missing. */
+  /** The reviewed constants. Returns true when nothing is missing or invalid; a value of the wrong kind counts as missing. */
   #authorizations(): boolean {
     const a = this.#auth;
     const model = a.model;
     const modelOk = model !== null && MODEL_NAME.test(model);
     const approvedOk = this.#approved.length > 0;
-    this.#set('isolation', a.nativeIsolationRecord === null ? 'missing' : 'ok', a.nativeIsolationRecord === null ? 'The Windows test has not passed yet. It must pass before any live call.' : 'Passed and accepted.');
-    this.#set('signin', a.signInConfirmed ? 'ok' : 'missing', a.signInConfirmed ? 'Confirmed by Eric. Boardroom does not read the sign-in.' : 'Not confirmed. Sign-in follows its own reviewed procedure.');
+    const isolationOk = typeof a.nativeIsolationRecord === 'string' && a.nativeIsolationRecord.trim() !== '';
+    const signInOk = a.signInConfirmed === true;
+    const budgetOk = Number.isSafeInteger(a.callBudget) && a.callBudget >= 1;
+    this.#set('isolation', isolationOk ? 'ok' : 'missing', isolationOk ? 'Passed and accepted.' : 'The Windows test of this version has not been accepted yet. It must pass before any live call.');
+    this.#set('signin', signInOk ? 'ok' : 'missing', signInOk ? 'Confirmed by Eric. Boardroom does not read the sign-in.' : 'Not confirmed. Sign-in follows its own reviewed procedure.');
     this.#set('model', modelOk ? 'ok' : 'missing', modelOk ? `Requests ${model}.` : 'No model has been chosen.');
     this.#set('identity', approvedOk ? 'ok' : 'missing', approvedOk ? 'An exact program version is approved.' : 'No program version has been approved for running.');
     const used = this.#used();
-    if (a.callBudget < 1) this.#set('budget', 'missing', 'No live call is authorized.');
+    if (!budgetOk) this.#set('budget', 'missing', 'No live call is authorized.');
     else if (used !== null && used >= a.callBudget) this.#set('budget', 'blocked', `All ${a.callBudget} authorized call(s) are used.`);
     else this.#set('budget', used === null ? 'not-checked' : 'ok', used === null ? `${a.callBudget} authorized; use not checked yet.` : `${a.callBudget - used} of ${a.callBudget} left.`);
-    return a.nativeIsolationRecord !== null && a.signInConfirmed && modelOk && approvedOk && a.callBudget >= 1;
+    return isolationOk && signInOk && modelOk && approvedOk && budgetOk;
   }
 
   /** Launches that count against the budget: dispatched in the journal, or remembered by the database, whichever is more. */

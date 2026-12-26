@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 011A.1: Architect Review 050 corrections (PR #38)
+
+- **A-050-01:** a live answer is used only with complete evidence that exactly the approved model answered.
+  Missing, empty, malformed, contradictory, mixed or ambiguous evidence withholds it.
+- **A-050-02:** a live answer must be exactly one completed turn. Cut-off, tool-requesting or otherwise
+  unfinished results and missing or malformed counts withhold it.
+- The strict rule is a separate output format that an approved provider launch must use; the historical
+  harness rule is unchanged. Authorizations of the wrong kind count as missing.
+- Recorded the accepted Windows run of 010D and the shortest remaining Windows procedure. Live mode stays off.
+
 ### Assignment 011A: first real Claude Code Ask integration (from `ce74396`)
 
 - Live mode in the browser: one question to Claude Code, with exact text, notice and explicit

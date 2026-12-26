@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { READINESS_VALID_MS } from '../../src/live/gate.ts';
-import { LIVE_AUTHORIZATION } from '../../src/live/policy.ts';
+import { LIVE_AUTHORIZATION, type LiveAuthorization } from '../../src/live/policy.ts';
 import { ANTHROPIC_VALID, probeResult, SDDL_DEFAULT_INHERITED, snapshotTree, withFsRecorder, withProcessRecorder } from '../readiness/helpers.ts';
 import { appOn, askLive, AUTHORIZED, type Bench, liveWorld, type LiveWorld, service, SKIP, startLive } from './support.ts';
 
@@ -35,6 +35,12 @@ test('LV-11 every single missing authorization keeps live mode off', { skip: SKI
   for (const [id, over] of [['budget', { callBudget: 0 }], ['isolation', { nativeIsolationRecord: null }], ['signin', { signInConfirmed: false }], ['model', { model: null }], ['model', { model: '--fallback-model' }]] as const) {
     await blocks(w, id, { hooks: { authorization: { ...AUTHORIZED, ...over } } });
   }
+  // A value of the wrong kind authorizes nothing either.
+  for (const [id, over] of [
+    ['budget', { callBudget: Number.NaN }], ['budget', { callBudget: Number.POSITIVE_INFINITY }], ['budget', { callBudget: 1.5 }], ['budget', { callBudget: -1 }], ['budget', { callBudget: '5' }],
+    ['isolation', { nativeIsolationRecord: '' }], ['isolation', { nativeIsolationRecord: ' ' }], ['isolation', { nativeIsolationRecord: undefined }], ['isolation', { nativeIsolationRecord: true }],
+    ['signin', { signInConfirmed: 'yes' }], ['signin', { signInConfirmed: 1 }], ['model', { model: 'opus' }], ['model', { model: '' }], ['model', { model: 'claude-test-model-1[1m]' }],
+  ] as const) await blocks(w, id, { hooks: { authorization: { ...AUTHORIZED, ...over } as unknown as LiveAuthorization } });
   await blocks(w, 'identity', { hooks: { approvedIdentities: [] } });
   assert.equal(fs.existsSync(w.journal), false, 'the journal is not even created');
 });

@@ -48,7 +48,7 @@ export interface LiveWorld {
   fileAnswer: { value: FileProbeResult };
   answers: Map<string, Partial<SecurityPathResult>>;
   /** What the simulated Claude does next. */
-  plan: { scenario: string; reply?: string; delayMs?: number };
+  plan: { scenario: string; reply?: string; delayMs?: number; over?: Record<string, unknown>; without?: string[] };
   attemptLocks: FakeLockRegistry;
   inputs: Omit<LiveGateInputs, 'recordedLaunches' | 'policy'>;
   hooks: LiveHooks;

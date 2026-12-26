@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { claudeArguments, isPinnedModel, LIVE_SYSTEM_PROMPT } from '../../src/live/arguments.ts';
+import { claudeArguments, isPinnedModel, LIVE_SYSTEM_PROMPT, modelProblem } from '../../src/live/arguments.ts';
 import { classifyHomeEntry, homeConfigProblem } from '../../src/live/home-config.ts';
 import { LIVE_AUTHORIZATION, LIVE_POLICY, tightenedPolicy } from '../../src/live/policy.ts';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
-import { parseClaude } from '../../src/m0/output-parse.ts';
+import { classifyOutcome, parseClaude, parseClaudeLive, parseOutput } from '../../src/m0/output-parse.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
 import { type HarnessContext, runAttempt } from '../../src/m0/spawn-attempt.ts';
 import type { ApprovedProviderPolicy, LaunchSpec } from '../../src/m0/types.ts';
@@ -57,6 +57,95 @@ test('LV-04 only the approved model name, or its dated form, counts as the appro
   assert.ok(isPinnedModel('claude-test-model-1', 'claude-test-model-1'));
   assert.ok(!isPinnedModel('claude-other-model-9', 'claude-test-model-1'));
   assert.ok(!isPinnedModel('claude-test-model-10', 'claude-test-model-1'));
+  assert.ok(isPinnedModel('claude-test-model-1-20260115', 'claude-test-model-1'));
+  for (const other of ['claude-test-model-1[1m]', 'claude-test-model-1-20260115[1m]', 'claude-test-model-1-20261315', 'claude-test-model-1-2026011', 'claude-test-model-1-latest', 'Claude-Test-Model-1', 'us.claude-test-model-1', 'claude-test-model', '']) {
+    assert.ok(!isPinnedModel(other, 'claude-test-model-1'), other);
+  }
+  // A dated approval names one release: neither another date nor the undated name is it.
+  assert.ok(isPinnedModel('claude-test-model-1-20260115', 'claude-test-model-1-20260115'));
+  for (const other of ['claude-test-model-1', 'claude-test-model-1-20260116', 'claude-test-model-1-20260115-20260115']) assert.ok(!isPinnedModel(other, 'claude-test-model-1-20260115'), other);
+});
+
+test('LV-36 every reported model must be the approved one, and there must be exactly one (A-050-01)', () => {
+  const M = 'claude-test-model-1';
+  assert.equal(modelProblem([M], M), null);
+  assert.equal(modelProblem([`${M}-20260115`], M), null);
+  assert.equal(modelProblem(undefined, M), 'model-not-reported');
+  assert.equal(modelProblem([], M), 'model-not-reported');
+  assert.equal(modelProblem(['claude-other-model-9'], M), 'model-not-approved');
+  assert.equal(modelProblem([M, 'claude-other-model-9'], M), 'model-mixed');
+  assert.equal(modelProblem([...Array.from({ length: 20 }, (_, i) => `${M}-202601${String(i + 10)}`), 'claude-other-model-9'], M), 'model-mixed', 'the last of many still counts');
+  assert.equal(modelProblem([M, `${M}-20260115`], M), 'model-ambiguous');
+});
+
+const USAGE = { inputTokens: 3, outputTokens: 7 };
+const LIVE = { type: 'result', subtype: 'success', is_error: false, result: 'x', num_turns: 1, stop_reason: 'end_turn', terminal_reason: 'completed', permission_denials: [], modelUsage: { 'claude-test-model-1': USAGE } };
+const without = (k: keyof typeof LIVE): object => Object.fromEntries(Object.entries(LIVE).filter(([n]) => n !== k));
+const live = (o: object | string): string => {
+  const r = parseClaudeLive(typeof o === 'string' ? o : JSON.stringify(o));
+  return r.kind === 'error' ? r.category : r.kind === 'invalid' ? r.note : r.kind;
+};
+
+test('LV-37 live output: missing, empty, malformed or contradictory model evidence is refused, never repaired (A-050-01)', () => {
+  assert.deepEqual(parseClaudeLive(JSON.stringify(LIVE)), { kind: 'reply', text: 'x', models: ['claude-test-model-1'] });
+  const usage = (modelUsage: unknown): string => live({ ...LIVE, modelUsage });
+  assert.equal(live(without('modelUsage')), 'model-not-reported');
+  assert.equal(usage({}), 'model-not-reported');
+  for (const bad of [null, 'claude-test-model-1', ['claude-test-model-1'], 1, { '': USAGE }, { 'two words': USAGE }, { [`c${'x'.repeat(200)}`]: USAGE }, { 'claude-test-model-1': null }, { 'claude-test-model-1': {} }, { 'claude-test-model-1': { ...USAGE, outputTokens: 0 } }, { 'claude-test-model-1': { ...USAGE, outputTokens: '7' } }, { 'claude-test-model-1': { ...USAGE, inputTokens: -1 } }, { 'claude-test-model-1': USAGE, '<b>x</b>': USAGE }]) {
+    assert.equal(usage(bad), 'model-evidence-malformed', JSON.stringify(bad));
+  }
+  const entry = (over: object): string => usage({ 'claude-test-model-1': { ...USAGE, ...over } });
+  assert.equal(entry({ canonicalModel: 'claude-test-model-1', provider: 'firstParty', costBasis: 'list' }), 'reply');
+  assert.equal(usage({ 'claude-test-model-1-20260115': { ...USAGE, canonicalModel: 'claude-test-model-1' } }), 'reply');
+  for (const c of ['claude-other-model-9', '', null, 5]) assert.equal(entry({ canonicalModel: c }), 'model-evidence-contradictory', String(c));
+  for (const p of ['bedrock', 'gateway', null]) assert.equal(entry({ provider: p }), 'model-provider-unexpected', String(p));
+  const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`claude-model-${i}`, USAGE]));
+  assert.equal((parseClaudeLive(JSON.stringify({ ...LIVE, modelUsage: many })) as { models: string[] }).models.length, 30, 'nothing is cut off before the decision');
+  // JSON.parse would silently keep only the last of two entries.
+  const text = JSON.stringify(LIVE);
+  assert.equal(live(text.replace('"modelUsage":', '"modelUsage":{"claude-other-model-9":{"inputTokens":1,"outputTokens":1}},"modelUsage":')), 'duplicate-field');
+  assert.equal(live(text.replace('"num_turns":1', '"num_turns":2,"num\\u005fturns" : 1')), 'duplicate-field');
+  assert.equal(live({ ...LIVE, result: 'quotes " and \\ and {"a":1,"a":2} are only text' }), 'reply');
+});
+
+test('LV-38 live output: exactly one completed turn; anything missing or unexpected is refused (A-050-02)', () => {
+  const v = (over: object): string => live({ ...LIVE, ...over });
+  assert.equal(live(without('num_turns')), 'turn-count-missing');
+  for (const n of ['1', null, 1.5, -1, true, [1]]) assert.equal(v({ num_turns: n }), 'turn-count-malformed', String(n));
+  for (const n of [0, 2, 50]) assert.equal(v({ num_turns: n }), 'turn-count-not-one', String(n));
+  assert.equal(live(without('stop_reason')), 'stop-reason-missing');
+  assert.equal(v({ stop_reason: null }), 'stop-reason-missing');
+  assert.equal(v({ stop_reason: 'max_tokens' }), 'answer-cut-off');
+  assert.equal(v({ stop_reason: 'model_context_window_exceeded' }), 'answer-cut-off');
+  assert.equal(v({ stop_reason: 'tool_use' }), 'tool-requested');
+  for (const s of ['pause_turn', 'stop_sequence', 'something_new', '', 'END_TURN', 1]) assert.equal(v({ stop_reason: s }), 'stop-reason-unexpected', String(s));
+  for (const s of [null, 1]) assert.equal(v({ terminal_reason: s }), 'end-reason-unexpected', String(s));
+  assert.equal(live(without('terminal_reason')), 'reply', 'optional in the published format');
+  assert.equal(live(without('permission_denials')), 'tool-evidence-missing');
+  assert.equal(v({ permission_denials: [{ tool_name: 'Bash' }] }), 'tool-requested');
+  assert.equal(v({ deferred_tool_use: { id: 'x', name: 'Bash', input: {} } }), 'tool-requested');
+  for (const o of [{ earlier_results: [{}] }, { earlier_results: 'x' }, { queued_turn_count: 1 }, { result_index: 1 }]) assert.equal(v(o), 'more-than-one-result', JSON.stringify(o));
+  assert.equal(v({ queued_turn_count: 0, result_index: 0, earlier_results: [], api_error_status: null }), 'reply');
+  assert.equal(v({ api_error_status: 500 }), 'error-status-reported');
+  assert.equal(live(without('subtype')), 'subtype-missing');
+  assert.equal(live(without('result')), 'missing string result');
+});
+
+test('LV-39 live output keeps the known refusal and error classes; the historical rule is unchanged and cannot start a provider', () => {
+  assert.equal(live({ ...LIVE, stop_reason: 'refusal' }), 'refusal');
+  assert.equal(live({ ...without('modelUsage'), stop_reason: 'refusal' }), 'refusal', 'a refusal is never a reply, whatever else is missing');
+  assert.equal(live({ ...LIVE, is_error: true, api_error_status: 401 }), 'login_required');
+  assert.equal(live({ ...LIVE, is_error: true, api_error_status: 429, num_turns: 0 }), 'quota_reached');
+  assert.equal(live({ ...LIVE, is_error: true, api_error_status: 529 }), 'provider_error');
+  assert.equal(live({ ...LIVE, subtype: 'error_max_turns' }), 'provider_error');
+  for (const t of ['max_turns', 'budget_exhausted', 'tool_deferred']) assert.equal(live({ ...LIVE, terminal_reason: t }), 'provider_error', t);
+  assert.equal(live('Not logged in · Please run /login'), 'login_required');
+  assert.equal(live(JSON.stringify(LIVE).slice(0, 60)), 'stdout is not a single JSON object');
+  assert.equal(classifyOutcome({ parse: parseClaudeLive(JSON.stringify(LIVE)), exitCode: 0, externalSignal: null, stdoutTruncated: true, stdoutBytes: 9 }), 'invalid_output');
+
+  const historical = '{"type":"result","subtype":"success","is_error":false,"result":"x"}';
+  assert.deepEqual(parseOutput('claude', historical), { kind: 'reply', text: 'x' });
+  assert.equal(parseOutput('claude-live', historical).kind, 'invalid');
 });
 
 test('LV-05 dedicated home: Claude Code\'s own files are accepted by name and never opened; anything else blocks', async (t) => {
@@ -127,7 +216,7 @@ test('LV-08 the harness refuses a provider launch without isolation, without Win
   const args = [...claudeArguments('claude-test-model-1')];
   const home = tempDir('live-harness-home');
   const base = fakeSpec({ scenario: 'success', runId: 'run-live-harness', turnKey: 't' });
-  const spec = { ...base, provider: 'claude' as const, executable: { ...base.executable, name: 'claude', absolutePath: w.exe, launcherKind: 'exe' as const }, args, outputFormat: 'claude' as const, providerHome: home, env: buildChildEnv({ parentEnv: {}, provider: 'claude', providerHome: home }), parentEnvNames: [] };
+  const spec = { ...base, provider: 'claude' as const, executable: { ...base.executable, name: 'claude', absolutePath: w.exe, launcherKind: 'exe' as const }, args, outputFormat: 'claude-live' as const, providerHome: home, env: buildChildEnv({ parentEnv: {}, provider: 'claude', providerHome: home }), parentEnvNames: [] };
   const policy: ApprovedProviderPolicy = { mode: 'approved-provider', provider: 'claude', executablePath: w.exe, sha256: '0'.repeat(64), args, revalidate: () => null };
   const isolation = {} as unknown as NonNullable<HarnessContext['isolation']>;
   const reason = async (s: LaunchSpec, over: Partial<HarnessContext>): Promise<string> => {
@@ -142,7 +231,7 @@ test('LV-08 the harness refuses a provider launch without isolation, without Win
   Object.defineProperty(without, 'isolation', { value: undefined, enumerable: true });
   assert.match(await reason(spec, without), /provider-needs-attempt-isolation/);
   assert.match(await reason(spec, { platform: 'linux' }), /provider-needs-windows-containment/);
-  assert.match(await reason({ ...spec, outputFormat: 'codex' }, {}), /provider-not-approved/);
+  for (const outputFormat of ['codex', 'claude'] as const) assert.match(await reason({ ...spec, outputFormat }, {}), /provider-not-approved/);
   assert.match(await reason({ ...spec, executable: { ...spec.executable, absolutePath: `${w.exe}2` } }, {}), /executable-not-approved/);
   assert.match(await reason({ ...spec, args: [...args.slice(0, -1), 'another instruction'] }, {}), /arguments-not-approved/);
   assert.match(await reason(spec, { policy: { ...policy, sha256: '' } }), /approved-identity-invalid/);

@@ -82,7 +82,7 @@ test('E2E-L1 with the repository\'s own authorizations Live cannot be chosen; th
     await page.locator('.live-checks summary').click();
     const panel = await page.locator('.live-section').innerText();
     assert.match(panel, /No live call is authorized/);
-    assert.match(panel, /The Windows test has not passed yet/);
+    assert.match(panel, /The Windows test of this version has not been accepted yet/);
     assert.match(await page.locator('.ws-head').innerText(), /Simulated/);
     await page.locator('.live-section').scrollIntoViewIfNeeded();
     await shot(page, 'live-1-off');
@@ -166,5 +166,31 @@ test('E2E-L4 narrow window: the switch, the confirmation and Stop stay reachable
     await shot(page, 'live-6-narrow');
     await page.getByRole('button', { name: 'Stop the discussion' }).first().click();
     await page.locator('.run-end-bad').getByText('Stopped.').waitFor();
+  });
+});
+
+test('E2E-L5 a hostile live reply is shown as text and nothing in it runs; a cut-off one is not shown', { skip }, async () => {
+  const w = await liveWorld('e2e-hostile');
+  w.plan.reply = '<script>window.pwned = 1</script><img src=x onerror="window.pwned = 2"> [click](javascript:window.pwned=3) <a href="https://example.invalid">a</a>';
+  await withApp(w, {}, async (_app, page) => {
+    await checkReady(page);
+    await liveRadio(page).click();
+    await confirm(page, 'A question');
+    await page.getByText('Discussion complete').waitFor();
+    const reply = page.locator('.msg-agent').first();
+    assert.match(await reply.innerText(), /<script>window\.pwned = 1<\/script><img src=x/);
+    assert.equal(await reply.locator('script, img, a, iframe').count(), 0);
+    assert.equal(await page.evaluate('window.pwned === undefined'), true);
+  });
+  const cut = await liveWorld('e2e-cut');
+  cut.plan.scenario = 'custom';
+  cut.plan.over = { stop_reason: 'max_tokens' };
+  await withApp(cut, {}, async (_app, page) => {
+    await checkReady(page);
+    await liveRadio(page).click();
+    await confirm(page, 'A question');
+    await page.locator('.run-end-bad').getByText('No usable answer.').waitFor();
+    assert.equal(await page.locator('.msg-agent').count(), 0);
+    assert.ok(!(await page.locator('body').innerText()).includes('SYNTHETIC ANSWER'));
   });
 });

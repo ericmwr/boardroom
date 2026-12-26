@@ -1,12 +1,11 @@
 # 011A: first real Claude Code Ask, implementation record
 
 - **Base:** `main` at `ce74396` (contains PR #37). **Branch:** `claude/project-thread-s2p5ab`
-- **Source fingerprint:** `fd1e2c0ba21dd8c3` (333 files)
+- **Source fingerprint:** `952a6ceaf5473b97` (333 files), after the corrections of 011A.1 (section 11). `fd1e2c0ba21dd8c3` was the reviewed first delivery
 - **Evidence:** cloud only, with simulated Windows parts and a simulated Claude Code.
   **Zero provider calls were made. No provider program was started and nobody signed in.**
 - **Assignment text:** the message ended at "Refusal when live" (section 8). It was read as
-  "refusal when live authorization or readiness prerequisites are missing". Later sections, if
-  there were any, were not received.
+  "refusal when live authorization or readiness prerequisites are missing"; Eric confirmed this in 011A.1.
 
 ## 1. Summary
 
@@ -16,7 +15,7 @@ are missing on purpose, and no option, environment variable or button can supply
 
 | Missing value | Where | Needs |
 |---|---|---|
-| Accepted 010D Windows run | `LIVE_AUTHORIZATION.nativeIsolationRecord` | The run and its acceptance |
+| Accepted Windows run of this code | `LIVE_AUTHORIZATION.nativeIsolationRecord` | The 010D regression run after the merge. The [accepted 010D run](../reviews/M0B-prep/010D-native-run-evidence-record.md) covers the code before 011A |
 | Sign-in confirmed by Eric | `LIVE_AUTHORIZATION.signInConfirmed` | The [sign-in procedure](011A-windows-claude-sign-in-procedure.md) |
 | Model name | `LIVE_AUTHORIZATION.model` | Eric's choice |
 | Call budget | `LIVE_AUTHORIZATION.callBudget` (0) | Eric's authorization |
@@ -36,14 +35,14 @@ Filling them in is a separate reviewed change (`src/live/policy.ts`, `src/readin
 5. The harness creates the private attempt folder, checks the program's SHA-256, the attempt journal
    and Claude's settings directly before the launch, and starts it in the Job Object launcher.
 6. The answer is used only after the processes are proven ended, the folder is verified and removed,
-   `result.accepted` is true, the program and settings are unchanged, and the reported model is the
-   approved one. Anything else is withheld and never becomes context.
+   `result.accepted` is true, the program and settings are unchanged, the output reports exactly one
+   completed turn, and it names the approved model and no other (section 11). Anything else is withheld and never becomes context.
 7. Readiness is used up. Another question needs another check. Nothing is retried.
 
 | Limit | Value |
 |---|---|
 | Claude Code's own time | 120 s (`--live-timeout-ms` can only shorten it) |
-| Whole operation | 360 s: 120 s plus 240 s for the Windows checks. **The 240 s are a proposal**; 010D measures the real cost |
+| Whole operation | 360 s: 120 s plus 240 s for the Windows checks. **The 240 s are a proposal**; the times 010D measured were not part of the received evidence |
 | Shared history | Refused |
 | Input / output | 256 KiB / 1 MiB |
 | Budget | Launches over all time, counted from the attempt journal and the database, whichever is higher |
@@ -76,15 +75,18 @@ the subscription (API key, token, cloud provider, Anthropic profile, managed set
 | # | Limitation | Handling |
 |---|---|---|
 | L-1 | The documentation says variables may be set in a settings `env` block and that this block follows the normal order. It does not say that every switch used here takes effect when passed through `--settings` | Check on Windows |
-| L-2 | `CLAUDE_CODE_MAX_RETRIES=0`: the default is 10; whether 0 is accepted is not stated. **"No automatic retry" is guaranteed for Boardroom, and only requested from Claude Code for its own network requests** | Check on Windows; one launch, bounded time and `num_turns` in any case |
+| L-2 | `CLAUDE_CODE_MAX_RETRIES=0`: the default is 10; whether 0 is accepted is not stated. **"No automatic retry" is guaranteed for Boardroom, and only requested from Claude Code for its own network requests** | Check on Windows; one launch, bounded time and exactly one reported turn in any case |
 | L-3 | Managed settings in the Windows registry (`HKLM` or `HKCU\SOFTWARE\Policies\ClaudeCode`) and organization settings from Anthropic's servers are not visible to the gate. It checks the folder `%ProgramFiles%\ClaudeCode` | The sign-in procedure looks at the registry; a personal plan has no organization |
-| L-4 | `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK` needs 2.1.285 or later. A fallback is also detected from the reported model. If Claude Code reports **no** model, the answer is accepted without that proof | Look at the first real output |
+| L-4 | `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK` needs 2.1.285 or later. The reported models are the proof: without complete evidence the answer is withheld (section 11, with its limits L-11 to L-13) | Look at the first real output |
 | L-5 | Claude Code may add technical details of its own to a request (for example its version). Boardroom cannot see or list them | Said in the dialog |
 | L-6 | A later Claude Code version may make `--bare` the default for `-p` | An update changes the SHA-256 and blocks until reviewed |
 | L-7 | "No tools" is a Claude Code setting. The Job Object contains processes; it does not block the network or limit file reading by the user's account | Any reported tool request, second turn or second result withholds the answer |
 | L-8 | D8: the consulted pages say nothing definite about scripted personal use | Accepted by Eric under conditions |
 | L-9 | Additional usage is switched off in the account. Boardroom cannot see that | Eric confirms it again before the first call |
 | L-10 | Deleting the attempt journal **and** the channel history would reset the count | Both are Eric's own files |
+| L-11 | The model evidence is Claude Code's own report. Anthropic documents that a few internal helper calls (for example counting tokens) are not listed in it | It proves what Claude Code states, not what Anthropic's servers did |
+| L-12 | **A good answer can be withheld.** If Claude Code lets a second model do a helper task, or reports a field differently from the published format, the answer is refused and the call is used up. Published format and command line suggest one model only; not observed | The message names the reason. Boardroom does not retry. Eric may want a budget above one, each call still started by hand |
+| L-13 | Claude Code can run some older model names on a newer model (documented for Opus 4 and 4.1), and safety filters can move a question to another model | Both are detected and withheld. Choose a current full model name |
 
 ## 5. Questions of section 7 (authentication)
 
@@ -110,13 +112,13 @@ Results of the final code, Linux, Node.js 24.
 | Suite | Passed / failed |
 |---|---|
 | `npm run typecheck` | clean |
-| `npm run test:live` (new, LV-01 to LV-35) | 44 / 0 |
+| `npm run test:live` (new, LV-01 to LV-40) | 49 / 0 |
 | `npm run test:app`, `npm run test:web` | 35 / 0, 25 / 0 |
-| `npm run test:e2e` (4 new, 7 existing) | 11 / 0 |
+| `npm run test:e2e` (5 new, 7 existing) | 12 / 0 |
 | `npm test`, `test:readiness`, `test:s3` | 195 / 0, 429 / 0, 1055 / 0 |
 | `test:ci`, `test:attempts` | 14 / 0, 132 / 0 |
 
-The first five parts of `test:all` were run as separate commands. Existing tests changed: M3-09 now states the
+`npm run test:all` was run as one command. Existing tests changed: M3-09 now states the
 new boundary (only the application's start module may use `src/live/`), and the fake launcher can start a
 simulated Claude in place of the fixture's `claude.exe`, which is only hashed.
 
@@ -138,15 +140,68 @@ start-up, idle, display and preview; simulated mode unchanged; refusal for every
 
 ## 9. Effect on 010D
 
-010D was prepared for fingerprint `728f5f39703f83af`. Merging this pull request changes the code and the
-fingerprint, so that text no longer fits. **Recommendation: merge 011A first and run 010D on the merged
-revision**, because 011A changes the harness that 010D exercises. The authorization then names the fingerprint
-that `npm run native:attempts -- --preview` prints (expected `fd1e2c0ba21dd8c3` if nothing else is merged).
+**Updated in 011A.1:** 010D ran on `ce74396` before this merge and was accepted
+([evidence](../reviews/M0B-prep/010D-native-run-evidence-record.md)).
+Because 011A changes the harness that suite runs, **one** regression run follows on the merged
+revision, against fingerprint `952a6ceaf5473b97` if nothing else is merged first. S3, the work root
+and Claude's home are not repeated.
 
 ## 10. Next steps, each needing its own authorization
 
-1. Architect and Grok review; Eric merges.
-2. 010D on Windows, on the merged revision.
-3. Sign-in procedure, reviewed and carried out by Eric.
-4. A small change with the approved program identity, model, 010D record, sign-in and call budget.
-5. The first live question, then a check of L-1, L-2 and L-4 against its real output.
+The shortest sequence is in the [remaining Windows procedure](011A-remaining-windows-procedure.md):
+
+1. Architect verification; Eric merges.
+2. Sitting 1: the 010D regression run and, only if it passes, the sign-in.
+3. A small change with the approved program, model, run record, sign-in and call budget.
+4. Sitting 2: the first live question, then a check of L-1, L-2, L-4 and L-12 against its real output.
+
+## 11. Corrections after Architect Review 050 (011A.1)
+
+Both findings were correct. Before, an answer without any model report was accepted, unusual model names
+were dropped, at most eight were looked at, one approved name among several was enough, and a missing turn
+count or stop reason did not matter.
+
+**A-050-01, model evidence** (`parseClaudeLive` in `src/m0/output-parse.ts`, `modelProblem` in
+`src/live/arguments.ts`)
+
+| Reported by Claude Code | Result |
+|---|---|
+| Exactly one model with valid token counts, and it is the approved one | Accepted |
+| No model list, or an empty one | Withheld, `model-not-reported` |
+| Wrong form, an unusable name, missing or impossible token counts, in **any** entry | `model-evidence-malformed` |
+| An entry whose two names disagree, or a provider other than Anthropic itself | `model-evidence-contradictory`, `model-provider-unexpected` |
+| Another model; the approved one plus another; the approved one twice under two names | `model-not-approved`, `model-mixed`, `model-ambiguous` |
+| The same field twice in the output (ordinary JSON reading would keep the last one silently) | `duplicate-field` |
+
+One difference between names is accepted: a release date added to an undated approved name
+(`claude-x-1` and `claude-x-1-20260115`), because the dated name is the exact release of the same model.
+A dated approval accepts only itself. The earlier allowance for endings such as `[1m]` was removed:
+Boardroom never requests that variant.
+
+**A-050-02, one completed turn.** `num_turns` must be the number 1, `stop_reason` must be `end_turn`,
+`terminal_reason` must be `completed` when present, and there must be an empty list of refused tool requests,
+no postponed tool request, no further result and no error status. A cut-off answer (`answer-cut-off`), a
+tool request (`tool-requested`), other stop reasons and missing or malformed values each have their own code.
+Refusal, sign-in, usage limit and provider errors keep their classification.
+
+**What happens to a withheld answer.** The attempt stays on record with outcome, reason and, where they are
+well formed, the reported model names. The text itself is not stored anywhere, not shown and never context (LV-40).
+
+**Scope.** The strict rule is its own output format, `claude-live`. The harness refuses to start an approved
+provider with any other, so a live launch cannot fall back to the historical rule, which M0A tests and
+diagnostics keep using unchanged.
+
+**Refusal boundaries.** The gate now also treats an authorization of the wrong kind as missing (for example a
+budget that is not a whole number, an empty run record). LV-11 covers it; LV-10 and LV-12 to LV-18 cover the
+other prerequisites, E2E-L5 the safe display of a hostile live answer, LV-32 and E2E-L1 the simulated mode.
+
+**Compatibility with Claude Code 2.1.322.** Checked against the type declarations Anthropic publishes for
+exactly this version (`@anthropic-ai/claude-agent-sdk` 0.3.322, declared for Claude Code 2.1.322; text files only,
+nothing was run) and the pages "agent loop" and "cost tracking" on code.claude.com, read on 2026-12-26.
+`num_turns`, `stop_reason`, `modelUsage` and `permission_denials` are always present there; `terminal_reason`,
+`canonicalModel` and `provider` are optional, so their absence is accepted. **Documented, not observed.**
+
+**Files.** `src/live/arguments.ts`, `claude-adapter.ts`, `gate.ts`; `src/m0/output-parse.ts`, `spawn-attempt.ts`,
+`types.ts`; diagnostics version 0.6.1; `test/live/`, `test/e2e/live-ui.test.ts`, the simulated Claude; the 010D
+evidence record, the remaining Windows procedure and the status documents. No dependency, database, browser
+code or native change.

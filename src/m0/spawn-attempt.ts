@@ -198,7 +198,7 @@ function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
 function approvedProviderProblem(spec: LaunchSpec, policy: ApprovedProviderPolicy, platform: NodeJS.Platform, isolated: boolean): string | null {
   if (!isolated) return 'provider-needs-attempt-isolation';
   if (platform !== 'win32') return 'provider-needs-windows-containment';
-  if (policy.provider !== 'claude' || spec.provider !== policy.provider || spec.outputFormat !== policy.provider) return 'provider-not-approved';
+  if (policy.provider !== 'claude' || spec.provider !== policy.provider || spec.outputFormat !== 'claude-live') return 'provider-not-approved';
   const exe = spec.executable.absolutePath;
   if (exe === null || spec.executable.launcherKind !== 'exe' || !samePath(exe, policy.executablePath, platform)) return 'executable-not-approved';
   if (!/^[0-9a-f]{64}$/.test(policy.sha256)) return 'approved-identity-invalid';
@@ -1029,7 +1029,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
       accepted = ctx.registry.acceptResult(spec.runId, attemptId);
       if (accepted) {
         replyText = parsed.text;
-        reportedModels = parsed.models;
+        if (parsed.kind === 'reply') reportedModels = parsed.models;
       }
     }
     ctx.registry.close(attemptId, outcome);

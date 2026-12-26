@@ -14,7 +14,7 @@ import type { AdapterOutcome, IntegrityEvidence, InvokeRequest, InvokeResult, Pr
 import { buildChildEnv } from '../m0/child-env.ts';
 import { runAttempt } from '../m0/spawn-attempt.ts';
 import type { AttemptResult, Outcome } from '../m0/types.ts';
-import { claudeArguments, isPinnedModel } from './arguments.ts';
+import { claudeArguments, modelProblem } from './arguments.ts';
 import { changedDuringAttempt, type LiveGate } from './gate.ts';
 
 const OUTCOMES: Readonly<Record<Outcome, { outcome: AdapterOutcome; note: string }>> = {
@@ -52,6 +52,19 @@ function evidenceOf(r: AttemptResult): IntegrityEvidence {
   };
 }
 
+/** What the output rules (parseClaudeLive) and the model check found, in Eric's words. The code follows in brackets. */
+function withheldNote(code: string): string {
+  if (code === 'answer-cut-off') return 'Claude\'s answer was cut off at a length limit, so it was withheld.';
+  if (code === 'tool-requested') return 'Claude asked to use a tool, which is not allowed here, so the answer was withheld.';
+  if (code === 'model-not-approved' || code === 'model-mixed') return 'Claude Code reported a different model than the one approved, so the answer was withheld.';
+  if (code.startsWith('model-')) return 'Claude Code did not report clearly that only the approved model answered, so the answer was withheld.';
+  return 'Claude Code did not report one complete answer, so it was withheld.';
+}
+/** Model names for the attempt record. Shortened only here, after the decision. */
+function recordedModels(models: readonly string[]): string {
+  return models.length <= 8 ? models.join(', ') : `${models.slice(0, 8).join(', ')} and ${models.length - 8} more`;
+}
+
 const NO_PROCESS: IntegrityEvidence = { source: 'process', processTree: 'unknown', containment: 'unknown', unresolvedWork: false, protocolViolation: false, outputTruncated: false };
 
 export class ClaudeAdapter implements ProviderAdapter {
@@ -84,7 +97,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       const h = this.#gate.hooks;
       const r = await runAttempt(
         {
-          runId: q.runId, turnKey: q.attemptId, provider: 'claude', outputFormat: 'claude',
+          runId: q.runId, turnKey: q.attemptId, provider: 'claude', outputFormat: 'claude-live',
           executable: { name: 'claude', absolutePath: f.executablePath, launcherKind: 'exe', source: 'explicit', isShim: false, otherCandidates: [] },
           args, stdinText: q.prompt,
           env: buildChildEnv({ parentEnv: this.#gate.env, provider: 'claude', providerHome: f.home }),
@@ -113,10 +126,14 @@ export class ClaudeAdapter implements ProviderAdapter {
     const base = { ...ids, integrity };
     if (changed) return { ...base, outcome: 'unknown_failure', note: 'The Claude program or its settings changed during the attempt, so the answer was withheld.' };
     if (r.outcome === 'success' && !r.accepted) return { ...base, outcome: 'unknown_failure', note: `The answer was withheld because the attempt could not be verified afterwards (${r.workdir?.eligibilityReason ?? 'not-accepted'}).` };
-    const models = r.reportedModels ?? [];
-    if (r.outcome === 'success' && models.length > 0 && !models.some((m) => isPinnedModel(m, model))) return { ...base, outcome: 'invalid_response', note: 'Claude Code reported a different model than the one approved, so the answer was withheld.' };
-    const reportedModel = models.length > 0 ? { reportedModel: models.join(', ') } : {};
-    if (r.outcome === 'success') return { ...base, outcome, ...reportedModel, ...(r.replyText !== undefined ? { replyText: r.replyText } : {}) };
-    return { ...base, outcome, ...reportedModel, note: code !== undefined && /^[a-z0-9:-]{1,80}$/.test(code) ? `${note} (${code})` : note };
+    if (r.outcome === 'success') {
+      const reportedModel = r.reportedModels !== undefined ? { reportedModel: recordedModels(r.reportedModels) } : {};
+      const problem = modelProblem(r.reportedModels, model);
+      if (problem !== null) return { ...base, outcome: 'invalid_response', ...reportedModel, note: `${withheldNote(problem)} (${problem})` };
+      return { ...base, outcome, ...reportedModel, ...(r.replyText !== undefined ? { replyText: r.replyText } : {}) };
+    }
+    const found = r.diagnostics.parseNote;
+    if (r.outcome === 'invalid_output' && !r.diagnostics.stdoutTruncated && found !== null && /^[a-z-]{1,40}$/.test(found)) return { ...base, outcome, note: `${withheldNote(found)} (${found})` };
+    return { ...base, outcome, note: code !== undefined && /^[a-z0-9:-]{1,80}$/.test(code) ? `${note} (${code})` : note };
   }
 }

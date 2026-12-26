@@ -13,7 +13,12 @@ import type { ContainmentEvidence } from './windows-containment.ts';
 export type ProviderId = 'codex' | 'claude' | 'grok' | 'fake';
 
 /** Parser selected for a launch's stdout. */
-export type OutputFormat = 'claude' | 'codex' | 'grok';
+/**
+ * 'claude' is the historical harness rule for Claude Code's JSON output.
+ * 'claude-live' adds the requirements of a live reply (011A.1); an approved
+ * provider can be started only with it.
+ */
+export type OutputFormat = 'claude' | 'claude-live' | 'codex' | 'grok';
 
 /**
  * How an executable is launched.
@@ -204,7 +209,7 @@ export interface AttemptResult {
   treeTerminated: boolean | 'unknown' | 'not-needed';
   /** Parsed reply (success) or refusal text. Absent for every other outcome. */
   replyText?: string;
-  /** Model names the provider reported for this attempt, when its output lists them (011A). A report, not proof. */
+  /** Every model name the provider reported for this attempt, never shortened ('claude-live' only). A report, not proof. */
   reportedModels?: readonly string[];
   cwd: string | null;
   /**

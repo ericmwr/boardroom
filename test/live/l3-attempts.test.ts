@@ -7,7 +7,7 @@ import { claudeArguments } from '../../src/live/arguments.ts';
 import { store } from '../../src/app/store.ts';
 import { ATTEMPTS } from '../attempts/support.ts';
 import { tempDir } from '../readiness/helpers.ts';
-import { appOn, askLive, type Bench, liveWorld, type LiveWorld, MODEL, outcome, SKIP, startLive } from './support.ts';
+import { appOn, askLive, AUTHORIZED, type Bench, liveWorld, type LiveWorld, MODEL, outcome, SKIP, startLive } from './support.ts';
 
 const folders = (w: LiveWorld): string[] => fs.readdirSync(w.host(ATTEMPTS));
 const until = async (f: () => boolean, ms = 8000): Promise<void> => {
@@ -51,9 +51,9 @@ for (const [scenario, outcomeName, note] of [
   ['malformed', 'invalid_response', /not in the expected form/],
   ['truncated', 'invalid_response', /not in the expected form/],
   ['oversized', 'invalid_response', /too large/],
-  ['tool-request', 'invalid_response', /not in the expected form/],
-  ['two-turns', 'invalid_response', /not in the expected form/],
-  ['other-model', 'invalid_response', /different model/],
+  ['tool-request', 'invalid_response', /asked to use a tool.*\(tool-requested\)/],
+  ['two-turns', 'invalid_response', /not report one complete answer.*\(turn-count-not-one\)/],
+  ['other-model', 'invalid_response', /different model.*\(model-not-approved\)/],
   ['login', 'login_required', /not signed in/],
   ['login-plain', 'login_required', /not signed in/],
   ['quota', 'quota_reached', /usage limit is reached/],
@@ -77,6 +77,47 @@ for (const [scenario, outcomeName, note] of [
     await b.close();
   });
 }
+
+test('LV-40 an answer without full model or completion evidence: attempt kept, text nowhere, not usable as context', { skip: SKIP }, async () => {
+  const w = await liveWorld('evidence');
+  w.plan.scenario = 'custom';
+  w.plan.reply = 'WITHHELD-SENTINEL';
+  const b = appOn(w, { hooks: { authorization: { ...AUTHORIZED, callBudget: 50 } } });
+  const usage = { inputTokens: 1, outputTokens: 1 };
+  const cases: [string, { over?: Record<string, unknown>; without?: string[] }, string | null][] = [
+    ['model-not-reported', { without: ['modelUsage'] }, null],
+    ['model-evidence-malformed', { over: { modelUsage: { [MODEL]: usage, 'not a model': usage } } }, null],
+    ['model-mixed', { over: { modelUsage: { [MODEL]: usage, 'claude-other-model-9': usage } } }, `${MODEL}, claude-other-model-9`],
+    ['model-ambiguous', { over: { modelUsage: { [MODEL]: usage, [`${MODEL}-20260115`]: usage } } }, `${MODEL}, ${MODEL}-20260115`],
+    ['answer-cut-off', { over: { stop_reason: 'max_tokens' } }, null],
+    ['turn-count-missing', { without: ['num_turns'] }, null],
+    ['stop-reason-unexpected', { over: { stop_reason: 'pause_turn' } }, null],
+  ];
+  for (const [i, [code, plan, reported]] of cases.entries()) {
+    Object.assign(w.plan, { over: undefined, without: undefined }, plan);
+    const r = await askLive(b);
+    assert.equal(r.attempt.outcome, 'invalid_response', code);
+    assert.ok(String(r.attempt.ineligible_reason).includes(`(${code})`), String(r.attempt.ineligible_reason));
+    assert.equal(r.attempt.reported_model, reported);
+    assert.equal(r.attempt.eligible, 0);
+    assert.equal(r.attempt.reply_text, null);
+    assert.equal(r.run.status, 'incomplete');
+    assert.equal(w.launches().length, i + 1, 'recorded once, not retried');
+  }
+  assert.ok(store.messages(b.db, b.channelId).every((m) => m.author_kind === 'human'));
+  const later = b.coord.previewStart({ channelId: b.channelId, mode: 'council', question: 'next', contextMessageIds: store.messages(b.db, b.channelId).map((m) => m.id) });
+  assert.ok(later.ok && !later.firstTurnInput.includes('WITHHELD-SENTINEL'));
+  const file = path.join(tempDir('live-db'), 'all.sqlite');
+  b.db.exec(`VACUUM INTO '${file}'`);
+  assert.ok(!fs.readFileSync(file).includes('WITHHELD-SENTINEL'), 'the withheld text is not stored at all');
+  assert.ok(!fs.readFileSync(w.journal, 'utf8').includes('WITHHELD-SENTINEL'));
+
+  Object.assign(w.plan, { over: { modelUsage: { [`${MODEL}-20260115`]: { ...usage, canonicalModel: MODEL, provider: 'firstParty' } } }, without: undefined, reply: 'fine' });
+  const good = await askLive(b);
+  assert.equal(good.attempt.reported_model, `${MODEL}-20260115`);
+  assert.equal(good.replies.at(-1)!.text, 'fine');
+  await b.close();
+});
 
 test('LV-22 Claude Code may maintain its own files; the next check still passes', { skip: SKIP }, async () => {
   const w = await liveWorld('own');

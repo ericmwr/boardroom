@@ -1,7 +1,8 @@
 # Sign in to Claude Code in Boardroom's dedicated folder
 
 **Proposed procedure for review. Nothing here is authorized.** Steps 4 and 5 start the real Claude
-Code program. They need Eric's authorization for one exact program identity.
+Code program. They need Eric's authorization for one exact program identity. Where this fits:
+[remaining Windows procedure](011A-remaining-windows-procedure.md).
 
 **Rules**
 
@@ -38,7 +39,7 @@ Code program. They need Eric's authorization for one exact program identity.
    (Get-AuthenticodeSignature -LiteralPath $claude).Status
    ```
 
-   Expected: exactly the full SHA-256 named in the authorization, and `Valid`. **STOP** if it differs:
+   Expected: exactly the SHA-256 named in the authorization, and `Valid`. **STOP** if it differs:
    Claude Code was probably updated, and the new version needs its own review.
 
 ## Part 2. Sign-in (only with authorization)
@@ -97,6 +98,6 @@ starts the program again and needs the same care. Do not delete files in the fol
 
 ## Authorization text (proposal)
 
-> I authorize one sign-in of Claude Code in Boardroom's dedicated folder on my PC, with the program of
-> SHA-256 `<full value>`, using only `auth login` and `auth status`. No question is sent and no API key is
+> I authorize one sign-in of Claude Code in Boardroom's dedicated folder on my PC, with the validly signed
+> program whose SHA-256 is `<full value, or: the value step 3 shows, beginning with 345996b4bdbae21d>`, using only `auth login` and `auth status`. No question is sent and no API key is
 > used. It is used up by one session, whatever the result.

@@ -86,7 +86,7 @@ Accepted) in steps, each separately authorized:
 | S2 | Read-only validation, `--work-root` | Accepted, verified on Windows (005B.2B to 005B.2H) |
 | S3 | Creation helper, journal and native fixture tests | **Accepted 2026-12-24** (005B.3A to 008G) |
 | S4 | The real work root on Eric's PC | **Accepted** (009B; created and verified in 009C) |
-| S5 | Attempt folders and containment | Implemented in the cloud and merged (010B, `d818555`, [record](docs/milestones/010B-attempt-isolation-implementation-record.md)); Windows verification suite in 010D ([record](docs/milestones/010D-attempt-isolation-windows-verification.md), merged `ce74396`, not run on Windows); used by the live path of 011A |
+| S5 | Attempt folders and containment | Implemented in the cloud and merged (010B, `d818555`, [record](docs/milestones/010B-attempt-isolation-implementation-record.md)); Windows verification suite in 010D ([record](docs/milestones/010D-attempt-isolation-windows-verification.md), merged `ce74396`, run on Windows and accepted; one regression run after 011A); used by the live path of 011A |
 | Homes | Dedicated provider homes, Claude Code first | Implemented and merged (010A, `b4bcb88`); Claude Code's home created on the PC in 010C |
 | S6 | Integration evidence | Not started |
 
