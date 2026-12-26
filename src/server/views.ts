@@ -6,7 +6,7 @@ import type { Coordinator } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import { planFor } from '../app/plan.ts';
 import { store, type AttemptRow, type RunRow } from '../app/store.ts';
-import type { ApiAppState, ApiAttempt, ApiChannelSummary, ApiChannelView, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
+import type { ApiAppState, ApiLive, ApiAttempt, ApiChannelSummary, ApiChannelView, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
 
 const ACTIVE = new Set(['running', 'paused', 'stopping']);
 
@@ -15,7 +15,13 @@ export function title(question: string, max = 72): string {
   return one.length <= max ? one : `${one.slice(0, max - 1).trimEnd()}…`;
 }
 
-export function appState(db: Db, coord: Coordinator, instanceId: string): ApiAppState {
+/** Live mode when Boardroom was started without a work root: visible, explained and off. */
+export const LIVE_NOT_CONFIGURED: ApiLive = {
+  configured: false, ready: false, reason: 'Boardroom was started without its work folder (--work-root), so live mode is off.', checking: false, checkedAt: null, checks: [],
+  callBudget: 0, callsUsed: null, instructions: '', providerTimeoutMs: 0, overallTimeoutMs: 0, sharedHistoryAllowed: false,
+};
+
+export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiLive = LIVE_NOT_CONFIGURED): ApiAppState {
   const channels: ApiChannelSummary[] = (db.prepare(
     `SELECT c.id, c.name, c.created_at,
        (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id) AS message_count,
@@ -27,13 +33,14 @@ export function appState(db: Db, coord: Coordinator, instanceId: string): ApiApp
     id: r.id, name: r.name, createdAt: r.created_at, messageCount: Number(r.message_count), runCount: Number(r.run_count), lastActivityAt: r.last_activity, hasActiveRun: Number(r.active) === 1,
   }));
   const recentRuns: ApiRecentRun[] = (db.prepare(
-    `SELECT r.id, r.channel_id, c.name AS channel_name, r.question, r.mode, r.status, r.created_at
+    `SELECT r.id, r.channel_id, c.name AS channel_name, r.question, r.mode, r.status, r.created_at, r.execution
      FROM runs r JOIN channels c ON c.id = r.channel_id ORDER BY r.created_at DESC LIMIT 12`,
-  ).all() as unknown as { id: string; channel_id: string; channel_name: string; question: string; mode: 'ask' | 'council'; status: RunRow['status']; created_at: string }[]).map((r) => ({
-    id: r.id, channelId: r.channel_id, channelName: r.channel_name, title: title(r.question, 48), mode: r.mode, status: r.status, createdAt: r.created_at,
+  ).all() as unknown as { id: string; channel_id: string; channel_name: string; question: string; mode: 'ask' | 'council'; status: RunRow['status']; created_at: string; execution: RunRow['execution'] }[]).map((r) => ({
+    id: r.id, channelId: r.channel_id, channelName: r.channel_name, title: title(r.question, 48), mode: r.mode, status: r.status, createdAt: r.created_at, execution: r.execution,
   }));
   const active = store.activeRun(db);
   return {
+    live,
     instanceId,
     channels,
     recentRuns,
@@ -48,6 +55,7 @@ function attemptView(a: AttemptRow, messageByAttempt: Map<string, string>): ApiA
     id: a.id, attemptNo: a.attempt_no, turn: a.turn, speaker: a.speaker, role: a.role, status: a.status, outcome: a.outcome,
     eligible: a.eligible === 1, reason: a.ineligible_reason, messageId: messageByAttempt.get(a.id) ?? null,
     lateResultRejected: a.late_result_at !== null, dispatchedAt: a.dispatched_at, settledAt: a.settled_at,
+    adapterSettled: a.adapter_settled === 1, reportedModel: a.reported_model,
   };
 }
 
@@ -65,7 +73,7 @@ export function runView(db: Db, run: RunRow, messageByAttempt?: Map<string, stri
   });
   const missing = turns.filter((t) => t.state !== 'completed').map((t) => t.turn);
   return {
-    id: run.id, channelId: run.channel_id, mode: run.mode, askProvider: run.ask_provider, status: run.status, statusReason: run.status_reason,
+    id: run.id, channelId: run.channel_id, mode: run.mode, execution: run.execution, askProvider: run.ask_provider, status: run.status, statusReason: run.status_reason,
     pauseRequested: run.pause_requested === 1, attemptLimit: run.attempt_limit, attemptsUsed: run.attempts_used,
     attemptsRemaining: run.attempt_limit - run.attempts_used, nextTurn: run.next_turn, totalTurns: plan.length,
     questionMessageId: run.question_message_id, question: run.question, createdAt: run.created_at, endedAt: run.ended_at,

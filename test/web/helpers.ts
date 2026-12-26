@@ -17,6 +17,7 @@ import { openDatabase, type Db } from '../../src/app/db.ts';
 import { acquireInstanceLease, type InstanceLease } from '../../src/app/instance-lease.ts';
 import { PROVIDERS, PROVIDER_LABELS, type ProviderAdapter, type ProviderId } from '../../src/app/providers/contract.ts';
 import { newSimulationControl, simulatedAdapters, type SimBehavior, type SimulationControl } from '../../src/app/providers/simulated.ts';
+import type { LiveService } from '../../src/live/service.ts';
 import { createAppServer, type AppServer } from '../../src/server/server.ts';
 import { LocalSession } from '../../src/server/session.ts';
 import type { ApiStreamEvent } from '../../src/server/api-types.ts';
@@ -46,6 +47,8 @@ export async function startApp(opts: {
   turnDeadlineMs?: number;
   staticDir?: string | null;
   leaseTtlMs?: number;
+  /** 011A: the live service, built on this database (test/live supplies one with simulated parts). */
+  live?: (db: Db) => LiveService;
 } = {}): Promise<App> {
   const db = openDatabase(opts.dbFile ?? ':memory:');
   const lease = acquireInstanceLease(db, { label: 'test', ...(opts.leaseTtlMs !== undefined ? { ttlMs: opts.leaseTtlMs } : {}) });
@@ -53,12 +56,14 @@ export async function startApp(opts: {
   for (const [t, b] of Object.entries(opts.faults ?? {})) control.faults.set(Number(t), b);
   const adapters = { ...simulatedAdapters(control), ...(opts.adapters ?? {}) } as Record<ProviderId, ProviderAdapter>;
   const backgroundErrors: unknown[] = [];
-  const coord = new Coordinator({ db, adapters, turnDeadlineMs: opts.turnDeadlineMs ?? 2000, instanceGuard: () => lease.assertHeld(), onBackgroundError: (e) => void backgroundErrors.push(e) });
+  const live = opts.live?.(db);
+  const coord = new Coordinator({ db, adapters, ...(live !== undefined ? { live: live.option } : {}), turnDeadlineMs: opts.turnDeadlineMs ?? 2000, instanceGuard: () => lease.assertHeld(), onBackgroundError: (e) => void backgroundErrors.push(e) });
   const session = new LocalSession(TEST_KEY, 'test-launch-token-0123456789');
   const server = createAppServer({
     db, coordinator: coord, session, instanceId: lease.holder, userName: 'Eric', version: 'test',
     providers: PROVIDERS.map((id) => ({ id, label: PROVIDER_LABELS[id], available: true, simulated: true, reason: null })),
     staticDir: opts.staticDir === undefined ? null : opts.staticDir,
+    ...(live !== undefined ? { live } : {}),
   });
   const port = await server.listen(0);
   return {
@@ -66,6 +71,7 @@ export async function startApp(opts: {
     async close(o = {}) {
       await server.close();
       await coord.quiesce();
+      await live?.close();
       try {
         lease.release();
       } catch {

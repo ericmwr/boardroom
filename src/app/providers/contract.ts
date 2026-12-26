@@ -6,9 +6,9 @@
  * signal, and returns reply text, the provider-reported model if available and
  * an outcome. Cancellation is the AbortSignal passed to invoke.
  *
- * M1 ships only simulated adapters. A later production adapter (M2) will wrap
- * the M0A execution path (src/m0/spawn-attempt.ts) and fill IntegrityEvidence
- * from real execution and containment evidence; that is not implemented here.
+ * This folder holds only simulated adapters. The one production adapter (011A,
+ * src/live/claude-adapter.ts) wraps the harness (src/m0/spawn-attempt.ts) and
+ * fills IntegrityEvidence from its execution and containment evidence.
  */
 
 export type ProviderId = 'codex' | 'claude' | 'grok';
@@ -93,6 +93,8 @@ export interface InvokeResult {
   replyText?: string;
   reportedModel?: string | null;
   integrity: IntegrityEvidence;
+  /** A plain sentence chosen by the adapter that explains the outcome (011A). Never provider text. */
+  note?: string;
 }
 
 export interface ProbeResult {
@@ -103,7 +105,7 @@ export interface ProbeResult {
 
 export interface ProviderAdapter {
   readonly id: ProviderId;
-  /** True for in-process simulations. M1 refuses any adapter that is not simulated. */
+  /** True for in-process simulations. A real adapter is accepted only as the coordinator's `live` option. */
   readonly simulated: boolean;
   probe(): Promise<ProbeResult>;
   invoke(request: InvokeRequest): Promise<InvokeResult>;

@@ -14,11 +14,14 @@ export interface MessageRow {
   id: string; channel_id: string; seq: number; author_kind: 'human' | 'agent'; provider: ProviderId | null; text: string;
   request_id: string | null; run_id: string | null; attempt_id: string | null; simulated: number; created_at: string;
 }
+export type RunExecution = 'simulated' | 'live';
 export interface RunRow {
   id: string; request_id: string; channel_id: string; mode: 'ask' | 'council'; ask_provider: ProviderId | null;
   question_message_id: string; question: string; status: RunStatus; status_reason: string | null; pause_requested: number;
   attempt_limit: number; attempts_used: number; next_turn: number; turn_deadline_ms: number; run_deadline_at: string;
   created_at: string; ended_at: string | null; reviewed_at: string | null;
+  /** 011A: 'live' runs use the real Claude Code adapter; fixed when the run starts. */
+  execution: RunExecution;
 }
 export interface AttemptRow {
   id: string; run_id: string; attempt_no: number; turn: number; speaker: ProviderId; role: TurnRole; status: 'dispatched' | 'settled';
@@ -70,10 +73,10 @@ export const store = {
   insertRun(db: Db, r: RunRow): void {
     db.prepare(
       `INSERT INTO runs (id, request_id, channel_id, mode, ask_provider, question_message_id, question, status, status_reason, pause_requested,
-        attempt_limit, attempts_used, next_turn, turn_deadline_ms, run_deadline_at, created_at, ended_at, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        attempt_limit, attempts_used, next_turn, turn_deadline_ms, run_deadline_at, created_at, ended_at, reviewed_at, execution)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(r.id, r.request_id, r.channel_id, r.mode, r.ask_provider, r.question_message_id, r.question, r.status, r.status_reason, r.pause_requested,
-      r.attempt_limit, r.attempts_used, r.next_turn, r.turn_deadline_ms, r.run_deadline_at, r.created_at, r.ended_at, r.reviewed_at);
+      r.attempt_limit, r.attempts_used, r.next_turn, r.turn_deadline_ms, r.run_deadline_at, r.created_at, r.ended_at, r.reviewed_at, r.execution);
   },
   /** Changes status only from one of the expected statuses; returns true when the row changed. */
   setRunStatus(db: Db, id: string, from: readonly RunStatus[], to: RunStatus, reason: string | null, now: string): boolean {

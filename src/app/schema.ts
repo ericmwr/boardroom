@@ -240,4 +240,25 @@ WHEN NOT EXISTS (SELECT 1 FROM channel_deletions d WHERE d.channel_id = OLD.id)
 BEGIN SELECT RAISE(ABORT, 'a channel is removed only by the delete-channel command'); END;
 `,
   },
+  {
+    // Assignment 011A: a run is either simulated or live, fixed when it starts.
+    version: 3,
+    name: 'live-claude-ask',
+    sql: `
+ALTER TABLE runs ADD COLUMN execution TEXT NOT NULL DEFAULT 'simulated' CHECK (execution IN ('simulated', 'live'));
+
+CREATE TRIGGER runs_execution_immutable BEFORE UPDATE OF execution ON runs
+BEGIN SELECT RAISE(ABORT, 'whether a run is live is immutable'); END;
+
+-- The initial live policy: Claude Code only, Ask only, one attempt.
+CREATE TRIGGER runs_live_shape BEFORE INSERT ON runs
+WHEN NEW.execution = 'live' AND NOT (NEW.mode = 'ask' AND NEW.ask_provider = 'claude' AND NEW.attempt_limit = 1)
+BEGIN SELECT RAISE(ABORT, 'a live run is one Claude Ask with one attempt'); END;
+
+-- A simulated reply can never be stored as a real one, nor the reverse.
+CREATE TRIGGER messages_match_execution BEFORE INSERT ON messages
+WHEN NEW.author_kind = 'agent' AND NEW.simulated <> (SELECT execution = 'simulated' FROM runs WHERE id = NEW.run_id)
+BEGIN SELECT RAISE(ABORT, 'the simulated label must match the run'); END;
+`,
+  },
 ];

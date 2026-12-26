@@ -6,10 +6,10 @@
  * on its attempt (withheld), the attempt still counts against the budget, and
  * it is never retried automatically.
  *
- * Policy 'simulated' (the only policy M1 can run) accepts simulated evidence
- * from a simulated adapter. It proves nothing about real process or Windows
- * containment. Policy 'process' states what a production adapter (M2) must
- * supply; M1 never selects it.
+ * Policy 'simulated' accepts simulated evidence from a simulated adapter. It
+ * proves nothing about real process or Windows containment. Policy 'process'
+ * states what a production adapter must supply; the coordinator selects it for
+ * live runs (011A) and never for any other.
  */
 import type { InvokeResult, IntegrityEvidence } from './providers/contract.ts';
 

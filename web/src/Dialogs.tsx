@@ -1,6 +1,6 @@
 /** Modal dialogs: start preview and channel deletion (Assignment 007A). */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ApiStartPreview } from '../../src/server/api-types.ts';
+import type { ApiLive, ApiStartPreview } from '../../src/server/api-types.ts';
 import { Alert } from './icons.tsx';
 import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, plural } from './format.ts';
 
@@ -89,6 +89,59 @@ export function PreviewDialog({ preview, userName, busy, onCancel, onConfirm }: 
         </button>
       </div>
       <p className="muted small right">Ctrl+Enter to start · Esc to go back</p>
+    </Modal>
+  );
+}
+
+/**
+ * The confirmation of a live question. The exact text is always visible, and
+ * sending needs an explicit approval of it; the server compares its SHA-256
+ * with the text it is about to send.
+ */
+export function LiveConfirmDialog({ preview, live, busy, onCancel, onConfirm }: { preview: Extract<ApiStartPreview, { ok: true }>; live: ApiLive; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const [approved, setApproved] = useState(false);
+  const blocked = preview.blockers.length > 0;
+  const can = approved && !blocked && !busy;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && can) {
+        e.preventDefault();
+        onConfirm();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [can, onConfirm]);
+  return (
+    <Modal title="Send this to Claude?" onClose={onCancel} wide>
+      <div className="live-notice" role="note">
+        <Alert size={16} />
+        <span><strong>This text will leave this computer.</strong> Claude Code sends it to Anthropic under your Claude plan. Anthropic may keep it under its own terms.</span>
+      </div>
+      {blocked && (
+        <div className="blockers" role="alert">
+          {preview.blockers.map((b) => <div key={b.code}><Alert size={14} /> {b.message}</div>)}
+        </div>
+      )}
+      <h3 className="pv-h">Your question</h3>
+      <div className="pv-box pv-question">{preview.question}</div>
+      <h3 className="pv-h">Shared channel history ({preview.context.length})</h3>
+      <div className="pv-box muted">{preview.context.length === 0 ? 'None. No earlier messages, project files or other channels are shared.' : 'The selected messages are part of the exact text below.'}</div>
+      <h3 className="pv-h">Exact text to send ({preview.firstTurnInput.length.toLocaleString()} characters)</h3>
+      <pre className="pv-input" tabIndex={0} aria-label="Exact text to send">{preview.tooLarge ?? preview.firstTurnInput}</pre>
+      <h3 className="pv-h">Fixed instructions sent with it</h3>
+      <pre className="pv-input pv-instructions">{live.instructions}</pre>
+      <p className="small muted">
+        One attempt with no tools, no files and no automatic retry. Claude Code gets up to {Math.round(live.providerTimeoutMs / 1000)} seconds; with the safety checks the whole step ends within {Math.round(live.overallTimeoutMs / 60_000)} minutes. You can stop it at any time. Claude Code also adds technical details of its own, such as its version.
+      </p>
+      <label className="live-approve">
+        <input type="checkbox" checked={approved} disabled={blocked || busy} data-autofocus onChange={(e) => setApproved(e.target.checked)} />
+        <span>I have read this text and approve sending it to Anthropic once.</span>
+      </label>
+      <div className="modal-actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>Back to editing</button>
+        <button type="button" className="btn btn-live" disabled={!can} onClick={onConfirm}>{busy ? 'Starting…' : 'Send to Claude'}</button>
+      </div>
     </Modal>
   );
 }

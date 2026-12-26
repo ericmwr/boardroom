@@ -1,8 +1,10 @@
 # 010D: Windows verification of attempt isolation
 
-Status: **implemented and rehearsed in the cloud; corrected in 010D.1 after
-Architect Review 049; stopped for final Architect verification. The suite has never run on Windows, and the session in section 5 is not
-authorized.** Base `b4bcb88` (PR #35 and PR #36 merged).
+Status: **run on Eric's PC on `ce74396` (fingerprint `728f5f39703f83af`): 9 of 9 cases, 48 of 48
+claims, nothing left, exit 0; accepted by the Architect**
+([evidence](../reviews/M0B-prep/010D-native-run-evidence-record.md)). The authorization in section 6 is
+used up. One regression run follows the merge of 011A
+([procedure](011A-remaining-windows-procedure.md)). The sections below describe the state before the run. Base `b4bcb88` (PR #35 and PR #36 merged).
 
 ## 1. What it is
 

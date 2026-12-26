@@ -16,7 +16,7 @@ import { MAX_CONTEXT_MESSAGES, MAX_TEXT_CHARS } from '../app/commands.ts';
 import type { Coordinator, RunEvent } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import { store } from '../app/store.ts';
-import type { ApiCommandResult, ApiProvider, ApiSession, ApiStreamEvent } from './api-types.ts';
+import type { ApiCommandResult, ApiLive, ApiProvider, ApiSession, ApiStreamEvent } from './api-types.ts';
 import { CSRF_HEADER, type LocalSession } from './session.ts';
 import { appState, channelView, runView } from './views.ts';
 
@@ -49,6 +49,8 @@ export interface AppServerOptions {
   providers: ApiProvider[];
   /** Built client (web/dist). Null or missing: a page explains how to build it. */
   staticDir: string | null;
+  /** Live Claude Ask (011A); absent when Boardroom was started without a work root. */
+  live?: { view(): ApiLive; check(): Promise<void> };
   log?: (line: string) => void;
 }
 
@@ -148,7 +150,7 @@ export function createAppServer(opts: AppServerOptions): AppServer {
         };
         return json(res, 200, body);
       }
-      if (p === '/api/state') return json(res, 200, appState(opts.db, opts.coordinator, opts.instanceId));
+      if (p === '/api/state') return json(res, 200, appState(opts.db, opts.coordinator, opts.instanceId, opts.live?.view()));
       const ch = /^\/api\/channels\/([^/]+)$/.exec(p);
       if (ch !== null) {
         if (!ID.test(ch[1]!)) return refuse(req, res, 400, 'invalid_id', 'invalid channel ID');
@@ -190,6 +192,18 @@ export function createAppServer(opts: AppServerOptions): AppServer {
     if (p === '/api/preview') {
       const r = opts.coordinator.previewStart(body);
       return json(res, r.ok ? 200 : 400, r);
+    }
+    if (p === '/api/live/check') {
+      // Eric's explicit request; nothing else in the server ever starts the checks. They never start a provider.
+      if (opts.live === undefined) return json(res, 409, { ok: false, code: 'live_unavailable', message: 'Boardroom was started without its work folder, so live mode is off' });
+      if (store.activeRun(opts.db)?.execution === 'live' || opts.coordinator.hasUnresolvedWork()) return json(res, 409, { ok: false, code: 'run_active', message: 'a discussion is still running; check again when it has ended' });
+      const changed = (): void => broadcast({ type: 'change', scope: 'channels', channelId: null });
+      void opts.live.check().then(changed, (e: unknown) => {
+        log(`readiness check failed: ${e instanceof Error ? e.name : 'error'}`);
+        changed();
+      });
+      changed();
+      return json(res, 200, { ok: true });
     }
     if (p === '/api/commands') {
       const r = opts.coordinator.execute(body) as ApiCommandResult;

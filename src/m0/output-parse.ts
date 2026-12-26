@@ -20,15 +20,18 @@
 import type { OutputFormat, Outcome } from './types.ts';
 
 export type ParseResult =
-  | { kind: 'reply'; text: string }
+  | { kind: 'reply'; text: string; models?: string[] }
   | { kind: 'refusal'; text: string }
   | { kind: 'error'; category: 'login_required' | 'quota_reached' | 'provider_error'; note: string }
   | { kind: 'invalid'; note: string };
 
-const LOGIN_PATTERNS = /not logged in|please run \/login|\blogin required\b|authentication[_ ]failed|invalid api key|unauthori[sz]ed|oauth token (?:has )?expired|sign in again/i;
-const QUOTA_PATTERNS = /usage limit|rate[_ ]limit|\bquota\b|limit reached|too many requests|insufficient credits|billing_error/i;
+/** A short-lived server-side limit, documented as not the user's own usage limit (011A). */
+const TEMPORARY_LIMIT = /temporarily limiting requests/i;
+const LOGIN_PATTERNS = /login expired|oauth token revoked|token has expired|authentication required|login reached its time limit|not logged in|please run \/login|\blogin required\b|authentication[_ ]failed|invalid api key|unauthori[sz]ed|oauth token (?:has )?expired|sign in again/i;
+const QUOTA_PATTERNS = /hit your (?:session|weekly|opus|sonnet)\b.{0,20}\blimit|usage credits (?:required|ran out)|out of usage credits|credit balance is too low|rejected \(429\)|usage limit|rate[_ ]limit|\bquota\b|limit reached|too many requests|insufficient credits|billing_error/i;
 
 function classifyErrorText(text: string): 'login_required' | 'quota_reached' | 'provider_error' {
+  if (TEMPORARY_LIMIT.test(text)) return 'provider_error';
   if (LOGIN_PATTERNS.test(text)) return 'login_required';
   if (QUOTA_PATTERNS.test(text)) return 'quota_reached';
   return 'provider_error';
@@ -49,20 +52,124 @@ function parseSingleObject(stdout: string): Record<string, unknown> | null {
   }
 }
 
+/** Documented by code.claude.com/docs (headless, errors; read 2026-12-26), not yet observed natively. */
+function claudeErrorCategory(obj: Record<string, unknown>, text: string): 'login_required' | 'quota_reached' | 'provider_error' {
+  const errors = Array.isArray(obj.errors) ? obj.errors.filter((e): e is string => typeof e === 'string').join(' ') : '';
+  const all = `${text} ${errors}`;
+  if (TEMPORARY_LIMIT.test(all)) return 'provider_error';
+  if (obj.api_error_status === 401 || obj.api_error_status === 403) return 'login_required';
+  if (obj.api_error_status === 429) return 'quota_reached';
+  return classifyErrorText(all);
+}
+
 export function parseClaude(stdout: string): ParseResult {
   const obj = parseSingleObject(stdout);
-  if (obj === null) return { kind: 'invalid', note: 'stdout is not a single JSON object' };
+  if (obj === null) {
+    // A missing sign-in can be printed as one plain line instead of JSON.
+    const line = stdout.trim();
+    if (line.length <= 200 && !line.includes('\n') && /^not logged in\b/i.test(line)) return { kind: 'error', category: 'login_required', note: 'plain-text sign-in message' };
+    return { kind: 'invalid', note: 'stdout is not a single JSON object' };
+  }
   if (obj.type !== 'result') return { kind: 'invalid', note: 'missing type "result"' };
   if (typeof obj.is_error !== 'boolean') return { kind: 'invalid', note: 'missing boolean is_error' };
   const text = typeof obj.result === 'string' ? obj.result : '';
   if (obj.is_error) {
     // Documented: on an API error is_error is true while subtype may still be "success".
-    const category = classifyErrorText(`${text} ${typeof obj.subtype === 'string' ? obj.subtype : ''}`);
+    const category = claudeErrorCategory(obj, `${text} ${typeof obj.subtype === 'string' ? obj.subtype : ''}`);
     return { kind: 'error', category, note: `is_error=true (subtype ${typeof obj.subtype === 'string' ? obj.subtype.slice(0, 40) : 'absent'})` };
   }
+  // Any documented sign that the run did not simply complete one turn is refused (011A).
+  if (typeof obj.subtype === 'string' && obj.subtype !== 'success') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `subtype ${obj.subtype.slice(0, 40)}` };
+  if (typeof obj.terminal_reason === 'string' && obj.terminal_reason !== 'completed') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `terminal_reason ${obj.terminal_reason.slice(0, 40)}` };
   if (typeof obj.result !== 'string') return { kind: 'invalid', note: 'missing string result' };
+  if (typeof obj.num_turns === 'number' && obj.num_turns > 1) return { kind: 'invalid', note: 'more than one turn reported' };
+  if (Array.isArray(obj.earlier_results) && obj.earlier_results.length > 0) return { kind: 'invalid', note: 'more than one result reported' };
+  if (Array.isArray(obj.permission_denials) && obj.permission_denials.length > 0) return { kind: 'invalid', note: 'a tool request was reported' };
   if (obj.stop_reason === 'refusal') return { kind: 'refusal', text };
   return { kind: 'reply', text };
+}
+
+/**
+ * True when an object names one key twice. JSON.parse keeps only the last one,
+ * so contradicting evidence would disappear unseen. Expects valid JSON.
+ */
+function hasDuplicateKey(json: string): boolean {
+  const open: Set<string>[] = [];
+  for (const m of json.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?|[{}]/g)) {
+    if (m[0] === '{') open.push(new Set());
+    else if (m[0] === '}') open.pop();
+    else if (m[1] !== undefined) {
+      const key = JSON.parse(m[0].slice(0, -m[1].length)) as string;
+      const seen = open.at(-1)!;
+      if (seen.has(key)) return true;
+      seen.add(key);
+    }
+  }
+  return false;
+}
+
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@\[\]-]{0,127}$/;
+const isCount = (v: unknown, min: number): boolean => Number.isSafeInteger(v) && (v as number) >= min;
+const absentOr = (v: unknown, ok: (v: unknown) => boolean): boolean => v === undefined || ok(v);
+/** The model without its release date: the only difference accepted between the two names of one entry. */
+const undated = (m: string): string => m.replace(/-\d{8}$/, '');
+
+/** Every model in modelUsage, or the code of the first problem. One bad entry spoils the whole evidence. */
+function claudeModelEvidence(usage: unknown): { models: string[] } | { problem: string } {
+  if (usage === undefined) return { problem: 'model-not-reported' };
+  if (!isRecord(usage)) return { problem: 'model-evidence-malformed' };
+  const models = Object.keys(usage);
+  if (models.length === 0) return { problem: 'model-not-reported' };
+  for (const m of models) {
+    const u = usage[m];
+    if (!MODEL_ID.test(m) || !isRecord(u)) return { problem: 'model-evidence-malformed' };
+    // A model that wrote nothing cannot have written the answer.
+    if (!isCount(u.inputTokens, 0) || !isCount(u.outputTokens, 1)) return { problem: 'model-evidence-malformed' };
+    if (!absentOr(u.canonicalModel, (c) => typeof c === 'string' && undated(c) === undated(m))) return { problem: 'model-evidence-contradictory' };
+    if (!absentOr(u.provider, (p) => p === 'firstParty')) return { problem: 'model-provider-unexpected' };
+  }
+  return { models };
+}
+
+/** What keeps a result from being exactly one completed answer, as a fixed code, or null. */
+function claudeTurnProblem(obj: Record<string, unknown>): string | null {
+  if (obj.subtype !== 'success') return 'subtype-missing';
+  if (obj.num_turns === undefined) return 'turn-count-missing';
+  if (!isCount(obj.num_turns, 0)) return 'turn-count-malformed';
+  if (obj.num_turns !== 1) return 'turn-count-not-one';
+  if (obj.stop_reason === undefined || obj.stop_reason === null) return 'stop-reason-missing';
+  if (obj.stop_reason === 'max_tokens' || obj.stop_reason === 'model_context_window_exceeded') return 'answer-cut-off';
+  if (obj.stop_reason === 'tool_use') return 'tool-requested';
+  if (obj.stop_reason !== 'end_turn') return 'stop-reason-unexpected';
+  if (!absentOr(obj.terminal_reason, (r) => r === 'completed')) return 'end-reason-unexpected';
+  if (!Array.isArray(obj.permission_denials)) return 'tool-evidence-missing';
+  if (obj.permission_denials.length > 0 || !absentOr(obj.deferred_tool_use, (d) => d === null)) return 'tool-requested';
+  if (!absentOr(obj.earlier_results, (e) => Array.isArray(e) && e.length === 0) || !absentOr(obj.queued_turn_count, (n) => n === 0) || !absentOr(obj.result_index, (n) => n === 0)) return 'more-than-one-result';
+  if (!absentOr(obj.api_error_status, (e) => e === null)) return 'error-status-reported';
+  return null;
+}
+
+/**
+ * The rule for a live reply (011A.1, A-050-01 and A-050-02): exactly one
+ * completed turn with complete model evidence, everything missing or
+ * unexpected is invalid. Refusals and provider errors keep the classification
+ * of parseClaude. Fields as declared by Anthropic for Claude Code 2.1.322
+ * (011A record, section 3); not yet observed natively.
+ */
+export function parseClaudeLive(stdout: string): ParseResult {
+  const base = parseClaude(stdout);
+  if (base.kind === 'error') return base;
+  const obj = parseSingleObject(stdout);
+  if (obj === null) return base;
+  if (hasDuplicateKey(stdout)) return { kind: 'invalid', note: 'duplicate-field' };
+  if (base.kind === 'refusal') return base;
+  if (typeof obj.result !== 'string') return base;
+  const turn = claudeTurnProblem(obj);
+  if (turn !== null) return { kind: 'invalid', note: turn };
+  if (base.kind === 'invalid') return base;
+  const evidence = claudeModelEvidence(obj.modelUsage);
+  if ('problem' in evidence) return { kind: 'invalid', note: evidence.problem };
+  return { kind: 'reply', text: base.text, models: evidence.models };
 }
 
 export function parseCodex(stdout: string): ParseResult {
@@ -107,6 +214,8 @@ export function parseOutput(format: OutputFormat, stdout: string): ParseResult {
   switch (format) {
     case 'claude':
       return parseClaude(stdout);
+    case 'claude-live':
+      return parseClaudeLive(stdout);
     case 'codex':
       return parseCodex(stdout);
     case 'grok':

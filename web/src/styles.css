@@ -344,3 +344,27 @@ code, pre { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* ------------------------------------------------ live Claude mode (011A) */
+.badge-live { flex: none; border: 1px solid var(--claude); color: #ffd9c6; border-radius: 7px; padding: 2px 10px; font-size: 13px; font-weight: 620; background: rgba(224,123,76,.2); }
+.live-tag { color: #ffd0b8; font-size: 11.5px; font-weight: 600; border: 1px solid var(--claude); border-radius: 5px; padding: 0 6px; }
+.seg-execution .seg-btn { padding: 5px 12px; }
+.seg-live.is-on { border-color: var(--claude); color: #ffd0b8; background: rgba(224,123,76,.16); }
+.live-state { display: inline-block; font-weight: 600; color: var(--text-2); margin-bottom: 4px; }
+.live-state.is-ready { color: var(--codex); }
+.live-section p { margin: 4px 0 8px; }
+.live-checks { margin: 6px 0 10px; font-size: 13.5px; }
+.live-checks summary { cursor: pointer; color: var(--gold); }
+.live-checks ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lc { display: grid; grid-template-columns: 18px 1fr; gap: 8px; line-height: 1.4; }
+.lc-dot { width: 15px; height: 15px; margin-top: 2px; border-radius: 50%; border: 1.5px solid #5d5446; display: grid; place-items: center; }
+.lc-dot svg { width: 10px; height: 10px; }
+.lc-ok .lc-dot { border-color: var(--codex); color: var(--codex); }
+.lc-blocked .lc-dot { border-color: var(--danger); color: var(--danger); }
+.lc-missing .lc-dot { border-color: var(--warn); }
+.live-notice { display: flex; gap: 10px; border: 1px solid var(--claude); background: rgba(224,123,76,.12); border-radius: 9px; padding: 10px 12px; margin: 10px 0 14px; }
+.live-notice svg { flex: none; margin-top: 3px; color: var(--claude); }
+.pv-instructions { max-height: 120px; }
+.live-approve { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; font-weight: 560; cursor: pointer; }
+.live-approve input { margin-top: 4px; width: 16px; height: 16px; accent-color: var(--claude); }
+.btn-live { background: var(--claude); border-color: var(--claude); color: #1b0f08; font-weight: 640; }
