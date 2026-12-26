@@ -1,6 +1,7 @@
 /** Transcript entries: messages, failed attempts and run status (Assignment 007A). */
 import { useState } from 'react';
 import type { ApiAttempt, ApiMessage, ApiProviderId, ApiRun } from '../../src/server/api-types.ts';
+import { liveEndTitle } from './Live.tsx';
 import { Markdown } from './Markdown.tsx';
 import { Alert, ProviderMark } from './icons.tsx';
 import { OUTCOME_LABEL, PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, initials, plural, time } from './format.ts';
@@ -51,6 +52,7 @@ export function MessageCard(props: {
           {attempt !== undefined && <span className="msg-turn">Turn {attempt.turn}</span>}
           {attempt !== undefined && attempt.role !== 'independent' && attempt.role !== 'ask' && <span className="msg-role">{ROLE_LABEL[attempt.role]}</span>}
           {m.simulated && <span className="sim-tag" title="This reply is a labelled fixture from a simulated provider">simulated</span>}
+          {!m.simulated && m.provider !== null && <span className="live-tag" title={`A real reply from Claude Code${attempt?.reportedModel != null ? `; reported model: ${attempt.reportedModel}` : ''}`}>live</span>}
           {m.questionOf !== null && <span className="msg-role">Question</span>}
           <time className="msg-time" dateTime={m.createdAt}>{time(m.createdAt)}</time>
           <label className={`pick ${props.selected ? 'is-on' : ''}`} title={props.canSelect ? 'Share this message as context in the next discussion' : 'Up to 50 messages can be selected'}>
@@ -70,14 +72,14 @@ export function FailedAttempt({ attempt }: { attempt: ApiAttempt }) {
       <Alert />
       <div>
         <strong>Turn {attempt.turn} · {PROVIDER_FULL[attempt.speaker]} · {ROLE_LABEL[attempt.role]}</strong> — attempt {attempt.attemptNo} {OUTCOME_LABEL[attempt.outcome ?? ''] ?? attempt.outcome ?? 'ended'}.
-        {attempt.reason !== null && <span className="muted"> {attempt.reason}.</span>}
+        {attempt.reason !== null && <span className="muted"> {attempt.reason.replace(/\.$/, '')}.</span>}
         <div className="muted small">Not part of the discussion or any later context.{attempt.lateResultRejected ? ' A late result arrived and was rejected.' : ''}</div>
       </div>
     </div>
   );
 }
 
-export function Thinking({ speaker, turn, role, paused }: { speaker: ApiProviderId; turn: number; role: ApiAttempt['role']; paused: boolean }) {
+export function Thinking({ speaker, turn, role, paused, live }: { live: boolean; speaker: ApiProviderId; turn: number; role: ApiAttempt['role']; paused: boolean }) {
   return (
     <div className={`msg msg-agent msg-${speaker} msg-thinking`} aria-live="polite">
       <Avatar provider={speaker} userName="" />
@@ -87,7 +89,7 @@ export function Thinking({ speaker, turn, role, paused }: { speaker: ApiProvider
           <span className="msg-turn">Turn {turn}</span>
           {role !== 'independent' && role !== 'ask' && <span className="msg-role">{ROLE_LABEL[role]}</span>}
         </header>
-        <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : 'responding (simulated)'}</em></div>
+        <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : live ? 'live: checking, then waiting for Claude. This can take a few minutes' : 'responding (simulated)'}</em></div>
       </div>
     </div>
   );
@@ -95,6 +97,16 @@ export function Thinking({ speaker, turn, role, paused }: { speaker: ApiProvider
 
 export function RunStatusBanner({ run, onReview }: { run: ApiRun; onReview: (id: string) => void }) {
   const used = `${run.attemptsUsed} of ${run.attemptLimit} attempts used`;
+  if (run.execution === 'live' && (run.status === 'incomplete' || run.status === 'cancelled')) {
+    const last = run.attempts.at(-1);
+    return (
+      <div className="run-end run-end-bad" role="status">
+        <strong>{run.status === 'cancelled' ? 'Stopped.' : liveEndTitle(last?.outcome)}</strong>{' '}
+        {run.status === 'cancelled' ? 'Anything Claude had already produced was discarded.' : 'Your question is kept. Nothing was retried.'}
+        {last !== undefined && last.outcome !== 'interrupted' && !last.adapterSettled && ' Boardroom is still confirming that Claude Code has ended.'} {used}.
+      </div>
+    );
+  }
   switch (run.status) {
     case 'completed':
       return <div className="run-end run-end-ok">Discussion complete · {used}</div>;

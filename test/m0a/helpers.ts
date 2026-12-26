@@ -12,7 +12,7 @@ import { snapshotProcesses } from '../../src/m0/process-tree.ts';
 import { PidClaimWatcher, checkSurvivors, safeCleanup, type CleanupReport, type SurvivorCheck } from '../../src/m0/owned-processes.ts';
 import { resolveExplicit } from '../../src/m0/resolve-executable.ts';
 import type { HarnessContext } from '../../src/m0/spawn-attempt.ts';
-import { DEFAULT_LIMITS, type ExecutionPolicy, type LaunchSpec, type OutputFormat, type ProviderId } from '../../src/m0/types.ts';
+import { DEFAULT_LIMITS, type FakeOnlyPolicy, type LaunchSpec, type OutputFormat, type ProviderId } from '../../src/m0/types.ts';
 import { sha256File, type ContainmentConfig } from '../../src/m0/windows-containment.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,7 +20,7 @@ export const REPO_ROOT = path.resolve(here, '..', '..');
 export const FAKE_PROVIDER = path.join(REPO_ROOT, 'test', 'fixtures', 'fake-provider.mjs');
 export const FIXTURE_DIR = path.join(REPO_ROOT, 'test', 'fixtures', 'provider-output');
 
-export const POLICY: ExecutionPolicy = {
+export const POLICY: FakeOnlyPolicy = {
   mode: 'fake-only',
   fakeProviderScript: FAKE_PROVIDER,
   nodeExecutable: process.execPath,

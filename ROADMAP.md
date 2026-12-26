@@ -12,7 +12,7 @@ are kept in `docs/milestones/`.
 | M0A | **Accepted and closed** (Eric's acceptance in 004A.5; PR #4 merged 2026-12-18, `1f3a892`). Offline harness verified on native Windows (002.4); Windows Job Object containment implemented (004A, 004A.3) and verified in Windows run 4: containment verdict ACCEPTED, 21 of 21 ([evidence](docs/reviews/M0/M0A-windows-run-4-evidence.md)) |
 | M0B | **Not authorized.** Offline preparation: S1 (`075abe3`), S2 read-only work-root validation (`5bf58d0`) and **S3 work-root creation on fixtures accepted**, S3 by Eric on 2026-12-24 after native run 008G ([record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md)). **S4, the real work root:** S4-1 to S4-4 approved, created on the PC in 009C and **accepted by the Architect** ([record](docs/reviews/M0B-prep/009C-work-root-creation-evidence-record.md)). **Provider homes:** initialization merged with 010A (`b4bcb88`) ([record](docs/milestones/010A-provider-home-initialization-record.md)). ADR-005, ADR-007 and ADR-008 Accepted. History by assignment: [PROJECT_STATUS.md](PROJECT_STATUS.md) |
 | M1 | **Accepted and merged** (006A, 006A.1; PR #27, `2e30fe7`; [record](docs/milestones/006A-M1-implementation-record.md)). Simulated adapters only |
-| M2 | Not started. First adapter: Claude Code (009A plan) |
+| M2 | First adapter (Claude Code, Ask only) built in 011A with simulated programs, **disabled**, in review ([record](docs/milestones/011A-live-claude-ask-record.md)) |
 | M3 | **Implemented and merged** (007A, 007A.1; PR #28, `2b831a8`; [record](docs/milestones/007A-M3-browser-application-record.md)). Project Context (007B) and GitHub context stay planned |
 | M4, M5 | Not started |
 
@@ -86,8 +86,8 @@ Accepted) in steps, each separately authorized:
 | S2 | Read-only validation, `--work-root` | Accepted, verified on Windows (005B.2B to 005B.2H) |
 | S3 | Creation helper, journal and native fixture tests | **Accepted 2026-12-24** (005B.3A to 008G) |
 | S4 | The real work root on Eric's PC | **Accepted** (009B; created and verified in 009C) |
-| S5 | Attempt folders and containment | Implemented in the cloud and merged (010B, `d818555`, [record](docs/milestones/010B-attempt-isolation-implementation-record.md)); Windows verification suite in 010D ([record](docs/milestones/010D-attempt-isolation-windows-verification.md), in review, not run); 011A not started |
-| Homes | Dedicated provider homes, Claude Code first | Implemented and merged (010A, `b4bcb88`); creation on the PC is [010C](docs/milestones/010C-windows-claude-home-procedure.md), not authorized |
+| S5 | Attempt folders and containment | Implemented in the cloud and merged (010B, `d818555`, [record](docs/milestones/010B-attempt-isolation-implementation-record.md)); Windows verification suite in 010D ([record](docs/milestones/010D-attempt-isolation-windows-verification.md), merged `ce74396`, not run on Windows); used by the live path of 011A |
+| Homes | Dedicated provider homes, Claude Code first | Implemented and merged (010A, `b4bcb88`); Claude Code's home created on the PC in 010C |
 | S6 | Integration evidence | Not started |
 
 The sequence from here to the first real Ask and Council is in the

@@ -20,15 +20,18 @@
 import type { OutputFormat, Outcome } from './types.ts';
 
 export type ParseResult =
-  | { kind: 'reply'; text: string }
-  | { kind: 'refusal'; text: string }
+  | { kind: 'reply'; text: string; models?: string[] }
+  | { kind: 'refusal'; text: string; models?: string[] }
   | { kind: 'error'; category: 'login_required' | 'quota_reached' | 'provider_error'; note: string }
   | { kind: 'invalid'; note: string };
 
-const LOGIN_PATTERNS = /not logged in|please run \/login|\blogin required\b|authentication[_ ]failed|invalid api key|unauthori[sz]ed|oauth token (?:has )?expired|sign in again/i;
-const QUOTA_PATTERNS = /usage limit|rate[_ ]limit|\bquota\b|limit reached|too many requests|insufficient credits|billing_error/i;
+/** A short-lived server-side limit, documented as not the user's own usage limit (011A). */
+const TEMPORARY_LIMIT = /temporarily limiting requests/i;
+const LOGIN_PATTERNS = /login expired|oauth token revoked|token has expired|authentication required|login reached its time limit|not logged in|please run \/login|\blogin required\b|authentication[_ ]failed|invalid api key|unauthori[sz]ed|oauth token (?:has )?expired|sign in again/i;
+const QUOTA_PATTERNS = /hit your (?:session|weekly|opus|sonnet)\b.{0,20}\blimit|usage credits (?:required|ran out)|out of usage credits|credit balance is too low|rejected \(429\)|usage limit|rate[_ ]limit|\bquota\b|limit reached|too many requests|insufficient credits|billing_error/i;
 
 function classifyErrorText(text: string): 'login_required' | 'quota_reached' | 'provider_error' {
+  if (TEMPORARY_LIMIT.test(text)) return 'provider_error';
   if (LOGIN_PATTERNS.test(text)) return 'login_required';
   if (QUOTA_PATTERNS.test(text)) return 'quota_reached';
   return 'provider_error';
@@ -49,20 +52,48 @@ function parseSingleObject(stdout: string): Record<string, unknown> | null {
   }
 }
 
+/** Documented by code.claude.com/docs (headless, errors; read 2026-12-26), not yet observed natively. */
+function claudeErrorCategory(obj: Record<string, unknown>, text: string): 'login_required' | 'quota_reached' | 'provider_error' {
+  const errors = Array.isArray(obj.errors) ? obj.errors.filter((e): e is string => typeof e === 'string').join(' ') : '';
+  const all = `${text} ${errors}`;
+  if (TEMPORARY_LIMIT.test(all)) return 'provider_error';
+  if (obj.api_error_status === 401 || obj.api_error_status === 403) return 'login_required';
+  if (obj.api_error_status === 429) return 'quota_reached';
+  return classifyErrorText(all);
+}
+
+/** Names of the models listed in modelUsage; anything that is not a plain name is dropped. */
+function claudeModels(obj: Record<string, unknown>): { models?: string[] } {
+  if (!isRecord(obj.modelUsage)) return {};
+  const models = Object.keys(obj.modelUsage).filter((m) => /^[A-Za-z0-9][A-Za-z0-9._:@\[\]-]{0,79}$/.test(m)).slice(0, 8);
+  return models.length > 0 ? { models } : {};
+}
+
 export function parseClaude(stdout: string): ParseResult {
   const obj = parseSingleObject(stdout);
-  if (obj === null) return { kind: 'invalid', note: 'stdout is not a single JSON object' };
+  if (obj === null) {
+    // A missing sign-in can be printed as one plain line instead of JSON.
+    const line = stdout.trim();
+    if (line.length <= 200 && !line.includes('\n') && /^not logged in\b/i.test(line)) return { kind: 'error', category: 'login_required', note: 'plain-text sign-in message' };
+    return { kind: 'invalid', note: 'stdout is not a single JSON object' };
+  }
   if (obj.type !== 'result') return { kind: 'invalid', note: 'missing type "result"' };
   if (typeof obj.is_error !== 'boolean') return { kind: 'invalid', note: 'missing boolean is_error' };
   const text = typeof obj.result === 'string' ? obj.result : '';
   if (obj.is_error) {
     // Documented: on an API error is_error is true while subtype may still be "success".
-    const category = classifyErrorText(`${text} ${typeof obj.subtype === 'string' ? obj.subtype : ''}`);
+    const category = claudeErrorCategory(obj, `${text} ${typeof obj.subtype === 'string' ? obj.subtype : ''}`);
     return { kind: 'error', category, note: `is_error=true (subtype ${typeof obj.subtype === 'string' ? obj.subtype.slice(0, 40) : 'absent'})` };
   }
+  // Any documented sign that the run did not simply complete one turn is refused (011A).
+  if (typeof obj.subtype === 'string' && obj.subtype !== 'success') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `subtype ${obj.subtype.slice(0, 40)}` };
+  if (typeof obj.terminal_reason === 'string' && obj.terminal_reason !== 'completed') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `terminal_reason ${obj.terminal_reason.slice(0, 40)}` };
   if (typeof obj.result !== 'string') return { kind: 'invalid', note: 'missing string result' };
-  if (obj.stop_reason === 'refusal') return { kind: 'refusal', text };
-  return { kind: 'reply', text };
+  if (typeof obj.num_turns === 'number' && obj.num_turns > 1) return { kind: 'invalid', note: 'more than one turn reported' };
+  if (Array.isArray(obj.earlier_results) && obj.earlier_results.length > 0) return { kind: 'invalid', note: 'more than one result reported' };
+  if (Array.isArray(obj.permission_denials) && obj.permission_denials.length > 0) return { kind: 'invalid', note: 'a tool request was reported' };
+  if (obj.stop_reason === 'refusal') return { kind: 'refusal', text, ...claudeModels(obj) };
+  return { kind: 'reply', text, ...claudeModels(obj) };
 }
 
 export function parseCodex(stdout: string): ParseResult {

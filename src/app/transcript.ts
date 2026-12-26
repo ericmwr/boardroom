@@ -31,13 +31,14 @@ export function renderRun(db: Db, runId: string): string[] {
   if (run === undefined) return ['(unknown run)'];
   const plan = planFor(run.mode, run.ask_provider);
   const lines = [`Run ${run.id}`, describeRun(run), `Started ${run.created_at}${run.ended_at !== null ? `, ended ${run.ended_at}` : ''}`];
-  lines.push('All provider replies in this run are SIMULATED fixtures. Simulated integrity checks establish no real process or Windows containment.');
+  const live = run.execution === 'live';
+  lines.push(live ? 'This run was a LIVE request to Claude Code.' : 'All provider replies in this run are SIMULATED fixtures. Simulated integrity checks establish no real process or Windows containment.');
   const ctx = store.context(db, runId);
   lines.push('', `Frozen context (${ctx.length} selected message(s)):`);
-  for (const c of ctx) lines.push(`  - ${who(c.author_kind, c.provider, c.author_kind === 'agent' ? 1 : 0)}: ${c.text}`);
+  for (const c of ctx) lines.push(`  - ${who(c.author_kind, c.provider, store.message(db, c.message_id)?.simulated ?? 1)}: ${c.text}`);
   lines.push('', `Question: ${run.question}`);
   for (const a of store.attempts(db, runId)) {
-    const head = `Turn ${a.turn} of ${plan.length} | ${PROVIDER_LABELS[a.speaker]} [${SIMULATED_LABEL}] | ${a.role} | attempt ${a.attempt_no}`;
+    const head = `Turn ${a.turn} of ${plan.length} | ${PROVIDER_LABELS[a.speaker]} [${live ? 'LIVE' : SIMULATED_LABEL}] | ${a.role} | attempt ${a.attempt_no}`;
     lines.push('', head);
     if (a.eligible === 1) lines.push(a.reply_text!);
     else lines.push(`[${a.outcome ?? 'in progress'}${a.ineligible_reason !== null ? `: ${a.ineligible_reason}` : ''}; not part of the discussion or any later context]`);

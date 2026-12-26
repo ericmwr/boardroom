@@ -28,6 +28,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
     <section className={`run ${run.id === p.focusRunId ? 'is-focus' : ''}`} id={`run-${run.id}`} aria-label={`${run.mode === 'council' ? 'Council' : 'Ask'} discussion`}>
       <div className="run-kicker">
         <span>{run.mode === 'council' ? 'Council · six turns' : `Ask · ${PROVIDER_FULL[run.askProvider!]}`}</span>
+        {run.execution === 'live' && <span className="live-tag">live</span>}
         {run.context.length > 0 && <span className="muted">· {run.context.length} context message{run.context.length === 1 ? '' : 's'} frozen</span>}
       </div>
       {question !== undefined && <MessageCard message={question} userName={p.userName} {...pick(question)} />}
@@ -42,7 +43,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
             {a.eligible && msg !== undefined ? (
               <MessageCard message={msg} attempt={a} summary={a.role === 'summary'} userName={p.userName} {...pick(msg)} />
             ) : a.status === 'dispatched' ? (
-              activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking speaker={a.speaker} turn={a.turn} role={a.role} paused={run.pauseRequested} /> : null
+              activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking speaker={a.speaker} turn={a.turn} role={a.role} paused={run.pauseRequested} live={run.execution === 'live'} /> : null
             ) : (
               <FailedAttempt attempt={a} />
             )}
@@ -105,7 +106,7 @@ export function Transcript(p: Props) {
             <div className="empty">
               <h2>Nothing here yet</h2>
               <p>Ask one agent a question, or start a Council: Codex, Claude and Grok answer independently, Grok critiques, Claude responds and Codex summarizes.</p>
-              <p className="muted">Every reply in this version comes from a simulated provider.</p>
+              <p className="muted">Every reply in simulated mode comes from a simulated provider.</p>
             </div>
           )}
           {items.map((m) => {

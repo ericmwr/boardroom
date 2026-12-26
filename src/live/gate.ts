@@ -1,0 +1,342 @@
+/**
+ * The live gate (Assignment 011A): every authorization and readiness
+ * prerequisite of a live Claude Ask, in one place.
+ *
+ *   status()   passive: the last answer, kept in memory. Used at start-up, for
+ *              display and for the preview; it never touches the disk, a
+ *              probe or a process.
+ *   check()    only on Eric's explicit "Check readiness" and once more by the
+ *              adapter for the approved launch. Runs the existing offline
+ *              checks. It never starts a provider and never signs in.
+ *
+ * Reviewed authorizations come first. While one is missing, the read-only
+ * checks still run for information, but the attempt journal is not created
+ * and no attempt folder is looked at or cleaned up.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { AttemptFolders } from '../attempts/attempt-folders.ts';
+import type { AttemptHooks } from '../attempts/root.ts';
+import type { ContainmentConfig } from '../m0/windows-containment.ts';
+import type { AttemptRegistry } from '../m0/attempt-registry.ts';
+import type { TerminateDeps } from '../m0/process-tree.ts';
+import { assessReadiness } from '../readiness/assess.ts';
+import { createEnvView } from '../readiness/env-access.ts';
+import { type HomeInitHooks, previewHomeInit } from '../readiness/home-init.ts';
+import { APPROVED_EXECUTABLE_IDENTITIES, verifyIdentityBeforeExecution } from '../readiness/identity.ts';
+import { createWindowsProbe, type MetadataProbe, NULL_PROBE } from '../readiness/metadata-probe.ts';
+import type { ApprovedExecutableIdentity } from '../readiness/types.ts';
+import type { LockProvider } from '../workroot/writer-lock.ts';
+import { AttemptJournal } from './attempt-journal.ts';
+import { HOME_CONFIG_TEXT, homeConfigProblem } from './home-config.ts';
+import { LIVE_AUTHORIZATION, type LiveAuthorization, type LivePolicy, MODEL_NAME } from './policy.ts';
+
+export type LiveCheckState = 'ok' | 'missing' | 'blocked' | 'not-checked';
+
+export interface LiveCheck {
+  id: string;
+  label: string;
+  state: LiveCheckState;
+  /** One plain sentence; never a path, a name from a folder or a full hash. */
+  detail: string;
+}
+
+export interface LiveStatus {
+  ready: boolean;
+  checking: boolean;
+  checkedAt: string | null;
+  checks: LiveCheck[];
+  callBudget: number;
+  /** Null until the attempt journal has been read in this process. */
+  callsUsed: number | null;
+}
+
+/** What the adapter needs for one launch; exists only after a complete pass. */
+export interface LaunchFacts {
+  executablePath: string;
+  sha256: string;
+  home: string;
+  model: string;
+  registry: AttemptRegistry;
+  isolation: AttemptFolders;
+  /** Last synchronous check: a fixed code or null. */
+  revalidate: () => string | null;
+}
+
+export interface LiveGateInputs {
+  workRoot: string;
+  platform: NodeJS.Platform;
+  env: Readonly<Record<string, string | undefined>>;
+  homeDir: string;
+  repoRoot: string;
+  policy: LivePolicy;
+  /** Live launches the conversation database remembers; guards against a journal that was removed. */
+  recordedLaunches: () => number;
+  now?: () => Date;
+}
+
+/** Test only: confined fixtures replace the operating-system parts. The application's own start never supplies any of these. */
+export interface LiveHooks {
+  authorization?: LiveAuthorization;
+  approvedIdentities?: readonly ApprovedExecutableIdentity[];
+  probe?: MetadataProbe;
+  attempt?: AttemptHooks;
+  homeInit?: HomeInitHooks;
+  attemptLock?: (userSidDigest: string) => LockProvider;
+  containment?: ContainmentConfig;
+  terminateDeps?: TerminateDeps;
+  verifyTimeoutMs?: number;
+}
+
+/** A readiness answer is good for this long; afterwards Eric checks again. */
+export const READINESS_VALID_MS = 10 * 60_000;
+
+const LABELS = {
+  isolation: 'Windows isolation test (010D)',
+  signin: 'Claude sign-in',
+  model: 'Model',
+  identity: 'Approved Claude executable',
+  budget: 'Authorized live calls',
+  executable: 'Claude Code program',
+  billing: 'No API billing settings',
+  home: 'Private Claude folder',
+  config: 'Claude settings unchanged',
+  overrides: 'No outside Claude configuration',
+  workroot: 'Work folder',
+  clean: 'No outside instructions',
+  journal: 'Attempt record',
+  folders: 'Earlier attempts',
+} as const;
+type CheckId = keyof typeof LABELS;
+const ORDER = Object.keys(LABELS) as CheckId[];
+
+export class LiveGate {
+  readonly policy: LivePolicy;
+  readonly hooks: LiveHooks;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly platform: NodeJS.Platform;
+  readonly #i: LiveGateInputs;
+  readonly #auth: LiveAuthorization;
+  readonly #approved: readonly ApprovedExecutableIdentity[];
+  readonly #probe: MetadataProbe;
+  readonly #journal: AttemptJournal;
+  readonly #now: () => Date;
+  #folders: AttemptFolders | null = null;
+  #checks: LiveCheck[];
+  #checkedAt: Date | null = null;
+  #facts: LaunchFacts | null = null;
+  #running: Promise<LiveStatus> | null = null;
+  #closed = false;
+
+  constructor(i: LiveGateInputs, hooks: LiveHooks = {}) {
+    this.#i = i;
+    this.hooks = hooks;
+    this.policy = i.policy;
+    this.env = i.env;
+    this.platform = i.platform;
+    this.#auth = hooks.authorization ?? LIVE_AUTHORIZATION;
+    this.#approved = (hooks.approvedIdentities ?? APPROVED_EXECUTABLE_IDENTITIES).filter((a) => a.provider === 'claude');
+    this.#now = i.now ?? (() => new Date());
+    const view = createEnvView(i.env, i.platform);
+    const systemRoot = view.get('SYSTEMROOT');
+    this.#probe = hooks.probe ?? (i.platform === 'win32' && systemRoot !== undefined ? createWindowsProbe({ systemRoot, parentEnv: i.env }) : NULL_PROBE);
+    this.#journal = new AttemptJournal({ platform: i.platform, env: view, homeDir: i.homeDir, probe: this.#probe, ...(hooks.attemptLock !== undefined ? { lock: hooks.attemptLock } : {}) });
+    this.#checks = this.#initial();
+  }
+
+  status(): LiveStatus {
+    return { ready: this.blocker() === null, checking: this.#running !== null, checkedAt: this.#checkedAt?.toISOString() ?? null, checks: this.#checks.map((c) => ({ ...c })), callBudget: this.#auth.callBudget, callsUsed: this.#used() };
+  }
+
+  /** Why a live Ask cannot start now, or null. Passive. */
+  blocker(): { code: string; message: string } | null {
+    const no = (message: string): { code: string; message: string } => ({ code: 'live_not_ready', message });
+    const bad = this.#checks.find((c) => c.state === 'missing' || c.state === 'blocked');
+    if (bad !== undefined) return no(`Live mode is not available. ${bad.label}: ${bad.detail}`);
+    if (this.#running !== null) return no('The readiness check is still running.');
+    if (this.#facts === null || this.#checkedAt === null) return no('Check readiness before sending a live question.');
+    if (this.#now().getTime() - this.#checkedAt.getTime() > READINESS_VALID_MS) return no('The last readiness check is too old. Check readiness again.');
+    return null;
+  }
+
+  /** Every attempt makes the last answer stale. */
+  invalidate(): void {
+    this.#facts = null;
+    this.#checkedAt = null;
+  }
+
+  /** One complete pass; concurrent requests share it. */
+  check(): Promise<LiveStatus> {
+    if (this.#running !== null) return this.#running;
+    const run = this.#pass()
+      .catch(() => {
+        this.#facts = null;
+        this.#set('journal', 'blocked', 'The check ended unexpectedly. Nothing was started.');
+      })
+      .then(() => {
+        this.#running = null;
+        this.#checkedAt = this.#now();
+        return this.status();
+      });
+    this.#running = run;
+    return run;
+  }
+
+  /** For the adapter: a fresh pass right before the launch, or the reason there is none. */
+  async launchFacts(): Promise<{ ok: true; facts: LaunchFacts } | { ok: false; note: string }> {
+    if (this.#running !== null) await this.#running;
+    this.invalidate();
+    const s = await this.check();
+    const facts = this.#facts as LaunchFacts | null;
+    if (facts !== null && s.ready) return { ok: true, facts };
+    return { ok: false, note: this.blocker()?.message ?? 'The live checks did not pass.' };
+  }
+
+  /** Releases the attempt journal. Nothing can be launched afterwards. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    this.invalidate();
+    await this.#running?.catch(() => undefined);
+    this.#facts = null;
+    await this.#journal.close();
+  }
+
+  // ------------------------------------------------------------
+
+  #initial(): LiveCheck[] {
+    const checks = ORDER.map((id): LiveCheck => ({ id, label: LABELS[id], state: 'not-checked', detail: 'Not checked yet.' }));
+    this.#checks = checks;
+    this.#authorizations();
+    return this.#checks;
+  }
+
+  #set(id: CheckId, state: LiveCheckState, detail: string): void {
+    this.#checks = this.#checks.map((c) => (c.id === id ? { ...c, state, detail } : c));
+  }
+
+  /** The reviewed constants. Returns true when nothing is missing. */
+  #authorizations(): boolean {
+    const a = this.#auth;
+    const model = a.model;
+    const modelOk = model !== null && MODEL_NAME.test(model);
+    const approvedOk = this.#approved.length > 0;
+    this.#set('isolation', a.nativeIsolationRecord === null ? 'missing' : 'ok', a.nativeIsolationRecord === null ? 'The Windows test has not passed yet. It must pass before any live call.' : 'Passed and accepted.');
+    this.#set('signin', a.signInConfirmed ? 'ok' : 'missing', a.signInConfirmed ? 'Confirmed by Eric. Boardroom does not read the sign-in.' : 'Not confirmed. Sign-in follows its own reviewed procedure.');
+    this.#set('model', modelOk ? 'ok' : 'missing', modelOk ? `Requests ${model}.` : 'No model has been chosen.');
+    this.#set('identity', approvedOk ? 'ok' : 'missing', approvedOk ? 'An exact program version is approved.' : 'No program version has been approved for running.');
+    const used = this.#used();
+    if (a.callBudget < 1) this.#set('budget', 'missing', 'No live call is authorized.');
+    else if (used !== null && used >= a.callBudget) this.#set('budget', 'blocked', `All ${a.callBudget} authorized call(s) are used.`);
+    else this.#set('budget', used === null ? 'not-checked' : 'ok', used === null ? `${a.callBudget} authorized; use not checked yet.` : `${a.callBudget - used} of ${a.callBudget} left.`);
+    return a.nativeIsolationRecord !== null && a.signInConfirmed && modelOk && approvedOk && a.callBudget >= 1;
+  }
+
+  /** Launches that count against the budget: dispatched in the journal, or remembered by the database, whichever is more. */
+  #used(): number | null {
+    const r = this.#journal.registry;
+    return r === null ? null : Math.max(r.attempts().filter((a) => a.dispatched).length, this.#i.recordedLaunches());
+  }
+
+  async #pass(): Promise<void> {
+    this.#facts = null;
+    this.#initial();
+    if (this.#closed) return;
+    const authorized = this.#authorizations();
+    if (this.#i.platform !== 'win32') {
+      this.#set('executable', 'blocked', 'Live mode needs Windows.');
+      return;
+    }
+    const { platform, env, homeDir, repoRoot, workRoot } = this.#i;
+    const h = this.hooks;
+
+    const a = await assessReadiness({
+      platform, env, homeDir, repoRoot, workRootOverride: workRoot, probe: this.#probe, approvedIdentities: this.#approved,
+      ...(h.attempt?.workRootIo !== undefined ? { workRootIo: h.attempt.workRootIo } : {}),
+      ...(h.attempt?.writerPresence !== undefined ? { journalWriterPresence: h.attempt.writerPresence } : {}),
+    });
+    const c = a.providers.find((p) => p.provider === 'claude')!;
+    const e = a.environment;
+
+    const id = c.executable.identity;
+    if (c.executable.status !== 'NATIVE_VERIFIED' || c.executable.selected === null || id?.sha256 === null || id === null) this.#set('executable', 'blocked', 'No single, signed Claude Code program could be verified.');
+    else if (this.#approved.length === 0) this.#set('executable', 'ok', `Signed by the expected publisher (identity ${id.sha256Prefix ?? 'unknown'}). This does not approve it.`);
+    else if (c.executable.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') this.#set('executable', 'blocked', 'The installed program is not the approved version. It was not run.');
+    else this.#set('executable', 'ok', 'Signed by the expected publisher and identical to the approved version.');
+
+    this.#set('billing', c.billing.status === 'CLEAR' ? 'ok' : 'blocked', c.billing.status === 'CLEAR' ? 'No setting that could route Claude to paid API use.' : `Environment names that could cause API billing: ${c.billing.blockingNames.join(', ') || 'unclear'}.`);
+
+    const view = createEnvView(env, platform);
+    const init = await previewHomeInit({ provider: 'claude', platform, env: view, homeDir, repoRoot, probe: this.#probe }, h.homeInit ?? {});
+    const homeOk = init.state === 'ALREADY_INITIALIZED' && c.home.path !== null && c.home.status === 'INITIALIZED' && c.home.privacy.privacy === 'PRIVATE';
+    this.#set('home', homeOk ? 'ok' : 'blocked', homeOk ? 'Created by Boardroom, unchanged and private.' : 'The dedicated Claude folder is missing, changed or not private.');
+    if (homeOk) {
+      const cfg = homeConfigProblem(c.home.path!);
+      this.#set('config', cfg.problem === null ? 'ok' : 'blocked', cfg.problem === null ? `Only Boardroom's settings and Claude Code's own files (${cfg.providerManaged}).` : HOME_CONFIG_TEXT[cfg.problem]);
+    }
+    const outside = [e.claudeManagedSettings, e.anthropicProfilesDirectory];
+    // The whole managed folder, not only the one file readiness names: it can also hold drop-in settings, connectors and instructions.
+    const clear = outside.every((f) => f.value === 'absent') && managedFolderAbsent(view.get('PROGRAMFILES'));
+    this.#set('overrides', clear ? 'ok' : 'blocked', clear ? 'No managed Claude settings and no Anthropic profile on this computer.' : 'Managed Claude settings or an Anthropic profile may override the dedicated folder.');
+
+    this.#set('workroot', e.workRoot.status === 'OK' && e.workRoot.ownershipEvidence === 'journal' ? 'ok' : 'blocked', e.workRoot.status === 'OK' ? 'Created by Boardroom and private.' : `Not usable (${e.workRoot.status}).`);
+    const isolation = e.workingDirectory.isolation;
+    this.#set('clean', isolation === 'NO_CONTAMINATION_FOUND' ? 'ok' : 'blocked', isolation === 'NO_CONTAMINATION_FOUND' ? 'No instruction files above the work folder.' : 'Instruction files above the work folder, or it could not be checked.');
+
+    const environmentOk = this.#checks.every((x) => x.state !== 'blocked');
+    if (!authorized || !environmentOk) {
+      const why = authorized ? 'Not checked while something above is blocked.' : 'Not opened until live calls are authorized.';
+      this.#set('journal', 'not-checked', why);
+      this.#set('folders', 'not-checked', why);
+      return;
+    }
+
+    const j = await this.#journal.open();
+    if (!j.ok) {
+      this.#set('journal', 'blocked', `The private attempt record cannot be used (${j.reason}).`);
+      return;
+    }
+    if (j.registry.integrity().status !== 'ok') {
+      this.#set('journal', 'blocked', 'The private attempt record is damaged. It is kept as it is for review.');
+      return;
+    }
+    this.#set('journal', 'ok', 'Private, and held by this Boardroom window only.');
+    this.#authorizations(); // the budget line now knows the journal
+
+    this.#folders ??= new AttemptFolders({ workRoot, platform, env, homeDir, repoRoot, registry: j.registry }, { probe: this.#probe, ...h.attempt });
+    const folders = this.#folders;
+    let blocker = (await folders.status()).blocker;
+    if (blocker === 'startup-pass-needed') blocker = (await folders.startup()).blocker;
+    if (blocker === null && j.registry.hasUnresolvedWork()) blocker = 'processes-unresolved';
+    this.#set('folders', blocker === null ? 'ok' : 'blocked', blocker === null ? 'Nothing is left that blocks a new attempt.' : `An earlier attempt needs review first (${blocker}).`);
+    if (this.#closed || this.#checks.some((x) => x.state !== 'ok')) return;
+
+    const home = c.home.path!;
+    const executablePath = c.executable.selected!;
+    const sha256 = id!.sha256!;
+    this.#facts = {
+      executablePath, sha256, home, model: this.#auth.model!, registry: j.registry, isolation: folders,
+      revalidate: () => (this.#closed ? 'live-gate-closed' : !this.#journal.unchanged() ? 'attempt-journal-replaced' : (homeConfigProblem(home).problem ?? this.#overBudget(j.registry))),
+    };
+  }
+
+  /** The reservation being launched is not dispatched yet, so it is not counted here. */
+  #overBudget(registry: AttemptRegistry): string | null {
+    return registry.attempts().filter((a) => a.dispatched).length >= this.#auth.callBudget || (this.#used() ?? 0) >= this.#auth.callBudget ? 'live-budget-used' : null;
+  }
+}
+
+/** Only a definite "not there" counts. Policies in the Windows registry are not visible here (record, limitation L-3). */
+function managedFolderAbsent(programFiles: string | undefined): boolean {
+  if (programFiles === undefined || programFiles === '') return false;
+  try {
+    fs.lstatSync(path.join(programFiles, 'ClaudeCode'));
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/** After an attempt: the program and the settings are still the approved ones. */
+export function changedDuringAttempt(f: LaunchFacts): boolean {
+  return !verifyIdentityBeforeExecution(f.executablePath, f.sha256).ok || homeConfigProblem(f.home).problem !== null;
+}

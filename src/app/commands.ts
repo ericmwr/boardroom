@@ -10,6 +10,10 @@
  *
  * 007A adds rename-channel and delete-channel. Deletion is confirmed by the
  * channel's exact current name, checked again by the coordinator.
+ *
+ * 011A adds the live Ask: `execution: 'live'` is accepted only for an Ask to
+ * Claude and only together with the SHA-256 of the exact text the human saw
+ * and approved in the preview. A command without `execution` is simulated.
  */
 import { isProviderId, type ProviderId } from './providers/contract.ts';
 
@@ -27,6 +31,9 @@ export type Command =
       provider?: ProviderId;
       question: string;
       contextMessageIds: string[];
+      execution: 'simulated' | 'live';
+      /** Live only: SHA-256 of the previewed input text that the human approved. */
+      confirmedInputSha256?: string;
     }
   | { kind: 'stop-run'; actor: 'human'; runId: string }
   | { kind: 'pause-run'; actor: 'human'; runId: string }
@@ -51,7 +58,7 @@ const SHAPES: Record<string, { required: string[]; optional: string[] }> = {
   'rename-channel': { required: ['kind', 'actor', 'channelId', 'name'], optional: [] },
   'delete-channel': { required: ['kind', 'actor', 'channelId', 'confirmName'], optional: [] },
   'post-message': { required: ['kind', 'actor', 'requestId', 'channelId', 'text'], optional: [] },
-  'start-run': { required: ['kind', 'actor', 'requestId', 'channelId', 'mode', 'question', 'contextMessageIds'], optional: ['provider'] },
+  'start-run': { required: ['kind', 'actor', 'requestId', 'channelId', 'mode', 'question', 'contextMessageIds'], optional: ['provider', 'execution', 'confirmedInputSha256'] },
   'stop-run': { required: ['kind', 'actor', 'runId'], optional: [] },
   'pause-run': { required: ['kind', 'actor', 'runId'], optional: [] },
   'resume-run': { required: ['kind', 'actor', 'runId'], optional: [] },
@@ -105,11 +112,18 @@ export function parseCommand(input: unknown): Command {
       if (mode !== 'ask' && mode !== 'council') fail('mode must be "ask" or "council"');
       if (mode === 'ask' && !isProviderId(o.provider)) fail('Ask needs provider "codex", "claude" or "grok"');
       if (mode === 'council' && Object.hasOwn(o, 'provider')) fail('Council speakers are fixed; provider is not accepted');
+      const execution = Object.hasOwn(o, 'execution') ? o.execution : 'simulated';
+      if (execution !== 'simulated' && execution !== 'live') fail('execution must be "simulated" or "live"');
+      const confirmed = o.confirmedInputSha256;
+      if (execution === 'live') {
+        if (mode !== 'ask' || o.provider !== 'claude') throw new CommandError('live_not_supported', 'live mode supports only an Ask to Claude Code');
+        if (typeof confirmed !== 'string' || !/^[0-9a-f]{64}$/.test(confirmed)) throw new CommandError('confirmation_missing', 'a live Ask needs your approval of the exact text shown in the preview');
+      } else if (Object.hasOwn(o, 'confirmedInputSha256')) fail('confirmedInputSha256 belongs to a live Ask');
       const ctx = o.contextMessageIds;
       if (!Array.isArray(ctx) || ctx.length > MAX_CONTEXT_MESSAGES) fail(`contextMessageIds must be a list of at most ${MAX_CONTEXT_MESSAGES} IDs`);
       const ids = ctx.map((x, i) => id(x, `contextMessageIds[${i}]`));
       if (new Set(ids).size !== ids.length) fail('contextMessageIds contains duplicates');
-      const base = { kind, actor: 'human' as const, requestId: id(o.requestId, 'requestId'), channelId: id(o.channelId, 'channelId'), question: text(o.question, 'question'), contextMessageIds: ids };
+      const base = { kind, actor: 'human' as const, requestId: id(o.requestId, 'requestId'), channelId: id(o.channelId, 'channelId'), question: text(o.question, 'question'), contextMessageIds: ids, execution: execution as 'simulated' | 'live', ...(execution === 'live' ? { confirmedInputSha256: confirmed as string } : {}) };
       return mode === 'ask' ? { ...base, mode, provider: o.provider as ProviderId } : { ...base, mode };
     }
     default:

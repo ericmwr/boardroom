@@ -16,8 +16,8 @@ official CLIs. Boardroom has no dependency on any other project.
 **The application is in M3 development.** `src/app/` holds the M1
 conversation engine (Assignment 006A: SQLite persistence, simulated
 provider adapters, coordinator, terminal demo); `src/server/` and `web/`
-hold the M3 local browser application (Assignment 007A); there is no
-real provider integration yet. The repository also contains the
+hold the M3 local browser application (Assignment 007A); `src/live/` holds
+the live Claude Ask (011A), **disabled**: no provider call is authorized. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -133,9 +133,10 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm ci` | Install the two pinned development dependencies |
 | `npm run test:app` | M1 application suite (006A, M1-01 to M1-45; 006A.1 M1-33 to M1-35): Ask, Council, context rules, budget, order, commands, failures, cancellation, late results, restart, persistence; simulated adapters only, isolated databases |
 | `npm run boardroom:install` | Install and build the browser client in `web/` (its own package and lock file; `--ignore-scripts`) |
-| `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers only; prints a one-time launch link |
+| `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Claude Ask, which stays disabled until every reviewed authorization exists (011A); `--live-timeout-ms` only shortens its limit |
+| `npm run test:live` | Live Claude Ask suite (011A, LV-01 to LV-35): simulated Windows parts and a simulated Claude Code; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-25 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard); not in `test:all` |
-| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
+| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L4 (live mode, simulated Claude) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
@@ -662,8 +663,8 @@ assignment and call budget.
 M1 application rules (006A, `src/app/`): the application never imports
 `src/m0/`, `src/readiness/`, `src/workroot/` or native code, never reads
 the environment and never starts a process or opens a connection (M1-44);
-the coordinator accepts only adapters marked simulated until a production
-adapter is separately authorized (M2). Every state change is a strict human
+the coordinator accepts only simulated adapters, and the real Claude adapter only
+as its separate `live` option (011A). Every state change is a strict human
 command (`commands.ts`). The attempt row and budget charge are committed
 before an adapter is invoked; a result is accepted only before the
 attempt's and the run's absolute deadlines by the coordinator's clock,
@@ -673,6 +674,20 @@ skipped; a reply becomes a message (and later context) only when
 replies stay on the attempt. Simulated integrity evidence never establishes
 real containment; never label it otherwise. Migrations in `schema.ts` are
 append-only. No table may hold credentials or provider configuration.
+
+Live Claude Ask rules (011A, `src/live/`; ADR-009, Proposed): the values in
+`LIVE_AUTHORIZATION` and `APPROVED_EXECUTABLE_IDENTITIES` change only under an
+assignment in which Eric authorizes exactly that; never add an option, variable
+or button that grants or raises anything. Only `src/server/main.ts` may import
+`src/live/`; `LiveHooks` is for tests. The harness starts a provider only under
+the `approved-provider` policy, which needs isolation, Windows containment and
+exact arguments; keep `revalidate` and the identity check directly before the
+dispatch record. The command line is fixed (`arguments.ts`): never `--bare`, a
+fallback model, session continuation or anything from the user's text. Start-up,
+display and preview stay passive. Never open Claude's own files in the home;
+an unknown name blocks and is added to `home-config.ts` only after review. The
+attempt journal is `state\attempts.jsonl`, never the work-root journal, and
+is never repaired. Never run a provider program in the cloud.
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted

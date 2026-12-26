@@ -15,7 +15,7 @@ export interface ApiSession {
   csrf: string;
   instanceId: string;
   userName: string;
-  /** Always true in this version: every provider is a simulation. */
+  /** Simulated mode is always available and is the default; ApiAppState.live describes live mode. */
   simulated: true;
   version: string;
   providers: ApiProvider[];
@@ -49,9 +49,37 @@ export interface ApiRecentRun {
   mode: 'ask' | 'council';
   status: ApiRunStatus;
   createdAt: string;
+  execution: 'simulated' | 'live';
+}
+
+export interface ApiLiveCheck {
+  id: string;
+  label: string;
+  state: 'ok' | 'missing' | 'blocked' | 'not-checked';
+  detail: string;
+}
+
+/** Live Claude Ask (011A). Reading it is passive; only POST /api/live/check runs the checks. */
+export interface ApiLive {
+  /** False when Boardroom was started without --work-root. */
+  configured: boolean;
+  ready: boolean;
+  /** Why a live Ask cannot start now; null when ready. */
+  reason: string | null;
+  checking: boolean;
+  checkedAt: string | null;
+  checks: ApiLiveCheck[];
+  callBudget: number;
+  callsUsed: number | null;
+  /** Fixed instructions sent together with the approved text. */
+  instructions: string;
+  providerTimeoutMs: number;
+  overallTimeoutMs: number;
+  sharedHistoryAllowed: boolean;
 }
 
 export interface ApiAppState {
+  live: ApiLive;
   instanceId: string;
   channels: ApiChannelSummary[];
   recentRuns: ApiRecentRun[];
@@ -90,6 +118,9 @@ export interface ApiAttempt {
   lateResultRejected: boolean;
   dispatchedAt: string;
   settledAt: string | null;
+  /** The provider call behind this attempt has ended (it can end after Stop). */
+  adapterSettled: boolean;
+  reportedModel: string | null;
 }
 
 export interface ApiPlannedTurn {
@@ -104,6 +135,7 @@ export interface ApiRun {
   id: string;
   channelId: string;
   mode: 'ask' | 'council';
+  execution: 'simulated' | 'live';
   askProvider: ApiProviderId | null;
   status: ApiRunStatus;
   statusReason: string | null;
@@ -139,6 +171,8 @@ export type ApiStartPreview =
   | {
       ok: true;
       mode: 'ask' | 'council';
+      execution: 'simulated' | 'live';
+      inputSha256: string;
       provider: ApiProviderId | null;
       attemptLimit: number;
       blockers: { code: string; message: string; runId?: string }[];

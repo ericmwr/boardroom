@@ -5,7 +5,8 @@
  *   1. input bounds            -> rejected_input
  *   2. billing guard           -> blocked_billing
  *   3. executable resolved     -> unavailable
- *   4. M0A execution policy    -> unsupported (only the fake provider may run)
+ *   4. execution policy        -> unsupported (the fake provider, or under
+ *      011A the one approved command, which also needs attempt isolation)
  *   5. registry reservation    -> rejected_duplicate / blocked_unresolved_work /
  *                                 budget_exhausted / run_paused
  *   4b. Windows only (004A): containment available -> unsupported
@@ -32,6 +33,9 @@
  * evidence, and the reply is returned only after a durable 'eligible' entry.
  * Without it (M0A tests and diagnostics) a plain folder is made in workRoot.
  *
+ * Approved provider (011A): directly before dispatch the executable's full
+ * SHA-256 is checked again and the policy's own last check must pass.
+ *
  * There is no retry and no provider switching anywhere in this module.
  */
 import { spawn } from 'node:child_process';
@@ -43,11 +47,13 @@ import { checkBillingGuard } from './billing-guard.ts';
 import { withAttemptTemp } from './child-env.ts';
 import { classifyOutcome, parseOutput } from './output-parse.ts';
 import { DescendantTracker, getIdentity, pidExists, probeStates, terminateTree, type InspectDeps, type TerminateDeps } from './process-tree.ts';
+import { verifyIdentityBeforeExecution } from '../readiness/identity.ts';
 import { excerpt, redact } from './redact.ts';
 import { isDispatchableKind } from './resolve-executable.ts';
 import {
   DEFAULT_LIMITS,
   isUncertainState,
+  type ApprovedProviderPolicy,
   type AttemptResult,
   type ExecutionPolicy,
   type LaunchSpec,
@@ -188,9 +194,22 @@ function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
   return platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
 }
 
+/** The one reviewed command, and nothing near it (011A). Fixed codes, never a path. */
+function approvedProviderProblem(spec: LaunchSpec, policy: ApprovedProviderPolicy, platform: NodeJS.Platform, isolated: boolean): string | null {
+  if (!isolated) return 'provider-needs-attempt-isolation';
+  if (platform !== 'win32') return 'provider-needs-windows-containment';
+  if (policy.provider !== 'claude' || spec.provider !== policy.provider || spec.outputFormat !== policy.provider) return 'provider-not-approved';
+  const exe = spec.executable.absolutePath;
+  if (exe === null || spec.executable.launcherKind !== 'exe' || !samePath(exe, policy.executablePath, platform)) return 'executable-not-approved';
+  if (!/^[0-9a-f]{64}$/.test(policy.sha256)) return 'approved-identity-invalid';
+  if (spec.args.length !== policy.args.length || spec.args.some((a, i) => a !== policy.args[i])) return 'arguments-not-approved';
+  return null;
+}
+
 /**
- * M0A policy: the only process that may be started is the policy's Node
- * runtime running the fake provider script. Returns a refusal reason or null.
+ * Fake-only policy: the only process that may be started is the policy's Node
+ * runtime running the fake provider script. Approved-provider policy: see
+ * approvedProviderProblem. Returns a refusal reason or null.
  */
 export function checkExecutionPolicy(spec: Pick<LaunchSpec, 'executable' | 'args'>, policy: ExecutionPolicy, platform: NodeJS.Platform = process.platform): string | null {
   if (policy.mode !== 'fake-only') return 'unknown execution policy';
@@ -562,8 +581,9 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
   }
   const exe = spec.executable.absolutePath;
 
-  // 4. Execution policy (M0A: fake provider only).
-  const policyRefusal = checkExecutionPolicy(spec, ctx.policy, platform);
+  // 4. Execution policy (the fake provider, or the one approved command).
+  const policy = ctx.policy;
+  const policyRefusal = policy.mode === 'approved-provider' ? approvedProviderProblem(spec, policy, platform, isolated !== null) : checkExecutionPolicy(spec, policy, platform);
   if (policyRefusal !== null) return refuse('unsupported', [policyRefusal]);
 
   // 4b. Windows containment must be available before anything is reserved (004A).
@@ -633,6 +653,13 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     const problem = folder.confirm();
     if (problem !== null) return abandon('unsupported', problem);
   }
+  if (policy.mode === 'approved-provider') {
+    // Nothing is awaited between these checks and the launch.
+    if (!verifyIdentityBeforeExecution(exe, policy.sha256).ok) return abandon('unsupported', 'executable-identity-changed');
+    const problem = policy.revalidate();
+    if (problem !== null) return abandon('unsupported', problem);
+    if (isolated?.stopRequested() === true) return abandon('cancelled', 'stop requested before dispatch');
+  }
 
   // Durable marker: from here on a process may exist (F-003). Recovery treats an
   // attempt with this entry but no PID entry as possibly launched.
@@ -653,7 +680,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     at: nowIso(),
     provider: spec.provider,
     executableBaseName: path.basename(exe),
-    scenario: spec.args[1] ?? null,
+    scenario: policy.mode === 'fake-only' ? (spec.args[1] ?? null) : null,
     launcher: invocation?.launcherBaseName ?? null,
   });
 
@@ -990,6 +1017,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
 
   let outcome: Outcome;
   let replyText: string | undefined;
+  let reportedModels: readonly string[] | undefined;
   let accepted = false;
   if (stopReason !== null) {
     outcome = stopReason;
@@ -999,7 +1027,10 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     outcome = classifyOutcome({ parse: parsed, exitCode, externalSignal: signal, stdoutTruncated: stdout.truncated, stdoutBytes: stdout.total });
     if ((outcome === 'success' || outcome === 'refusal') && (parsed.kind === 'reply' || parsed.kind === 'refusal')) {
       accepted = ctx.registry.acceptResult(spec.runId, attemptId);
-      if (accepted) replyText = parsed.text;
+      if (accepted) {
+        replyText = parsed.text;
+        reportedModels = parsed.models;
+      }
     }
     ctx.registry.close(attemptId, outcome);
   }
@@ -1037,6 +1068,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     endedAt: nowIso(),
     treeTerminated,
     ...(replyText !== undefined ? { replyText } : {}),
+    ...(reportedModels !== undefined ? { reportedModels } : {}),
     cwd,
     diagnostics,
   };
