@@ -69,7 +69,7 @@ export interface ReadinessOptions {
    * token user and never supplies this.
    */
   journalWriterPresence?: () => Promise<Presence>;
-  /** Test hook: approved execution identities (default: the reviewed, empty list). */
+  /** Test hook: approved execution identities (default: the reviewed list). */
   approvedIdentities?: readonly ApprovedExecutableIdentity[];
   /** Test hooks. */
   osRelease?: string;

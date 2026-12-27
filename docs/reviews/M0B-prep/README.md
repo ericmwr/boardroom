@@ -1,6 +1,6 @@
 # M0B preparation: provider readiness reviews and evidence
 
-M0B (live provider verification) is **NOT AUTHORIZED**. These documents
+The M0B echo and cancel launches are **NOT AUTHORIZED**; 011B approved three live Claude Asks. These documents
 cover the offline preparation work only (Assignments 004B to 004B.8,
 pull request #3).
 
@@ -26,6 +26,7 @@ pull request #3).
 | [005B.3F.4C-review-037-record.md](005B.3F.4C-review-037-record.md) | Grok Review 037 (approves the 4C.1 revision and recovery design; full text not supplied) and the Architect's clarifications A-037-01 (sanitization accuracy, W19 coverage) and A-037-02 (W24 evidence precision); dispositions in 005B.3F.4C.2 (documentation only) |
 | [009C-work-root-creation-evidence-record.md](009C-work-root-creation-evidence-record.md) | Creation of the production work root on Eric's PC (Eric-supplied; not inspected by Claude): readiness OK, R6; S4 accepted by the Architect |
 | [010D-native-run-evidence-record.md](010D-native-run-evidence-record.md) | Windows run of the attempt-isolation suite on `728f5f39703f83af` (Eric-supplied; not inspected by Claude): 9 of 9 cases, 48 claims, exit 0; accepted by the Architect |
+| [011B-windows-evidence-record.md](011B-windows-evidence-record.md) | Evidence before the first live question (Eric-supplied; not inspected by Claude): regression run of the attempt suite on `952a6ceaf5473b97`, work root, Claude home, approved program, sign-in |
 | [005B.2-windows-s2-verification-evidence.md](005B.2-windows-s2-verification-evidence.md) | Native Windows run 3 of step S2 (PR #8 at `eed153f`, fingerprint `9421aed0a523fcec`), Architect-supplied and accepted: readiness 282/277/0/5, RW-W01 to RW-W03, RW-W08, RW-W10, RW-W16; S2 technically verified; PR #8 merged by Eric (`5bf58d0`); run 1 and 2 history |
 | [005A proposal, section 15](../../milestones/005A-runtime-working-directory-proposal.md#15-review-record-and-correction-traceability-005a1) | Architect review and Grok Review 015 of the 005A runtime working-directory proposal (PR #5), dispositions and correction traceability (Assignment 005A.1) |
 | [PR-003-review-dispositions.md](PR-003-review-dispositions.md) | Assignment 004B.1 findings F-1 to F-9, the Architect and Grok Review 010 conditions C1 to C9 and F-008 to F-010, and their dispositions in Assignment 004B.2; Grok Reviews 011, 013 and 014 and F-011, F-012, F-B5-1; tracked action TA-1 |

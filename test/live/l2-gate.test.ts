@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { READINESS_VALID_MS } from '../../src/live/gate.ts';
+import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts';
 import { LIVE_AUTHORIZATION, type LiveAuthorization } from '../../src/live/policy.ts';
 import { ANTHROPIC_VALID, probeResult, SDDL_DEFAULT_INHERITED, snapshotTree, withFsRecorder, withProcessRecorder } from '../readiness/helpers.ts';
-import { appOn, askLive, AUTHORIZED, type Bench, liveWorld, type LiveWorld, service, SKIP, startLive } from './support.ts';
+import { appOn, askLive, AUTHORIZED, type Bench, liveWorld, type LiveWorld, NOTHING_AUTHORIZED, service, SKIP, startLive } from './support.ts';
 
 const state = (b: Bench, id: string): string => b.live.gate.status().checks.find((c) => c.id === id)!.state;
 
@@ -23,10 +24,10 @@ async function blocks(w: LiveWorld, id: string, o: Parameters<typeof appOn>[1] =
   await b.close();
 }
 
-test('LV-10 with the repository\'s own authorizations a complete check on a perfect computer still refuses, and leaves no attempt journal', { skip: SKIP }, async () => {
+test('LV-10 with nothing authorized a complete check on a perfect computer still refuses, and leaves no attempt journal', { skip: SKIP }, async () => {
   const w = await liveWorld('unauthorized');
   const before = snapshotTree(w.x.w.root);
-  await blocks(w, 'budget', { hooks: { authorization: LIVE_AUTHORIZATION, approvedIdentities: [] } });
+  await blocks(w, 'budget', { hooks: { authorization: NOTHING_AUTHORIZED, approvedIdentities: [] } });
   assert.deepEqual(snapshotTree(w.x.w.root), before, 'nothing on the computer changed');
 });
 
@@ -173,4 +174,32 @@ test('LV-18 the call budget counts launches across restarts, also when the journ
   await again.close();
   await a.close();
   assert.equal(w.launches().length, 1);
+});
+
+test('LV-41 the repository\'s own budget: three launches over all time, across restarts and databases, then refused (011B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('repository-budget');
+  w.plan.scenario = 'custom';
+  w.plan.over = { modelUsage: { [LIVE_AUTHORIZATION.model!]: { inputTokens: 1, outputTokens: 1 } } };
+  const own = { hooks: { authorization: LIVE_AUTHORIZATION } };
+  for (let used = 0; used < 3; used++) {
+    const b = appOn(w, own); // a new start with a new, empty database: only the attempt journal remembers
+    await b.live.check();
+    assert.equal(b.live.view().callsUsed, used);
+    assert.equal((await askLive(b)).run.status, 'completed');
+    await b.close();
+  }
+  const last = appOn(w, own);
+  await last.live.check();
+  assert.match(last.live.view().reason!, /All 3 authorized call\(s\) are used/);
+  const refused = startLive(last);
+  assert.equal(refused.ok === false && refused.code, 'live_not_ready');
+  await last.close();
+  assert.equal(w.launches().length, 3);
+  for (const l of w.launches()) assert.equal(l.args[l.args.indexOf('--model') + 1], 'claude-sonnet-4-6');
+});
+
+test('LV-42 with the repository\'s own approvals any other Claude executable is blocked (011B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('repository-identity');
+  await blocks(w, 'executable', { hooks: { authorization: LIVE_AUTHORIZATION, approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES } });
+  assert.equal(fs.existsSync(w.journal), false);
 });

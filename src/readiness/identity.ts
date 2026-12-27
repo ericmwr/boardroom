@@ -26,11 +26,14 @@ export const IDENTITY_PREFIX_LENGTH = 16;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /**
- * Approved execution identities. Deliberately empty: no assignment has
- * approved running any provider executable. Adding an entry requires a
- * reviewed change under a separately authorized assignment (F-010).
+ * Approved execution identities. Adding, replacing or removing an entry
+ * requires a reviewed change under a separately authorized assignment (F-010).
+ * Every other executable, an updated Claude Code included, stays blocked.
  */
-export const APPROVED_EXECUTABLE_IDENTITIES: readonly ApprovedExecutableIdentity[] = [];
+export const APPROVED_EXECUTABLE_IDENTITIES: readonly ApprovedExecutableIdentity[] = [
+  // Inspected by the Architect on Eric's PC: Authenticode Valid.
+  { provider: 'claude', sha256: '345996b4bdbae21d817f750fae2f34cbf8d81224a5444c78136091d121beb298', publisher: 'Anthropic, PBC', version: '2.1.322.0', approvedIn: '011B' },
+];
 
 function identity(status: ExecutableIdentity['status'], reason: string, extra: Partial<ExecutableIdentity> = {}): ExecutableIdentity {
   return { status, sha256: null, sha256Prefix: null, sizeBytes: null, modifiedMs: null, reason, ...extra };

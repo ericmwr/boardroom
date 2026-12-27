@@ -1,5 +1,8 @@
 # Remaining Windows steps before the first live question
 
+> **Status (011B):** sitting 1 is done and accepted, and the code change is [011B](011B-first-live-ask-enablement.md).
+> For sitting 2 use section 3 of that record.
+
 **Proposal for review. Nothing here is authorized.** Two sittings on Eric's PC, with one small
 reviewed code change between them. Not repeated: S3, the work root (009C), Claude's home (010C).
 

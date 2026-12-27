@@ -16,9 +16,12 @@ import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts'
 import { fakeSpec } from '../m0a/helpers.ts';
 import { buildHomes, REPO_ROOT, tempDir } from '../readiness/helpers.ts';
 
-test('LV-01 the repository authorizes nothing: zero calls, no isolation record, no sign-in, no model, no approved executable', () => {
-  assert.deepEqual({ ...LIVE_AUTHORIZATION }, { callBudget: 0, nativeIsolationRecord: null, signInConfirmed: false, model: null });
-  assert.equal(APPROVED_EXECUTABLE_IDENTITIES.length, 0);
+test('LV-01 the repository authorizes exactly what Eric approved in 011B: three calls, one model, one Claude executable, an existing evidence record', () => {
+  assert.deepEqual({ ...LIVE_AUTHORIZATION }, { callBudget: 3, nativeIsolationRecord: 'docs/reviews/M0B-prep/011B-windows-evidence-record.md, run 20261227T004030-649Z', signInConfirmed: true, model: 'claude-sonnet-4-6' });
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES, [{ provider: 'claude', sha256: '345996B4BDBAE21D817F750FAE2F34CBF8D81224A5444C78136091D121BEB298'.toLowerCase(), publisher: 'Anthropic, PBC', version: '2.1.322.0', approvedIn: '011B' }]);
+  const [record, run] = LIVE_AUTHORIZATION.nativeIsolationRecord!.split(', run ');
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, record!), 'utf8').includes(run!), 'the named record contains the named run');
+  assert.equal(claudeArguments(LIVE_AUTHORIZATION.model!)[claudeArguments(LIVE_AUTHORIZATION.model!).indexOf('--model') + 1], 'claude-sonnet-4-6');
 });
 
 test('LV-02 the policy is 120 seconds for Claude Code, bounded overall, without history; options can only shorten it', () => {
