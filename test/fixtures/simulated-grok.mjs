@@ -34,6 +34,11 @@ const scenarios = {
   'own-files': () => { // Grok Build maintains its own state (E-9, 013A)
     for (const f of ['auth.json', 'auth.json.lock', 'version.json', 'active_sessions.json']) fs.writeFileSync(path.join(home, f), 'synthetic');
     for (const d of ['sessions', 'logs']) fs.mkdirSync(path.join(home, d), { recursive: true });
+    // Its start marks the unpacked copy as used and fills Node's compile cache (013A.2).
+    const runtime = path.join(home, 'runtime');
+    for (const n of fs.readdirSync(runtime).filter((x) => x.startsWith('.'))) fs.utimesSync(path.join(runtime, n), new Date(), new Date());
+    fs.mkdirSync(path.join(runtime, '5e'.repeat(32), 'node-compile-cache'), { recursive: true });
+    fs.writeFileSync(path.join(runtime, '5e'.repeat(32), 'node-compile-cache', 'x'), 'synthetic');
     print(good());
   },
   'adds-configuration': () => {
@@ -45,7 +50,7 @@ const scenarios = {
     print(good());
   },
   'changes-parts': () => {
-    fs.appendFileSync(path.join(home, 'runtime', 'synthetic', 'node', 'bin', 'node.exe'), 'x');
+    fs.appendFileSync(path.join(home, 'runtime', '5e'.repeat(32), 'node', 'bin', 'node.exe'), 'x');
     print(good());
   },
   'hard-link': () => { // a file with a second name is never removed (010B, class B4)

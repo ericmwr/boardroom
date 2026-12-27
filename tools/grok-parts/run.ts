@@ -5,7 +5,7 @@
  *
  * For the time between the unpacking and the first sign-in: hashes the installed
  * grok.exe and compares every file in the dedicated Grok folder with the
- * reviewed checksum list, through the same `programPartsProblem` that guards
+ * reviewed checksum list and layout, through the same `programPartsProblem` that guards
  * every launch. It takes no options, starts no program, writes nothing, opens
  * no other file of the Grok folder and authorizes nothing. Its output is one
  * fixed sentence and never a path.
@@ -17,12 +17,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { programPartsProblem, programPartsText } from '../../src/live/program-parts.ts';
+import { programPartsProblem, programPartsText, type ReviewedParts } from '../../src/live/program-parts.ts';
 
 export interface GrokPartsDeps {
   env: Readonly<Record<string, string | undefined>>;
   /** Test only: synthetic programs. The command's own entry point never supplies it. */
-  reviewed?: Readonly<Record<string, string>>;
+  reviewed?: Readonly<Record<string, ReviewedParts>>;
 }
 
 /** Everything the command says, without a path or a system message. */

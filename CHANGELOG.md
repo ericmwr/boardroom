@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 013A.2: real layout of Grok's unpacked programs (from `376133a`)
+
+- `grok:parts`, readiness and the launch checks accept the layout seen on Eric's PC: the folder named after the pinned archive hash, one empty lock
+  file, one empty host marker, and Grok's own list `.unpacked`, each validated. All 670 files are still compared by SHA-256.
+- New reasons `parts-layout` and `parts-record`. Everything unexpected is still refused. LV-87, LV-88.
+- Windows procedure: a short read-only check; folder and unpacking marked as done; the sign-in step sets Grok's folder in every new window.
+- Zero provider calls; Grok stays disabled; no new dependency or native change.
+
 ### Assignment 013A.1: corrections from Architect Review 054 (PR #42)
 
 - **A-054-01:** a Grok answer counts only when the answer line **and** the result both say `end_turn`. A refusal, a

@@ -13,7 +13,7 @@ import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts'
 import { ATTEMPTS } from '../attempts/support.ts';
 import { probeResult, snapshotTree, tempDir } from '../readiness/helpers.ts';
 import { channel, cmd, get, post, rid, startApp } from '../web/helpers.ts';
-import { appOn, askLive, AUTHORIZED, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, GROK_MODEL, liveWorld, type LiveWorld, MODEL, outcome, service, SKIP, startLive } from './support.ts';
+import { appOn, askLive, AUTHORIZED, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, GROK_MODEL, liveWorld, type LiveWorld, MODEL, outcome, PARTS_HOST, partsRoot, recordParts, service, SKIP, startLive } from './support.ts';
 
 const ALL = { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_AUTHORIZED } };
 const THREE = { codex: 'home', grok: 'parts' } as const;
@@ -135,11 +135,17 @@ test('LV-77 unapproved or unsigned Grok, unpacked programs, billing names, Curso
   w.grokAnswer.value = { ...good, signerSubject: 'CN="OpenAI OpCo, LLC", O="OpenAI OpCo, LLC"' };
   await blocks(w, 'executable');
   w.grokAnswer.value = good;
-  const part = path.join(w.grokHome, 'runtime', 'synthetic', 'host-dist', 'bin', 'host.cjs');
+  const part = path.join(partsRoot(w.grokHome), 'host-dist', 'bin', 'host.cjs');
   const content = fs.readFileSync(part);
   fs.appendFileSync(part, 'x');
   await blocks(w, 'executable', ALL, /differ from the reviewed version/);
   fs.writeFileSync(part, content);
+  await blocks(w, 'executable', ALL, /own list of them does not fit/);
+  recordParts(w.grokHome);
+  const second = path.join(w.grokHome, 'runtime', PARTS_HOST.replace('SYNTHETIC-PC', 'OTHER-PC'));
+  fs.writeFileSync(second, '');
+  await blocks(w, 'executable', ALL, /something else than the one reviewed copy/);
+  fs.unlinkSync(second);
   const env = w.x.w.env;
   const others = async (ready: boolean[]): Promise<void> => {
     const b = appOn(w, ALL);
@@ -278,7 +284,7 @@ test('LV-82 a Grok program or part replaced after the check is never started', {
     const w = await liveWorld(`gk-replaced-${what}`, { grok: 'parts' });
     const b = appOn(w, ALL);
     await b.live.grok.check();
-    fs.appendFileSync(what === 'program' ? w.grokExe : path.join(w.grokHome, 'runtime', 'synthetic', 'node', 'bin', 'node.exe'), 'changed');
+    fs.appendFileSync(what === 'program' ? w.grokExe : path.join(partsRoot(w.grokHome), 'node', 'bin', 'node.exe'), 'changed');
     const r = startLive(b, 'q', GROK);
     assert.ok(r.ok);
     await b.coord.quiesce();

@@ -137,7 +137,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run boardroom:install` | Install and build the browser client in `web/` (its own package and lock file; `--ignore-scripts`) |
 | `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Ask for Claude, Codex and Grok, each off until every check of its own passes (011A, 011B, 012A, 013A); `--live-timeout-ms` only shortens its limit |
 | `npm run grok:parts` | Read-only check of every program Grok unpacked, for use before the first sign-in (013A.1): the launch rule `programPartsProblem`, no options, one RESULT line without a path; starts, writes and authorizes nothing |
-| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, LV-01 to LV-86): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
+| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, LV-01 to LV-88): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-25 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard); not in `test:all` |
 | `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L11 (live mode, simulated Claude, Codex and Grok; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
@@ -713,7 +713,10 @@ Third live provider (013A; ADR-011, Proposed): `GROK_LIVE_AUTHORIZATION` and a G
 `APPROVED_EXECUTABLE_IDENTITIES` change only under an assignment in which Eric authorizes exactly that. `grok.exe`
 unpacks about 670 further program files, so its identity is never enough: keep `programPartsProblem` at readiness,
 directly before dispatch and after the attempt, keep `GROK_AGENT_HOST_RUNTIME_DIR` fixed to `<home>/runtime`, and add
-a new version to `REVIEWED_PROGRAM_PARTS` only after a review of that version. The question goes through standard input;
+a new version to `REVIEWED_PROGRAM_PARTS` only after a review of that version (archive and checksum-list hash). The folder holds exactly the archive's folder, its
+empty lock and one empty host marker (013A.2); `.unpacked` holds times of that PC: compare it with the files, never pin or
+trust it instead of the hashes. Never widen these names, and never report or commit a host marker (computer name and
+machine id). The question goes through standard input;
 `-p` stays the last argument. A live Grok reply needs `grok-live` (`parseGrokLive`): never accept an offered acting
 tool, a connector, a sign-in other than `oauth` or another model. The answer line and the result must both report
 `end_turn` (A-054-01): never decide from one of them, never fill in a missing value. Besides `src/server/main.ts`, only

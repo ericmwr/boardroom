@@ -2,7 +2,7 @@
 
 - **Base:** `main` at `524e7f6f102cbc63c7fefda47c8a3aa38b5ea89d`, fingerprint `30c7eda788f5d1f1` (338 files), both
   recomputed and as named in the assignment. **Branch:** `claude/project-thread-8zfy6g`
-- **Source fingerprint:** `ff4487b7356075ca` (344 files), after the corrections of 013A.1 (section 12)
+- **Source fingerprint:** `ff4487b7356075ca` (344 files) as merged in PR #42 (`376133a`); `7f5a09d507331db8` (344 files) after 013A.2 (section 13)
 - **Zero provider calls. No provider program was started.** Cloud only, simulated Grok, Codex and Claude.
 - **Grok is off.** Execution approval: none. Sign-in: not confirmed. Model: unset. Budget: 0.
 - Related: [ADR-011](../decisions/ADR-011-grok-subscription-use.md) (D8 for Grok, Proposed),
@@ -254,3 +254,68 @@ procedure uses it in step 10, before the sign-in, and again in step 13, after it
 
 New: `tools/grok-parts/run.ts`. Changed: `src/m0/output-parse.ts`, `package.json` (one command), three test files,
 documents. No new dependency, no database, home, launcher or approval change. Version labels stay at 013A.
+
+## 13. 013A.2: the real layout of the unpacked programs
+
+Base: `main` at `376133aa74e50bc09d10af19919a580397f5d641`. Fingerprint: `7f5a09d507331db8` (344 files). **Zero provider calls; no
+Grok program was started.** The Architect inspected the real folder: all 670 files match, but `grok:parts` said
+`parts-changed`, because the check expected the simulated layout: no marker files, any folder name.
+
+### What the additional files are
+
+The published `grok.exe` (same SHA-256) was downloaded again, its archive extracted, and its machine code read.
+Nothing was executed.
+
+| Object | Purpose | Kind |
+|---|---|---|
+| Folder `a559578b…b5401` | Its name is the SHA-256 of the archive inside `grok.exe`. Recomputed: identical | Fact |
+| `.lock-<folder>` | Empty. Grok holds it while a copy is unpacked, used or removed | Fact (program code) |
+| `.host-<folder>@windows@<computer name>@@<machine id>` | Empty. Its time records when this computer last used the copy; needed to remove old copies. The last part is Windows' own `MachineGuid`: **a personal identifier** | Fact (program code) |
+| `.unpacked` | One line per file: size, time in nanoseconds, name. Written after Grok checked all files. While it fits, Grok does not check or unpack them again | Fact (program code) |
+
+**Is `.unpacked` stable?** No. It holds the times of that unpacking, so its hash differs on every computer and after every
+unpacking; it was **not** pinned. Its size is predictable: a list built here for the 670 real files has exactly
+58,886 bytes, as on Eric's PC. **Does it influence execution?** It is never run and names no program. It only decides
+whether Grok trusts the files that are there, so Boardroom never relies on it: it hashes every file itself.
+
+### The corrected check
+
+| Rule | Result if broken |
+|---|---|
+| Exactly three entries: the folder named after the reviewed archive, its lock, one host marker | `parts-layout` |
+| Lock and host marker: plain, empty, one name, the same folder name inside; computer name and machine id only in their exact form | `parts-layout` |
+| Checksum list hash, all 670 files by SHA-256, no other file, no link, `.unpacked` plain and at most 1 MB (unchanged rules) | `parts-changed` |
+| `.unpacked` names exactly the 670 files, each once, with its present size and time | `parts-record` |
+
+The archive hash is now pinned beside the checksum list. This is stricter than before: any folder name was accepted.
+The three codes show what failed; no message contains a path, computer name or machine id. Only the times of
+the two marker files are ignored, because every use changes them.
+
+**Tests:** LV-87 (layout, 37 refusals), LV-88 (Grok's list, 20 refusals), LV-69, LV-75, LV-77 and LV-86 extended, all
+with synthetic names. In addition, not part of the suite: the 670 real files, extracted here with synthetic marker files, pass.
+**Not seen:** the corrected check on Eric's PC.
+
+### Further incompatibilities to expect
+
+| # | What | Effect | Answer |
+|---|---|---|---|
+| G-12 | The sign-in step assumed the window of the unpacking. In a new window Grok would use the **personal** folder | Sign-in in the wrong place | Corrected: step 11 sets both names and checks first |
+| G-13 | Grok's own window (step 12, older SuperGrok only) may save a setting, or create `worktrees`, `trace-exports` or another unreviewed name | Readiness blocks Grok | Step 13 lists the names; a reviewed name is added in the next pull request |
+| G-14 | Renaming the PC or a new Windows installation adds a second host marker | `parts-layout` | Needs a review; delete nothing |
+| G-15 | Copying or restoring the folder changes the file times | `parts-record`; Grok would unpack again | Do not copy or restore it |
+| G-16 | Some unpacked paths are likely longer than 260 characters | Explorer or PowerShell may not show them | Boardroom's check reads them through Node.js, which supports them |
+
+### What needs Windows
+
+Only the [short check](013A-windows-grok-procedure.md#short-check-after-the-merge-of-013a2-reads-only): one read-only command.
+No new folder, unpacking, S3 or 010D run: folder creation, attempt folders, launcher and process code are unchanged.
+
+### Tests
+
+| Suite | Passed / failed / skipped |
+|---|---|
+| `npm run typecheck` | clean |
+| `npm test`, `npm run test:readiness` | 195 / 0 / 1, 432 / 0 / 6 |
+| `npm run test:s3`, `npm run test:ci`, `npm run test:attempts` | 1055 / 0 / 3, 14 / 0 / 0, 132 / 0 / 0 |
+| `npm run test:app`, `npm run test:web` | 35 / 0 / 0, 25 / 0 / 0 |
+| `npm run test:live`, `npm run test:e2e` | 133 / 0 / 0, 18 / 0 / 0 |

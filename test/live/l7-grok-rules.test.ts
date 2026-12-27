@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { GROK_DENIED, GROK_INSTRUCTIONS, GROK_TOOLS_OFF, grokArguments, grokModelProblem } from '../../src/live/grok-arguments.ts';
 import { classifyHomeEntry, homeConfigProblem } from '../../src/live/home-config.ts';
 import { CODEX_LIVE_AUTHORIZATION, GROK_LIVE_AUTHORIZATION, GROK_MODEL_NAME, LIVE_AUTHORIZATION, LIVE_POLICY } from '../../src/live/policy.ts';
-import { programPartsProblem, programPartsText, REVIEWED_PROGRAM_PARTS } from '../../src/live/program-parts.ts';
+import { programPartsProblem, programPartsText, REVIEWED_PROGRAM_PARTS, type ReviewedParts } from '../../src/live/program-parts.ts';
 import { checkBillingGuard } from '../../src/m0/billing-guard.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
 import { classifyOutcome, grokSaysNotSignedIn, parseGrokLive } from '../../src/m0/output-parse.ts';
@@ -15,14 +15,14 @@ import { buildWindowsCommandLine, parseWindowsCommandLine } from '../../src/m0/w
 import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts';
 import { buildHomes, REPO_ROOT, tempDir } from '../readiness/helpers.ts';
 import { checkGrokParts } from '../../tools/grok-parts/run.ts';
-import { GROK_MODEL, unpackParts } from './support.ts';
+import { GROK_MODEL, PARTS_ARCHIVE, PARTS_HOST, partsRoot, recordParts, unpackParts } from './support.ts';
 
 test('LV-66 the repository authorizes nothing for Grok; the values for Claude and Codex are the ones Eric approved (013A)', () => {
   assert.deepEqual({ ...GROK_LIVE_AUTHORIZATION }, { callBudget: 0, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: false, model: null });
   assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'codex'], 'no Grok program is approved');
   assert.deepEqual([LIVE_AUTHORIZATION.callBudget, LIVE_AUTHORIZATION.signInConfirmed, CODEX_LIVE_AUTHORIZATION.callBudget, CODEX_LIVE_AUTHORIZATION.signInConfirmed], [3, true, 3, true]);
   assert.deepEqual([LIVE_POLICY.providerTimeoutMs, LIVE_POLICY.overallTimeoutMs, LIVE_POLICY.sharedHistoryAllowed], [120_000, 360_000, false]);
-  assert.deepEqual(REVIEWED_PROGRAM_PARTS, { [('A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3').toLowerCase()]: '0bbbb6b6693fcdaa8cfdc160b9edc2b9bbeea97af08c6b06da482de00541c117' }, 'the checksum list of the program Eric installed; not an approval to run it');
+  assert.deepEqual(REVIEWED_PROGRAM_PARTS, { [('A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3').toLowerCase()]: { archive: 'a559578bd459b3b9c26e9126eeabe055512abef32f1bb035c0284c4dfa1b5401', checksums: '0bbbb6b6693fcdaa8cfdc160b9edc2b9bbeea97af08c6b06da482de00541c117' } }, 'the archive and checksum list of the program Eric installed; not an approval to run it');
 });
 
 test('LV-67 Grok arguments: fixed, one turn, low effort, every acting tool off and denied, no update, no question text, no bypass', () => {
@@ -79,9 +79,9 @@ test('LV-68 dedicated Grok home: its own files are accepted by exact name and ne
 });
 
 test('LV-69 unpacked programs: only the complete, unchanged and unlinked reviewed set passes; nothing is written', () => {
-  const make = (): { home: string; root: string; reviewed: Record<string, string> } => {
+  const make = (): { home: string; root: string; reviewed: Record<string, ReviewedParts> } => {
     const home = tempDir('live-grok-parts');
-    return { home, root: path.join(home, 'runtime', 'synthetic'), reviewed: { exe: unpackParts(home) } };
+    return { home, root: partsRoot(home), reviewed: { exe: unpackParts(home) } };
   };
   const ok = make();
   assert.equal(programPartsProblem('grok', 'exe', ok.home, ok.reviewed), null);
@@ -100,9 +100,9 @@ test('LV-69 unpacked programs: only the complete, unchanged and unlinked reviewe
     ['cache elsewhere', (r) => { fs.mkdirSync(path.join(r, 'node', 'node-compile-cache')); fs.writeFileSync(path.join(r, 'node', 'node-compile-cache', 'x'), ''); }],
     ['list changed', (r) => fs.appendFileSync(path.join(r, 'SHA256SUMS'), '\n')],
     ['list removed', (r) => fs.unlinkSync(path.join(r, 'SHA256SUMS'))],
-    ['linked', (r) => { fs.renameSync(node(r), `${r}.exe`); fs.symlinkSync(`${r}.exe`, node(r)); }],
+    ['linked', (r) => { const aside = path.join(path.dirname(path.dirname(r)), 'aside'); fs.renameSync(node(r), aside); fs.symlinkSync(aside, node(r)); }],
     ['hard link', (r) => fs.linkSync(node(r), path.join(path.dirname(path.dirname(r)), 'second'))],
-    ['second set', (r) => fs.mkdirSync(path.join(path.dirname(r), 'other'))],
+    ['second name of the list', (r) => fs.linkSync(path.join(r, 'SHA256SUMS'), path.join(path.dirname(path.dirname(r)), 'second-list'))],
   ] as [string, (r: string) => void][]) {
     const w = make();
     change(w.root);
@@ -220,7 +220,7 @@ test('LV-85 Grok output: the answer and the result must both say how it ended, a
 });
 
 test('LV-86 grok:parts: the read-only check before the sign-in uses the launch rule, names no path and changes nothing (A-054-03)', (t) => {
-  const make = (unpacked = true): { env: Record<string, string>; root: string; home: string; reviewed: Record<string, string>; all: () => string[] } => {
+  const make = (unpacked = true): { env: Record<string, string>; root: string; home: string; reviewed: Record<string, ReviewedParts>; all: () => string[] } => {
     const base = tempDir('live-grok-cmd');
     const env = { USERPROFILE: path.join(base, 'user'), LOCALAPPDATA: path.join(base, 'local') };
     const bin = path.join(env.USERPROFILE, '.grok', 'bin');
@@ -229,9 +229,9 @@ test('LV-86 grok:parts: the read-only check before the sign-in uses the launch r
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(path.join(bin, 'grok.exe'), 'synthetic grok');
     fs.writeFileSync(path.join(home, 'auth.json'), 'SENTINEL');
-    const sums = unpacked ? unpackParts(home) : '0'.repeat(64);
+    const sums = unpacked ? unpackParts(home) : { archive: PARTS_ARCHIVE, checksums: '0'.repeat(64) };
     const all = (): string[] => (fs.readdirSync(base, { recursive: true }) as string[]).sort().map((f) => `${f} ${fs.statSync(path.join(base, f)).mtimeMs}`);
-    return { env, home, root: path.join(home, 'runtime', 'synthetic'), reviewed: { [createHash('sha256').update('synthetic grok').digest('hex')]: sums }, all };
+    return { env, home, root: partsRoot(home), reviewed: { [createHash('sha256').update('synthetic grok').digest('hex')]: sums }, all };
   };
   const ok = make();
   const before = ok.all();
@@ -247,10 +247,16 @@ test('LV-86 grok:parts: the read-only check before the sign-in uses the launch r
 
   const changed = make();
   fs.appendFileSync(path.join(changed.root, 'node', 'bin', 'node.exe'), 'x');
+  const layout = make();
+  fs.writeFileSync(path.join(layout.home, 'runtime', PARTS_HOST.replace('SYNTHETIC-PC', 'OTHER-PC')), '');
+  const record = make();
+  fs.utimesSync(path.join(record.root, 'node', 'bin', 'node.exe'), 1, 1);
   const noProgram = make();
   fs.unlinkSync(path.join(noProgram.env.USERPROFILE!, '.grok', 'bin', 'grok.exe'));
   for (const [what, w, text] of [
     ['changed', changed, programPartsText('parts-changed')],
+    ['another layout', layout, programPartsText('parts-layout')],
+    ['another record', record, programPartsText('parts-record')],
     ['not unpacked', make(false), programPartsText('parts-missing')],
     ['another program', { ...make(), reviewed: undefined }, programPartsText('parts-unknown-program')],
     ['no program', noProgram, 'was not found or could not be read'],
@@ -260,7 +266,7 @@ test('LV-86 grok:parts: the read-only check before the sign-in uses the launch r
     const r = checkGrokParts({ env: w.env, ...('reviewed' in w && w.reviewed !== undefined ? { reviewed: w.reviewed } : {}) });
     assert.equal(r.code, 3, what);
     assert.ok(r.text.startsWith('RESULT: REFUSED. ') && r.text.endsWith(' Do not sign in.') && r.text.includes(text), `${what}: ${r.text}`);
-    assert.doesNotMatch(r.text, /[\\/]|live-grok-cmd/, 'no path');
+    assert.doesNotMatch(r.text, /[\\/]|live-grok-cmd|SYNTHETIC|OTHER|4444|5e5e/, 'no path, computer name or machine id');
   }
 
   // Outside the application start, this command alone reaches src/live, and only for the one rule.
@@ -270,4 +276,102 @@ test('LV-86 grok:parts: the read-only check before the sign-in uses the launch r
   const source = fs.readFileSync(path.join(tools, 'grok-parts', 'run.ts'), 'utf8');
   assert.deepEqual([...source.matchAll(/from '([^']+)'/g)].map((m) => m[1]), ['node:crypto', 'node:fs', 'node:path', 'node:url', '../../src/live/program-parts.ts']);
   assert.deepEqual([...new Set([...source.matchAll(/\bfs\.(\w+)/g)].map((m) => m[1]))], ['readFileSync']);
+});
+
+test('LV-87 the real layout of the unpacked programs: the one named folder and its two empty marker files, nothing else (013A.2)', () => {
+  const make = (): { home: string; runtime: string; root: string; reviewed: Record<string, ReviewedParts> } => {
+    const home = tempDir('live-grok-layout');
+    return { home, runtime: path.join(home, 'runtime'), root: partsRoot(home), reviewed: { exe: unpackParts(home) } };
+  };
+  const judge = (w: ReturnType<typeof make>): string | null => programPartsProblem('grok', 'exe', w.home, w.reviewed);
+  const LOCK = `.lock-${PARTS_ARCHIVE}`;
+  const ID = '00000000-1111-2222-3333-444444444444';
+
+  const ok = make();
+  assert.deepEqual(fs.readdirSync(ok.runtime).sort(), [PARTS_ARCHIVE, LOCK, PARTS_HOST].sort());
+  const before = (fs.readdirSync(ok.home, { recursive: true }) as string[]).sort().map((f) => `${f} ${fs.lstatSync(path.join(ok.home, f)).mtimeMs}`);
+  assert.equal(judge(ok), null);
+  assert.deepEqual((fs.readdirSync(ok.home, { recursive: true }) as string[]).sort().map((f) => `${f} ${fs.lstatSync(path.join(ok.home, f)).mtimeMs}`), before, 'nothing was written');
+  for (const n of [LOCK, PARTS_HOST]) fs.utimesSync(path.join(ok.runtime, n), 1, 1);
+  assert.equal(judge(ok), null, 'the times of the two marker files change with every use');
+  for (const pc of ['a', 'X'.repeat(64)]) {
+    const w = make();
+    fs.renameSync(path.join(w.runtime, PARTS_HOST), path.join(w.runtime, `.host-${PARTS_ARCHIVE}@windows@${pc}@@${ID.toUpperCase()}`));
+    assert.equal(judge(w), null, 'any computer');
+  }
+
+  const add = (name: string) => (w: ReturnType<typeof make>): void => fs.writeFileSync(path.join(w.runtime, name), '');
+  const rename = (from: string, to: string) => (w: ReturnType<typeof make>): void => fs.renameSync(path.join(w.runtime, from), path.join(w.runtime, to));
+  const other = 'ab'.repeat(32);
+  const layout: [string, (w: ReturnType<typeof make>) => void][] = [
+    ['unknown file', add('x')],
+    ['unknown hidden file', add('.x')],
+    ['second folder', (w) => fs.mkdirSync(path.join(w.runtime, other))],
+    ['folder of another archive', rename(PARTS_ARCHIVE, other)],
+    ['folder in capitals', rename(PARTS_ARCHIVE, PARTS_ARCHIVE.toUpperCase())],
+    ['second host', add(PARTS_HOST.replace('SYNTHETIC-PC', 'OTHER-PC'))],
+    ['second lock', add(`.lock-${other}`)],
+    ['unlocked copy', add(`.unlocked-${PARTS_ARCHIVE}`)],
+    ['unfinished copy', (w) => fs.mkdirSync(path.join(w.runtime, `.staging-${PARTS_ARCHIVE}-1`))],
+    ['no lock', (w) => fs.unlinkSync(path.join(w.runtime, LOCK))],
+    ['no host', (w) => fs.unlinkSync(path.join(w.runtime, PARTS_HOST))],
+    ['lock of another archive', rename(LOCK, `.lock-${other}`)],
+    ['host of another archive', rename(PARTS_HOST, PARTS_HOST.replace(PARTS_ARCHIVE, other))],
+    ['lock with a suffix', rename(LOCK, `${LOCK}.exe`)],
+    ...[`@linux@PC@@${ID}`, `@windows@@@${ID}`, `@windows@PC@${ID}`, `@windows@PC@x@${ID}`, `@windows@P C@@${ID}`, `@windows@P.C@@${ID}`, `@windows@${'X'.repeat(65)}@@${ID}`, '@windows@PC@@', `@windows@PC@@${ID}.exe`, `@windows@PC@@${ID.replaceAll('-', '')}`, `@windows@PC@@${ID.replace('4', 'g')}`, `@windows@PC@@${ID}\n`, ''].map((x): [string, (w: ReturnType<typeof make>) => void] => [`host name ${JSON.stringify(x)}`, rename(PARTS_HOST, `.host-${PARTS_ARCHIVE}${x}`)]),
+    ...[LOCK, PARTS_HOST].flatMap((n): [string, (w: ReturnType<typeof make>) => void][] => [
+      ['not empty', (w) => fs.writeFileSync(path.join(w.runtime, n), 'x')],
+      ['a folder', (w) => { fs.unlinkSync(path.join(w.runtime, n)); fs.mkdirSync(path.join(w.runtime, n)); }],
+      ['a link', (w) => { fs.renameSync(path.join(w.runtime, n), path.join(w.home, 'aside')); fs.symlinkSync(path.join(w.home, 'aside'), path.join(w.runtime, n)); }],
+      ['a second name', (w) => fs.linkSync(path.join(w.runtime, n), path.join(w.home, 'aside'))],
+    ]),
+    ['programs behind a link', (w) => { fs.renameSync(w.root, path.join(w.home, 'aside')); fs.symlinkSync(path.join(w.home, 'aside'), w.root); }],
+    ['everything behind a link', (w) => { fs.renameSync(w.runtime, path.join(w.home, 'aside')); fs.symlinkSync(path.join(w.home, 'aside'), w.runtime); }],
+  ];
+  for (const [what, change] of layout) {
+    const w = make();
+    change(w);
+    assert.equal(judge(w), 'parts-layout', what);
+  }
+});
+
+test("LV-88 Grok's own list of its files: exactly the reviewed names with their present size and time; it never replaces the hashes (013A.2)", () => {
+  const make = (): { home: string; root: string; record: string; reviewed: Record<string, ReviewedParts> } => {
+    const home = tempDir('live-grok-record');
+    return { home, root: partsRoot(home), record: path.join(partsRoot(home), '.unpacked'), reviewed: { exe: unpackParts(home) } };
+  };
+  const judge = (w: ReturnType<typeof make>): string | null => programPartsProblem('grok', 'exe', w.home, w.reviewed);
+  const edit = (f: (s: string) => string) => (w: ReturnType<typeof make>): void => fs.writeFileSync(w.record, f(fs.readFileSync(w.record, 'utf8')));
+  for (const [what, change] of [
+    ['empty', edit(() => '')],
+    ['cut off', edit((s) => s.slice(0, -1))],
+    ['a file missing', edit((s) => s.slice(s.indexOf('\n') + 1))],
+    ['a file twice', edit((s) => s + s.slice(0, s.indexOf('\n') + 1))],
+    ['an unknown file', edit((s) => `${s}1 1 x\n`)],
+    ['the list itself', edit((s) => `${s}1 1 SHA256SUMS\n`)],
+    ['a path outside', edit((s) => s.replace('host-dist/', '../host-dist/'))],
+    ['Windows separators', edit((s) => s.replaceAll('/', '\\'))],
+    ['Windows line ends', edit((s) => s.replaceAll('\n', '\r\n'))],
+    ['an empty line', edit((s) => `${s}\n`)],
+    ['another size', edit((s) => s.replace(/^\d+/, '1'))],
+    ['another time', edit((s) => s.replace(/^(\d+) \d+/, '$1 1700000000000000000'))],
+    ['no time', edit((s) => s.replace(/^(\d+) \d+/, '$1'))],
+    ['a leading zero', edit((s) => `0${s}`)],
+    ['a touched program', (w) => fs.utimesSync(path.join(w.root, 'node', 'bin', 'node.exe'), 1, 1)],
+  ] as [string, (w: ReturnType<typeof make>) => void][]) {
+    const w = make();
+    change(w);
+    assert.equal(judge(w), 'parts-record', what);
+  }
+  for (const [what, change] of [
+    ['missing', (w) => fs.unlinkSync(w.record)],
+    ['too large', (w) => fs.writeFileSync(w.record, 'x'.repeat(1024 * 1024 + 1))],
+    ['a link', (w) => { fs.renameSync(w.record, path.join(w.home, 'aside')); fs.symlinkSync(path.join(w.home, 'aside'), w.record); }],
+    ['a second one', (w) => fs.writeFileSync(path.join(w.root, 'node', '.unpacked'), '')],
+    ['a changed program with a fitting list', (w) => { fs.writeFileSync(path.join(w.root, 'node', 'bin', 'node.exe'), 'SYNTHETIC node/bin/node.exe'); recordParts(w.home); }],
+  ] as [string, (w: ReturnType<typeof make>) => void][]) {
+    const w = make();
+    change(w);
+    assert.equal(judge(w), 'parts-changed', what);
+  }
 });

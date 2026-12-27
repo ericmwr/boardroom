@@ -19,6 +19,7 @@ import { NATIVE_ATTEMPT_FS } from '../../src/attempts/root.ts';
 import type { LiveGateInputs, LiveHooks } from '../../src/live/gate.ts';
 import type { LiveProvider } from '../../src/live/home-config.ts';
 import { type LiveAuthorization, type LivePolicy, tightenedPolicy } from '../../src/live/policy.ts';
+import type { ReviewedParts } from '../../src/live/program-parts.ts';
 import { createLiveService, type LiveService, recordedLaunches } from '../../src/live/service.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { applyHomeInit, type HomeInitHooks } from '../../src/readiness/home-init.ts';
@@ -117,7 +118,7 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
   const homeInit: HomeInitHooks = { lock: () => homeLocks.provider('home'), realpath: (p) => p, sleep: async () => undefined };
   for (const provider of [...(o.home !== false ? ['claude' as const] : []), ...(o.codex === 'home' ? ['codex' as const] : []), ...(o.grok === 'home' || o.grok === 'parts' ? ['grok' as const] : [])]) await applyHomeInit({ provider, platform: 'win32', env: createEnvView(w.env, 'win32'), homeDir: w.profile, repoRoot: REPO_ROOT, probe }, () => true, homeInit);
   const grokHome = path.join(app, 'providers', 'grok');
-  const sums = o.grok === 'parts' ? unpackParts(grokHome) : '0'.repeat(64);
+  const parts = o.grok === 'parts' ? unpackParts(grokHome) : { archive: PARTS_ARCHIVE, checksums: '0'.repeat(64) };
 
   const record = path.join(tempDir('live-record'), 'launches.jsonl');
   const plan: LiveWorld['plan'] = { scenario: 'success' };
@@ -134,7 +135,7 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
       authorization: AUTHORIZED,
       codexAuthorization: NOTHING_AUTHORIZED,
       grokAuthorization: NOTHING_AUTHORIZED,
-      programParts: { [grokSha256]: sums },
+      programParts: { [grokSha256]: parts },
       approvedIdentities: [{ provider: 'claude', sha256: exeSha256, publisher: 'Anthropic, PBC', version: '2.1.322', approvedIn: 'test' }, ...(codexSha256 !== '' ? [{ provider: 'codex' as const, sha256: codexSha256, publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: 'test' }] : []), ...(grokSha256 !== '' ? [{ provider: 'grok' as const, sha256: grokSha256, publisher: 'X Corp.', version: '2.0.25', approvedIn: 'test' }] : [])],
       probe, homeInit,
       attempt: {
@@ -148,18 +149,36 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
   };
 }
 
-/** Synthetic unpacked programs in the layout of the reviewed archive; returns the hash of their checksum list. */
-export function unpackParts(home: string): string {
-  const root = path.join(home, 'runtime', 'synthetic');
+/** Synthetic: stands for the SHA-256 of the archive, which names the unpacked folder. */
+export const PARTS_ARCHIVE = '5e'.repeat(32);
+/** Synthetic computer name and machine id. */
+export const PARTS_HOST = `.host-${PARTS_ARCHIVE}@windows@SYNTHETIC-PC@@00000000-1111-2222-3333-444444444444`;
+export const partsRoot = (home: string): string => path.join(home, 'runtime', PARTS_ARCHIVE);
+
+/** Grok's own record of its files, from their present sizes and times. */
+export function recordParts(home: string): void {
+  const root = partsRoot(home);
+  const names = fs.readFileSync(path.join(root, 'SHA256SUMS'), 'utf8').trimEnd().split('\n').map((l) => l.slice(68));
+  fs.writeFileSync(path.join(root, '.unpacked'), names.map((n) => {
+    const st = fs.lstatSync(path.join(root, n), { bigint: true });
+    return `${st.size} ${st.mtimeNs} ${n}\n`;
+  }).join(''));
+}
+
+/** Synthetic unpacked programs in the layout seen on Eric's PC (013A.2); returns their reviewed values. */
+export function unpackParts(home: string): ReviewedParts {
+  const root = partsRoot(home);
   const lines: string[] = [];
-  for (const f of ['node/bin/node.exe', 'host-dist/bin/host.cjs']) {
+  for (const f of ['host-dist/bin/host.cjs', 'node/bin/node.exe']) {
     const p = path.join(root, ...f.split('/'));
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, `synthetic ${f}`);
     lines.push(`${createHash('sha256').update(`synthetic ${f}`).digest('hex')}  ./${f}\n`);
   }
   fs.writeFileSync(path.join(root, 'SHA256SUMS'), lines.join(''));
-  return createHash('sha256').update(lines.join('')).digest('hex');
+  recordParts(home);
+  for (const n of [`.lock-${PARTS_ARCHIVE}`, PARTS_HOST]) fs.writeFileSync(path.join(home, 'runtime', n), '');
+  return { archive: PARTS_ARCHIVE, checksums: createHash('sha256').update(lines.join('')).digest('hex') };
 }
 
 /** The live service as the application builds it, with the simulated parts supplied. */

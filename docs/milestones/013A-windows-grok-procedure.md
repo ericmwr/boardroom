@@ -12,6 +12,24 @@ parts that each need Eric's authorization. Session 2 needs a later, small pull r
 - Do not update Grok, Codex or Claude Code: a new version needs a new review.
 - Not repeated: S3, the work root, the Claude and Codex folders and sign-ins, the attempt suite.
 
+**Status (013A.2):** Parts 2 to 4 are **done**: the Grok folder exists and its programs are unpacked. **Never repeat
+steps 8 and 9.** Next is the short check directly below, then Part 5. The fingerprint in steps 6 and 8 belongs to those
+finished steps.
+
+# Short check after the merge of 013A.2 (reads only)
+
+It starts no Grok, changes nothing, and needs no installation, sign-in or authorization. In Windows PowerShell:
+
+1. Download `https://github.com/ericmwr/boardroom/archive/<merge commit>.zip`, extract it to a new, empty folder, and
+   go to the folder that contains `package.json`: `Set-Location -LiteralPath "<that folder>"`
+2. ```
+   npm.cmd run --silent grok:parts
+   ```
+
+   Expected: one line that begins with `RESULT: ALL UNPACKED PROGRAMS MATCH the reviewed Grok version.`
+3. Send that line. Any other line: **STOP**, change and delete nothing, and send it with the word in brackets. It
+   contains no path, computer name or machine id.
+
 # Session 1
 
 ## Part 1. The account (free, can be done today)
@@ -68,7 +86,7 @@ parts that each need Eric's authorization. Session 2 needs a later, small pull r
 7. Send the output of steps 4 to 6 and the newest `boardroom-readiness-….md` from `diagnostics-output`.
    **STOP** here unless the next parts are already authorized and everything was exactly as expected.
 
-## Part 3. Create the Grok folder (only with authorization)
+## Part 3. Create the Grok folder (DONE, never repeat)
 
 8. Run once, then confirm all three folders:
 
@@ -82,7 +100,7 @@ parts that each need Eric's authorization. Session 2 needs a later, small pull r
    Expected: `RESULT: grok HOME CREATED AND CONFIRMED. No sign-in was made and no provider is authorized.`, then three
    times `RESULT: ALREADY INITIALIZED.` Otherwise **STOP**; do not repeat the first command and delete nothing.
 
-## Part 4. Unpack Grok's programs there (only with authorization)
+## Part 4. Unpack Grok's programs there (DONE, never repeat)
 
 This starts Grok for the first time, without a question and without a sign-in. It writes about 412 MB.
 
@@ -115,7 +133,22 @@ This starts Grok for the first time, without a question and without a sign-in. I
 
 ## Part 5. Sign in (only with authorization and the D8 decision)
 
-11. In the same window:
+11. Do step 3 in this window. Then, in the folder of the newest Boardroom version, paste the whole block. Without these
+    names Grok would sign in to your personal Grok folder instead:
+
+    ```
+    $boardroom = (Get-Location).Path
+    $grok = "$env:USERPROFILE\.grok\bin\grok.exe"
+    npm.cmd run --silent grok:parts
+    if ($LASTEXITCODE -ne 0) { "STOP: do not sign in" } else {
+      $env:GROK_HOME = "$env:LOCALAPPDATA\Boardroom\providers\grok"
+      $env:GROK_AGENT_HOST_RUNTIME_DIR = "$env:GROK_HOME\runtime"
+      Set-Location -LiteralPath $env:SystemRoot
+      "READY"
+    }
+    ```
+
+    Only after `RESULT: ALL UNPACKED PROGRAMS MATCH` and `READY`:
 
     ```
     & $grok login
@@ -219,10 +252,10 @@ and the budget, plus any reviewed name from step 13. Nothing else.
 
 # Authorization texts (proposals)
 
-> **Folder.** I authorize creating Grok's dedicated Boardroom folder on my PC once, with fingerprint
+> **Folder (used).** I authorize creating Grok's dedicated Boardroom folder on my PC once, with fingerprint
 > `ff4487b7356075ca`, if the preview is exactly as described. It is used up by one run, whatever the result.
 
-> **Unpacking.** I authorize one run of `grok agent-host unpack` into that folder with the validly signed program
+> **Unpacking (used).** I authorize one run of `grok agent-host unpack` into that folder with the validly signed program
 > whose SHA-256 is `A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3`. No sign-in and no question.
 
 > **Sign-in.** I accept D8 for Grok as described in ADR-011, and Grok may keep its sign-in and its own files in its
