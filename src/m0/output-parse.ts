@@ -21,7 +21,8 @@ import type { OutputFormat, Outcome } from './types.ts';
 
 export type ParseResult =
   | { kind: 'reply'; text: string; models?: string[] }
-  | { kind: 'refusal'; text: string }
+  /** endsWithError: this program reports a refusal as a failed turn and exits with an error code (Codex). */
+  | { kind: 'refusal'; text: string; endsWithError?: true }
   | { kind: 'error'; category: 'login_required' | 'quota_reached' | 'provider_error'; note: string }
   | { kind: 'invalid'; note: string };
 
@@ -199,6 +200,120 @@ export function parseCodex(stdout: string): ParseResult {
   return { kind: 'reply', text: messages[messages.length - 1]! };
 }
 
+/**
+ * The one warning Boardroom's own arguments cause: Codex says that the program
+ * that would run model-written JavaScript is off and that such calls fail.
+ * Assembled from the texts in codex.exe 0.180.0; not yet observed natively.
+ */
+export const CODEX_CODE_MODE_OFF = 'Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.';
+
+const CODEX_LOGIN = /not logged in|log out and sign in again|codex login|login is required|sign in again|signing in again|token (?:could not be refreshed|has expired|was revoked)|\b401\b|unauthori[sz]ed/i;
+const CODEX_QUOTA = /hit your (?:usage limit|spend cap)|out of credits|usage_limit_reached|usage_not_included|quota|usage limit|insufficient_quota/i;
+/** Refusals of the account rather than the question: a plan or workspace that may not use Codex or this model. */
+const CODEX_RESTRICTED = /workspace_access_denied|access_program_not_enabled|not (?:included|available) (?:in|on|with|for) your|not supported when using codex with a chatgpt account|unsupported_country/i;
+
+function codexError(message: string): ParseResult {
+  if (/content_policy_violation|content_filter/i.test(message)) return { kind: 'refusal', text: '', endsWithError: true };
+  if (CODEX_RESTRICTED.test(message)) return { kind: 'error', category: 'provider_error', note: 'subscription-restricted' };
+  if (/model[^.]{0,80}(?:does not exist|not found|not supported)|model_not_found/i.test(message)) return { kind: 'error', category: 'provider_error', note: 'model-unavailable' };
+  if (CODEX_QUOTA.test(message)) return { kind: 'error', category: 'quota_reached', note: 'usage-limit' };
+  if (CODEX_LOGIN.test(message)) return { kind: 'error', category: 'login_required', note: 'sign-in' };
+  if (/context window/i.test(message)) return { kind: 'error', category: 'provider_error', note: 'context-too-long' };
+  if (/rate limit|too many requests|exceeded retry limit|overloaded|\b5\d\d\b/i.test(message)) return { kind: 'error', category: 'provider_error', note: 'provider-busy' };
+  return { kind: 'error', category: 'provider_error', note: 'provider-error' };
+}
+
+/** Codex prints a missing sign-in to standard error only, with empty standard output (012A). */
+export function codexSaysNotSignedIn(stderr: string): boolean {
+  return CODEX_LOGIN.test(stderr);
+}
+
+/** Items that carry no action. Everything else Codex can report is a tool of some kind. */
+const CODEX_SILENT_ITEMS: ReadonlySet<string> = new Set(['reasoning']);
+
+function codexUsageOk(u: unknown): boolean {
+  if (!isRecord(u)) return false;
+  // A turn that wrote nothing cannot have written the answer.
+  return isCount(u.input_tokens, 1) && isCount(u.output_tokens, 1) && ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens'].every((k) => absentOr(u[k], (v) => isCount(v, 0)));
+}
+
+/**
+ * The rule for a live Codex reply (012A): one thread, one turn, one final
+ * answer, in the published order, and nothing else except reasoning (ignored,
+ * never kept) and the one expected warning. Every other event, item, tool
+ * trace or contradiction is invalid with a fixed code. Codex does not report
+ * which model answered; only a reported re-route can be noticed.
+ */
+export function parseCodexLive(stdout: string): ParseResult {
+  const bad = (note: string): ParseResult => ({ kind: 'invalid', note });
+  const lines = stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return bad('no-output');
+  const events: Record<string, unknown>[] = [];
+  for (const line of lines) {
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      return bad('output-malformed');
+    }
+    if (!isRecord(v) || typeof v.type !== 'string') return bad('output-malformed');
+    if (hasDuplicateKey(line)) return bad('duplicate-field');
+    events.push(v);
+  }
+
+  const of = (t: string): Record<string, unknown>[] => events.filter((e) => e.type === t);
+  const completed = of('turn.completed');
+  const failed = of('turn.failed');
+  const errors = of('error');
+  let answers: string[] = [];
+  let finished = 0;
+  let problem: string | null = null;
+  const note = (code: string): void => void (problem ??= code);
+  for (const e of events) {
+    if (e.type === 'thread.started' || e.type === 'turn.started' || e.type === 'turn.completed' || e.type === 'turn.failed' || e.type === 'error') continue;
+    if (e.type !== 'item.started' && e.type !== 'item.updated' && e.type !== 'item.completed') {
+      note('event-unknown');
+      continue;
+    }
+    const item = e.item;
+    if (!isRecord(item) || typeof item.type !== 'string') note('output-malformed');
+    else if (item.type === 'agent_message') {
+      if (typeof item.text !== 'string') note('output-malformed');
+      else if (!absentOr(item.phase, (p) => p === null || p === 'final_answer')) note('answer-not-final');
+      else if (e.type === 'item.completed') {
+        finished++;
+        answers.push(item.text);
+      }
+    } else if (item.type === 'error') {
+      if (typeof item.message !== 'string') note('output-malformed');
+      else if (/^model rerouted:/i.test(item.message)) note('model-rerouted');
+      else if (item.severity === 'warning' && item.message === CODEX_CODE_MODE_OFF) continue;
+      else note(item.severity === 'warning' ? 'warning-reported' : 'error-reported');
+    } else if (!CODEX_SILENT_ITEMS.has(item.type)) note('tool-requested');
+  }
+  answers = answers.filter((t) => t.trim().length > 0);
+
+  // A tool or another model is named first: it matters more than how the turn ended.
+  if (problem === 'tool-requested' || problem === 'model-rerouted') return bad(problem);
+  if (completed.length > 0 && (failed.length > 0 || errors.length > 0)) return bad('completion-contradictory');
+  if (failed.length > 0 || errors.length > 0) {
+    const last = failed.at(-1) ?? errors.at(-1)!;
+    const err = isRecord(last.error) ? last.error : last;
+    return codexError(typeof err.message === 'string' ? err.message : '');
+  }
+  if (problem !== null) return bad(problem);
+  if (of('thread.started').length !== 1 || events[0]!.type !== 'thread.started' || typeof events[0]!.thread_id !== 'string') return bad('thread-not-one');
+  if (of('turn.started').length !== 1 || completed.length > 1) return bad('turn-count-not-one');
+  if (completed.length === 0) return bad('turn-not-completed');
+  if (events.at(-1) !== completed[0]) return bad('output-after-completion');
+  const start = events.findIndex((e) => e.type === 'turn.started');
+  if (events.some((e, i) => i < start && isRecord(e.item) && e.item.type === 'agent_message')) return bad('output-out-of-order');
+  if (!codexUsageOk(completed[0]!.usage)) return bad('usage-malformed');
+  if (answers.length === 0) return bad('answer-missing');
+  if (finished !== 1) return bad('more-than-one-answer');
+  return { kind: 'reply', text: answers[0]! };
+}
+
 export function parseGrok(stdout: string): ParseResult {
   const obj = parseSingleObject(stdout);
   if (obj === null) return { kind: 'invalid', note: 'stdout is not a single JSON object (provisional parser)' };
@@ -218,6 +333,8 @@ export function parseOutput(format: OutputFormat, stdout: string): ParseResult {
       return parseClaudeLive(stdout);
     case 'codex':
       return parseCodex(stdout);
+    case 'codex-live':
+      return parseCodexLive(stdout);
     case 'grok':
       return parseGrok(stdout);
   }
@@ -243,7 +360,7 @@ export function classifyOutcome(input: ClassifyInput): Outcome {
     return 'unknown_failure';
   }
   if (p.kind === 'reply') return input.exitCode === 0 ? 'success' : 'unknown_failure';
-  if (p.kind === 'refusal') return input.exitCode === 0 ? 'refusal' : 'unknown_failure';
+  if (p.kind === 'refusal') return input.exitCode === 0 || p.endsWithError === true ? 'refusal' : 'unknown_failure';
   // invalid
   if (input.exitCode === 0) return 'invalid_output';
   return input.stdoutBytes > 0 ? 'interrupted' : 'unknown_failure';

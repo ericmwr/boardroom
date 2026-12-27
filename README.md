@@ -2,8 +2,8 @@
 A multi-provider AI collaboration platform enabling structured conversations, independent analysis, debate and coordinated problem-solving between AI agents under human supervision.
 
 > **Status: early development.** A local browser application runs with
-> **simulated** providers. One live question at a time to Claude Code is
-> being enabled on the owner's PC, for at most three launches. There is
+> **simulated** providers. One live question at a time to Claude Code
+> works on the owner's PC, for at most three launches; the same for Codex is built but switched off. There is
 > no installer yet. See
 > [PROJECT_STATUS.md](PROJECT_STATUS.md).
 

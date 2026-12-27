@@ -11,7 +11,7 @@
  */
 
 export interface LivePolicy {
-  /** Claude Code's own time, measured by the harness from its launch. */
+  /** The provider program's own time, measured by the harness from its launch. */
   providerTimeoutMs: number;
   /** Everything together: isolation checks before, the provider's time, verification and cleanup after. */
   overallTimeoutMs: number;
@@ -46,7 +46,7 @@ export function tightenedPolicy(providerTimeoutMs: number | null): LivePolicy {
 }
 
 export interface LiveAuthorization {
-  /** Lifetime number of Claude Code launches Eric has authorized, counted in the attempt journal. */
+  /** Lifetime number of launches of this provider Eric has authorized, counted in the attempt journal. */
   callBudget: number;
   /** The accepted record of the 010D Windows run, or null while it is pending. */
   nativeIsolationRecord: string | null;
@@ -67,5 +67,20 @@ export const LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
   model: 'claude-sonnet-4-6',
 };
 
+/**
+ * Codex (Assignment 012A): nothing is authorized. Sign-in, model and budget
+ * are Eric's decisions and change only in a separately authorized change, as
+ * they did for Claude. The isolation record is the accepted one: attempt
+ * folders, launcher and cleanup are the same code for every provider.
+ */
+export const CODEX_LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
+  callBudget: 0,
+  nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord,
+  signInConfirmed: false,
+  model: null,
+};
+
 /** A full model name; aliases such as "opus" can change their meaning and are refused. */
 export const MODEL_NAME = /^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/;
+/** The same for Codex: a version and a variant, for example the form gpt-1.2-name. */
+export const CODEX_MODEL_NAME = /^gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+)+$/;

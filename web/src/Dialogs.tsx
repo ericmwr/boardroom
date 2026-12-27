@@ -1,6 +1,7 @@
 /** Modal dialogs: start preview and channel deletion (Assignment 007A). */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ApiLive, ApiStartPreview } from '../../src/server/api-types.ts';
+import type { ApiLiveProvider, ApiStartPreview } from '../../src/server/api-types.ts';
+import { type LiveStates, RECIPIENT } from './Live.tsx';
 import { Alert } from './icons.tsx';
 import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, plural } from './format.ts';
 
@@ -98,7 +99,12 @@ export function PreviewDialog({ preview, userName, busy, onCancel, onConfirm }: 
  * sending needs an explicit approval of it; the server compares its SHA-256
  * with the text it is about to send.
  */
-export function LiveConfirmDialog({ preview, live, busy, onCancel, onConfirm }: { preview: Extract<ApiStartPreview, { ok: true }>; live: ApiLive; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+export function LiveConfirmDialog({ preview, states, busy, onCancel, onConfirm }: { preview: Extract<ApiStartPreview, { ok: true }>; states: LiveStates; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const provider = preview.provider as ApiLiveProvider; // a live preview exists only for these
+  const live = states[provider];
+  const name = PROVIDER_NAME[provider];
+  const program = PROVIDER_FULL[provider];
+  const to = RECIPIENT[provider];
   const [approved, setApproved] = useState(false);
   const blocked = preview.blockers.length > 0;
   const can = approved && !blocked && !busy;
@@ -113,10 +119,10 @@ export function LiveConfirmDialog({ preview, live, busy, onCancel, onConfirm }: 
     return () => window.removeEventListener('keydown', onKey);
   }, [can, onConfirm]);
   return (
-    <Modal title="Send this to Claude?" onClose={onCancel} wide>
-      <div className="live-notice" role="note">
+    <Modal title={`Send this to ${name}?`} onClose={onCancel} wide>
+      <div className={`live-notice by-${provider}`} role="note">
         <Alert size={16} />
-        <span><strong>This text will leave this computer.</strong> Claude Code sends it to Anthropic under your Claude plan. Anthropic may keep it under its own terms.</span>
+        <span><strong>This text will leave this computer.</strong> {program} sends it to {to.company} under your {to.plan}. {to.terms}</span>
       </div>
       {blocked && (
         <div className="blockers" role="alert">
@@ -131,16 +137,17 @@ export function LiveConfirmDialog({ preview, live, busy, onCancel, onConfirm }: 
       <pre className="pv-input" tabIndex={0} aria-label="Exact text to send">{preview.tooLarge ?? preview.firstTurnInput}</pre>
       <h3 className="pv-h">Fixed instructions sent with it</h3>
       <pre className="pv-input pv-instructions">{live.instructions}</pre>
+      <p className="small"><strong>Model:</strong> {live.model ?? 'None approved'}{live.reasoning !== null && `, ${live.reasoning} reasoning effort`}{provider === 'codex' && <span className="muted"> (requested; Codex does not report which model answered)</span>}</p>
       <p className="small muted">
-        One attempt with no tools, no files and no automatic retry. Claude Code gets up to {Math.round(live.providerTimeoutMs / 1000)} seconds; with the safety checks the whole step ends within {Math.round(live.overallTimeoutMs / 60_000)} minutes. You can stop it at any time. Claude Code also adds technical details of its own, such as its version.
+        One attempt with no tools, no files and no automatic retry by Boardroom. {program} gets up to {Math.round(live.providerTimeoutMs / 1000)} seconds; with the safety checks the whole step ends within {Math.round(live.overallTimeoutMs / 60_000)} minutes. You can stop it at any time. {program} also adds technical details of its own, such as its version.
       </p>
-      <label className="live-approve">
+      <label className={`live-approve by-${provider}`}>
         <input type="checkbox" checked={approved} disabled={blocked || busy} data-autofocus onChange={(e) => setApproved(e.target.checked)} />
-        <span>I have read this text and approve sending it to Anthropic once.</span>
+        <span>I have read this text and approve sending it to {to.company} once.</span>
       </label>
       <div className="modal-actions">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>Back to editing</button>
-        <button type="button" className="btn btn-live" disabled={!can} onClick={onConfirm}>{busy ? 'Starting…' : 'Send to Claude'}</button>
+        <button type="button" className={`btn btn-live by-${provider}`} disabled={!can} onClick={onConfirm}>{busy ? 'Starting…' : `Send to ${name}`}</button>
       </div>
     </Modal>
   );

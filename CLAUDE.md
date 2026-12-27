@@ -17,8 +17,8 @@ official CLIs. Boardroom has no dependency on any other project.
 conversation engine (Assignment 006A: SQLite persistence, simulated
 provider adapters, coordinator, terminal demo); `src/server/` and `web/`
 hold the M3 local browser application (Assignment 007A); `src/live/` holds
-the live Claude Ask (011A), enabled by 011B for at most three launches
-over all time, by Eric only. The repository also contains the
+the live Ask: Claude (011A), enabled by 011B for at most three launches
+over all time, by Eric only, and Codex (012A), built but authorized for nothing. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -134,10 +134,10 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm ci` | Install the two pinned development dependencies |
 | `npm run test:app` | M1 application suite (006A, M1-01 to M1-45; 006A.1 M1-33 to M1-35): Ask, Council, context rules, budget, order, commands, failures, cancellation, late results, restart, persistence; simulated adapters only, isolated databases |
 | `npm run boardroom:install` | Install and build the browser client in `web/` (its own package and lock file; `--ignore-scripts`) |
-| `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Claude Ask, which stays off until every check passes (011A, 011B); `--live-timeout-ms` only shortens its limit |
-| `npm run test:live` | Live Claude Ask suite (011A, 011A.1, 011B, LV-01 to LV-42): simulated Windows parts and a simulated Claude Code; never a provider; not in `test:all` |
+| `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Ask for Claude and Codex, each off until every check of its own passes (011A, 011B, 012A); `--live-timeout-ms` only shortens its limit |
+| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, LV-01 to LV-61): simulated Windows parts, a simulated Claude Code and a simulated Codex; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-25 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard); not in `test:all` |
-| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L5 (live mode, simulated Claude) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
+| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L8 (live mode, simulated Claude and Codex; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
@@ -693,6 +693,18 @@ repair or shorten evidence before deciding, never accept missing evidence, and n
 tighten or loosen the historical `claude` format for it (A-050-01, A-050-02). The
 attempt journal is `state\attempts.jsonl`, never the work-root journal, and
 is never repaired. Never run a provider program in the cloud.
+
+Two live providers (012A; ADR-010, Proposed): what differs between Claude and Codex lives only in
+`src/live/profile.ts` and the files it names; gate, adapter, isolation and journal stay one code path. Each
+provider has its own authorization constant and lifetime budget; never let one pay for, unlock or block the
+other, except unresolved attempt work, which blocks both on purpose. `CODEX_LIVE_AUTHORIZATION` and a Codex
+entry in `APPROVED_EXECUTABLE_IDENTITIES` change only under an assignment in which Eric authorizes exactly
+that. A live Codex reply needs `codex-live` (`parseCodexLive`): never accept a tool trace, a re-route or an
+unknown warning. Codex names no model, so always say "requested", never "answered by". Codex arguments stay in
+`codex-arguments.ts`, with `--strict-config`, `--ignore-user-config` and the read-only sandbox; never a
+`--dangerously-*` flag, another model provider or `ultra`. A Codex update needs a new review of arguments,
+warning text and file names. `OPENAI_*` names are removed only in the window that starts Boardroom, never in
+Eric's permanent settings.
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted

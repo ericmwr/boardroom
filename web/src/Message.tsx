@@ -52,7 +52,7 @@ export function MessageCard(props: {
           {attempt !== undefined && <span className="msg-turn">Turn {attempt.turn}</span>}
           {attempt !== undefined && attempt.role !== 'independent' && attempt.role !== 'ask' && <span className="msg-role">{ROLE_LABEL[attempt.role]}</span>}
           {m.simulated && <span className="sim-tag" title="This reply is a labelled fixture from a simulated provider">simulated</span>}
-          {!m.simulated && m.provider !== null && <span className="live-tag" title={`A real reply from Claude Code${attempt?.reportedModel != null ? `; reported model: ${attempt.reportedModel}` : ''}`}>live</span>}
+          {!m.simulated && m.provider !== null && <span className="live-tag" title={`A real reply from ${PROVIDER_FULL[m.provider]}${attempt?.reportedModel != null ? `; model: ${attempt.reportedModel}` : ''}`}>live</span>}
           {m.questionOf !== null && <span className="msg-role">Question</span>}
           <time className="msg-time" dateTime={m.createdAt}>{time(m.createdAt)}</time>
           <label className={`pick ${props.selected ? 'is-on' : ''}`} title={props.canSelect ? 'Share this message as context in the next discussion' : 'Up to 50 messages can be selected'}>
@@ -89,7 +89,7 @@ export function Thinking({ speaker, turn, role, paused, live }: { live: boolean;
           <span className="msg-turn">Turn {turn}</span>
           {role !== 'independent' && role !== 'ask' && <span className="msg-role">{ROLE_LABEL[role]}</span>}
         </header>
-        <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : live ? 'live: checking, then waiting for Claude. This can take a few minutes' : 'responding (simulated)'}</em></div>
+        <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : live ? `live: checking, then waiting for ${PROVIDER_NAME[speaker]}. This can take a few minutes` : 'responding (simulated)'}</em></div>
       </div>
     </div>
   );
@@ -99,11 +99,12 @@ export function RunStatusBanner({ run, onReview }: { run: ApiRun; onReview: (id:
   const used = `${run.attemptsUsed} of ${run.attemptLimit} attempts used`;
   if (run.execution === 'live' && (run.status === 'incomplete' || run.status === 'cancelled')) {
     const last = run.attempts.at(-1);
+    const who = last?.speaker ?? 'claude';
     return (
       <div className="run-end run-end-bad" role="status">
-        <strong>{run.status === 'cancelled' ? 'Stopped.' : liveEndTitle(last?.outcome)}</strong>{' '}
-        {run.status === 'cancelled' ? 'Anything Claude had already produced was discarded.' : 'Your question is kept. Nothing was retried.'}
-        {last !== undefined && last.outcome !== 'interrupted' && !last.adapterSettled && ' Boardroom is still confirming that Claude Code has ended.'} {used}.
+        <strong>{run.status === 'cancelled' ? 'Stopped.' : liveEndTitle(last?.outcome, who)}</strong>{' '}
+        {run.status === 'cancelled' ? `Anything ${PROVIDER_NAME[who]} had already produced was discarded.` : 'Your question is kept. Nothing was retried.'}
+        {last !== undefined && last.outcome !== 'interrupted' && !last.adapterSettled && ` Boardroom is still confirming that ${PROVIDER_FULL[who]} has ended.`} {used}.
       </div>
     );
   }

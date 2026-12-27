@@ -6,7 +6,7 @@ import { assessReadiness } from '../../src/readiness/assess.ts';
 import { collectCandidates, launcherTarget, signatureVerdict } from '../../src/readiness/discovery.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
 import { PROVIDER_SPECS } from '../../src/readiness/providers.ts';
-import { ANTHROPIC_VALID, emulatedProbe, fakeWindows, installFakeClaudeNpm, simulatedDrive, mockProbe, npmCmdShim, probeResult, REPO_ROOT, writeFakeExe, writeFile } from './helpers.ts';
+import { ANTHROPIC_VALID, OPENAI_VALID, emulatedProbe, fakeWindows, installFakeClaudeNpm, simulatedDrive, mockProbe, npmCmdShim, probeResult, REPO_ROOT, writeFakeExe, writeFile } from './helpers.ts';
 
 function opts(w: ReturnType<typeof fakeWindows>, extra: Partial<Parameters<typeof assessReadiness>[0]> = {}): Parameters<typeof assessReadiness>[0] {
   return { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe(), osRelease: '10.0.26100', workRootIo: simulatedDrive(w.root), approvedIdentities: [], ...extra };
@@ -132,7 +132,9 @@ test('R04 Codex npm layout: the Node launcher is unsupported, the vendor executa
   const a = await assessReadiness(opts(w, { probe }));
   const c = a.providers.find((p) => p.provider === 'codex')!;
   assert.equal(c.executable.selected, exe);
-  assert.equal(c.executable.status, 'NATIVE_UNVERIFIED', 'a valid signature without a documented publisher stays unverified');
+  assert.equal(c.executable.status, 'NATIVE_REJECTED', 'a valid signature by somebody else is refused (012A)');
+  const genuine = await assessReadiness(opts(w, { probe: mockProbe((f) => (f === exe ? OPENAI_VALID : null)) }));
+  assert.equal(genuine.providers.find((p) => p.provider === 'codex')!.executable.status, 'NATIVE_VERIFIED');
   const kinds = new Map(c.executable.candidates.map((x) => [path.basename(x.path), x.kind]));
   assert.equal(kinds.get('codex.js'), 'node-script');
   assert.equal(kinds.get('codex.cmd'), 'cmd-launcher');

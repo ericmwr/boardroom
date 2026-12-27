@@ -16,7 +16,7 @@ import { MAX_CONTEXT_MESSAGES, MAX_TEXT_CHARS } from '../app/commands.ts';
 import type { Coordinator, RunEvent } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import { store } from '../app/store.ts';
-import type { ApiCommandResult, ApiLive, ApiProvider, ApiSession, ApiStreamEvent } from './api-types.ts';
+import type { ApiAppState, ApiCommandResult, ApiLiveProvider, ApiProvider, ApiSession, ApiStreamEvent } from './api-types.ts';
 import { CSRF_HEADER, type LocalSession } from './session.ts';
 import { appState, channelView, runView } from './views.ts';
 
@@ -49,8 +49,8 @@ export interface AppServerOptions {
   providers: ApiProvider[];
   /** Built client (web/dist). Null or missing: a page explains how to build it. */
   staticDir: string | null;
-  /** Live Claude Ask (011A); absent when Boardroom was started without a work root. */
-  live?: { view(): ApiLive; check(): Promise<void> };
+  /** Live Ask (011A, 012A); absent when Boardroom was started without a work root. */
+  live?: { view(): ApiAppState['live']; check(provider: ApiLiveProvider): Promise<void> };
   log?: (line: string) => void;
 }
 
@@ -195,10 +195,12 @@ export function createAppServer(opts: AppServerOptions): AppServer {
     }
     if (p === '/api/live/check') {
       // Eric's explicit request; nothing else in the server ever starts the checks. They never start a provider.
+      const provider = (body as { provider?: unknown } | null)?.provider;
+      if ((provider !== 'claude' && provider !== 'codex') || Object.keys(body as object).length !== 1) return json(res, 400, { ok: false, code: 'invalid_command', message: 'provider must be "claude" or "codex"' });
       if (opts.live === undefined) return json(res, 409, { ok: false, code: 'live_unavailable', message: 'Boardroom was started without its work folder, so live mode is off' });
       if (store.activeRun(opts.db)?.execution === 'live' || opts.coordinator.hasUnresolvedWork()) return json(res, 409, { ok: false, code: 'run_active', message: 'a discussion is still running; check again when it has ended' });
       const changed = (): void => broadcast({ type: 'change', scope: 'channels', channelId: null });
-      void opts.live.check().then(changed, (e: unknown) => {
+      void opts.live.check(provider).then(changed, (e: unknown) => {
         log(`readiness check failed: ${e instanceof Error ? e.name : 'error'}`);
         changed();
       });

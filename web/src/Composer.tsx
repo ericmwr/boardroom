@@ -1,9 +1,9 @@
 /** Message composer: Ask/Council, provider, history selection, budget, keyboard controls (Assignment 007A). */
 import { useEffect, useRef, type KeyboardEvent } from 'react';
-import type { ApiLive, ApiProvider, ApiProviderId } from '../../src/server/api-types.ts';
-import { ExecutionSwitch, type Execution } from './Live.tsx';
+import type { ApiProvider, ApiProviderId } from '../../src/server/api-types.ts';
+import { ExecutionSwitch, type Execution, isLiveProvider, type LiveStates } from './Live.tsx';
 import { Folder, Send } from './icons.tsx';
-import { PROVIDER_NAME, plural } from './format.ts';
+import { PROVIDER_FULL, PROVIDER_NAME, plural } from './format.ts';
 
 export interface ComposerDraft {
   text: string;
@@ -13,7 +13,9 @@ export interface ComposerDraft {
 }
 
 interface Props {
-  live: ApiLive;
+  live: LiveStates;
+  /** Switches to live mode with the provider that fits; the caller decides which. */
+  onLive: () => void;
   draft: ComposerDraft;
   onDraft: (d: ComposerDraft) => void;
   providers: ApiProvider[];
@@ -61,7 +63,7 @@ export function Composer(p: Props) {
     }
   };
 
-  const budget = isLive ? 'Live · Ask Claude · 1 attempt' : draft.mode === 'council' ? 'Council · 6 turns · at most 6 attempts' : `Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt`;
+  const budget = isLive ? `Live · Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt` : draft.mode === 'council' ? 'Council · 6 turns · at most 6 attempts' : `Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt`;
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); if (canStart) p.onStart(); }} aria-label="Message composer">
       {p.startBlocked !== null && (
@@ -81,7 +83,7 @@ export function Composer(p: Props) {
           onKeyDown={onKey}
         />
         <div className="composer-bar">
-          <ExecutionSwitch value={draft.execution} live={p.live} onChange={(execution) => p.onDraft(execution === 'live' ? { ...draft, execution, mode: 'ask', provider: 'claude' } : { ...draft, execution })} />
+          <ExecutionSwitch value={draft.execution} live={p.live} onChange={(execution) => (execution === 'live' ? p.onLive() : p.onDraft({ ...draft, execution }))} />
           <div className="seg" role="radiogroup" aria-label="Discussion mode">
             {(['ask', 'council'] as const).map((m) => (
               <button key={m} type="button" role="radio" aria-checked={draft.mode === m} disabled={isLive && m === 'council'} title={isLive && m === 'council' ? 'Council is not available in live mode' : undefined} className={`seg-btn ${draft.mode === m ? 'is-on' : ''}`} onClick={() => p.onDraft({ ...draft, mode: m })}>
@@ -93,7 +95,7 @@ export function Composer(p: Props) {
           {draft.mode === 'ask' && (
             <div className="seg seg-providers" role="radiogroup" aria-label="Provider for Ask">
               {p.providers.map((x) => (
-                <button key={x.id} type="button" role="radio" aria-checked={draft.provider === x.id} disabled={!x.available || (isLive && x.id !== 'claude')} title={isLive ? (x.id === 'claude' ? 'Claude Code (live)' : `${x.label} is not available in live mode`) : x.available ? `${x.label}${x.simulated ? ' (simulated)' : ''}` : `${x.label} unavailable: ${x.reason ?? 'unknown reason'}`}
+                <button key={x.id} type="button" role="radio" aria-checked={draft.provider === x.id} disabled={!x.available || (isLive && !isLiveProvider(x.id))} title={isLive ? (isLiveProvider(x.id) ? `${PROVIDER_FULL[x.id]} (live)${p.live[x.id].ready ? '' : `: ${p.live[x.id].reason ?? 'not ready'}`}` : `${x.label} is not available in live mode`) : x.available ? `${x.label}${x.simulated ? ' (simulated)' : ''}` : `${x.label} unavailable: ${x.reason ?? 'unknown reason'}`}
                   className={`seg-btn prov-${x.id} ${draft.provider === x.id ? 'is-on' : ''}`} onClick={() => p.onDraft({ ...draft, provider: x.id })}>
                   {PROVIDER_NAME[x.id]}
                 </button>

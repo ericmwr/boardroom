@@ -8,15 +8,16 @@
  * starts work.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ApiAppState, ApiChannelView, ApiCommandResult, ApiSession, ApiStartPreview, ApiStreamEvent } from '../../src/server/api-types.ts';
+import type { ApiAppState, ApiChannelView, ApiCommandResult, ApiLiveProvider, ApiSession, ApiStartPreview, ApiStreamEvent } from '../../src/server/api-types.ts';
 import { api, ApiError, loadSession, newRequestId } from './api.ts';
 import { Composer, type ComposerDraft } from './Composer.tsx';
 import { DeleteDialog, LiveConfirmDialog, PreviewDialog } from './Dialogs.tsx';
 import { Inspector, StopButton } from './Inspector.tsx';
+import { isLiveProvider, LIVE_PROVIDERS } from './Live.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { Transcript } from './Transcript.tsx';
 import { ChevronsLeft, Logo, Menu } from './icons.tsx';
-import { STATUS_LABEL, isActive } from './format.ts';
+import { PROVIDER_FULL, PROVIDER_NAME, STATUS_LABEL, isActive } from './format.ts';
 
 type Fatal = { kind: 'no_session' } | { kind: 'offline' } | null;
 type Toast = { id: number; text: string; tone: 'info' | 'error' };
@@ -61,6 +62,7 @@ export function App() {
   const [scrollToRun, setScrollToRun] = useState<{ runId: string; nonce: number } | null>(null);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<ComposerDraft>({ text: '', mode: 'council', provider: 'claude', execution: 'simulated' });
+  const [liveView, setLiveView] = useState<ApiLiveProvider>('claude');
   const [focusNonce, setFocusNonce] = useState(0);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ data: Extract<ApiStartPreview, { ok: true }>; requestId: string; start: Record<string, unknown> } | null>(null);
@@ -190,14 +192,29 @@ export function App() {
   const selectedMessages = useMemo(() => (view?.messages ?? []).filter((m) => selection.has(m.id)), [view, selection]);
   const review = state?.reviewRequired[0];
 
+  // One provider's readiness is shown at a time: the one a live question would go to, otherwise the one last looked at.
+  const liveProvider: ApiLiveProvider = draft.execution === 'live' && isLiveProvider(draft.provider) ? draft.provider : liveView;
+  const changeDraft = (d: ComposerDraft): void => {
+    if (isLiveProvider(d.provider) && d.provider !== draft.provider) setLiveView(d.provider);
+    setDraft(d);
+  };
+  const viewLive = (p: ApiLiveProvider): void => {
+    setLiveView(p);
+    if (draft.execution === 'live') setDraft({ ...draft, provider: p });
+  };
+  const goLive = (): void => {
+    const provider = state !== null && !state.live[liveView].ready ? (LIVE_PROVIDERS.find((p) => state.live[p].ready) ?? liveView) : liveView;
+    setLiveView(provider);
+    setDraft({ ...draft, execution: 'live', mode: 'ask', provider });
+  };
   const checkLive = (): void => {
     setBusy(true);
-    api.checkLive().then((r) => {
+    api.checkLive(liveProvider).then((r) => {
       if (!r.ok) toast(r.message);
       return refresh();
     }).catch(handleError).finally(() => setBusy(false));
   };
-  const liveUnsettled = runs.some((r) => r.execution === 'live' && r.attempts.some((a) => !a.adapterSettled && a.outcome !== 'interrupted'));
+  const liveUnsettled = runs.filter((r) => r.execution === 'live').flatMap((r) => r.attempts).find((a) => !a.adapterSettled && a.outcome !== 'interrupted');
 
   const startBlocked = ((): { text: string; action?: { label: string; run: () => void } } | null => {
     if (view === null) return { text: 'Create or select a channel to start a discussion.' };
@@ -211,12 +228,13 @@ export function App() {
       const where = channelName(activeRun.channelId);
       return { text: `A discussion is ${STATUS_LABEL[activeRun.status].toLowerCase()}${where !== null && activeRun.channelId !== view.channel.id ? ` in #${where}` : ''}. Only one runs at a time: wait for it, or pause or stop it.` };
     }
-    if (state?.unresolvedWork === true && liveUnsettled) return { text: 'Boardroom is still confirming that Claude Code has ended. New discussions are blocked until it has.' };
+    if (state?.unresolvedWork === true && liveUnsettled !== undefined) return { text: `Boardroom is still confirming that ${PROVIDER_FULL[liveUnsettled.speaker]} has ended. New discussions are blocked until it has.` };
     if (state?.unresolvedWork === true) return { text: 'Earlier simulated provider work has not settled yet. New discussions are blocked until it does.' };
     if (draft.execution === 'live' && state !== null) {
-      if (state.live.checking) return { text: 'Live mode: the readiness check is running.' };
-      if (!state.live.ready) return { text: state.live.reason ?? 'Live mode is not ready.', ...(state.live.configured ? { action: { label: 'Check readiness', run: checkLive } } : {}) };
-      if (selection.size > 0 && !state.live.sharedHistoryAllowed) return { text: 'The first live question shares no earlier messages.', action: { label: 'Clear selection', run: () => setSelection(new Set()) } };
+      const s = state.live[liveProvider];
+      if (s.checking) return { text: `Live ${PROVIDER_NAME[liveProvider]}: the readiness check is running.` };
+      if (!s.ready) return { text: `${PROVIDER_NAME[liveProvider]}: ${s.reason ?? 'Live mode is not ready.'}`, ...(s.configured ? { action: { label: 'Check readiness', run: checkLive } } : {}) };
+      if (selection.size > 0 && !s.sharedHistoryAllowed) return { text: 'The first live question shares no earlier messages.', action: { label: 'Clear selection', run: () => setSelection(new Set()) } };
     }
     return null;
   })();
@@ -345,7 +363,7 @@ export function App() {
           <div className="ws-title">
             <h1 title={title}>{title}</h1>
             {shownLive
-              ? <span className="badge-live" title="A live question goes to the real Claude Code after you approve the exact text.">Live</span>
+              ? <span className="badge-live" title="A live question goes to the real provider you chose after you approve the exact text.">Live</span>
               : <span className="badge-sim" title="Provider replies here are labelled simulations. No real provider is called.">Simulated</span>}
           </div>
           <div className="ws-sub">
@@ -375,7 +393,7 @@ export function App() {
         )}
 
         <Composer
-          draft={draft} onDraft={setDraft} live={state.live} providers={session.providers} maxChars={session.limits.maxTextChars}
+          draft={draft} onDraft={changeDraft} onLive={goLive} live={state.live} providers={session.providers} maxChars={session.limits.maxTextChars}
           selectedCount={selection.size} onClearSelection={() => setSelection(new Set())}
           startBlocked={startBlocked} noteBlocked={view === null ? 'Select a channel first' : null} noteWarning={noteWarning}
           busy={busy} onStart={() => void openPreview()} onPostNote={() => void postNote()} focusNonce={focusNonce}
@@ -388,12 +406,12 @@ export function App() {
           open={inspectorOpen}
           onToggle={() => { const next = !inspectorOpen; setInspectorOpen(next); if (!narrow) pref.set('inspector', next ? null : 'collapsed'); }}
           run={focusRun} activeRun={activeInfo} selected={selectedMessages} userName={session.userName}
-          onDeselect={toggleSelect} onCommand={runCommand} busy={busy} unresolvedWork={state.unresolvedWork} live={state.live} onCheckLive={checkLive}
+          onDeselect={toggleSelect} onCommand={runCommand} busy={busy} unresolvedWork={state.unresolvedWork} live={state.live} liveProvider={liveProvider} onLiveProvider={viewLive} onCheckLive={checkLive}
         />
       )}
 
       {preview !== null && preview.data.execution === 'live' && (
-        <LiveConfirmDialog preview={preview.data} live={state.live} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => void confirmStart()} />
+        <LiveConfirmDialog preview={preview.data} states={state.live} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => void confirmStart()} />
       )}
       {preview !== null && preview.data.execution !== 'live' && (
         <PreviewDialog preview={preview.data} userName={session.userName} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => void confirmStart()} />

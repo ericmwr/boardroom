@@ -59,8 +59,10 @@ export const PROVIDER_SPECS: Readonly<Record<ReadinessProvider, ProviderSpec>> =
     displayName: 'OpenAI Codex',
     command: 'codex',
     homeVariable: PROVIDER_HOME_VARIABLES.codex,
-    expectedPublishers: [],
-    publisherReference: 'No publisher documented by OpenAI [003B section 2, row 3: UNKNOWN]',
+    // Not documented by OpenAI: read from the certificate of the published codex.exe 0.180.0, which is
+    // byte-identical to the program on Eric's PC (012A record, section 3). It names a publisher, it approves nothing.
+    expectedPublishers: ['OpenAI OpCo, LLC'],
+    publisherReference: 'Certificate of codex.exe 0.180.0 from npm @openai/codex (012A record, section 3); confirmed by Eric with the merge of 012A',
     // @openai/codex bin/codex.js is a Node launcher; the native codex.exe ships in the
     // platform package (aliased @openai/codex-win32-x64 / -arm64), nested or hoisted
     // (published layout of @openai/codex 0.179.0: vendor/<triple>/bin/codex.exe).

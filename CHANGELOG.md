@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 012A: live Codex Ask integration (from `579ed36`)
+
+- Live mode can address Claude or Codex. **Codex is disabled:** no program approval, sign-in, model or call.
+  Zero provider calls made. Claude's approved values, arguments and answer rules are unchanged.
+- `src/live/` serves two providers through one path. New: fixed Codex arguments, strict Codex answer rules,
+  rules for Codex's own files, one budget per provider in one attempt journal. Database migration 4.
+- `OpenAI OpCo, LLC` is the expected signer of Codex; the merge confirms it. This approves no program.
+- Recorded the first live Claude Ask (successful). ADR-010 (D8 for Codex) and the Windows procedure proposed.
+- No new dependency; native binaries and the provider-home creation code unchanged.
+
 ### Assignment 011B: first live Claude Ask enabled (from `61554d3`)
 
 - Entered the values Eric approved: Claude Code 2.1.322.0 by its full SHA-256, model `claude-sonnet-4-6`,

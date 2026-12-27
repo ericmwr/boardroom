@@ -1,12 +1,12 @@
 /**
- * What may exist in the dedicated Claude home after sign-in (Assignment 011A;
- * owner decision E-9).
+ * What may exist in a dedicated provider home after sign-in (Assignment 011A;
+ * owner decision E-9; Codex since 012A).
  *
- * Claude Code owns its sign-in and state files there. Boardroom decides from
- * NAMES at the top level only which entries are Claude's own and which would
+ * The provider's program owns its sign-in and state files there. Boardroom decides from
+ * NAMES at the top level only which entries are the program's own and which would
  * be configuration nobody approved. It never opens, measures, hashes or
  * reports the name of anything except its own two files. An unknown name
- * blocks: a new Claude Code version that adds a file needs a reviewed change
+ * blocks: a new version that adds a file needs a reviewed change
  * here, never an automatic acceptance.
  */
 import fs from 'node:fs';
@@ -16,50 +16,101 @@ import { HOME_MARKER_FILE, markerContent, TEMPLATES } from '../readiness/templat
 export type HomeEntryClass = 'boardroom' | 'provider-managed' | 'configuration' | 'unknown';
 
 /** Files and folders the Claude Code documentation describes as written by Claude Code itself. */
-const PROVIDER_MANAGED: ReadonlySet<string> = new Set([
+const CLAUDE_MANAGED: ReadonlySet<string> = new Set([
   '.credentials.json', '.claude.json', '.last-cleanup',
   'backups', 'cache', 'debug', 'file-history', 'history.jsonl', 'ide', 'logs', 'paste-cache', 'plans', 'plugins', 'policy-limits.json', 'policy-limits.stamp.json', 'policy-limits.json.stamp.json',
   'projects', 'remote-settings-consent.json', 'remote-settings.json', 'session-env', 'sessions', 'shell-snapshots', 'skills', 'stats-cache.json', 'statsig', 'tasks', 'telemetry', 'todos', 'usage-data',
 ]);
 /** Short-lived companions of the two state files (lock, backup, temporary copy). */
-const STATE_COMPANION = /^\.(?:claude|credentials)\.json\.(?:lock|backup|corrupted|tmp)(?:[.-][A-Za-z0-9.-]{1,64})?$/;
+const CLAUDE_COMPANION = /^\.(?:claude|credentials)\.json\.(?:lock|backup|corrupted|tmp)(?:[.-][A-Za-z0-9.-]{1,64})?$/;
 /** Names Claude Code reads as instructions or configuration. */
-const CONFIGURATION: ReadonlySet<string> = new Set(['claude.md', 'claude.local.md', 'agents.md', 'rules', 'agents', 'commands', 'output-styles', 'workflows', 'hooks', 'keybindings.json', 'themes', 'settings.local.json', 'managed-settings.json', '.mcp.json', 'mcp.json', '.claude']);
+const CLAUDE_CONFIGURATION: ReadonlySet<string> = new Set(['claude.md', 'claude.local.md', 'agents.md', 'rules', 'agents', 'commands', 'output-styles', 'workflows', 'hooks', 'keybindings.json', 'themes', 'settings.local.json', 'managed-settings.json', '.mcp.json', 'mcp.json', '.claude']);
 
-const OWN: ReadonlyMap<string, string> = new Map([[HOME_MARKER_FILE, markerContent('claude')], ...TEMPLATES.claude.map((t): [string, string] => [t.fileName, t.content])]);
 
-export function classifyHomeEntry(name: string): HomeEntryClass {
-  if (OWN.has(name)) return 'boardroom';
+/** Codex 0.180.0: names it writes itself while signing in or answering (012A record, section 5). */
+const CODEX_MANAGED: ReadonlySet<string> = new Set([
+  'auth.json', 'installation_id', 'models_cache.json', 'version.json', 'cloud-config-bundle-cache.json', 'cap_sid', 'history.jsonl', 'session_index.jsonl', 'rollout-maintenance.lock',
+  'log', 'sessions', 'archived_sessions', 'shell_snapshots', 'tmp', '.tmp', '.sandbox', '.sandbox-bin', '.sandbox-secrets',
+]);
+const CODEX_DATABASE = /^(?:state|logs|goals|queue|memories|memories_v2|thread_history)_\d{1,3}\.sqlite(?:-wal|-shm|-journal)?$/;
+/** Names Codex reads as instructions or configuration. Profiles are any `<name>.config.toml`. */
+const CODEX_CONFIGURATION: ReadonlySet<string> = new Set(['agents.md', 'agents.override.md', 'rules', 'hooks', 'hooks.json', 'prompts', 'agents', 'plugins', 'memories', 'environments.toml', 'managed_config.toml', 'requirements.toml', '.agents', '.codex']);
+
+export type LiveProvider = 'claude' | 'codex';
+
+interface HomeRules {
+  own: ReadonlyMap<string, string>;
+  configuration: (lowerCaseName: string) => boolean;
+  managed: (name: string) => boolean;
+  /** A folder the program fills itself but which could also hold additions: its names, one level deep, must all be listed. */
+  only: ReadonlyMap<string, readonly string[]>;
+}
+
+const ownFiles = (p: LiveProvider): ReadonlyMap<string, string> => new Map([[HOME_MARKER_FILE, markerContent(p)], ...TEMPLATES[p].map((t): [string, string] => [t.fileName, t.content])]);
+
+const RULES: Readonly<Record<LiveProvider, HomeRules>> = {
+  claude: { own: ownFiles('claude'), configuration: (n) => CLAUDE_CONFIGURATION.has(n), managed: (n) => CLAUDE_MANAGED.has(n) || CLAUDE_COMPANION.test(n), only: new Map() },
+  codex: {
+    own: ownFiles('codex'),
+    configuration: (n) => CODEX_CONFIGURATION.has(n) || n.endsWith('.config.toml'),
+    managed: (n) => CODEX_MANAGED.has(n) || CODEX_DATABASE.test(n) || n === 'skills',
+    only: new Map([['skills', ['.system']]]),
+  },
+};
+
+export function classifyHomeEntry(name: string, provider: LiveProvider = 'claude'): HomeEntryClass {
+  const r = RULES[provider];
+  if (r.own.has(name)) return 'boardroom';
   // Windows names are case-insensitive, so a differently spelled own file is not Boardroom's.
-  const n = name.toLowerCase();
-  if (CONFIGURATION.has(n)) return 'configuration';
-  if (PROVIDER_MANAGED.has(name) || STATE_COMPANION.test(name)) return 'provider-managed';
-  return 'unknown';
+  if (r.configuration(name.toLowerCase())) return 'configuration';
+  return r.managed(name) ? 'provider-managed' : 'unknown';
 }
 
 export type HomeConfigProblem = 'home-not-listed' | 'home-configuration-added' | 'home-unknown-entry' | 'home-configuration-changed';
 
-export const HOME_CONFIG_TEXT: Readonly<Record<HomeConfigProblem, string>> = {
-  'home-not-listed': 'The dedicated Claude home could not be listed.',
-  'home-configuration-added': 'The dedicated Claude home contains instruction or configuration entries that Boardroom did not create.',
-  'home-unknown-entry': 'The dedicated Claude home contains entries that are neither Boardroom\'s nor known Claude Code files. A review is needed before a live call.',
-  'home-configuration-changed': 'Boardroom\'s own Claude settings are missing or were changed.',
-};
+const PROGRAM: Readonly<Record<LiveProvider, { name: string; program: string }>> = { claude: { name: 'Claude', program: 'Claude Code' }, codex: { name: 'Codex', program: 'Codex' } };
+
+export function homeConfigText(problem: HomeConfigProblem, provider: LiveProvider): string {
+  const { name, program } = PROGRAM[provider];
+  switch (problem) {
+    case 'home-not-listed':
+      return `The dedicated ${name} home could not be listed.`;
+    case 'home-configuration-added':
+      return `The dedicated ${name} home contains instruction or configuration entries that Boardroom did not create.`;
+    case 'home-unknown-entry':
+      return `The dedicated ${name} home contains entries that are neither Boardroom's nor known ${program} files. A review is needed before a live call.`;
+    case 'home-configuration-changed':
+      return `Boardroom's own ${name} settings are missing or were changed.`;
+  }
+}
+
+/** Names of a plain folder, or null: a link, a file or an unreadable folder is never accepted. */
+function plainNames(folder: string): string[] | null {
+  try {
+    return fs.lstatSync(folder).isDirectory() ? fs.readdirSync(folder) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Synchronous, so it can also run directly before a launch. Null when only expected entries exist and Boardroom's files are unchanged. */
-export function homeConfigProblem(home: string): { problem: HomeConfigProblem | null; providerManaged: number } {
+export function homeConfigProblem(home: string, provider: LiveProvider = 'claude'): { problem: HomeConfigProblem | null; providerManaged: number } {
+  const rules = RULES[provider];
   let names: string[];
   try {
     names = fs.readdirSync(home);
   } catch {
     return { problem: 'home-not-listed', providerManaged: 0 };
   }
-  const classes = names.map(classifyHomeEntry);
+  const classes = names.map((n) => classifyHomeEntry(n, provider));
   const providerManaged = classes.filter((c) => c === 'provider-managed').length;
   const problem = (p: HomeConfigProblem): { problem: HomeConfigProblem; providerManaged: number } => ({ problem: p, providerManaged });
   if (classes.includes('configuration')) return problem('home-configuration-added');
   if (classes.includes('unknown')) return problem('home-unknown-entry');
-  for (const [name, content] of OWN) {
+  for (const [folder, allowed] of rules.only) {
+    if (names.includes(folder) && plainNames(path.join(home, folder))?.every((n) => allowed.includes(n)) !== true) return problem('home-configuration-added');
+  }
+  for (const [name, content] of rules.own) {
     try {
       const p = path.join(home, name);
       const st = fs.lstatSync(p);

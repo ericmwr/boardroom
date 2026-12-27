@@ -345,7 +345,7 @@ code, pre { font-family: var(--mono); }
   * { animation: none !important; transition: none !important; }
 }
 
-/* ------------------------------------------------ live Claude mode (011A) */
+/* ------------------------------------------------ live mode (011A, 012A) */
 .badge-live { flex: none; border: 1px solid var(--claude); color: #ffd9c6; border-radius: 7px; padding: 2px 10px; font-size: 13px; font-weight: 620; background: rgba(224,123,76,.2); }
 .live-tag { color: #ffd0b8; font-size: 11.5px; font-weight: 600; border: 1px solid var(--claude); border-radius: 5px; padding: 0 6px; }
 .seg-execution .seg-btn { padding: 5px 12px; }
@@ -368,3 +368,8 @@ code, pre { font-family: var(--mono); }
 .live-approve { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; font-weight: 560; cursor: pointer; }
 .live-approve input { margin-top: 4px; width: 16px; height: 16px; accent-color: var(--claude); }
 .btn-live { background: var(--claude); border-color: var(--claude); color: #1b0f08; font-weight: 640; }
+.live-tabs { display: flex; margin: 2px 0 8px; }
+.live-notice.by-codex { border-color: var(--codex); background: rgba(127,217,178,.1); }
+.live-notice.by-codex svg { color: var(--codex); }
+.live-approve.by-codex input { accent-color: var(--codex); }
+.btn-live.by-codex { background: var(--codex); border-color: var(--codex); color: #08170f; }

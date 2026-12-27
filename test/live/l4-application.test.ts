@@ -8,14 +8,15 @@ import type { ApiAppState, ApiChannelView } from '../../src/server/api-types.ts'
 import { channel, cmd, get, post, raw, rid, startApp, stream } from '../web/helpers.ts';
 import { appOn, askLive, liveWorld, service, SKIP, startLive } from './support.ts';
 
-test('LV-30 live is one Claude Ask only, never a Council, another provider or shared history', { skip: SKIP }, async () => {
+test('LV-30 live is one Ask to Claude or Codex only, never a Council, another provider or shared history', { skip: SKIP }, async () => {
   const w = await liveWorld('shape');
   const b = appOn(w);
-  await b.live.check();
+  await b.live.claude.check();
   const code = (r: ReturnType<typeof startLive>): string | undefined => (r.ok ? 'ok' : r.code);
   const council = b.coord.execute({ kind: 'start-run', actor: 'human', requestId: rid(), channelId: b.channelId, mode: 'council', question: 'q', contextMessageIds: [], execution: 'live', confirmedInputSha256: '0'.repeat(64) });
   assert.equal(code(council), 'live_not_supported');
-  for (const provider of ['codex', 'grok']) assert.equal(code(startLive(b, 'q', { provider })), 'live_not_supported');
+  assert.equal(code(startLive(b, 'q', { provider: 'grok' })), 'live_not_supported');
+  assert.equal(code(startLive(b, 'q', { provider: 'codex' })), 'live_not_ready', 'known, but nothing is authorized for it');
   const note = b.coord.execute({ kind: 'post-message', actor: 'human', requestId: rid(), channelId: b.channelId, text: 'earlier' });
   assert.ok(note.ok);
   const id = store.messages(b.db, b.channelId)[0]!.id;
@@ -27,7 +28,7 @@ test('LV-30 live is one Claude Ask only, never a Council, another provider or sh
 test('LV-31 a live start needs the approval of exactly the text that is sent', { skip: SKIP }, async () => {
   const w = await liveWorld('approval');
   const b = appOn(w);
-  await b.live.check();
+  await b.live.claude.check();
   const code = (r: ReturnType<typeof startLive>): string | undefined => (r.ok ? 'ok' : r.code);
   assert.equal(code(startLive(b, 'q', { confirmedInputSha256: undefined })), 'confirmation_missing');
   assert.equal(code(startLive(b, 'q', { question: 'something else' })), 'confirmation_mismatch');
@@ -54,8 +55,9 @@ test('LV-33 the coordinator refuses a real adapter in a simulated place and a si
   const w = await liveWorld('adapters');
   const b = appOn(w);
   const sim = simulatedAdapters(newSimulationControl({ delayMs: 0 }));
-  assert.throws(() => new Coordinator({ db: b.db, adapters: { ...sim, claude: b.live.option.adapter } }), /not simulated/);
-  assert.throws(() => new Coordinator({ db: b.db, adapters: sim, live: { ...b.live.option, adapter: sim.claude } }), /real Claude adapter/);
+  assert.throws(() => new Coordinator({ db: b.db, adapters: { ...sim, claude: b.live.claude.option.adapter } }), /not simulated/);
+  assert.throws(() => new Coordinator({ db: b.db, adapters: sim, live: { claude: { ...b.live.claude.option, adapter: sim.claude } } }), /real adapter of its own provider/);
+  assert.throws(() => new Coordinator({ db: b.db, adapters: sim, live: { codex: b.live.claude.option } }), /real adapter of its own provider/, 'Claude can never answer in the place of Codex');
   await b.close();
 });
 
@@ -64,9 +66,9 @@ test('LV-34 server: without live configuration the check and every live start ar
   try {
     const cid = await channel(app);
     const s = (await get(app, '/api/state')).json() as ApiAppState;
-    assert.equal(s.live.configured, false);
-    assert.equal(s.live.ready, false);
-    assert.equal((await post(app, '/api/live/check', {})).status, 409);
+    assert.equal(s.live.claude.configured, false);
+    assert.equal(s.live.claude.ready, false);
+    assert.equal((await post(app, '/api/live/check', { provider: 'claude' })).status, 409);
     const r = await cmd(app, { kind: 'start-run', requestId: rid(), channelId: cid, mode: 'ask', provider: 'claude', question: 'q', contextMessageIds: [], execution: 'live', confirmedInputSha256: '0'.repeat(64) });
     assert.equal(r.code, 'live_unavailable');
   } finally {
@@ -82,13 +84,13 @@ test('LV-35 server: check, preview, one confirmed question, two tabs, double sub
   try {
     const cid = await channel(app);
     const tab = await stream(app);
-    const live = async () => ((await get(app, '/api/state')).json() as ApiAppState).live;
+    const live = async () => ((await get(app, '/api/state')).json() as ApiAppState).live.claude;
     assert.equal((await live()).ready, false);
     // The check needs the same protections as a command.
-    assert.equal((await raw(app.port, { method: 'POST', path: '/api/live/check', body: '{}', headers: { cookie: app.cookie, 'content-type': 'application/json', origin: 'http://evil.example' } })).status, 403);
+    assert.equal((await raw(app.port, { method: 'POST', path: '/api/live/check', body: '{"provider":"claude"}', headers: { cookie: app.cookie, 'content-type': 'application/json', origin: 'http://evil.example' } })).status, 403);
     assert.equal((await get(app, '/api/live/check')).status, 404);
     assert.equal((await live()).checkedAt, null, 'neither of them checked anything');
-    assert.equal((await post(app, '/api/live/check', {})).status, 200);
+    assert.equal((await post(app, '/api/live/check', { provider: 'claude' })).status, 200);
     for (let i = 0; i < 200 && !(await live()).ready; i++) await new Promise((r) => setTimeout(r, 20));
     assert.equal((await live()).ready, true);
 
@@ -100,7 +102,7 @@ test('LV-35 server: check, preview, one confirmed question, two tabs, double sub
     const go = { kind: 'start-run', ...start, requestId, confirmedInputSha256: p.inputSha256 };
     const [a, b, c] = await Promise.all([cmd(app, go), cmd(app, go), cmd(app, { ...go, requestId: rid() })]);
     assert.equal([a, b, c].filter((r) => r.ok).length, 1, 'one start, whatever the tabs send');
-    assert.equal((await post(app, '/api/live/check', {})).json().code, 'run_active');
+    assert.equal((await post(app, '/api/live/check', { provider: 'claude' })).json().code, 'run_active');
     await app.coord.quiesce();
     const v = (await get(app, `/api/channels/${cid}`)).json() as ApiChannelView;
     assert.equal(v.runs.length, 1);

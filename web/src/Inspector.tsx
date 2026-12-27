@@ -1,7 +1,7 @@
 /** Right inspector: mode, timeline, budget, run controls, frozen context (Assignment 007A). */
 import { useState } from 'react';
-import type { ApiLive, ApiMessage, ApiRun } from '../../src/server/api-types.ts';
-import { LivePanel } from './Live.tsx';
+import type { ApiLiveProvider, ApiMessage, ApiRun } from '../../src/server/api-types.ts';
+import { LivePanel, type LiveStates } from './Live.tsx';
 import { Bubble, Check, ChevronsLeft, ChevronsRight, Cross, Doc, Folder, Pause, Play, Stop } from './icons.tsx';
 import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, STATUS_LABEL, isActive, plural } from './format.ts';
 
@@ -17,7 +17,9 @@ interface Props {
   onCommand: (kind: 'pause-run' | 'resume-run' | 'stop-run' | 'acknowledge-interrupted', runId: string) => void;
   busy: boolean;
   unresolvedWork: boolean;
-  live: ApiLive;
+  live: LiveStates;
+  liveProvider: ApiLiveProvider;
+  onLiveProvider: (p: ApiLiveProvider) => void;
   onCheckLive: () => void;
 }
 
@@ -153,7 +155,7 @@ export function Inspector(p: Props) {
         </>
       )}
 
-      <LivePanel live={p.live} busy={p.busy} runActive={p.activeRun !== null || p.unresolvedWork} onCheck={p.onCheckLive} />
+      <LivePanel states={p.live} provider={p.liveProvider} onProvider={p.onLiveProvider} busy={p.busy} runActive={p.activeRun !== null || p.unresolvedWork} onCheck={p.onCheckLive} />
 
       <div className="insp-section">
         <h3 className="insp-h">Selected history</h3>

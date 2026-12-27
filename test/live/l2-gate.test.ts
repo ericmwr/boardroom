@@ -9,14 +9,14 @@ import { LIVE_AUTHORIZATION, type LiveAuthorization } from '../../src/live/polic
 import { ANTHROPIC_VALID, probeResult, SDDL_DEFAULT_INHERITED, snapshotTree, withFsRecorder, withProcessRecorder } from '../readiness/helpers.ts';
 import { appOn, askLive, AUTHORIZED, type Bench, liveWorld, type LiveWorld, NOTHING_AUTHORIZED, service, SKIP, startLive } from './support.ts';
 
-const state = (b: Bench, id: string): string => b.live.gate.status().checks.find((c) => c.id === id)!.state;
+const state = (b: Bench, id: string): string => b.live.claude.gate.status().checks.find((c) => c.id === id)!.state;
 
 /** The check must fail at exactly this line, a live start must be refused, and nothing may be started. */
 async function blocks(w: LiveWorld, id: string, o: Parameters<typeof appOn>[1] = {}): Promise<void> {
   const b = appOn(w, o);
-  await b.live.check();
+  await b.live.claude.check();
   assert.notEqual(state(b, id), 'ok', id);
-  assert.equal(b.live.view().ready, false);
+  assert.equal(b.live.claude.view().ready, false);
   const r = startLive(b);
   assert.equal(r.ok, false);
   assert.equal(r.ok === false && r.code, 'live_not_ready');
@@ -59,9 +59,9 @@ test('LV-12 wrong or unsigned executable, billing names, changed settings, outsi
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_OAUTH_TOKEN']) {
     env[name] = 'SENTINEL-never-shown';
     const b = appOn(w);
-    await b.live.check();
+    await b.live.claude.check();
     assert.equal(state(b, 'billing'), 'blocked', name);
-    assert.ok(!JSON.stringify(b.live.view()).includes('SENTINEL'), 'a name may be shown, never a value');
+    assert.ok(!JSON.stringify(b.live.claude.view()).includes('SENTINEL'), 'a name may be shown, never a value');
     await b.close();
     delete env[name];
   }
@@ -91,10 +91,10 @@ test('LV-13 start-up, display, idle time and preview touch no file, no process a
   const probes = w.probe.calls.length;
   const { result, calls } = await withProcessRecorder(async () => withFsRecorder(async () => {
     const b = appOn(w);
-    b.live.view();
+    b.live.claude.view();
     b.coord.previewStart({ channelId: b.channelId, mode: 'ask', provider: 'claude', question: 'q', contextMessageIds: [], execution: 'live' });
     await new Promise((r) => setTimeout(r, 300));
-    b.live.view();
+    b.live.claude.view();
     await b.close();
   }));
   assert.deepEqual(calls, []);
@@ -107,28 +107,28 @@ test('LV-14 a passed check is needed, ages, and is used up by an attempt', { ski
   const w = await liveWorld('age');
   let now = Date.now();
   const b = appOn(w, { now: () => new Date(now) });
-  assert.match(b.live.gate.blocker()!.message, /Check readiness before/);
-  await Promise.all([b.live.check(), b.live.check()]);
-  assert.equal(b.live.gate.blocker(), null);
+  assert.match(b.live.claude.gate.blocker()!.message, /Check readiness before/);
+  await Promise.all([b.live.claude.check(), b.live.claude.check()]);
+  assert.equal(b.live.claude.gate.blocker(), null);
   now += READINESS_VALID_MS + 1;
-  assert.match(b.live.gate.blocker()!.message, /too old/);
+  assert.match(b.live.claude.gate.blocker()!.message, /too old/);
   now -= READINESS_VALID_MS;
   await askLive(b);
-  assert.match(b.live.gate.blocker()!.message, /Check readiness before/);
+  assert.match(b.live.claude.gate.blocker()!.message, /Check readiness before/);
   await b.close();
 });
 
 test('LV-15 one Boardroom window holds the attempt journal; a second is refused until it closes', { skip: SKIP }, async () => {
   const w = await liveWorld('second');
   const a = appOn(w);
-  await a.live.check();
-  assert.equal(a.live.view().ready, true);
+  await a.live.claude.check();
+  assert.equal(a.live.claude.view().ready, true);
   const b = appOn(w);
-  await b.live.check();
-  assert.match(b.live.view().reason!, /attempt-journal-in-use/);
+  await b.live.claude.check();
+  assert.match(b.live.claude.view().reason!, /attempt-journal-in-use/);
   await a.close();
-  await b.live.check();
-  assert.equal(b.live.view().ready, true);
+  await b.live.claude.check();
+  assert.equal(b.live.claude.view().ready, true);
   await b.close();
 });
 
@@ -146,8 +146,8 @@ test('LV-16 the attempt journal is separate and private; the work-root journal i
   // Replaced by an identical copy while Boardroom runs: refused for the rest of this start.
   fs.renameSync(w.journal, `${w.journal}.old`);
   fs.copyFileSync(`${w.journal}.old`, w.journal);
-  await b.live.check();
-  assert.match(b.live.view().reason!, /attempt-journal-replaced/);
+  await b.live.claude.check();
+  assert.match(b.live.claude.view().reason!, /attempt-journal-replaced/);
   await b.close();
 });
 
@@ -163,14 +163,14 @@ test('LV-18 the call budget counts launches across restarts, also when the journ
   const one = { hooks: { authorization: { ...AUTHORIZED, callBudget: 1 } } };
   const a = appOn(w, one);
   assert.equal((await askLive(a)).run.status, 'completed');
-  await a.live.check();
-  assert.match(a.live.view().reason!, /All 1 authorized call\(s\) are used/);
+  await a.live.claude.check();
+  assert.match(a.live.claude.view().reason!, /All 1 authorized call\(s\) are used/);
   fs.unlinkSync(w.journal);
   await a.live.close();
   // The same database with a fresh gate and no journal.
   const again = service(w, a.db, one);
-  await again.check();
-  assert.match(again.view().reason!, /All 1 authorized call\(s\) are used/);
+  await again.claude.check();
+  assert.match(again.claude.view().reason!, /All 1 authorized call\(s\) are used/);
   await again.close();
   await a.close();
   assert.equal(w.launches().length, 1);
@@ -183,14 +183,14 @@ test('LV-41 the repository\'s own budget: three launches over all time, across r
   const own = { hooks: { authorization: LIVE_AUTHORIZATION } };
   for (let used = 0; used < 3; used++) {
     const b = appOn(w, own); // a new start with a new, empty database: only the attempt journal remembers
-    await b.live.check();
-    assert.equal(b.live.view().callsUsed, used);
+    await b.live.claude.check();
+    assert.equal(b.live.claude.view().callsUsed, used);
     assert.equal((await askLive(b)).run.status, 'completed');
     await b.close();
   }
   const last = appOn(w, own);
-  await last.live.check();
-  assert.match(last.live.view().reason!, /All 3 authorized call\(s\) are used/);
+  await last.live.claude.check();
+  assert.match(last.live.claude.view().reason!, /All 3 authorized call\(s\) are used/);
   const refused = startLive(last);
   assert.equal(refused.ok === false && refused.code, 'live_not_ready');
   await last.close();
