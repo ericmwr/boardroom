@@ -67,7 +67,10 @@ const scenarios = {
   restricted: () => print([init(), failed("Rate limited: You've hit your usage limit. Your SuperGrok subscription doesn't cover this account. Unify your accounts to switch it to an X Subscription plan.")], 1),
   'unsupported-model': () => print([{ type: 'error', message: 'unknown model id' }], 1),
   'api-error': () => print([init(), failed('API error (status 503): service unavailable')], 1),
-  refusal: () => print([init(), answer(), end({ stop_reason: 'refusal' })]),
+  refusal: () => print([init(), say([{ type: 'text', text }], { stop_reason: 'refusal' }), end({ stop_reason: 'refusal' })]),
+  // The two places disagree about how the answer ended (A-054-01).
+  'answer-refused': () => print([init(), say([{ type: 'text', text }], { stop_reason: 'refusal' }), end()]),
+  'answer-cut-off': () => print([init(), say([{ type: 'text', text }], { stop_reason: 'max_tokens' }), end()]),
   crash: () => process.exit(7),
   hang: () => setInterval(() => {}, 1000),
   custom: () => print(plan.lines ?? []),

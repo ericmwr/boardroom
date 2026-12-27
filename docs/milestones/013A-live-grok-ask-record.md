@@ -2,7 +2,7 @@
 
 - **Base:** `main` at `524e7f6f102cbc63c7fefda47c8a3aa38b5ea89d`, fingerprint `30c7eda788f5d1f1` (338 files), both
   recomputed and as named in the assignment. **Branch:** `claude/project-thread-8zfy6g`
-- **Source fingerprint:** `3f0b07b1725c0ffa` (343 files)
+- **Source fingerprint:** `ff4487b7356075ca` (344 files), after the corrections of 013A.1 (section 12)
 - **Zero provider calls. No provider program was started.** Cloud only, simulated Grok, Codex and Claude.
 - **Grok is off.** Execution approval: none. Sign-in: not confirmed. Model: unset. Budget: 0.
 - Related: [ADR-011](../decisions/ADR-011-grok-subscription-use.md) (D8 for Grok, Proposed),
@@ -34,7 +34,7 @@ cleanup are the same code as for Claude and Codex. No native binary and no home-
 | 13A-1 | **Which plan does your Grok account have?** An "X Subscription" (Plus, Premium, Super, Ultra) or the older SuperGrok? | Look at the account page. This costs nothing and decides the rest |
 | 13A-2 | If it is the older SuperGrok: try the program's own "Use your SuperGrok" choice, or wait | Try it once at the sign-in. If it is not offered, **keep Grok off**. Do not unify for Boardroom alone: it replaces your plan permanently and needs a checkout |
 | 13A-3 | **D8 for Grok** ([ADR-011](../decisions/ADR-011-grok-subscription-use.md)): is this personal use acceptable, with an open question about xAI's rules? | Accept under the same conditions as for Claude and Codex, or ask xAI first. Needed before the sign-in |
-| 13A-4 | Publisher `X Corp.` as expected signer (section 3) | Confirm. **Merging this pull request confirms it.** It is not permission to run Grok |
+| 13A-4 | ~~Publisher `X Corp.` as expected signer (section 3)~~ | **Accepted by the Architect** (Review 054). It is not permission to run Grok |
 | 13A-5 | Create the Grok folder; unpack; sign in ([procedure](013A-windows-grok-procedure.md)) | One sitting, each part with its own authorization |
 | 13A-6 | Model and effort (section 8) | `grok-4.7`, effort `low` |
 | 13A-7 | Grok budget | 3 launches over all time. The first real answer may be withheld (G-1) |
@@ -158,7 +158,7 @@ Source: Grok Build model pages, updated 2026-12-17. Whether Eric's plan lists th
 |---|---|---|
 | S3 (008G), work root (009C) | None that run; version labels and wording | No |
 | Claude and Codex folders and sign-ins | None in the creation code; their templates and file rules are unchanged | No |
-| Attempt isolation (010D and regression) | Harness: one more provider name and output form; child environment: one variable for Grok only. Folder, launcher, process and cleanup code **unchanged** | **Recommended: no.** Decision for the Architect |
+| Attempt isolation (010D and regression) | Harness: one more provider name and output form; child environment: one variable for Grok only. Folder, launcher, process and cleanup code **unchanged** | **No.** Accepted by the Architect where dependencies are unchanged (Review 054) |
 | First live Claude and Codex Asks | Arguments, approved values and answer rules unchanged | No new question. One "Check readiness" each, free |
 
 **New, needs Windows:** Grok found and recognized; its folder; whether it unpacks into that folder and all 670
@@ -167,7 +167,7 @@ programs. The accepted containment covers child processes, but this set was not 
 
 ## 10. Tests
 
-Linux, Node.js 24, final code, each suite run once.
+Linux, Node.js 24, final code of 013A.1, each suite run once.
 
 | Suite | Passed / failed / skipped |
 |---|---|
@@ -177,10 +177,10 @@ Linux, Node.js 24, final code, each suite run once.
 | `npm run test:s3` | 1055 / 0 / 3 |
 | `npm run test:ci`, `npm run test:attempts` | 14 / 0 / 0, 132 / 0 / 0 |
 | `npm run test:app`, `npm run test:web` | 35 / 0 / 0, 25 / 0 / 0 |
-| `npm run test:live` | 127 / 0 / 0 |
+| `npm run test:live` | 131 / 0 / 0 |
 | `npm run test:e2e` | 18 / 0 / 0 |
 
-The five suites of `test:all` were run one by one. New: LV-66 to LV-84, E2E-L9 to E2E-L11, one R38 case (Grok
+The five suites of `test:all` were run one by one. New: LV-66 to LV-86, E2E-L9 to E2E-L11, one R38 case (Grok
 beside two signed-in folders). Changed on purpose: the Grok publisher case in R05, the exact template line
 excluded in R10, LV-30, LV-61 and E2E-L2/L6, which expected Grok to be unavailable. **Not covered:** real Windows, the real Grok,
 real output, sign-in, plan, billing.
@@ -193,3 +193,64 @@ answer stays (the rule of 010B). A folder that may not be cleaned withholds the 
 1. The plan question (13A-1, 13A-2). Only Eric's account can answer it.
 2. D8 for Grok (13A-3).
 3. The Windows session, then a small pull request with the approved values.
+
+## 12. 013A.1: corrections after Architect Review 054
+
+Reviewed head: `944875f75e861244c090a5743831f3acbad078da` (fingerprint `3f0b07b1725c0ffa`, 343 files), conditionally approved.
+
+**Architect decisions:** `X Corp.` accepted; Windows isolation evidence carries forward where dependencies are
+unchanged; separate authorization per provider accepted; Grok stays disabled. Plan eligibility and D8 stay
+unresolved. No plan unification or purchase. Grok's own copy of each conversation stays Eric's decision (13A-8).
+
+### A-054-01: how the answer ended
+
+The finding was right: only the result was asked, so an answer whose own line said "refused" or "cut off" passed.
+Now `grokAnswer` hands over its stop reason and `parseGrokLive` compares both. A tool is still named first.
+
+| Answer line and result | Outcome |
+|---|---|
+| Both `end_turn` | May be a reply; all other rules still apply |
+| Both `refusal` | "Grok declined"; never an answer |
+| Both `max_tokens` or both `model_context_window_exceeded` | Withheld: cut off |
+| `tool_use` in either | Withheld: tool requested |
+| Missing or null in either | Withheld: `stop-reason-missing` |
+| Different values | Withheld: `completion-contradictory` |
+| The same other value | Withheld: `stop-reason-unexpected` |
+
+**Why a missing value is refused.** The guide inside Grok Build 2.0.25 says that this output matches the Messages
+format "exactly" and names `stop_reason` as part of it, shows the field on the answer line and on the result, and
+allows null only for the neighbouring field `stop_sequence`. No case with a missing value on an answer line is
+described. The guide also says that a response without content has no answer line. In that one case the result
+alone decides, and it can only end as refused, cut off or `answer-missing`.
+**Consequence:** if the real program leaves the field out in spite of its guide, a good first answer is withheld
+(G-1) with the fixed code, and the rule is reviewed with that evidence. Withheld text is not kept or shown.
+
+LV-85 checks 169 combinations of both places; two LV-74 cases run the contradiction through the whole path. Two
+older expectations that had called a contradictory pair a refusal were corrected.
+
+### A-054-02: the database
+
+The procedure named the wrong folder. The database is in the **original 011B folder**; 012B used it through `--db`.
+Step 14 is now one block that starts Boardroom only if every check passed. It stops when the database is missing or in
+use, a `-journal`, `-wal` or `-shm` file exists, a backup with that name exists, the copy fails, or a hash differs.
+Session 2 uses the same block. No production code changed. The block was run with PowerShell 7.4 on Linux with
+synthetic files, the start replaced by a printed word: one good case and nine stop cases behaved as written.
+**Not run in Windows PowerShell 5.1.**
+
+### A-054-03: every unpacked file, before the sign-in
+
+`npm run grok:parts` (`tools/grok-parts/run.ts`) hashes the installed `grok.exe` and calls the existing
+`programPartsProblem`. It has no options, starts and writes nothing, and prints one line without a path. The
+procedure uses it in step 10, before the sign-in, and again in step 13, after it. LV-86 covers it with synthetic files.
+
+| What it cannot show | Answer |
+|---|---|
+| The unpacking itself runs `grok.exe` before the files can be compared | Hash and signature of `grok.exe` are checked first (step 5) |
+| It looks at one moment | Boardroom repeats the check at readiness, before the launch and after the attempt |
+| Node's compile cache is not compared (G-3) | Private folder only |
+| It does not check the folder's permissions or the signature | Readiness does |
+
+### Files and versions
+
+New: `tools/grok-parts/run.ts`. Changed: `src/m0/output-parse.ts`, `package.json` (one command), three test files,
+documents. No new dependency, no database, home, launcher or approval change. Version labels stay at 013A.

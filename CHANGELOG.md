@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 013A.1: corrections from Architect Review 054 (PR #42)
+
+- **A-054-01:** a Grok answer counts only when the answer line **and** the result both say `end_turn`. A refusal, a
+  cut-off, an unexpected or missing value in either place, or a contradiction, withholds it (LV-85).
+- **A-054-02:** the Windows procedure uses the database in the original 011B folder, and starts Boardroom only after
+  a backup with a verified hash. It stops by itself on every problem. Database code unchanged.
+- **A-054-03:** new read-only command `npm run grok:parts` compares every unpacked Grok program before the first
+  sign-in, with the existing launch check (LV-86). Zero provider calls; Grok stays disabled.
+
 ### Assignment 013A: live Grok Ask integration (from `524e7f6`)
 
 - Live mode can address Claude, Codex or Grok. **Grok is disabled:** no program approval, sign-in, model or

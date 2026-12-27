@@ -71,6 +71,8 @@ for (const [scenario, outcomeName, note] of [
   ['api-key', 'invalid_response', /did not use your subscription sign-in.*\(sign-in-not-subscription\)/],
   ['other-model', 'invalid_response', /\(model-mixed\)/],
   ['contradictory', 'invalid_response', /\(completion-contradictory\)/],
+  ['answer-refused', 'invalid_response', /did not report one complete answer.*\(completion-contradictory\)/],
+  ['answer-cut-off', 'invalid_response', /did not report one complete answer.*\(completion-contradictory\)/],
   ['not-signed-in', 'login_required', /not signed in/],
   ['login', 'login_required', /not signed in/],
   ['quota', 'quota_reached', /usage limit is reached\. Nothing else was tried/],

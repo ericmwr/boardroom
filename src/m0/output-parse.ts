@@ -349,8 +349,8 @@ export function grokSaysNotSignedIn(stderr: string): boolean {
 /** Offered tools that can neither reach nor change anything: the model's own notes and a question nobody answers. */
 const GROK_INERT_TOOLS: ReadonlySet<string> = new Set(['todo_write', 'TodoWrite', 'ask_user_question', 'AskQuestion']);
 
-/** One assistant message: its visible text, or the code of the first problem. Reasoning is skipped and never kept. */
-function grokAnswer(e: Record<string, unknown>): { text: string } | { problem: string } {
+/** One assistant message: its visible text and its own stop reason, or the code of the first problem. Reasoning is skipped and never kept. */
+function grokAnswer(e: Record<string, unknown>): { text: string; stop: unknown } | { problem: string } {
   const m = e.message;
   if (e.parent_tool_use_id !== null && e.parent_tool_use_id !== undefined) return { problem: 'tool-requested' };
   if (!isRecord(m) || !Array.isArray(m.content)) return { problem: 'output-malformed' };
@@ -362,7 +362,28 @@ function grokAnswer(e: Record<string, unknown>): { text: string } | { problem: s
     if (typeof b.text !== 'string') return { problem: 'output-malformed' };
     text += b.text;
   }
-  return m.stop_reason === 'tool_use' ? { problem: 'tool-requested' } : { text };
+  return m.stop_reason === 'tool_use' ? { problem: 'tool-requested' } : { text, stop: m.stop_reason };
+}
+
+/**
+ * How the run ended, from every assistant message and the result together
+ * (A-054-01). They describe the same single response, so they must agree:
+ * null only when all say "end_turn"; "refusal" only when all say so.
+ * A missing value is never filled in from the other place: the guide inside
+ * Grok Build 2.0.25 lists `stop_reason` among the data of the assistant line
+ * and of the result, shows it on both, and allows null only for
+ * `stop_sequence`. It also says that a response without content has no
+ * assistant line; then the result alone decides, and "end_turn" still fails
+ * later as a missing answer.
+ */
+function grokStopProblem(answers: readonly unknown[], result: unknown): string | null {
+  const all = [...answers, result];
+  if (all.some((r) => r === 'tool_use')) return 'tool-requested';
+  if (all.some((r) => r === undefined || r === null)) return 'stop-reason-missing';
+  if (all.some((r) => r !== result)) return 'completion-contradictory';
+  if (result === 'end_turn') return null;
+  if (result === 'refusal') return 'refusal';
+  return result === 'max_tokens' || result === 'model_context_window_exceeded' ? 'answer-cut-off' : 'stop-reason-unexpected';
 }
 
 /** Every model the program names, from all three places; never shortened or repaired. */
@@ -434,15 +455,17 @@ export function parseGrokLive(stdout: string): ParseResult {
   if (events.at(-1) !== end) return bad('output-after-completion');
   const session = inits[0]!.session_id;
   if (typeof session !== 'string' || session === '' || events.some((e) => e.session_id !== session)) return bad('session-not-one');
-  if (end.stop_reason === 'refusal') return { kind: 'refusal', text: '' };
-  if (end.stop_reason === 'max_tokens' || end.stop_reason === 'model_context_window_exceeded') return bad('answer-cut-off');
-  if (end.stop_reason !== 'end_turn') return bad(end.stop_reason === undefined || end.stop_reason === null ? 'stop-reason-missing' : 'stop-reason-unexpected');
+  const said: { text: string; stop: unknown }[] = [];
+  for (const a of answers) {
+    if ('problem' in a) return bad(a.problem);
+    said.push(a);
+  }
+  const stop = grokStopProblem(said.map((a) => a.stop), end.stop_reason);
+  if (stop !== null) return stop === 'refusal' ? { kind: 'refusal', text: '' } : bad(stop);
   if (end.num_turns !== 1) return bad(end.num_turns === undefined ? 'turn-count-missing' : 'turn-count-not-one');
-  if (answers.length > 1) return bad('more-than-one-answer');
-  const answer = answers[0];
-  if (answer === undefined) return bad('answer-missing');
-  if ('problem' in answer) return bad(answer.problem);
-  if (answer.text.trim() === '') return bad('answer-missing');
+  if (said.length > 1) return bad('more-than-one-answer');
+  const answer = said[0];
+  if (answer === undefined || answer.text.trim() === '') return bad('answer-missing');
   if (typeof end.result !== 'string' || end.result.trim() !== answer.text.trim()) return bad('answer-contradictory');
   const evidence = grokModelEvidence(inits[0]!, of('assistant')[0]!, end.modelUsage);
   return 'problem' in evidence ? bad(evidence.problem) : { kind: 'reply', text: answer.text, models: evidence.models };

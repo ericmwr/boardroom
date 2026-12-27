@@ -63,7 +63,7 @@ parts that each need Eric's authorization. Session 2 needs a later, small pull r
    npm.cmd run --silent readiness -- --init --provider grok
    ```
 
-   Expected from the second command: `Source fingerprint: 3f0b07b1725c0ffa`, only `grok` as provider, three lines
+   Expected from the second command: `Source fingerprint: ff4487b7356075ca`, only `grok` as provider, three lines
    that begin with `create`, and `RESULT: CAN BE INITIALIZED.`
 7. Send the output of steps 4 to 6 and the newest `boardroom-readiness-….md` from `diagnostics-output`.
    **STOP** here unless the next parts are already authorized and everything was exactly as expected.
@@ -73,7 +73,7 @@ parts that each need Eric's authorization. Session 2 needs a later, small pull r
 8. Run once, then confirm all three folders:
 
    ```
-   npm.cmd run --silent readiness -- --init --provider grok --apply --confirm=3f0b07b1725c0ffa --work-root C:\BoardroomRuntime
+   npm.cmd run --silent readiness -- --init --provider grok --apply --confirm=ff4487b7356075ca --work-root C:\BoardroomRuntime
    npm.cmd run --silent readiness -- --init --provider grok
    npm.cmd run --silent readiness -- --init --provider claude
    npm.cmd run --silent readiness -- --init --provider codex
@@ -97,18 +97,21 @@ This starts Grok for the first time, without a question and without a sign-in. I
    ```
 
    It prints a folder. It must be inside `…\Boardroom\providers\grok\runtime`. Any other place: **STOP**.
-10. Compare the checksum list and count the files:
+10. Let Boardroom compare **every unpacked file** with the reviewed list, before any sign-in. This only reads; it
+    starts nothing and changes nothing. It reads about 700 MB, so give it a minute:
 
     ```
-    $sums = @(Get-ChildItem -LiteralPath $env:GROK_AGENT_HOST_RUNTIME_DIR -Recurse -File -Filter SHA256SUMS)
-    $sums.Count
-    (Get-FileHash -Algorithm SHA256 -LiteralPath $sums[0].FullName).Hash
-    (Get-ChildItem -LiteralPath $sums[0].DirectoryName -Recurse -File | Where-Object FullName -notlike "*\node-compile-cache\*").Count
-    Get-ChildItem -Force -Name -LiteralPath $env:GROK_AGENT_HOST_RUNTIME_DIR
+    Set-Location -LiteralPath $boardroom
+    npm.cmd run --silent grok:parts
+    Set-Location -LiteralPath $env:SystemRoot
     ```
 
-    Expected: `1`, then `0BBBB6B6693FCDAA8CFDC160B9EDC2B9BBEEA97AF08C6B06DA482DE00541C117`, then `671`, then one folder
-    name. Send this. If something differs, **STOP**: the check in Boardroom must be adjusted before the sign-in.
+    Expected: one line that begins with `RESULT: ALL UNPACKED PROGRAMS MATCH the reviewed Grok version.` Send it.
+    Any other line, or no line: **STOP, do not sign in**, change and delete nothing.
+
+    What this check cannot show: it looks at one moment only; the unpacking in step 9 already ran `grok.exe` itself
+    (its hash and signature were checked in step 5); Grok's compile cache is not compared (013A record, G-3).
+    Boardroom repeats the same check before and after every question.
 
 ## Part 5. Sign in (only with authorization and the D8 decision)
 
@@ -137,24 +140,50 @@ This starts Grok for the first time, without a question and without a sign-in. I
     Remove-Item Env:GROK_AGENT_HOST_RUNTIME_DIR
     Set-Location -LiteralPath $boardroom
     npm.cmd run --silent readiness -- --init --provider grok
+    npm.cmd run --silent grok:parts
     ```
 
-    Send the list. Expected at the end: `RESULT: ALREADY INITIALIZED.` Anything else means Grok changed
-    Boardroom's file: **STOP**.
+    Send the list. Expected at the end: `RESULT: ALREADY INITIALIZED.`, then again `RESULT: ALL UNPACKED PROGRAMS
+    MATCH …`. Anything else means that Grok changed Boardroom's file or its own programs: **STOP**.
 
 ## Part 6. Look at Boardroom
 
-14. With the path of the Boardroom folder used for the Codex question:
+14. **Your database is in the original folder of assignment 011B**, the one used for the first Claude question. The
+    Codex question used the same file: the 012B start named it with `--db`. The 012B folder has no database, so never
+    use its path. Close every running Boardroom (Ctrl+C in its window). Install first:
 
     ```
-    $db = "<earlier folder>\data\boardroom.sqlite"
-    $copy = "<earlier folder>\data\boardroom-before-013A.sqlite"
-    if (Test-Path -LiteralPath $copy) { "STOP: a copy already exists" } else { Copy-Item -LiteralPath $db -Destination $copy -ErrorAction Stop }
     npm.cmd ci
     npm.cmd run boardroom:install
-    npm.cmd run boardroom -- --work-root C:\BoardroomRuntime --db "$db"
     ```
 
+    Then put the path of the 011B folder in the first line and paste the **whole block at once**. It makes the backup,
+    compares it, and starts Boardroom only if every check passed:
+
+    ```
+    $old = "<the original 011B Boardroom folder>"
+    $name = "boardroom-before-013A.sqlite"
+    $db = "$old\data\boardroom.sqlite"
+    $copy = "$old\data\$name"
+    $ready = $false
+    try {
+      if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { throw "the database is not in this folder" }
+      foreach ($end in "-journal", "-wal", "-shm") { if (Test-Path -LiteralPath "$db$end") { throw "an unfinished SQLite file exists: boardroom.sqlite$end" } }
+      if (Test-Path -LiteralPath $copy) { throw "a backup with this name already exists" }
+      try { [IO.File]::Open($db, "Open", "Read", "None").Close() } catch { throw "the database is in use or cannot be read" }
+      $before = (Get-FileHash -Algorithm SHA256 -LiteralPath $db -ErrorAction Stop).Hash
+      try { Copy-Item -LiteralPath $db -Destination $copy -ErrorAction Stop } catch { throw "the copy could not be made" }
+      $saved = (Get-FileHash -Algorithm SHA256 -LiteralPath $copy -ErrorAction Stop).Hash
+      $after = (Get-FileHash -Algorithm SHA256 -LiteralPath $db -ErrorAction Stop).Hash
+      if (-not $before -or $before -ne $saved -or $before -ne $after) { throw "the backup is not identical to the database" }
+      foreach ($end in "-journal", "-wal", "-shm") { if (Test-Path -LiteralPath "$db$end") { throw "the database was used during the backup" } }
+      $ready = $true
+    } catch { "STOP: $($_.Exception.Message). Boardroom was not started." }
+    if ($ready) { "BACKUP OK $saved"; npm.cmd run boardroom -- --work-root C:\BoardroomRuntime --db "$db" }
+    ```
+
+    Expected: `BACKUP OK` with a hash, then a launch link. After a line that begins with `STOP`, do not start Boardroom
+    in another way and delete nothing: send the line. (A start with a wrong path would create a new, empty database.)
     The new version updates the original once; older versions cannot open it afterwards, the copy they can.
 15. Open the link and press **Check readiness** for each provider. This starts none of them. Expected: Claude and
     Codex ready with **2 of 3 left** each (Codex also needs a window without `OPENAI_*` names) and your earlier
@@ -169,7 +198,8 @@ and the budget, plus any reviewed name from step 13. Nothing else.
 # Session 2. The first live question
 
 1. Account page: Auto Top-up and on-demand off. Note the usage shown. Use Grok nowhere else until the end.
-2. New window, steps 2 and 3 with the newly merged version, a new copy of the database, start as in step 14.
+2. New window, steps 2 and 3 with the newly merged version, then step 14 again: the same 011B folder, with
+   `$name = "boardroom-before-grok-question.sqlite"` in the second line. The same STOP rules apply.
 3. Choose **Live**, **Ask**, **Grok**, press **Check readiness**. All lines must be fine. Otherwise **STOP**.
 4. Paste this question, compare the text in the dialog, tick the approval, press **Send to Grok**:
 
@@ -190,7 +220,7 @@ and the budget, plus any reviewed name from step 13. Nothing else.
 # Authorization texts (proposals)
 
 > **Folder.** I authorize creating Grok's dedicated Boardroom folder on my PC once, with fingerprint
-> `3f0b07b1725c0ffa`, if the preview is exactly as described. It is used up by one run, whatever the result.
+> `ff4487b7356075ca`, if the preview is exactly as described. It is used up by one run, whatever the result.
 
 > **Unpacking.** I authorize one run of `grok agent-host unpack` into that folder with the validly signed program
 > whose SHA-256 is `A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3`. No sign-in and no question.
