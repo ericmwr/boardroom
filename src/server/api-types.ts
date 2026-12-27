@@ -59,7 +59,10 @@ export interface ApiLiveCheck {
   detail: string;
 }
 
-/** Live Claude Ask (011A). Reading it is passive; only POST /api/live/check runs the checks. */
+/** Providers that can be asked live. */
+export type ApiLiveProvider = 'claude' | 'codex';
+
+/** The live Ask of one provider (011A, 012A). Reading it is passive; only POST /api/live/check runs the checks. */
 export interface ApiLive {
   /** False when Boardroom was started without --work-root. */
   configured: boolean;
@@ -71,6 +74,10 @@ export interface ApiLive {
   checks: ApiLiveCheck[];
   callBudget: number;
   callsUsed: number | null;
+  /** The approved model, or null while none is approved. */
+  model: string | null;
+  /** Requested reasoning effort; null when Boardroom sets none. */
+  reasoning: string | null;
   /** Fixed instructions sent together with the approved text. */
   instructions: string;
   providerTimeoutMs: number;
@@ -79,7 +86,7 @@ export interface ApiLive {
 }
 
 export interface ApiAppState {
-  live: ApiLive;
+  live: Record<ApiLiveProvider, ApiLive>;
   instanceId: string;
   channels: ApiChannelSummary[];
   recentRuns: ApiRecentRun[];

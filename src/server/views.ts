@@ -18,10 +18,10 @@ export function title(question: string, max = 72): string {
 /** Live mode when Boardroom was started without a work root: visible, explained and off. */
 export const LIVE_NOT_CONFIGURED: ApiLive = {
   configured: false, ready: false, reason: 'Boardroom was started without its work folder (--work-root), so live mode is off.', checking: false, checkedAt: null, checks: [],
-  callBudget: 0, callsUsed: null, instructions: '', providerTimeoutMs: 0, overallTimeoutMs: 0, sharedHistoryAllowed: false,
+  callBudget: 0, callsUsed: null, model: null, reasoning: null, instructions: '', providerTimeoutMs: 0, overallTimeoutMs: 0, sharedHistoryAllowed: false,
 };
 
-export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiLive = LIVE_NOT_CONFIGURED): ApiAppState {
+export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiAppState['live'] = { claude: LIVE_NOT_CONFIGURED, codex: LIVE_NOT_CONFIGURED }): ApiAppState {
   const channels: ApiChannelSummary[] = (db.prepare(
     `SELECT c.id, c.name, c.created_at,
        (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id) AS message_count,

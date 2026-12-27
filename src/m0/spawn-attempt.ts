@@ -198,7 +198,8 @@ function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
 function approvedProviderProblem(spec: LaunchSpec, policy: ApprovedProviderPolicy, platform: NodeJS.Platform, isolated: boolean): string | null {
   if (!isolated) return 'provider-needs-attempt-isolation';
   if (platform !== 'win32') return 'provider-needs-windows-containment';
-  if (policy.provider !== 'claude' || spec.provider !== policy.provider || spec.outputFormat !== 'claude-live') return 'provider-not-approved';
+  const format = policy.provider === 'claude' ? 'claude-live' : policy.provider === 'codex' ? 'codex-live' : null;
+  if (format === null || spec.provider !== policy.provider || spec.outputFormat !== format) return 'provider-not-approved';
   const exe = spec.executable.absolutePath;
   if (exe === null || spec.executable.launcherKind !== 'exe' || !samePath(exe, policy.executablePath, platform)) return 'executable-not-approved';
   if (!/^[0-9a-f]{64}$/.test(policy.sha256)) return 'approved-identity-invalid';

@@ -1,6 +1,7 @@
 /**
- * The live part of the browser application (Assignment 011A): one gate, one
- * adapter, the coordinator option and the browser's view of both. Creating it
+ * The live part of the browser application (Assignment 011A): for each live
+ * provider one gate, one adapter, the coordinator option and the browser's
+ * view (012A), above one shared attempt record. Creating it
  * does nothing outside this process: no file, no probe, no provider.
  */
 import os from 'node:os';
@@ -8,25 +9,33 @@ import type { LiveOption } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import type { ApiLive } from '../server/api-types.ts';
 import { stopAllAttempts } from '../m0/spawn-attempt.ts';
-import { LIVE_SYSTEM_PROMPT } from './arguments.ts';
-import { ClaudeAdapter } from './claude-adapter.ts';
-import { LiveGate, type LiveGateInputs, type LiveHooks } from './gate.ts';
+import { LiveAdapter } from './adapter.ts';
+import { LiveGate, type LiveGateInputs, type LiveHooks, SharedAttempts } from './gate.ts';
+import type { LiveProvider } from './home-config.ts';
 
-/** Live attempts the database remembers that may have reached Claude Code. */
-export function recordedLaunches(db: Db): number {
+/** Live attempts the database remembers that may have reached this provider. */
+export function recordedLaunches(db: Db, provider: LiveProvider): number {
   const r = db.prepare(
     `SELECT COUNT(*) AS n FROM attempts a JOIN runs r ON r.id = a.run_id
-     WHERE r.execution = 'live' AND a.outcome IS NOT NULL AND a.outcome NOT IN ('unavailable', 'unsupported', 'cancelled')`,
-  ).get() as { n: number };
+     WHERE r.execution = 'live' AND r.ask_provider = ? AND a.outcome IS NOT NULL AND a.outcome NOT IN ('unavailable', 'unsupported', 'cancelled')`,
+  ).get(provider) as { n: number };
   return Number(r.n);
 }
 
-export interface LiveService {
+export interface LiveProviderService {
   readonly gate: LiveGate;
   readonly option: LiveOption;
   view(): ApiLive;
   /** Starts the readiness check Eric asked for; resolves when it has finished. */
   check(): Promise<void>;
+}
+
+export interface LiveService {
+  readonly claude: LiveProviderService;
+  readonly codex: LiveProviderService;
+  readonly options: Readonly<Record<LiveProvider, LiveOption>>;
+  view(): Record<LiveProvider, ApiLive>;
+  check(provider: LiveProvider): Promise<void>;
   /** Closing Boardroom: ends a running attempt; its verification continues until the caller's time limit. */
   stopAll(): void;
   close(): Promise<void>;
@@ -37,17 +46,33 @@ export function hostInputs(): Pick<LiveGateInputs, 'platform' | 'env' | 'homeDir
   return { platform: process.platform, env: process.env, homeDir: os.homedir() };
 }
 
-export function createLiveService(i: LiveGateInputs, hooks: LiveHooks = {}): LiveService {
-  const gate = new LiveGate(i, hooks);
+function providerService(provider: LiveProvider, i: LiveGateInputs, shared: SharedAttempts, hooks: LiveHooks): LiveProviderService {
+  const gate = new LiveGate(provider, i, shared, hooks);
+  const { policy, profile } = gate;
   return {
     gate,
-    option: { adapter: new ClaudeAdapter(gate), deadlineMs: gate.policy.overallTimeoutMs, sharedHistoryAllowed: gate.policy.sharedHistoryAllowed, blocker: () => gate.blocker() },
+    option: { adapter: new LiveAdapter(gate), program: profile.program, deadlineMs: policy.overallTimeoutMs, sharedHistoryAllowed: policy.sharedHistoryAllowed, blocker: () => gate.blocker() },
     view: () => ({
-      configured: true, ...gate.status(), reason: gate.blocker()?.message ?? null, instructions: LIVE_SYSTEM_PROMPT,
-      providerTimeoutMs: gate.policy.providerTimeoutMs, overallTimeoutMs: gate.policy.overallTimeoutMs, sharedHistoryAllowed: gate.policy.sharedHistoryAllowed,
+      configured: true, ...gate.status(), reason: gate.blocker()?.message ?? null, model: gate.model, reasoning: profile.reasoning, instructions: profile.instructions,
+      providerTimeoutMs: policy.providerTimeoutMs, overallTimeoutMs: policy.overallTimeoutMs, sharedHistoryAllowed: policy.sharedHistoryAllowed,
     }),
     check: async () => void (await gate.check()),
+  };
+}
+
+export function createLiveService(i: LiveGateInputs, hooks: LiveHooks = {}): LiveService {
+  const shared = new SharedAttempts(i, hooks);
+  const claude = providerService('claude', i, shared, hooks);
+  const codex = providerService('codex', i, shared, hooks);
+  return {
+    claude, codex,
+    options: { claude: claude.option, codex: codex.option },
+    view: () => ({ claude: claude.view(), codex: codex.view() }),
+    check: (provider) => (provider === 'claude' ? claude : codex).check(),
     stopAll: () => stopAllAttempts(),
-    close: () => gate.close(),
+    close: async () => {
+      await Promise.all([claude.gate.close(), codex.gate.close()]);
+      await shared.journal.close();
+    },
   };
 }

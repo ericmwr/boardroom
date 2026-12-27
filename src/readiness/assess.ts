@@ -110,8 +110,8 @@ const UNVERIFIED: Readonly<Record<ReadinessProvider, readonly string[]>> = {
     'Sign-in method and subscription coverage are not verified (codex login status is a later, separately authorized step).',
     'The official PowerShell installer\'s install location and uninstall procedure are undocumented [003B U7]; discovery relies on PATH and the npm layout.',
     'Precedence between an environment API key and a saved ChatGPT sign-in is undocumented [003B U8].',
-    'AGENTS.md loading outside a Git repository is unverified [003B U9].',
-    'No publisher is documented, so a valid signature cannot be matched to an expected publisher.',
+    'AGENTS.md loading outside a Git repository is unverified [003B U9]; live launches switch project instructions off (012A).',
+    'OpenAI documents no publisher name; the expected one was read from the certificate of the published program (012A).',
   ],
   grok: [
     'Sign-in method and subscription coverage of headless use are not verified [003B U1]; grok whoami is a later, separately authorized step.',
@@ -199,7 +199,7 @@ function nextActionsFor(provider: ReadinessProvider, exec: ExecutableAssessment,
   out.push(...workRootActions(work, workRoot));
   if (home.privacy.privacy === 'NOT_PRIVATE') out.push(`The dedicated home's access list grants access to another account or group (contract D, I-3): ${home.privacy.reason} Boardroom never changes permissions; review them yourself. This provider stays BLOCKED until the home is private.`);
   else if (home.privacy.privacy === 'NOT_USABLE' || home.privacy.privacy === 'UNCERTAIN' || home.privacy.privacy === 'NOT_EVALUATED') out.push(`The dedicated home's permissions could not be confirmed (contract D ${home.privacy.privacy}): ${home.privacy.reason} Run the diagnostic on native Windows from a normal (not elevated) window.`);
-  if (billing.status === 'CONFLICT') out.push(provider === 'codex' && billing.blockingNames.includes('OPENAI_API_KEY') ? 'Keep OPENAI_API_KEY as it is; for M0B use the per-window removal in 003B D4.' : `Review the blocking variable names (${listNames(billing.blockingNames)}); they are left unchanged.`);
+  if (billing.status === 'CONFLICT') out.push(provider === 'codex' && billing.blockingNames.includes('OPENAI_API_KEY') ? 'Keep OPENAI_API_KEY as it is; remove it only in the window that starts Boardroom (012A Windows procedure, part 1).' : `Review the blocking variable names (${listNames(billing.blockingNames)}); they are left unchanged.`);
   out.push('Account-side billing settings (003B section 5.1) remain Eric\'s confirmation.');
   return out;
 }

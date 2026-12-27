@@ -7,7 +7,7 @@
  * an outcome. Cancellation is the AbortSignal passed to invoke.
  *
  * This folder holds only simulated adapters. The one production adapter (011A,
- * src/live/claude-adapter.ts) wraps the harness (src/m0/spawn-attempt.ts) and
+ * src/live/adapter.ts) wraps the harness (src/m0/spawn-attempt.ts) and
  * fills IntegrityEvidence from its execution and containment evidence.
  */
 

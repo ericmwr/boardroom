@@ -1,8 +1,8 @@
 /**
- * Browser tests of the live Claude mode (Assignment 011A).
+ * Browser tests of live mode (Assignment 011A; Codex since 012A).
  *
  * The real server, coordinator, gate and adapter with the simulated Windows
- * parts and the simulated Claude Code of test/live/support.ts. No provider is
+ * parts and the simulated Claude Code and Codex of test/live/support.ts. No provider is
  * started or contacted; the "live" replies below are synthetic.
  *
  * Prerequisite: npm run boardroom:install (builds web/dist).
@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { type LiveWorld, liveWorld, NOTHING_AUTHORIZED, service, SKIP } from '../live/support.ts';
+import { CODEX_AUTHORIZED, CODEX_MODEL, type LiveWorld, liveWorld, NOTHING_AUTHORIZED, service, SKIP } from '../live/support.ts';
 import { type App, REPO, startApp } from '../web/helpers.ts';
 
 const DIST = path.join(REPO, 'web', 'dist');
@@ -62,12 +62,12 @@ async function checkReady(page: any): Promise<void> {
   await page.getByRole('button', { name: 'Check readiness' }).click();
   await page.getByText('Ready for one question').waitFor();
 }
-async function confirm(page: any, question: string): Promise<void> {
+async function confirm(page: any, question: string, name = 'Claude'): Promise<void> {
   await page.getByLabel('Your question or message').fill(question);
   await page.keyboard.press('Control+Enter');
-  await page.getByRole('dialog', { name: 'Send this to Claude?' }).waitFor();
+  await page.getByRole('dialog', { name: `Send this to ${name}?` }).waitFor();
   await page.getByRole('checkbox', { name: /approve sending/ }).check();
-  await page.getByRole('button', { name: 'Send to Claude' }).click();
+  await page.getByRole('button', { name: `Send to ${name}` }).click();
   await page.getByRole('dialog').waitFor({ state: 'detached' });
 }
 
@@ -103,7 +103,7 @@ test('E2E-L2 a live question: exact text, approval required, running, answer, re
     await checkReady(page);
     await liveRadio(page).click();
     assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
-    assert.equal(await page.getByRole('radio', { name: 'Codex', exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole('radio', { name: 'Codex', exact: true }).isDisabled(), false, 'Codex can be looked at (012A)');
     assert.equal(await page.getByRole('radio', { name: 'Grok', exact: true }).isDisabled(), true);
     await page.getByLabel('Your question or message').fill('Should we hire a painter or buy a sprayer?');
     await page.keyboard.press('Control+Enter');
@@ -192,4 +192,108 @@ test('E2E-L5 a hostile live reply is shown as text and nothing in it runs; a cut
     assert.equal(await page.locator('.msg-agent').count(), 0);
     assert.ok(!(await page.locator('body').innerText()).includes('SYNTHETIC ANSWER'));
   });
+});
+
+const BOTH = { hooks: { codexAuthorization: CODEX_AUTHORIZED } };
+const tab = (page: any, name: string) => page.getByRole('tab', { name, exact: true });
+
+test('E2E-L6 live Codex: its own checklist, exact text, approval, running, answer, refresh', { skip }, async () => {
+  const w = await liveWorld('e2e-codex', { codex: 'home' });
+  Object.assign(w.plan, { provider: 'codex', scenario: 'slow-success', delayMs: 700, reply: 'SYNTHETIC ANSWER from the simulated Codex (no provider was contacted):\n\n1. Sharpen the old mower first.\n2. Replace it when repairs cost more than half of a new one.' });
+  await withApp(w, BOTH, async (_app, page) => {
+    await checkReady(page);
+    await liveRadio(page).click();
+    assert.equal(await page.getByRole('radio', { name: 'Claude', exact: true }).getAttribute('aria-checked'), 'true');
+    await page.getByRole('radio', { name: 'Codex', exact: true }).click();
+    assert.equal(await tab(page, 'Codex').getAttribute('aria-selected'), 'true', 'the checklist follows the chosen provider');
+    await page.getByText('Codex: Check readiness before sending a live question.').waitFor();
+    assert.equal(await page.getByRole('radio', { name: 'Grok', exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
+    await page.getByLabel('Your question or message').fill('Should I sharpen the old mower or replace it?');
+    await shot(page, '012A-1-provider-selection');
+    await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
+    await page.getByText('Ready for one question').waitFor();
+    assert.equal(w.launches().length, 0, 'choosing and checking start nothing');
+    await page.locator('.live-checks summary').click();
+    const panel = await page.locator('.live-section').innerText();
+    assert.match(panel, /Live Codex/);
+    assert.match(panel, new RegExp(`Requests ${CODEX_MODEL}, low reasoning effort`));
+    assert.doesNotMatch(panel.replace(/^Claude$/m, ''), /Claude/, 'nothing in it speaks of Claude');
+    await page.locator('.live-section').scrollIntoViewIfNeeded();
+    await shot(page, '012A-2-codex-readiness');
+    await page.getByLabel('Your question or message').focus();
+    await page.keyboard.press('Control+Enter');
+    const dlg = page.getByRole('dialog', { name: 'Send this to Codex?' });
+    await dlg.waitFor();
+    const text = await dlg.innerText();
+    assert.match(text, /OpenAI under your ChatGPT plan/);
+    assert.match(text, /does not report which model answered/);
+    assert.doesNotMatch(text, /Anthropic|Claude/);
+    assert.match(await page.getByLabel('Exact text to send').innerText(), /Should I sharpen the old mower or replace it\?/);
+    assert.equal(await page.getByRole('button', { name: 'Send to Codex' }).isDisabled(), true);
+    await shot(page, '012A-3-codex-confirmation');
+    await page.getByRole('checkbox', { name: /approve sending it to OpenAI once/ }).check();
+    await page.getByRole('button', { name: 'Send to Codex' }).click();
+    await page.getByText(/waiting for Codex/).waitFor();
+    await page.locator('.msg-codex .live-tag').waitFor();
+    await page.getByText('Discussion complete').waitFor();
+    assert.equal(await page.locator('.sim-tag').count(), 0);
+    assert.match(await page.locator('.msg-codex .live-tag').getAttribute('title'), /real reply from Codex; model: gpt-0\.1-test \(requested; Codex does not report the model\)/);
+    assert.ok(!(await page.locator('body').innerText()).includes('HIDDEN-REASONING-SENTINEL'));
+    await shot(page, '012A-4-codex-completed');
+    await tab(page, 'Claude').click();
+    await page.getByText('Ready for one question').waitFor(); // the Codex attempt did not use up the Claude check
+    await page.reload();
+    await page.locator('.msg-codex .live-tag').waitFor();
+    assert.equal(w.launches().length, 1);
+  });
+});
+
+test('E2E-L7 a blocked Codex is explained and cannot be sent; Claude stays available', { skip }, async () => {
+  const w = await liveWorld('e2e-codex-blocked', { codex: 'home' });
+  w.x.w.env.OPENAI_API_KEY = 'SENTINEL-never-shown';
+  await withApp(w, BOTH, async (_app, page) => {
+    await checkReady(page);
+    await liveRadio(page).click();
+    await page.getByRole('radio', { name: 'Codex', exact: true }).click();
+    await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
+    await page.getByText(/Environment names that could cause API billing: OPENAI_API_KEY/).first().waitFor();
+    await page.getByLabel('Your question or message').fill('A question');
+    await page.keyboard.press('Control+Enter');
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    await page.locator('.live-checks summary').click();
+    await page.locator('.live-section').scrollIntoViewIfNeeded();
+    await shot(page, '012A-5-codex-blocked');
+    assert.ok(!(await page.locator('body').innerText()).includes('SENTINEL'));
+    await page.getByRole('radio', { name: 'Claude', exact: true }).click();
+    await confirm(page, 'A question');
+    await page.locator('.msg-claude .live-tag').waitFor();
+    assert.equal(w.launches().length, 1);
+  });
+});
+
+test('E2E-L8 Codex failures are named plainly; a hostile Codex reply is shown as text; the narrow window works', { skip }, async () => {
+  for (const [scenario, title] of [['quota', 'Usage limit reached.'], ['not-signed-in', 'Codex sign-in needed.'], ['command', 'No usable answer.'], ['hostile', '']] as const) {
+    const w = await liveWorld(`e2e-cx-${scenario}`, { codex: 'home' });
+    Object.assign(w.plan, { provider: 'codex', scenario: scenario === 'hostile' ? 'success' : scenario, ...(scenario === 'hostile' ? { reply: '<img src=x onerror="window.pwned = 2"> [click](javascript:window.pwned=3)' } : {}) });
+    await withApp(w, BOTH, async (_app, page) => {
+      await tab(page, 'Codex').click();
+      await checkReady(page);
+      await page.setViewportSize({ width: 420, height: 860 });
+      await liveRadio(page).click();
+      assert.equal(await page.getByRole('radio', { name: 'Codex', exact: true }).getAttribute('aria-checked'), 'true', 'Live starts with the provider that is ready');
+      await confirm(page, 'A question', 'Codex');
+      if (scenario === 'hostile') {
+        await page.getByText('Discussion complete').waitFor();
+        const reply = page.locator('.msg-codex').first();
+        assert.match(await reply.innerText(), /<img src=x/);
+        assert.equal(await reply.locator('img, a, script').count(), 0);
+        assert.equal(await page.evaluate('window.pwned === undefined'), true);
+      } else {
+        await page.locator('.run-end-bad').getByText(title).waitFor();
+        assert.equal(await page.locator('.msg-agent').count(), 0);
+      }
+      assert.equal(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+    });
+  }
 });

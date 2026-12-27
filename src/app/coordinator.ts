@@ -36,14 +36,17 @@ export const DEFAULT_TURN_DEADLINE_MS = 120_000;
 export const DEFAULT_RUN_DEADLINE_MS = 600_000;
 
 /**
- * The live Claude Ask (011A). Absent: every live command is refused. The
- * coordinator keeps its own checks (Ask, Claude, one attempt, approved text);
+ * The live Ask of one provider (011A Claude, 012A Codex). Absent: every live
+ * command for it is refused. The coordinator keeps its own checks (Ask, one
+ * attempt, approved text);
  * readiness and authorization belong to the option and to its adapter, which
  * checks everything again before a launch.
  */
 export interface LiveOption {
-  /** The real adapter: id 'claude', simulated false. */
+  /** The real adapter: its own provider's id, simulated false. */
   adapter: ProviderAdapter;
+  /** Name of the program that is started, for messages. */
+  program: string;
   /** Whole operation: isolation checks before and after the provider's own deadline. */
   deadlineMs: number;
   sharedHistoryAllowed: boolean;
@@ -51,10 +54,13 @@ export interface LiveOption {
   blocker: () => { code: string; message: string } | null;
 }
 
+/** Only these providers can ever be live. */
+export type LiveOptions = Partial<Record<'claude' | 'codex', LiveOption>>;
+
 export interface CoordinatorOptions {
   db: Db;
   /** Set only by the application when a live configuration exists (011A). */
-  live?: LiveOption;
+  live?: LiveOptions;
   adapters: Readonly<Record<ProviderId, ProviderAdapter>>;
   turnDeadlineMs?: number;
   runDeadlineMs?: number;
@@ -130,7 +136,7 @@ export class Coordinator {
   private readonly maxInputChars: number | undefined;
   private readonly maxReplyChars: number | undefined;
   private readonly now: () => Date;
-  private readonly live: LiveOption | undefined;
+  private readonly live: LiveOptions;
   private readonly instanceGuard: (() => void) | undefined;
   private readonly onBackgroundError: ((e: unknown) => void) | undefined;
   private readonly listeners = new Set<(e: RunEvent) => void>();
@@ -147,8 +153,8 @@ export class Coordinator {
       // A real provider can never stand in for a simulated one; it is accepted only as `live`.
       if (a.simulated !== true) throw new Error(`adapter ${p} is not simulated; M1 runs simulated adapters only`);
     }
-    if (opts.live !== undefined && (opts.live.adapter.id !== 'claude' || opts.live.adapter.simulated !== false)) throw new Error('the live adapter must be the real Claude adapter');
-    this.live = opts.live;
+    for (const [id, o] of Object.entries(opts.live ?? {})) if ((id !== 'claude' && id !== 'codex') || o.adapter.id !== id || o.adapter.simulated !== false) throw new Error('a live adapter must be the real adapter of its own provider');
+    this.live = { ...opts.live };
     this.db = opts.db;
     this.adapters = opts.adapters;
     this.turnDeadlineMs = opts.turnDeadlineMs ?? DEFAULT_TURN_DEADLINE_MS;
@@ -308,7 +314,7 @@ export class Coordinator {
     }
     context.sort((a, b) => a.seq - b.seq);
     if (cmd.execution === 'live') {
-      const refused = this.liveProblem(context.length);
+      const refused = this.liveProblem(cmd.provider, context.length);
       if (refused !== null) blockers.push(refused);
     }
     const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
@@ -348,10 +354,16 @@ export class Coordinator {
   }
 
   /** Why a live start is refused now (011A), or null. Passive: it never checks or starts anything outside this process. */
-  private liveProblem(sharedMessages: number): { code: string; message: string } | null {
-    if (this.live === undefined) return { code: 'live_unavailable', message: 'live mode is not configured for this start of Boardroom' };
-    if (sharedMessages > 0 && !this.live.sharedHistoryAllowed) return { code: 'live_no_history', message: 'the first live Ask shares no earlier messages; remove the shared context' };
-    return this.live.blocker();
+  private liveProblem(provider: ProviderId | undefined, sharedMessages: number): { code: string; message: string } | null {
+    const live = this.liveOf(provider);
+    if (live === undefined) return { code: 'live_unavailable', message: 'live mode is not configured for this start of Boardroom' };
+    if (sharedMessages > 0 && !live.sharedHistoryAllowed) return { code: 'live_no_history', message: 'the first live Ask shares no earlier messages; remove the shared context' };
+    return live.blocker();
+  }
+
+  /** Never another provider's option: a provider without its own is not live. */
+  private liveOf(provider: ProviderId | null | undefined): LiveOption | undefined {
+    return provider === 'claude' || provider === 'codex' ? this.live[provider] : undefined;
   }
 
   /** Attempt IDs whose adapter call has not settled (read-only view for the interface). */
@@ -397,7 +409,7 @@ export class Coordinator {
 
     const isLive = cmd.execution === 'live';
     if (isLive) {
-      const refused = this.liveProblem(context.length);
+      const refused = this.liveProblem(cmd.provider, context.length);
       if (refused !== null) return { ok: false, ...refused };
       let prompt: string;
       try {
@@ -408,8 +420,8 @@ export class Coordinator {
       }
       if (sha256(prompt) !== cmd.confirmedInputSha256) return { ok: false, code: 'confirmation_mismatch', message: 'the text to send is not the text you approved; review the preview again' };
     }
-    const turnDeadlineMs = isLive ? this.live!.deadlineMs : this.turnDeadlineMs;
-    const runDeadlineMs = isLive ? this.live!.deadlineMs : this.runDeadlineMs;
+    const turnDeadlineMs = isLive ? this.liveOf(cmd.provider)!.deadlineMs : this.turnDeadlineMs;
+    const runDeadlineMs = isLive ? this.liveOf(cmd.provider)!.deadlineMs : this.runDeadlineMs;
     const now = this.now();
     const runId = newId('run');
     this.tx(() => {
@@ -526,7 +538,7 @@ export class Coordinator {
       const remainingTurns = plan.length - run.next_turn + 1;
       const remainingBudget = run.attempt_limit - run.attempts_used;
       if (remainingBudget < remainingTurns) return this.endIncomplete(runId, `attempt budget (${remainingBudget} left) cannot cover the ${remainingTurns} remaining required turn(s)`);
-      if (run.execution === 'live' && this.live === undefined) return this.endIncomplete(runId, 'live mode is no longer configured');
+      if (run.execution === 'live' && this.liveOf(run.ask_provider) === undefined) return this.endIncomplete(runId, 'live mode is no longer configured');
       const nowMs = this.now().getTime();
       const runDeadline = Date.parse(run.run_deadline_at);
       if (nowMs >= runDeadline) return this.endIncomplete(runId, 'run deadline reached');
@@ -586,7 +598,7 @@ export class Coordinator {
       }
     }, deadlineMs);
     let decided = false;
-    const adapter = run.execution === 'live' ? this.live!.adapter : this.adapters[planned.speaker];
+    const adapter = run.execution === 'live' ? this.liveOf(planned.speaker)!.adapter : this.adapters[planned.speaker];
     const call: Promise<Settlement> = (async () => adapter.invoke({
       attemptId, runId: run.id, mode: run.mode, turn: planned.turn, role: planned.role, prompt: input.prompt, items: input.items, deadlineMs, signal: controller.signal,
     }))().then((result): Settlement => ({ kind: 'result', result }), (e: unknown): Settlement => ({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
@@ -672,7 +684,7 @@ export class Coordinator {
       }
       this.event(run.id, 'attempt_failed', { attemptId, turn: planned.turn, speaker: planned.speaker, outcome, reasons, adapterSettled: adapterDone === 1 });
       if (current.status === 'stopping' || abortReason === 'stop') {
-        const pending = adapterDone === 0 ? `; ${run.execution === 'live' ? 'Claude Code' : 'the simulated adapter'} has not settled yet and blocks new launches until it does` : '';
+        const pending = adapterDone === 0 ? `; ${run.execution === 'live' ? (this.liveOf(planned.speaker)?.program ?? 'the provider') : 'the simulated adapter'} has not settled yet and blocks new launches until it does` : '';
         if (store.setRunStatus(this.db, run.id, ['stopping', 'running'], 'cancelled', `stopped by Eric during turn ${planned.turn}${pending}`, now)) {
           this.event(run.id, 'run_cancelled', { during: planned.turn, unresolvedWork: adapterDone === 0 });
         }

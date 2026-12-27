@@ -3,7 +3,7 @@
  *
  * Starts the local browser application on the real M1 coordinator and SQLite
  * storage. Every provider is simulated by default. With --work-root the live
- * Claude Ask (src/live/) is also set up, but it stays disabled until every
+ * Ask of Claude and Codex (src/live/) is also set up, but it stays disabled until every
  * reviewed authorization and readiness check is satisfied. Starting Boardroom
  * never checks, starts or contacts a provider.
  *
@@ -13,7 +13,7 @@
  *   --delay-ms <n>          simulated thinking time per turn (default 1200)
  *   --turn-deadline-ms <n>  simulated turn deadline (default 120000, the application default)
  *   --work-root <path>      the runtime work root; needed for live mode, no default
- *   --live-timeout-ms <n>   shorter time limit for Claude Code itself (5000 to 120000, default 120000)
+ *   --live-timeout-ms <n>   shorter time limit for the provider program itself (5000 to 120000, default 120000)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,7 +30,7 @@ import type { ApiProvider } from './api-types.ts';
 import { createAppServer } from './server.ts';
 import { LocalSession, loadOrCreateSessionKey } from './session.ts';
 
-export const APP_VERSION = '0.4.0-011A';
+export const APP_VERSION = '0.5.0-012A';
 export const DEFAULT_PORT = 4800;
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -81,10 +81,10 @@ async function main(): Promise<number> {
   }
 
   const live: LiveService | null =
-    workRoot === undefined ? null : createLiveService({ ...hostInputs(), workRoot, repoRoot: REPO, policy: livePolicy, recordedLaunches: () => recordedLaunches(db) });
+    workRoot === undefined ? null : createLiveService({ ...hostInputs(), workRoot, repoRoot: REPO, policy: livePolicy, recordedLaunches: (provider) => recordedLaunches(db, provider) });
   const control = newSimulationControl({ delayMs, lateMs: 3000 });
   const coordinator = new Coordinator({ db, adapters: simulatedAdapters(control), turnDeadlineMs, instanceGuard: () => lease.assertHeld(),
-    ...(live !== null ? { live: live.option } : {}),
+    ...(live !== null ? { live: live.options } : {}),
     onBackgroundError: (e) => {
       if ((e as { code?: unknown }).code === 'instance_lost') void shutdown(3, 'another instance took over this database');
       else {
@@ -105,7 +105,7 @@ async function main(): Promise<number> {
     const active = store.activeRun(db);
     const waiting = active?.execution === 'live' || coordinator.unsettledAttemptIds().some((id) => store.run(db, store.attempt(db, id)?.run_id ?? '')?.execution === 'live');
     if (waiting) {
-      out('Stopping Claude Code and checking that it has ended. This can take up to a minute.');
+      out('Stopping the provider program and checking that it has ended. This can take up to a minute.');
       if (mayWrite && active?.execution === 'live') coordinator.execute({ kind: 'stop-run', actor: 'human', runId: active.id });
       live?.stopAll();
       let timer: NodeJS.Timeout | undefined;

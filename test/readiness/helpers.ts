@@ -184,11 +184,24 @@ export function installFakeClaudeNpm(w: FakeWindows, version = '2.1.322'): strin
   return exe;
 }
 
+/** The nested npm layout of @openai/codex on Windows x64; the executable is synthetic and only hashed. */
+export function installFakeCodexNpm(w: FakeWindows, version = '0.180.0'): string {
+  const pkg = path.join(w.npmPrefix, 'node_modules', '@openai', 'codex');
+  writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: '@openai/codex', version, bin: { codex: 'bin/codex.js' } }));
+  writeFile(path.join(pkg, 'bin', 'codex.js'), '#!/usr/bin/env node\n');
+  writeFile(path.join(w.npmPrefix, 'codex.cmd'), npmCmdShim('node_modules/@openai/codex/bin/codex.js', true));
+  const platformPkg = path.join(pkg, 'node_modules', '@openai', 'codex-win32-x64');
+  writeFile(path.join(platformPkg, 'package.json'), JSON.stringify({ name: '@openai/codex', version: `${version}-win32-x64` }));
+  return writeFakeExe(path.join(platformPkg, 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe'));
+}
+
 export function probeResult(over: Partial<FileProbeResult> = {}): FileProbeResult {
   return { signatureStatus: null, signerSubject: null, timestamped: null, fileVersion: null, productVersion: null, companyName: null, productName: null, originalFilename: null, error: null, ...over };
 }
 
 export const ANTHROPIC_VALID = probeResult({ signatureStatus: 'Valid', signerSubject: 'CN="Anthropic, PBC", O="Anthropic, PBC", L=San Francisco, S=California, C=US', timestamped: true, fileVersion: '2.1.322.0', productVersion: '2.1.322.0', companyName: 'Anthropic, PBC' });
+
+export const OPENAI_VALID = probeResult({ signatureStatus: 'Valid', signerSubject: 'CN="OpenAI OpCo, LLC", O="OpenAI OpCo, LLC", L=San Francisco, S=California, C=US', timestamped: true });
 
 /** Maps a simulated drive-letter path to its host path inside a fixture. */
 export type HostOf = (p: string) => string;

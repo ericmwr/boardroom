@@ -205,12 +205,12 @@ test('LV-07 boundaries: src/live starts no process, opens no connection, supplie
   for (const dir of ['src/app', 'src/app/providers', 'src/m0', 'src/readiness', 'src/workroot', 'src/attempts']) for (const [f, m] of importsOf(dir)) assert.doesNotMatch(m, /(^|\/)live\//, `${f}: ${m}`);
   const users = importsOf('src/server').filter(([, m]) => m.includes('/live/')).map(([f]) => f);
   assert.deepEqual([...new Set(users)], ['src/server/main.ts']);
-  const adapter = fs.readFileSync(path.join(REPO_ROOT, 'src/live/claude-adapter.ts'), 'utf8');
+  const adapter = fs.readFileSync(path.join(REPO_ROOT, 'src/live/adapter.ts'), 'utf8');
   assert.equal(adapter.match(/runAttempt\(/g)!.length, 1, 'one launch site');
   assert.match(adapter, /isolation: f\.isolation/);
   // The application's own start supplies none of the test-only parts.
   const main = fs.readFileSync(path.join(REPO_ROOT, 'src/server/main.ts'), 'utf8');
-  assert.match(main, /createLiveService\(\{[^;]*recordedLaunches: \(\) => recordedLaunches\(db\) \}\);/);
+  assert.match(main, /createLiveService\(\{[^;]*recordedLaunches: \(provider\) => recordedLaunches\(db, provider\) \}\);/);
 });
 
 test('LV-08 the harness refuses a provider launch without isolation, without Windows containment, for another program or with other arguments', async () => {

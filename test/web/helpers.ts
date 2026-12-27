@@ -57,7 +57,7 @@ export async function startApp(opts: {
   const adapters = { ...simulatedAdapters(control), ...(opts.adapters ?? {}) } as Record<ProviderId, ProviderAdapter>;
   const backgroundErrors: unknown[] = [];
   const live = opts.live?.(db);
-  const coord = new Coordinator({ db, adapters, ...(live !== undefined ? { live: live.option } : {}), turnDeadlineMs: opts.turnDeadlineMs ?? 2000, instanceGuard: () => lease.assertHeld(), onBackgroundError: (e) => void backgroundErrors.push(e) });
+  const coord = new Coordinator({ db, adapters, ...(live !== undefined ? { live: live.options } : {}), turnDeadlineMs: opts.turnDeadlineMs ?? 2000, instanceGuard: () => lease.assertHeld(), onBackgroundError: (e) => void backgroundErrors.push(e) });
   const session = new LocalSession(TEST_KEY, 'test-launch-token-0123456789');
   const server = createAppServer({
     db, coordinator: coord, session, instanceId: lease.holder, userName: 'Eric', version: 'test',

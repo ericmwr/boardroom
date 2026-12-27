@@ -129,7 +129,7 @@ test('LV-22 Claude Code may maintain its own files; the next check still passes'
 });
 
 async function running(w: LiveWorld, b: Bench): Promise<string> {
-  await b.live.check();
+  await b.live.claude.check();
   const r = startLive(b);
   assert.ok(r.ok);
   await until(() => w.launches().length === 1);
@@ -179,9 +179,9 @@ test('LV-25 processes that cannot be shown to have ended: the answer is withheld
   b.coord.execute({ kind: 'stop-run', actor: 'human', runId });
   await b.coord.quiesce();
   assert.deepEqual(outcome(b, runId).replies, []);
-  await b.live.check();
-  assert.equal(b.live.view().ready, false, JSON.stringify(b.live.view().checks));
-  assert.equal(b.live.view().checks.find((c) => c.id === 'folders')!.state, 'blocked');
+  await b.live.claude.check();
+  assert.equal(b.live.claude.view().ready, false, JSON.stringify(b.live.claude.view().checks));
+  assert.equal(b.live.claude.view().checks.find((c) => c.id === 'folders')!.state, 'blocked');
   assert.equal(folders(w).length, 1, 'the attempt folder is kept as evidence');
   const again = startLive(b);
   assert.equal(again.ok, false);
@@ -191,8 +191,8 @@ test('LV-25 processes that cannot be shown to have ended: the answer is withheld
 test('LV-26 the program is checked again directly before the launch: a replaced file is never started', { skip: SKIP }, async () => {
   const w = await liveWorld('replaced');
   const b = appOn(w);
-  await b.live.check();
-  assert.equal(b.live.view().ready, true);
+  await b.live.claude.check();
+  assert.equal(b.live.claude.view().ready, true);
   fs.appendFileSync(w.exe, 'changed');
   const r = startLive(b);
   assert.ok(r.ok, 'the stored answer still said ready');
@@ -214,10 +214,10 @@ test('LV-27 restart: the discussion is still there, a launch that was running is
   const seen = outcome(b, done.run.id);
   assert.equal(seen.run.execution, 'live');
   assert.equal(seen.replies.length, 1);
-  assert.equal(b.live.view().ready, false, 'a restart never carries readiness over');
+  assert.equal(b.live.claude.view().ready, false, 'a restart never carries readiness over');
 
   // A crash: the database still says "running", with an unfinished attempt.
-  await b.live.check();
+  await b.live.claude.check();
   w.plan.scenario = 'slow-success';
   w.plan.delayMs = 700;
   const r = startLive(b, 'second question');

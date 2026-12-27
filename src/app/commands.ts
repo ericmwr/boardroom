@@ -12,7 +12,7 @@
  * channel's exact current name, checked again by the coordinator.
  *
  * 011A adds the live Ask: `execution: 'live'` is accepted only for an Ask to
- * Claude and only together with the SHA-256 of the exact text the human saw
+ * Claude or Codex and only together with the SHA-256 of the exact text the human saw
  * and approved in the preview. A command without `execution` is simulated.
  */
 import { isProviderId, type ProviderId } from './providers/contract.ts';
@@ -116,7 +116,7 @@ export function parseCommand(input: unknown): Command {
       if (execution !== 'simulated' && execution !== 'live') fail('execution must be "simulated" or "live"');
       const confirmed = o.confirmedInputSha256;
       if (execution === 'live') {
-        if (mode !== 'ask' || o.provider !== 'claude') throw new CommandError('live_not_supported', 'live mode supports only an Ask to Claude Code');
+        if (mode !== 'ask' || (o.provider !== 'claude' && o.provider !== 'codex')) throw new CommandError('live_not_supported', 'live mode supports only an Ask to Claude or Codex');
         if (typeof confirmed !== 'string' || !/^[0-9a-f]{64}$/.test(confirmed)) throw new CommandError('confirmation_missing', 'a live Ask needs your approval of the exact text shown in the preview');
       } else if (Object.hasOwn(o, 'confirmedInputSha256')) fail('confirmedInputSha256 belongs to a live Ask');
       const ctx = o.contextMessageIds;

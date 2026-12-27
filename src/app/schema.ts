@@ -261,4 +261,15 @@ WHEN NEW.author_kind = 'agent' AND NEW.simulated <> (SELECT execution = 'simulat
 BEGIN SELECT RAISE(ABORT, 'the simulated label must match the run'); END;
 `,
   },
+  {
+    // Assignment 012A: Codex may also be asked live. Everything else about a live run stays as it was; no row changes.
+    version: 4,
+    name: 'live-codex-ask',
+    sql: `
+DROP TRIGGER runs_live_shape;
+CREATE TRIGGER runs_live_shape BEFORE INSERT ON runs
+WHEN NEW.execution = 'live' AND NOT (NEW.mode = 'ask' AND NEW.ask_provider IN ('claude', 'codex') AND NEW.attempt_limit = 1)
+BEGIN SELECT RAISE(ABORT, 'a live run is one Ask to Claude or Codex with one attempt'); END;
+`,
+  },
 ];

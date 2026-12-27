@@ -1,6 +1,7 @@
 /**
  * The live gate (Assignment 011A): every authorization and readiness
- * prerequisite of a live Claude Ask, in one place.
+ * prerequisite of a live Ask, in one place. One gate per provider (012A): its
+ * authorizations, budget, checks and answers never count for another one.
  *
  *   status()   passive: the last answer, kept in memory. Used at start-up, for
  *              display and for the preview; it never touches the disk, a
@@ -13,8 +14,6 @@
  * checks still run for information, but the attempt journal is not created
  * and no attempt folder is looked at or cleaned up.
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import { AttemptFolders } from '../attempts/attempt-folders.ts';
 import type { AttemptHooks } from '../attempts/root.ts';
 import type { ContainmentConfig } from '../m0/windows-containment.ts';
@@ -28,8 +27,9 @@ import { createWindowsProbe, type MetadataProbe, NULL_PROBE } from '../readiness
 import type { ApprovedExecutableIdentity } from '../readiness/types.ts';
 import type { LockProvider } from '../workroot/writer-lock.ts';
 import { AttemptJournal } from './attempt-journal.ts';
-import { HOME_CONFIG_TEXT, homeConfigProblem } from './home-config.ts';
-import { LIVE_AUTHORIZATION, type LiveAuthorization, type LivePolicy, MODEL_NAME } from './policy.ts';
+import { homeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
+import type { LiveAuthorization, LivePolicy } from './policy.ts';
+import { type LiveProfile, PROFILES } from './profile.ts';
 
 export type LiveCheckState = 'ok' | 'missing' | 'blocked' | 'not-checked';
 
@@ -53,6 +53,7 @@ export interface LiveStatus {
 
 /** What the adapter needs for one launch; exists only after a complete pass. */
 export interface LaunchFacts {
+  provider: LiveProvider;
   executablePath: string;
   sha256: string;
   home: string;
@@ -71,13 +72,15 @@ export interface LiveGateInputs {
   repoRoot: string;
   policy: LivePolicy;
   /** Live launches the conversation database remembers; guards against a journal that was removed. */
-  recordedLaunches: () => number;
+  recordedLaunches: (provider: LiveProvider) => number;
   now?: () => Date;
 }
 
 /** Test only: confined fixtures replace the operating-system parts. The application's own start never supplies any of these. */
 export interface LiveHooks {
+  /** Claude's authorization; Codex has its own. */
   authorization?: LiveAuthorization;
+  codexAuthorization?: LiveAuthorization;
   approvedIdentities?: readonly ApprovedExecutableIdentity[];
   probe?: MetadataProbe;
   attempt?: AttemptHooks;
@@ -91,56 +94,86 @@ export interface LiveHooks {
 /** A readiness answer is good for this long; afterwards Eric checks again. */
 export const READINESS_VALID_MS = 10 * 60_000;
 
-const LABELS = {
+const labelsOf = (p: LiveProfile) => ({
   isolation: 'Windows isolation test (010D)',
-  signin: 'Claude sign-in',
+  signin: `${p.name} sign-in`,
   model: 'Model',
-  identity: 'Approved Claude executable',
+  identity: `Approved ${p.name} executable`,
   budget: 'Authorized live calls',
-  executable: 'Claude Code program',
+  executable: `${p.program} program`,
   billing: 'No API billing settings',
-  home: 'Private Claude folder',
-  config: 'Claude settings unchanged',
-  overrides: 'No outside Claude configuration',
+  home: `Private ${p.name} folder`,
+  config: `${p.name} settings unchanged`,
+  overrides: `No outside ${p.name} configuration`,
   workroot: 'Work folder',
   clean: 'No outside instructions',
   journal: 'Attempt record',
   folders: 'Earlier attempts',
-} as const;
-type CheckId = keyof typeof LABELS;
-const ORDER = Object.keys(LABELS) as CheckId[];
+});
+type CheckId = keyof ReturnType<typeof labelsOf>;
+
+/**
+ * What the providers share (012A): one attempt journal and one set of attempt
+ * folders for the whole process, so that no provider can overlook what another
+ * one left behind. Checks run one after the other because each of them may
+ * open the journal or finish the start-up pass.
+ */
+export class SharedAttempts {
+  readonly probe: MetadataProbe;
+  readonly journal: AttemptJournal;
+  #folders: AttemptFolders | null = null;
+  #last: Promise<unknown> = Promise.resolve();
+
+  constructor(i: LiveGateInputs, hooks: LiveHooks = {}) {
+    const view = createEnvView(i.env, i.platform);
+    const systemRoot = view.get('SYSTEMROOT');
+    this.probe = hooks.probe ?? (i.platform === 'win32' && systemRoot !== undefined ? createWindowsProbe({ systemRoot, parentEnv: i.env }) : NULL_PROBE);
+    this.journal = new AttemptJournal({ platform: i.platform, env: view, homeDir: i.homeDir, probe: this.probe, ...(hooks.attemptLock !== undefined ? { lock: hooks.attemptLock } : {}) });
+  }
+
+  folders(make: () => AttemptFolders): AttemptFolders {
+    return (this.#folders ??= make());
+  }
+
+  inOrder<T>(f: () => Promise<T>): Promise<T> {
+    const next = this.#last.then(f);
+    this.#last = next.catch(() => undefined);
+    return next;
+  }
+}
 
 export class LiveGate {
   readonly policy: LivePolicy;
   readonly hooks: LiveHooks;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly platform: NodeJS.Platform;
+  readonly profile: LiveProfile;
   readonly #i: LiveGateInputs;
   readonly #auth: LiveAuthorization;
   readonly #approved: readonly ApprovedExecutableIdentity[];
+  readonly #shared: SharedAttempts;
   readonly #probe: MetadataProbe;
   readonly #journal: AttemptJournal;
   readonly #now: () => Date;
-  #folders: AttemptFolders | null = null;
   #checks: LiveCheck[];
   #checkedAt: Date | null = null;
   #facts: LaunchFacts | null = null;
   #running: Promise<LiveStatus> | null = null;
   #closed = false;
 
-  constructor(i: LiveGateInputs, hooks: LiveHooks = {}) {
+  constructor(provider: LiveProvider, i: LiveGateInputs, shared: SharedAttempts, hooks: LiveHooks = {}) {
+    this.profile = PROFILES[provider];
     this.#i = i;
     this.hooks = hooks;
     this.policy = i.policy;
     this.env = i.env;
     this.platform = i.platform;
-    this.#auth = hooks.authorization ?? LIVE_AUTHORIZATION;
-    this.#approved = (hooks.approvedIdentities ?? APPROVED_EXECUTABLE_IDENTITIES).filter((a) => a.provider === 'claude');
+    this.#auth = (provider === 'claude' ? hooks.authorization : hooks.codexAuthorization) ?? this.profile.authorization;
+    this.#approved = (hooks.approvedIdentities ?? APPROVED_EXECUTABLE_IDENTITIES).filter((a) => a.provider === provider);
     this.#now = i.now ?? (() => new Date());
-    const view = createEnvView(i.env, i.platform);
-    const systemRoot = view.get('SYSTEMROOT');
-    this.#probe = hooks.probe ?? (i.platform === 'win32' && systemRoot !== undefined ? createWindowsProbe({ systemRoot, parentEnv: i.env }) : NULL_PROBE);
-    this.#journal = new AttemptJournal({ platform: i.platform, env: view, homeDir: i.homeDir, probe: this.#probe, ...(hooks.attemptLock !== undefined ? { lock: hooks.attemptLock } : {}) });
+    this.#shared = shared;
+    this.#probe = shared.probe;
+    this.#journal = shared.journal;
     this.#checks = this.#initial();
   }
 
@@ -168,7 +201,7 @@ export class LiveGate {
   /** One complete pass; concurrent requests share it. */
   check(): Promise<LiveStatus> {
     if (this.#running !== null) return this.#running;
-    const run = this.#pass()
+    const run = this.#shared.inOrder(() => this.#pass())
       .catch(() => {
         this.#facts = null;
         this.#set('journal', 'blocked', 'The check ended unexpectedly. Nothing was started.');
@@ -192,19 +225,23 @@ export class LiveGate {
     return { ok: false, note: this.blocker()?.message ?? 'The live checks did not pass.' };
   }
 
-  /** Releases the attempt journal. Nothing can be launched afterwards. */
+  /** The approved model, or null; for display. */
+  get model(): string | null {
+    return this.#auth.model;
+  }
+
+  /** Nothing can be launched afterwards. The attempt journal is shared, so the service releases it. */
   async close(): Promise<void> {
     this.#closed = true;
     this.invalidate();
     await this.#running?.catch(() => undefined);
     this.#facts = null;
-    await this.#journal.close();
   }
 
   // ------------------------------------------------------------
 
   #initial(): LiveCheck[] {
-    const checks = ORDER.map((id): LiveCheck => ({ id, label: LABELS[id], state: 'not-checked', detail: 'Not checked yet.' }));
+    const checks = (Object.entries(labelsOf(this.profile)) as [CheckId, string][]).map(([id, label]): LiveCheck => ({ id, label, state: 'not-checked', detail: 'Not checked yet.' }));
     this.#checks = checks;
     this.#authorizations();
     return this.#checks;
@@ -218,14 +255,14 @@ export class LiveGate {
   #authorizations(): boolean {
     const a = this.#auth;
     const model = a.model;
-    const modelOk = model !== null && MODEL_NAME.test(model);
+    const modelOk = model !== null && this.profile.modelName.test(model);
     const approvedOk = this.#approved.length > 0;
     const isolationOk = typeof a.nativeIsolationRecord === 'string' && a.nativeIsolationRecord.trim() !== '';
     const signInOk = a.signInConfirmed === true;
     const budgetOk = Number.isSafeInteger(a.callBudget) && a.callBudget >= 1;
     this.#set('isolation', isolationOk ? 'ok' : 'missing', isolationOk ? 'Passed and accepted.' : 'The Windows test of this version has not been accepted yet. It must pass before any live call.');
     this.#set('signin', signInOk ? 'ok' : 'missing', signInOk ? 'Confirmed by Eric. Boardroom does not read the sign-in.' : 'Not confirmed. Sign-in follows its own reviewed procedure.');
-    this.#set('model', modelOk ? 'ok' : 'missing', modelOk ? `Requests ${model}.` : 'No model has been chosen.');
+    this.#set('model', modelOk ? 'ok' : 'missing', modelOk ? `Requests ${model}${this.profile.reasoning === null ? '' : `, ${this.profile.reasoning} reasoning effort`}.` : 'No model has been chosen.');
     this.#set('identity', approvedOk ? 'ok' : 'missing', approvedOk ? 'An exact program version is approved.' : 'No program version has been approved for running.');
     const used = this.#used();
     if (!budgetOk) this.#set('budget', 'missing', 'No live call is authorized.');
@@ -234,10 +271,15 @@ export class LiveGate {
     return isolationOk && signInOk && modelOk && approvedOk && budgetOk;
   }
 
+  /** This provider's launches in the journal. Entries from before 012A name no provider: only Claude Code could be started then. */
+  #dispatched(r: AttemptRegistry): number {
+    return r.attempts().filter((a) => a.dispatched && (r.getRun(a.runId)?.provider ?? 'claude') === this.profile.id).length;
+  }
+
   /** Launches that count against the budget: dispatched in the journal, or remembered by the database, whichever is more. */
   #used(): number | null {
     const r = this.#journal.registry;
-    return r === null ? null : Math.max(r.attempts().filter((a) => a.dispatched).length, this.#i.recordedLaunches());
+    return r === null ? null : Math.max(this.#dispatched(r), this.#i.recordedLaunches(this.profile.id));
   }
 
   async #pass(): Promise<void> {
@@ -251,35 +293,34 @@ export class LiveGate {
     }
     const { platform, env, homeDir, repoRoot, workRoot } = this.#i;
     const h = this.hooks;
+    const P = this.profile;
 
     const a = await assessReadiness({
       platform, env, homeDir, repoRoot, workRootOverride: workRoot, probe: this.#probe, approvedIdentities: this.#approved,
       ...(h.attempt?.workRootIo !== undefined ? { workRootIo: h.attempt.workRootIo } : {}),
       ...(h.attempt?.writerPresence !== undefined ? { journalWriterPresence: h.attempt.writerPresence } : {}),
     });
-    const c = a.providers.find((p) => p.provider === 'claude')!;
+    const c = a.providers.find((p) => p.provider === P.id)!;
     const e = a.environment;
 
     const id = c.executable.identity;
-    if (c.executable.status !== 'NATIVE_VERIFIED' || c.executable.selected === null || id?.sha256 === null || id === null) this.#set('executable', 'blocked', 'No single, signed Claude Code program could be verified.');
+    if (c.executable.status !== 'NATIVE_VERIFIED' || c.executable.selected === null || id?.sha256 === null || id === null) this.#set('executable', 'blocked', `No single, signed ${P.program} program could be verified.`);
     else if (this.#approved.length === 0) this.#set('executable', 'ok', `Signed by the expected publisher (identity ${id.sha256Prefix ?? 'unknown'}). This does not approve it.`);
     else if (c.executable.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') this.#set('executable', 'blocked', 'The installed program is not the approved version. It was not run.');
     else this.#set('executable', 'ok', 'Signed by the expected publisher and identical to the approved version.');
 
-    this.#set('billing', c.billing.status === 'CLEAR' ? 'ok' : 'blocked', c.billing.status === 'CLEAR' ? 'No setting that could route Claude to paid API use.' : `Environment names that could cause API billing: ${c.billing.blockingNames.join(', ') || 'unclear'}.`);
+    this.#set('billing', c.billing.status === 'CLEAR' ? 'ok' : 'blocked', c.billing.status === 'CLEAR' ? `No setting that could route ${P.name} to paid API use.` : `Environment names that could cause API billing: ${c.billing.blockingNames.join(', ') || 'unclear'}. Start Boardroom from a window without them.`);
 
     const view = createEnvView(env, platform);
-    const init = await previewHomeInit({ provider: 'claude', platform, env: view, homeDir, repoRoot, probe: this.#probe }, h.homeInit ?? {});
+    const init = await previewHomeInit({ provider: P.id, platform, env: view, homeDir, repoRoot, probe: this.#probe }, h.homeInit ?? {});
     const homeOk = init.state === 'ALREADY_INITIALIZED' && c.home.path !== null && c.home.status === 'INITIALIZED' && c.home.privacy.privacy === 'PRIVATE';
-    this.#set('home', homeOk ? 'ok' : 'blocked', homeOk ? 'Created by Boardroom, unchanged and private.' : 'The dedicated Claude folder is missing, changed or not private.');
+    this.#set('home', homeOk ? 'ok' : 'blocked', homeOk ? 'Created by Boardroom, unchanged and private.' : `The dedicated ${P.name} folder is missing, changed or not private.`);
     if (homeOk) {
-      const cfg = homeConfigProblem(c.home.path!);
-      this.#set('config', cfg.problem === null ? 'ok' : 'blocked', cfg.problem === null ? `Only Boardroom's settings and Claude Code's own files (${cfg.providerManaged}).` : HOME_CONFIG_TEXT[cfg.problem]);
+      const cfg = homeConfigProblem(c.home.path!, P.id);
+      this.#set('config', cfg.problem === null ? 'ok' : 'blocked', cfg.problem === null ? `Only Boardroom's settings and ${P.program}'s own files (${cfg.providerManaged}).` : homeConfigText(cfg.problem, P.id));
     }
-    const outside = [e.claudeManagedSettings, e.anthropicProfilesDirectory];
-    // The whole managed folder, not only the one file readiness names: it can also hold drop-in settings, connectors and instructions.
-    const clear = outside.every((f) => f.value === 'absent') && managedFolderAbsent(view.get('PROGRAMFILES'));
-    this.#set('overrides', clear ? 'ok' : 'blocked', clear ? 'No managed Claude settings and no Anthropic profile on this computer.' : 'Managed Claude settings or an Anthropic profile may override the dedicated folder.');
+    const clear = P.outsideClear(e, view);
+    this.#set('overrides', clear ? 'ok' : 'blocked', clear ? P.outsideText.clear : P.outsideText.found);
 
     this.#set('workroot', e.workRoot.status === 'OK' && e.workRoot.ownershipEvidence === 'journal' ? 'ok' : 'blocked', e.workRoot.status === 'OK' ? 'Created by Boardroom and private.' : `Not usable (${e.workRoot.status}).`);
     const isolation = e.workingDirectory.isolation;
@@ -305,8 +346,7 @@ export class LiveGate {
     this.#set('journal', 'ok', 'Private, and held by this Boardroom window only.');
     this.#authorizations(); // the budget line now knows the journal
 
-    this.#folders ??= new AttemptFolders({ workRoot, platform, env, homeDir, repoRoot, registry: j.registry }, { probe: this.#probe, ...h.attempt });
-    const folders = this.#folders;
+    const folders = this.#shared.folders(() => new AttemptFolders({ workRoot, platform, env, homeDir, repoRoot, registry: j.registry }, { probe: this.#probe, ...h.attempt }));
     let blocker = (await folders.status()).blocker;
     if (blocker === 'startup-pass-needed') blocker = (await folders.startup()).blocker;
     if (blocker === null && j.registry.hasUnresolvedWork()) blocker = 'processes-unresolved';
@@ -317,29 +357,18 @@ export class LiveGate {
     const executablePath = c.executable.selected!;
     const sha256 = id!.sha256!;
     this.#facts = {
-      executablePath, sha256, home, model: this.#auth.model!, registry: j.registry, isolation: folders,
-      revalidate: () => (this.#closed ? 'live-gate-closed' : !this.#journal.unchanged() ? 'attempt-journal-replaced' : (homeConfigProblem(home).problem ?? this.#overBudget(j.registry))),
+      provider: P.id, executablePath, sha256, home, model: this.#auth.model!, registry: j.registry, isolation: folders,
+      revalidate: () => (this.#closed ? 'live-gate-closed' : !this.#journal.unchanged() ? 'attempt-journal-replaced' : (homeConfigProblem(home, P.id).problem ?? this.#overBudget(j.registry))),
     };
   }
 
   /** The reservation being launched is not dispatched yet, so it is not counted here. */
   #overBudget(registry: AttemptRegistry): string | null {
-    return registry.attempts().filter((a) => a.dispatched).length >= this.#auth.callBudget || (this.#used() ?? 0) >= this.#auth.callBudget ? 'live-budget-used' : null;
-  }
-}
-
-/** Only a definite "not there" counts. Policies in the Windows registry are not visible here (record, limitation L-3). */
-function managedFolderAbsent(programFiles: string | undefined): boolean {
-  if (programFiles === undefined || programFiles === '') return false;
-  try {
-    fs.lstatSync(path.join(programFiles, 'ClaudeCode'));
-    return false;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+    return this.#dispatched(registry) >= this.#auth.callBudget || (this.#used() ?? 0) >= this.#auth.callBudget ? 'live-budget-used' : null;
   }
 }
 
 /** After an attempt: the program and the settings are still the approved ones. */
 export function changedDuringAttempt(f: LaunchFacts): boolean {
-  return !verifyIdentityBeforeExecution(f.executablePath, f.sha256).ok || homeConfigProblem(f.home).problem !== null;
+  return !verifyIdentityBeforeExecution(f.executablePath, f.sha256).ok || homeConfigProblem(f.home, f.provider).problem !== null;
 }
