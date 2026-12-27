@@ -33,8 +33,8 @@ import { selfCheck } from '../diagnostics/report.ts';
 
 export const READINESS_SCHEMA_VERSION = 7;
 export const READINESS_TOOL_NAME = 'boardroom-provider-readiness';
-export const READINESS_TOOL_VERSION = '0.7.3';
-export const READINESS_ASSIGNMENT_ID = '012B';
+export const READINESS_TOOL_VERSION = '0.7.4';
+export const READINESS_ASSIGNMENT_ID = '013A';
 
 /**
  * Fields never written to a report: full SHA-256 values (reports carry the

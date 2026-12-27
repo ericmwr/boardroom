@@ -1,5 +1,5 @@
 /**
- * What differs between the live providers (Assignment 012A). Everything else,
+ * What differs between the live providers (Assignment 012A; Grok since 013A). Everything else,
  * the gate, the adapter, attempt isolation and the harness, is one code path.
  * A provider without a profile cannot be live.
  */
@@ -10,10 +10,11 @@ import type { EnvView } from '../readiness/env-access.ts';
 import type { EnvironmentReport } from '../readiness/types.ts';
 import { claudeArguments, LIVE_SYSTEM_PROMPT, modelProblem } from './arguments.ts';
 import { CODEX_INSTRUCTIONS, CODEX_REASONING_EFFORT, codexArguments } from './codex-arguments.ts';
+import { GROK_INSTRUCTIONS, GROK_REASONING_EFFORT, grokArguments, grokModelProblem } from './grok-arguments.ts';
 import type { LiveProvider } from './home-config.ts';
-import { CODEX_LIVE_AUTHORIZATION, CODEX_MODEL_NAME, LIVE_AUTHORIZATION, type LiveAuthorization, MODEL_NAME } from './policy.ts';
+import { CODEX_LIVE_AUTHORIZATION, CODEX_MODEL_NAME, GROK_LIVE_AUTHORIZATION, GROK_MODEL_NAME, LIVE_AUTHORIZATION, type LiveAuthorization, MODEL_NAME } from './policy.ts';
 
-export const LIVE_PROVIDERS: readonly LiveProvider[] = ['claude', 'codex'];
+export const LIVE_PROVIDERS: readonly LiveProvider[] = ['claude', 'codex', 'grok'];
 
 export interface LiveProfile {
   id: LiveProvider;
@@ -54,6 +55,14 @@ export const PROFILES: Readonly<Record<LiveProvider, LiveProfile>> = {
     // System-wide settings and requirements still apply with --ignore-user-config.
     outsideClear: (_e, env) => folderAbsent(env.get('PROGRAMDATA'), 'OpenAI', 'Codex'),
     outsideText: { clear: 'No system-wide Codex settings on this computer.', found: 'System-wide Codex settings may override the dedicated folder, or it could not be checked.' },
+  },
+  grok: {
+    id: 'grok', name: 'Grok', program: 'Grok Build',
+    authorization: GROK_LIVE_AUTHORIZATION, modelName: GROK_MODEL_NAME, reasoning: GROK_REASONING_EFFORT, instructions: GROK_INSTRUCTIONS, outputFormat: 'grok-live',
+    args: grokArguments, modelProblem: grokModelProblem, reportsModel: true,
+    // The unified program also reads the Cursor editor's system folder and hook file, whatever its own home is.
+    outsideClear: (_e, env) => folderAbsent(env.get('PROGRAMDATA'), 'Cursor') && folderAbsent(env.get('USERPROFILE'), '.cursor', 'hooks.json'),
+    outsideText: { clear: 'No Cursor settings or hooks on this computer that Grok Build would also use.', found: 'Settings or hooks of the Cursor editor may also apply to Grok Build, or it could not be checked.' },
   },
 };
 

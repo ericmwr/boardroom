@@ -201,6 +201,13 @@ export function probeResult(over: Partial<FileProbeResult> = {}): FileProbeResul
 
 export const ANTHROPIC_VALID = probeResult({ signatureStatus: 'Valid', signerSubject: 'CN="Anthropic, PBC", O="Anthropic, PBC", L=San Francisco, S=California, C=US', timestamped: true, fileVersion: '2.1.322.0', productVersion: '2.1.322.0', companyName: 'Anthropic, PBC' });
 
+/** Where the official Windows installer puts Grok Build; the executable is synthetic and only hashed. */
+export function installFakeGrok(w: FakeWindows): string {
+  return writeFakeExe(path.join(w.profile, '.grok', 'bin', 'grok.exe'));
+}
+
+export const XCORP_VALID = probeResult({ signatureStatus: 'Valid', signerSubject: 'CN=X Corp., O=X Corp., L=Bastrop, S=Texas, C=US', timestamped: true });
+
 export const OPENAI_VALID = probeResult({ signatureStatus: 'Valid', signerSubject: 'CN="OpenAI OpCo, LLC", O="OpenAI OpCo, LLC", L=San Francisco, S=California, C=US', timestamped: true });
 
 /** Maps a simulated drive-letter path to its host path inside a fixture. */

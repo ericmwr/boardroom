@@ -67,7 +67,8 @@ test('R10 environment variables: names only, conflicts classified, OPENAI_API_KE
     for (const p of READINESS_PROVIDERS) {
       for (const tf of TEMPLATES[p]) {
         // Comments may explain what is deliberately absent; settings may not contain it.
-        const settings = tf.content.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
+        // One exact line is not a credential name: Grok's switch for signing in with an existing SuperGrok plan (013A).
+        const settings = tf.content.split('\n').filter((l) => !l.trimStart().startsWith('#') && l !== 'xai_subscription_route = true').join('\n');
         assert.doesNotMatch(settings, /api_key|apiKey|env_key|auth_token|OPENAI_|ANTHROPIC_|XAI_|_BASE_URL|SENTINEL/i, tf.id);
         assert.doesNotMatch(tf.content, /[A-Za-z]:\\Users\\|\/home\/|\/Users\//, `${tf.id} has no user-specific path`);
       }

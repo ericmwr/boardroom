@@ -1,8 +1,8 @@
 /**
- * Browser tests of live mode (Assignment 011A; Codex since 012A).
+ * Browser tests of live mode (Assignment 011A; Codex since 012A, Grok since 013A).
  *
  * The real server, coordinator, gate and adapter with the simulated Windows
- * parts and the simulated Claude Code and Codex of test/live/support.ts. No provider is
+ * parts and the simulated Claude Code, Codex and Grok Build of test/live/support.ts. No provider is
  * started or contacted; the "live" replies below are synthetic.
  *
  * Prerequisite: npm run boardroom:install (builds web/dist).
@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { CODEX_AUTHORIZED, CODEX_MODEL, type LiveWorld, liveWorld, NOTHING_AUTHORIZED, service, SKIP } from '../live/support.ts';
+import { CODEX_AUTHORIZED, CODEX_MODEL, GROK_AUTHORIZED, GROK_MODEL, type LiveWorld, liveWorld, NOTHING_AUTHORIZED, service, SKIP } from '../live/support.ts';
+import { GROK_LIVE_AUTHORIZATION } from '../../src/live/policy.ts';
 import { type App, REPO, startApp } from '../web/helpers.ts';
 
 const DIST = path.join(REPO, 'web', 'dist');
@@ -103,8 +104,7 @@ test('E2E-L2 a live question: exact text, approval required, running, answer, re
     await checkReady(page);
     await liveRadio(page).click();
     assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
-    assert.equal(await page.getByRole('radio', { name: 'Codex', exact: true }).isDisabled(), false, 'Codex can be looked at (012A)');
-    assert.equal(await page.getByRole('radio', { name: 'Grok', exact: true }).isDisabled(), true);
+    for (const p of ['Codex', 'Grok']) assert.equal(await page.getByRole('radio', { name: p, exact: true }).isDisabled(), false, `${p} can be looked at (012A, 013A)`);
     await page.getByLabel('Your question or message').fill('Should we hire a painter or buy a sprayer?');
     await page.keyboard.press('Control+Enter');
     const dlg = page.getByRole('dialog', { name: 'Send this to Claude?' });
@@ -207,7 +207,6 @@ test('E2E-L6 live Codex: its own checklist, exact text, approval, running, answe
     await page.getByRole('radio', { name: 'Codex', exact: true }).click();
     assert.equal(await tab(page, 'Codex').getAttribute('aria-selected'), 'true', 'the checklist follows the chosen provider');
     await page.getByText('Codex: Check readiness before sending a live question.').waitFor();
-    assert.equal(await page.getByRole('radio', { name: 'Grok', exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
     await page.getByLabel('Your question or message').fill('Should I sharpen the old mower or replace it?');
     await shot(page, '012A-1-provider-selection');
@@ -287,6 +286,110 @@ test('E2E-L8 Codex failures are named plainly; a hostile Codex reply is shown as
       if (scenario === 'hostile') {
         await page.getByText('Discussion complete').waitFor();
         const reply = page.locator('.msg-codex').first();
+        assert.match(await reply.innerText(), /<img src=x/);
+        assert.equal(await reply.locator('img, a, script').count(), 0);
+        assert.equal(await page.evaluate('window.pwned === undefined'), true);
+      } else {
+        await page.locator('.run-end-bad').getByText(title).waitFor();
+        assert.equal(await page.locator('.msg-agent').count(), 0);
+      }
+      assert.equal(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+    });
+  }
+});
+
+const ALL = { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_AUTHORIZED } };
+const THREE = { codex: 'home', grok: 'parts' } as const;
+
+test('E2E-L9 live Grok: its own checklist, exact text, approval, running, answer, refresh; Council stays simulated', { skip }, async () => {
+  const w = await liveWorld('e2e-grok', THREE);
+  Object.assign(w.plan, { provider: 'grok', scenario: 'slow-success', delayMs: 700, reply: 'SYNTHETIC ANSWER from the simulated Grok Build (no provider was contacted):\n\n1. Rent a sprayer for the next two jobs.\n2. Buy one when you need it more than once a month.' });
+  await withApp(w, ALL, async (_app, page) => {
+    await tab(page, 'Codex').click();
+    await checkReady(page);
+    await liveRadio(page).click();
+    await page.getByRole('radio', { name: 'Grok', exact: true }).click();
+    assert.equal(await tab(page, 'Grok').getAttribute('aria-selected'), 'true', 'the checklist follows the chosen provider');
+    await page.getByText('Grok: Check readiness before sending a live question.').waitFor();
+    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
+    await page.getByLabel('Your question or message').fill('Should I rent a sprayer or buy one?');
+    await shot(page, '013A-1-provider-selection');
+    await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
+    await page.getByText('Ready for one question').waitFor();
+    assert.equal(w.launches().length, 0, 'choosing and checking start nothing');
+    await page.locator('.live-checks summary').click();
+    const panel = await page.locator('.live-section').innerText();
+    assert.match(panel, /Live Grok/);
+    assert.match(panel, new RegExp(`${GROK_MODEL}, low reasoning effort`));
+    assert.match(panel, /Council stays simulated/);
+    assert.doesNotMatch(panel.replace(/^(Claude|Codex)$/gm, ''), /Claude|Codex/, 'nothing in it speaks of the others');
+    await page.locator('.live-section').scrollIntoViewIfNeeded();
+    await shot(page, '013A-2-grok-readiness');
+    await page.getByLabel('Your question or message').focus();
+    await page.keyboard.press('Control+Enter');
+    const dlg = page.getByRole('dialog', { name: 'Send this to Grok?' });
+    await dlg.waitFor();
+    const text = await dlg.innerText();
+    assert.match(text, /xAI under your SuperGrok or X subscription/);
+    assert.match(text, /withheld if Grok Build names another model/);
+    assert.doesNotMatch(text, /Anthropic|Claude|OpenAI|Codex/);
+    assert.match(await page.getByLabel('Exact text to send').innerText(), /Should I rent a sprayer or buy one\?/);
+    assert.equal(await page.getByRole('button', { name: 'Send to Grok' }).isDisabled(), true);
+    await shot(page, '013A-3-grok-confirmation');
+    await page.getByRole('checkbox', { name: /approve sending it to xAI once/ }).check();
+    await page.getByRole('button', { name: 'Send to Grok' }).click();
+    await page.getByText(/waiting for Grok/).waitFor();
+    await page.locator('.msg-grok .live-tag').waitFor();
+    await page.getByText('Discussion complete').waitFor();
+    assert.equal(await page.locator('.sim-tag').count(), 0);
+    assert.match(await page.locator('.msg-grok .live-tag').getAttribute('title'), /real reply from Grok Build; model: grok-0\.1-test/);
+    assert.ok(!(await page.locator('body').innerText()).includes('HIDDEN-REASONING-SENTINEL'));
+    assert.match(await page.locator('.live-section').innerText(), /4 live calls left of 5\./);
+    await shot(page, '013A-4-grok-completed');
+    await tab(page, 'Codex').click();
+    await page.getByText('Ready for one question').waitFor(); // the Grok attempt did not use up the Codex check
+    await page.reload();
+    await page.locator('.msg-grok .live-tag').waitFor();
+    assert.equal(w.launches().length, 1);
+  });
+});
+
+test('E2E-L10 a blocked Grok, as this version is delivered, is explained and cannot be sent; Claude stays available', { skip }, async () => {
+  const w = await liveWorld('e2e-grok-blocked', THREE);
+  await withApp(w, { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_LIVE_AUTHORIZATION, approvedIdentities: w.hooks.approvedIdentities!.filter((a) => a.provider !== 'grok') } }, async (_app, page) => {
+    await checkReady(page);
+    await liveRadio(page).click();
+    await page.getByRole('radio', { name: 'Grok', exact: true }).click();
+    await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
+    await page.getByText(/0 live calls left of 0\./).waitFor();
+    await page.getByLabel('Your question or message').fill('A question');
+    await page.keyboard.press('Control+Enter');
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    await page.locator('.live-checks summary').click();
+    await page.locator('.live-section').scrollIntoViewIfNeeded();
+    assert.match(await page.locator('.live-section').innerText(), /No live call is authorized/);
+    await shot(page, '013A-5-grok-blocked');
+    await page.getByRole('radio', { name: 'Claude', exact: true }).click();
+    await confirm(page, 'A question');
+    await page.locator('.msg-claude .live-tag').waitFor();
+    assert.equal(w.launches().length, 1);
+  });
+});
+
+test('E2E-L11 Grok failures are named plainly; a hostile Grok reply is shown as text; the narrow window works', { skip }, async () => {
+  for (const [scenario, title] of [['quota', 'Usage limit reached.'], ['restricted', 'Grok Build did not finish.'], ['not-signed-in', 'Grok sign-in needed.'], ['tool', 'No usable answer.'], ['hostile', '']] as const) {
+    const w = await liveWorld(`e2e-gk-${scenario}`, { grok: 'parts' });
+    Object.assign(w.plan, { provider: 'grok', scenario: scenario === 'hostile' ? 'success' : scenario, ...(scenario === 'hostile' ? { reply: '<img src=x onerror="window.pwned = 2"> [click](javascript:window.pwned=3)' } : {}) });
+    await withApp(w, ALL, async (_app, page) => {
+      await tab(page, 'Grok').click();
+      await checkReady(page);
+      await page.setViewportSize({ width: 420, height: 860 });
+      await liveRadio(page).click();
+      assert.equal(await page.getByRole('radio', { name: 'Grok', exact: true }).getAttribute('aria-checked'), 'true', 'Live starts with the provider that is ready');
+      await confirm(page, 'A question', 'Grok');
+      if (scenario === 'hostile') {
+        await page.getByText('Discussion complete').waitFor();
+        const reply = page.locator('.msg-grok').first();
         assert.match(await reply.innerText(), /<img src=x/);
         assert.equal(await reply.locator('img, a, script').count(), 0);
         assert.equal(await page.evaluate('window.pwned === undefined'), true);

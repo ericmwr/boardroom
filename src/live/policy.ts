@@ -81,7 +81,21 @@ export const CODEX_LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
   model: 'gpt-6.2-sol',
 };
 
+/**
+ * Grok (Assignment 013A): nothing is authorized. Only the isolation record is
+ * filled in, because it is about Boardroom's own launch path, which is the
+ * same code for every provider.
+ */
+export const GROK_LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
+  callBudget: 0,
+  nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord,
+  signInConfirmed: false,
+  model: null,
+};
+
 /** A full model name; aliases such as "opus" can change their meaning and are refused. */
 export const MODEL_NAME = /^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/;
 /** The same for Codex: a version and a variant, for example the form gpt-1.2-name. */
 export const CODEX_MODEL_NAME = /^gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+)+$/;
+/** The same for Grok, only its own models: others in Grok Build use paid credit from the first use. Fast variants use up more of the plan. */
+export const GROK_MODEL_NAME = /^grok-\d+\.\d+(?!.*fast)(?:-[a-z0-9]+)*$/;

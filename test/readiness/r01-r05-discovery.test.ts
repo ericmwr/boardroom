@@ -150,8 +150,9 @@ test('R05 signature verdicts', () => {
   assert.equal(signatureVerdict(claude, sig('NotSigned', null)).status, 'NATIVE_REJECTED');
   assert.equal(signatureVerdict(claude, sig('HashMismatch', 'Anthropic, PBC')).status, 'NATIVE_REJECTED');
   assert.equal(signatureVerdict(claude, sig(null, null)).status, 'NATIVE_UNVERIFIED');
-  assert.equal(signatureVerdict(grok, sig('Valid', 'Any Publisher')).status, 'NATIVE_UNVERIFIED');
-  assert.equal(signatureVerdict(grok, sig('NotSigned', null)).status, 'NATIVE_UNVERIFIED');
+  assert.equal(signatureVerdict(grok, sig('Valid', 'X Corp.')).status, 'NATIVE_VERIFIED');
+  for (const other of ['Any Publisher', 'xAI', 'X Corp']) assert.equal(signatureVerdict(grok, sig('Valid', other)).status, 'NATIVE_REJECTED', other);
+  assert.equal(signatureVerdict(grok, sig('NotSigned', null)).status, 'NATIVE_REJECTED');
   assert.equal(signatureVerdict(grok, sig('NotTrusted', null)).status, 'NATIVE_REJECTED');
   assert.ok(fs.existsSync(REPO_ROOT));
 });

@@ -94,7 +94,7 @@ export function billingEnvironment(provider: ReadinessProvider, findings: readon
     notes.push('Subscription-only intent: the Codex template sets forced_login_method = "chatgpt", so an API-key credential in the dedicated home makes Codex log out and exit rather than bill the API.');
   }
   if (provider === 'claude') notes.push('A claude.ai sign-in is the intended credential. ANTHROPIC_API_KEY, if ever set, is "always used" in -p mode [003B A3]; the guard blocks Claude launches while any such name is present.');
-  if (provider === 'grok') notes.push('The Grok template contains no model.api_key or model.env_key, which would outrank a sign-in [003B G8]. Names of the CLI 2.0.9 --api-key / --auth-token environment equivalents are still unknown [003B U5].');
+  if (provider === 'grok') notes.push('The Grok template contains no model.api_key or model.env_key, which would outrank a sign-in [003B G8]. The names CURSOR_API_KEY, CURSOR_AUTH_TOKEN and similar, which the unified program also accepts, block as well (013A).');
   return { provider, status: blocking.length > 0 ? 'CONFLICT' : 'CLEAR', blockingNames: blocking, homeVariableSetGlobally: view.has(homeVar), notes, valuesRead: false };
 }
 
@@ -115,12 +115,10 @@ const UNVERIFIED: Readonly<Record<ReadinessProvider, readonly string[]>> = {
   ],
   grok: [
     'Sign-in method and subscription coverage of headless use are not verified [003B U1]; grok whoami is a later, separately authorized step.',
-    'Bare -p reading the prompt from stdin is pending native executable verification [003B U2].',
-    'Tool-denial syntax and headless behaviour when a tool is needed are unverified [003B U3].',
-    'Environment-variable names for --api-key / --auth-token are unknown [003B U5].',
-    'The Windows installer\'s bundled Git side effect and uninstall are undocumented [003B U6].',
-    'No publisher is documented, so a valid signature cannot be matched to an expected publisher.',
-    'The first-party model identifier to pin is not chosen (grok models is a later, separately authorized step).',
+    'Whether the account\'s plan is accepted by Grok Build 2.x is not verified: the program itself says that it needs a unified X Subscription plan (013A record, section 4).',
+    'Reading the question from stdin, the tool switches and the output format are documented inside grok 2.0.25 but were not seen on Windows yet (013A).',
+    'The unified program unpacks further programs; this tool checks only grok.exe. The live gate compares the unpacked files (013A).',
+    'xAI documents no publisher name; the expected one is the signer its own installer accepts (013A).',
   ],
 };
 

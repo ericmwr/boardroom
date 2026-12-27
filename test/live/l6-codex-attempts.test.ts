@@ -298,7 +298,7 @@ test('LV-61 server: the check names one provider; one confirmed Codex question, 
   try {
     const cid = await channel(app);
     const live = async () => ((await get(app, '/api/state')).json() as ApiAppState).live;
-    for (const bad of [{}, { provider: 'grok' }, { provider: ['codex'] }, { provider: 'codex', x: 1 }, null]) assert.equal((await post(app, '/api/live/check', bad)).status, 400, JSON.stringify(bad));
+    for (const bad of [{}, { provider: 'xai' }, { provider: ['codex'] }, { provider: 'codex', x: 1 }, null]) assert.equal((await post(app, '/api/live/check', bad)).status, 400, JSON.stringify(bad));
     assert.equal((await post(app, '/api/live/check', { provider: 'codex' })).status, 200);
     for (let i = 0; i < 200 && !(await live()).codex.ready; i++) await new Promise((r) => setTimeout(r, 20));
     const s = await live();

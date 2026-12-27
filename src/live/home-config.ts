@@ -1,6 +1,6 @@
 /**
  * What may exist in a dedicated provider home after sign-in (Assignment 011A;
- * owner decision E-9; Codex since 012A).
+ * owner decision E-9; Codex since 012A, Grok since 013A).
  *
  * The provider's program owns its sign-in and state files there. Boardroom decides from
  * NAMES at the top level only which entries are the program's own and which would
@@ -41,7 +41,27 @@ const CODEX_DATABASE = /^(?:state|logs|goals|queue|memories|memories_v2|thread_h
 /** Names Codex reads as instructions or configuration. Profiles are any `<name>.config.toml`. */
 const CODEX_CONFIGURATION: ReadonlySet<string> = new Set(['agents.md', 'agents.override.md', 'rules', 'hooks', 'hooks.json', 'prompts', 'agents', 'plugins', 'memories', 'environments.toml', 'managed_config.toml', 'requirements.toml', '.agents', '.codex']);
 
-export type LiveProvider = 'claude' | 'codex';
+/**
+ * Grok Build 2.0.25: names found in the program and its built-in guide (013A
+ * record, section 6); none was seen on Windows yet. The sign-in files and
+ * their locks are exact names. Not listed on purpose, so they block: folders
+ * into which the program would load further programs or updates (bin,
+ * downloads, vendor, installed-plugins).
+ */
+const GROK_MANAGED: ReadonlySet<string> = new Set([
+  'auth.json', 'auth.json.lock', 'auth.json.commit.lock', 'auth-xai-subscription-token.json', 'auth.json.xai-subscription.lock', 'auth.json.xai-subscription-exchange.lock',
+  'xai-subscription-route.json', 'xai-subscription-refused-pick.json', 'xai-subscription-logouts',
+  'version.json', 'models_cache.json', 'remote-settings.json', 'campaigns_state.json', 'active_sessions.json', 'active_sessions.lock', '.config-init.lock', 'prompt_history.jsonl', 'leader.log',
+  'sessions', 'logs', 'crash', 'debug', 'daemon', 'agent-host', 'upload_queue', 'docs', 'bundled',
+  'runtime', // compared file by file in program-parts.ts
+]);
+/** Names Grok reads as instructions, configuration, extensions or permissions. */
+const GROK_CONFIGURATION: ReadonlySet<string> = new Set([
+  'agents.md', 'grok.md', 'claude.md', 'agents', 'rules', 'roles', 'personas', 'skills', 'commands', 'workflows', 'plugins', 'installed-plugins', 'trusted-plugins', 'marketplace-cache', 'extensions', 'hooks', 'hooks-paths', 'hooks.json', 'team_hooks.json',
+  'memory', 'memory-v2', 'mcp.json', '.mcp.json', 'mcp_credentials.json', 'lsp.json', 'settings.json', 'managed_config.toml', 'managed_config.sig.json', 'requirements.toml', 'sandbox.toml', 'sandbox_grants.toml', 'trusted_folders.toml', 'pager.toml', 'workspaced.toml', '.grok',
+]);
+
+export type LiveProvider = 'claude' | 'codex' | 'grok';
 
 interface HomeRules {
   own: ReadonlyMap<string, string>;
@@ -61,6 +81,7 @@ const RULES: Readonly<Record<LiveProvider, HomeRules>> = {
     managed: (n) => CODEX_MANAGED.has(n) || CODEX_DATABASE.test(n) || n === 'skills',
     only: new Map([['skills', ['.system']]]),
   },
+  grok: { own: ownFiles('grok'), configuration: (n) => GROK_CONFIGURATION.has(n), managed: (n) => GROK_MANAGED.has(n), only: new Map() },
 };
 
 export function classifyHomeEntry(name: string, provider: LiveProvider = 'claude'): HomeEntryClass {
@@ -73,7 +94,7 @@ export function classifyHomeEntry(name: string, provider: LiveProvider = 'claude
 
 export type HomeConfigProblem = 'home-not-listed' | 'home-configuration-added' | 'home-unknown-entry' | 'home-configuration-changed';
 
-const PROGRAM: Readonly<Record<LiveProvider, { name: string; program: string }>> = { claude: { name: 'Claude', program: 'Claude Code' }, codex: { name: 'Codex', program: 'Codex' } };
+const PROGRAM: Readonly<Record<LiveProvider, { name: string; program: string }>> = { claude: { name: 'Claude', program: 'Claude Code' }, codex: { name: 'Codex', program: 'Codex' }, grok: { name: 'Grok', program: 'Grok Build' } };
 
 export function homeConfigText(problem: HomeConfigProblem, provider: LiveProvider): string {
   const { name, program } = PROGRAM[provider];

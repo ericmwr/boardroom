@@ -161,6 +161,28 @@ test('R38 Codex beside a Claude home that is signed in and in use (012A): previe
   for (const q of ['claude', 'codex'] as const) assert.match((await preview(x, q)).out, /ALREADY INITIALIZED/);
 });
 
+test('R38 Grok beside Claude and Codex homes that are signed in and in use (013A): preview writes nothing, apply adds only Grok objects, no personal Grok folder is touched', async () => {
+  const x = await initialized('third');
+  assert.equal((await apply(x, 'codex')).code, 0);
+  for (const f of ['claude/.credentials.json', 'claude/history.jsonl', 'codex/auth.json', 'codex/auth.json.lock', 'codex/auth.lock', 'codex/log/codex-tui.log']) writeFile(x.at(f), PERSONAL_SENTINEL);
+  const personal = writeFile(path.join(x.w.profile, '.grok', 'config.toml'), PERSONAL_SENTINEL);
+  const before = snapshotTree(x.w.root);
+  const record = fs.readFileSync(x.at(HOME_RECORD_FILE), 'utf8');
+  assert.equal((await preview(x, 'grok')).code, 0);
+  assert.deepEqual(snapshotTree(x.w.root), before);
+  const { result: r, ops } = await withFsRecorder(() => apply(x, 'grok'));
+  assert.equal(r.code, 0, r.out);
+  assert.ok(!ops.some((o) => /\.credentials\.json|history\.jsonl|auth\.json|auth\.lock|codex-tui/.test(o.path)), 'nothing of the two sign-ins is looked at');
+  assert.ok(!ops.some((o) => o.path === personal), 'the personal Grok settings are not opened');
+  const after = snapshotTree(x.w.root);
+  for (const [k, v] of before) if (!k.endsWith(HOME_RECORD_FILE)) assert.deepEqual(after.get(k), v, k);
+  const added = [...after.keys()].filter((k) => !before.has(k));
+  assert.equal(added.length, fileKeys('grok').length);
+  assert.ok(added.every((k) => /grok/.test(k)), added.join());
+  assert.ok(fs.readFileSync(x.at(HOME_RECORD_FILE), 'utf8').startsWith(record), 'the record is only extended');
+  for (const q of ['claude', 'codex', 'grok'] as const) assert.match((await preview(x, q)).out, /ALREADY INITIALIZED/);
+});
+
 test('R38 provider selection: each home on its own, in any order; earlier homes stay byte for byte unchanged', async () => {
   for (const order of [['claude', 'codex', 'grok'], ['grok', 'claude', 'codex']] as ReadinessProvider[][]) {
     const x = world('select');

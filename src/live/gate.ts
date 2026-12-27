@@ -30,6 +30,7 @@ import { AttemptJournal } from './attempt-journal.ts';
 import { homeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
 import type { LiveAuthorization, LivePolicy } from './policy.ts';
 import { type LiveProfile, PROFILES } from './profile.ts';
+import { programPartsProblem, programPartsText } from './program-parts.ts';
 
 export type LiveCheckState = 'ok' | 'missing' | 'blocked' | 'not-checked';
 
@@ -62,6 +63,8 @@ export interface LaunchFacts {
   isolation: AttemptFolders;
   /** Last synchronous check: a fixed code or null. */
   revalidate: () => string | null;
+  /** After an attempt: whether the program, its parts or the settings are no longer the approved ones. */
+  changed: () => boolean;
 }
 
 export interface LiveGateInputs {
@@ -78,9 +81,12 @@ export interface LiveGateInputs {
 
 /** Test only: confined fixtures replace the operating-system parts. The application's own start never supplies any of these. */
 export interface LiveHooks {
-  /** Claude's authorization; Codex has its own. */
+  /** Claude's authorization; Codex and Grok have their own. */
   authorization?: LiveAuthorization;
   codexAuthorization?: LiveAuthorization;
+  grokAuthorization?: LiveAuthorization;
+  /** Replaces REVIEWED_PROGRAM_PARTS. */
+  programParts?: Readonly<Record<string, string>>;
   approvedIdentities?: readonly ApprovedExecutableIdentity[];
   probe?: MetadataProbe;
   attempt?: AttemptHooks;
@@ -168,7 +174,7 @@ export class LiveGate {
     this.policy = i.policy;
     this.env = i.env;
     this.platform = i.platform;
-    this.#auth = (provider === 'claude' ? hooks.authorization : hooks.codexAuthorization) ?? this.profile.authorization;
+    this.#auth = { claude: hooks.authorization, codex: hooks.codexAuthorization, grok: hooks.grokAuthorization }[provider] ?? this.profile.authorization;
     this.#approved = (hooks.approvedIdentities ?? APPROVED_EXECUTABLE_IDENTITIES).filter((a) => a.provider === provider);
     this.#now = i.now ?? (() => new Date());
     this.#shared = shared;
@@ -328,6 +334,8 @@ export class LiveGate {
     if (homeOk) {
       const cfg = homeConfigProblem(c.home.path!, P.id);
       this.#set('config', cfg.problem === null ? 'ok' : 'blocked', cfg.problem === null ? `Only Boardroom's settings and ${P.program}'s own files (${cfg.providerManaged}).` : homeConfigText(cfg.problem, P.id));
+      const parts = id?.sha256 == null ? null : programPartsProblem(P.id, id.sha256, c.home.path!, h.programParts);
+      if (parts !== null && this.#checks.find((x) => x.id === 'executable')!.state === 'ok') this.#set('executable', 'blocked', programPartsText(parts));
     }
     const clear = P.outsideClear(e, view);
     this.#set('overrides', clear ? 'ok' : 'blocked', clear ? P.outsideText.clear : P.outsideText.found);
@@ -368,7 +376,8 @@ export class LiveGate {
     const sha256 = id!.sha256!;
     this.#facts = {
       provider: P.id, executablePath, sha256, home, model: this.#auth.model!, registry: j.registry, isolation: folders,
-      revalidate: () => (this.#closed ? 'live-gate-closed' : !this.#journal.unchanged() ? 'attempt-journal-replaced' : (homeConfigProblem(home, P.id).problem ?? this.#overBudget(j.registry))),
+      revalidate: () => (this.#closed ? 'live-gate-closed' : !this.#journal.unchanged() ? 'attempt-journal-replaced' : (homeConfigProblem(home, P.id).problem ?? programPartsProblem(P.id, sha256, home, h.programParts) ?? this.#overBudget(j.registry))),
+      changed: () => !verifyIdentityBeforeExecution(executablePath, sha256).ok || homeConfigProblem(home, P.id).problem !== null || programPartsProblem(P.id, sha256, home, h.programParts) !== null,
     };
   }
 
@@ -376,9 +385,4 @@ export class LiveGate {
   #overBudget(registry: AttemptRegistry): string | null {
     return this.#dispatched(registry) >= this.#auth.callBudget || (this.#used() ?? 0) >= this.#auth.callBudget ? 'live-budget-used' : null;
   }
-}
-
-/** After an attempt: the program and the settings are still the approved ones. */
-export function changedDuringAttempt(f: LaunchFacts): boolean {
-  return !verifyIdentityBeforeExecution(f.executablePath, f.sha256).ok || homeConfigProblem(f.home, f.provider).problem !== null;
 }

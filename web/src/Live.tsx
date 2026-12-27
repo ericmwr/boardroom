@@ -1,4 +1,4 @@
-/** Live mode: availability and readiness checks of Claude and Codex, each on its own (Assignments 011A, 012A). */
+/** Live mode: availability and readiness checks of Claude, Codex and Grok, each on its own (Assignments 011A, 012A, 013A). */
 import type { ApiAppState, ApiLive, ApiLiveCheck, ApiLiveProvider, ApiProviderId } from '../../src/server/api-types.ts';
 import { Check, Cross } from './icons.tsx';
 import { plural, PROVIDER_FULL, PROVIDER_NAME, time } from './format.ts';
@@ -6,12 +6,13 @@ import { plural, PROVIDER_FULL, PROVIDER_NAME, time } from './format.ts';
 export type Execution = 'simulated' | 'live';
 export type LiveStates = ApiAppState['live'];
 
-export const LIVE_PROVIDERS: readonly ApiLiveProvider[] = ['claude', 'codex'];
-export const isLiveProvider = (p: ApiProviderId): p is ApiLiveProvider => p === 'claude' || p === 'codex';
+export const LIVE_PROVIDERS: readonly ApiLiveProvider[] = ['claude', 'codex', 'grok'];
+export const isLiveProvider = (p: ApiProviderId): p is ApiLiveProvider => LIVE_PROVIDERS.includes(p);
 /** Who receives a live question, and under which plan. */
 export const RECIPIENT: Record<ApiLiveProvider, { company: string; plan: string; terms: string }> = {
   claude: { company: 'Anthropic', plan: 'Claude plan', terms: 'Anthropic may keep it under its own terms.' },
   codex: { company: 'OpenAI', plan: 'ChatGPT plan', terms: 'OpenAI may keep it under its own terms and, depending on your ChatGPT data settings, use it to improve its models.' },
+  grok: { company: 'xAI', plan: 'SuperGrok or X subscription', terms: 'xAI may keep it under its own terms and, depending on your Grok data settings, use it to improve its models. Grok Build also saves its own copy of the conversation in the dedicated Grok folder on this computer.' },
 };
 
 const STATE_TEXT: Record<ApiLiveCheck['state'], string> = { ok: 'passed', missing: 'waiting', blocked: 'blocked', 'not-checked': 'not checked' };
@@ -61,7 +62,7 @@ export function LivePanel({ states, provider, onProvider, busy, runActive, onChe
         <>
           <p className="small">
             {live.callsUsed === null ? `${plural(live.callBudget, 'live call')} authorized.` : `${plural(Math.max(0, live.callBudget - live.callsUsed), 'live call')} left of ${live.callBudget}.`}
-            <span className="muted"> Only for {name}. Grok and Council stay simulated.</span>
+            <span className="muted"> Only for {name}. Council stays simulated.</span>
           </p>
           <details className="live-checks">
             <summary>{open === 0 ? `All ${live.checks.length} checks passed` : `${open} of ${live.checks.length} checks open`}</summary>

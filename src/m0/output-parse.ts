@@ -325,6 +325,152 @@ export function parseGrok(stdout: string): ParseResult {
   return { kind: 'reply', text: obj.result };
 }
 
+const GROK_RESTRICTED = /unified X Subscription plan|subscription doesn't cover|unify your accounts|not (?:included|available) (?:in|on|with|for) your|administrator has disabled|does not have access/i;
+const GROK_QUOTA = /usage limit|out of (?:credits|usage)|insufficient (?:credits|quota)|quota|credit balance|spending limit|top up/i;
+const GROK_LOGIN = /not (?:signed|logged) in|grok login|sign in again|sign-in (?:has )?(?:ended|expired)|authentication (?:required|failed)|\b401\b|unauthori[sz]ed|unauthenticated/i;
+
+function grokError(message: string): ParseResult {
+  const e = (category: 'login_required' | 'quota_reached' | 'provider_error', note: string): ParseResult => ({ kind: 'error', category, note });
+  // The plan comes first: Grok reports a plan it does not accept as a usage limit (013A record, section 4).
+  if (GROK_RESTRICTED.test(message)) return e('provider_error', 'subscription-restricted');
+  if (/model[^.]{0,80}(?:does not exist|not found|not available|not supported|unknown)|unknown model/i.test(message)) return e('provider_error', 'model-unavailable');
+  if (GROK_QUOTA.test(message)) return e('quota_reached', 'usage-limit');
+  if (GROK_LOGIN.test(message)) return e('login_required', 'sign-in');
+  if (/context (?:window|length)|too long/i.test(message)) return e('provider_error', 'context-too-long');
+  if (/rate.?limit|too many requests|overloaded|unavailable|\b(?:429|5\d\d)\b/i.test(message)) return e('provider_error', 'provider-busy');
+  return e('provider_error', 'provider-error');
+}
+
+/** Grok can also report a missing sign-in on standard error only (013A). */
+export function grokSaysNotSignedIn(stderr: string): boolean {
+  return !GROK_RESTRICTED.test(stderr) && GROK_LOGIN.test(stderr);
+}
+
+/** Offered tools that can neither reach nor change anything: the model's own notes and a question nobody answers. */
+const GROK_INERT_TOOLS: ReadonlySet<string> = new Set(['todo_write', 'TodoWrite', 'ask_user_question', 'AskQuestion']);
+
+/** One assistant message: its visible text and its own stop reason, or the code of the first problem. Reasoning is skipped and never kept. */
+function grokAnswer(e: Record<string, unknown>): { text: string; stop: unknown } | { problem: string } {
+  const m = e.message;
+  if (e.parent_tool_use_id !== null && e.parent_tool_use_id !== undefined) return { problem: 'tool-requested' };
+  if (!isRecord(m) || !Array.isArray(m.content)) return { problem: 'output-malformed' };
+  let text = '';
+  for (const b of m.content as unknown[]) {
+    if (!isRecord(b) || typeof b.type !== 'string') return { problem: 'output-malformed' };
+    if (b.type === 'thinking' || b.type === 'redacted_thinking') continue;
+    if (b.type !== 'text') return { problem: 'tool-requested' };
+    if (typeof b.text !== 'string') return { problem: 'output-malformed' };
+    text += b.text;
+  }
+  return m.stop_reason === 'tool_use' ? { problem: 'tool-requested' } : { text, stop: m.stop_reason };
+}
+
+/**
+ * How the run ended, from every assistant message and the result together
+ * (A-054-01). They describe the same single response, so they must agree:
+ * null only when all say "end_turn"; "refusal" only when all say so.
+ * A missing value is never filled in from the other place: the guide inside
+ * Grok Build 2.0.25 lists `stop_reason` among the data of the assistant line
+ * and of the result, shows it on both, and allows null only for
+ * `stop_sequence`. It also says that a response without content has no
+ * assistant line; then the result alone decides, and "end_turn" still fails
+ * later as a missing answer.
+ */
+function grokStopProblem(answers: readonly unknown[], result: unknown): string | null {
+  const all = [...answers, result];
+  if (all.some((r) => r === 'tool_use')) return 'tool-requested';
+  if (all.some((r) => r === undefined || r === null)) return 'stop-reason-missing';
+  if (all.some((r) => r !== result)) return 'completion-contradictory';
+  if (result === 'end_turn') return null;
+  if (result === 'refusal') return 'refusal';
+  return result === 'max_tokens' || result === 'model_context_window_exceeded' ? 'answer-cut-off' : 'stop-reason-unexpected';
+}
+
+/** Every model the program names, from all three places; never shortened or repaired. */
+function grokModelEvidence(init: Record<string, unknown>, answer: Record<string, unknown>, usage: unknown): { models: string[] } | { problem: string } {
+  if (!isRecord(usage)) return { problem: 'model-evidence-malformed' };
+  const named = [init.model, (answer.message as Record<string, unknown>).model, ...Object.keys(usage)];
+  if (named.some((m) => m === undefined || m === 'unknown')) return { problem: 'model-not-reported' };
+  if (!named.every((m): m is string => typeof m === 'string' && MODEL_ID.test(m))) return { problem: 'model-evidence-malformed' };
+  return { models: [...new Set(named)] };
+}
+
+/** What the first line must show: a subscription sign-in, no connector, no tool that could act, no wider permission. */
+function grokStartProblem(init: Record<string, unknown>): string | null {
+  if (init.apiKeySource !== 'oauth') return 'sign-in-not-subscription';
+  if (init.permissionMode !== 'default' && init.permissionMode !== 'dontAsk') return 'permission-unexpected';
+  if (!Array.isArray(init.mcp_servers) || !Array.isArray(init.tools)) return 'tool-evidence-missing';
+  if (init.mcp_servers.length > 0) return 'connector-offered';
+  return init.tools.every((t) => typeof t === 'string' && GROK_INERT_TOOLS.has(t)) ? null : 'tools-offered';
+}
+
+/**
+ * The rule for a live Grok reply (013A), for the "streaming-messages-json"
+ * format documented inside Grok Build 2.0.25: one start line, one assistant
+ * message, one successful result, in that order and in one session, and
+ * nothing else. Every tool trace, other event, missing or contradicting
+ * evidence is invalid with a fixed code. Not yet observed natively.
+ */
+export function parseGrokLive(stdout: string): ParseResult {
+  const bad = (note: string): ParseResult => ({ kind: 'invalid', note });
+  const lines = stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return bad('no-output');
+  const events: Record<string, unknown>[] = [];
+  for (const line of lines) {
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      return bad('output-malformed');
+    }
+    if (!isRecord(v) || typeof v.type !== 'string') return bad('output-malformed');
+    if (hasDuplicateKey(line)) return bad('duplicate-field');
+    events.push(v);
+  }
+  const of = (t: string): Record<string, unknown>[] => events.filter((e) => e.type === t);
+  const answers = of('assistant').map(grokAnswer);
+  const results = of('result');
+  const errors = of('error');
+
+  // A tool is named first: it matters more than how the run ended.
+  const server = results.some((r) => isRecord(r.usage) && isRecord(r.usage.server_tool_use) && Object.values(r.usage.server_tool_use).some((n) => n !== 0));
+  if (of('user').length > 0 || server || answers.some((a) => 'problem' in a && a.problem === 'tool-requested')) return bad('tool-requested');
+  const good = results.filter((r) => r.is_error === false && r.subtype === 'success');
+  if (good.length > 0 && (errors.length > 0 || good.length < results.length)) return bad('completion-contradictory');
+  if (errors.length > 0) return grokError(errors.map((e) => (typeof e.message === 'string' ? e.message : '')).join(' '));
+  if (results.length > 1) return bad('more-than-one-result');
+  const end = results[0];
+  if (end !== undefined && good.length === 0) {
+    if (end.subtype === 'error_max_turns') return bad('turn-count-not-one');
+    if (typeof end.is_error !== 'boolean' || typeof end.subtype !== 'string') return bad('output-malformed');
+    return grokError([end.result, ...(Array.isArray(end.errors) ? end.errors : [])].filter((x) => typeof x === 'string').join(' '));
+  }
+
+  if (events.some((e) => !['system', 'assistant', 'result'].includes(e.type as string) || (e.type === 'system' && e.subtype !== 'init'))) return bad('event-unknown');
+  const inits = of('system');
+  if (inits.length !== 1 || events[0] !== inits[0]) return bad('start-not-one');
+  const start = grokStartProblem(inits[0]!);
+  if (start !== null) return bad(start);
+  if (end === undefined) return bad('turn-not-completed');
+  if (events.at(-1) !== end) return bad('output-after-completion');
+  const session = inits[0]!.session_id;
+  if (typeof session !== 'string' || session === '' || events.some((e) => e.session_id !== session)) return bad('session-not-one');
+  const said: { text: string; stop: unknown }[] = [];
+  for (const a of answers) {
+    if ('problem' in a) return bad(a.problem);
+    said.push(a);
+  }
+  const stop = grokStopProblem(said.map((a) => a.stop), end.stop_reason);
+  if (stop !== null) return stop === 'refusal' ? { kind: 'refusal', text: '' } : bad(stop);
+  if (end.num_turns !== 1) return bad(end.num_turns === undefined ? 'turn-count-missing' : 'turn-count-not-one');
+  if (said.length > 1) return bad('more-than-one-answer');
+  const answer = said[0];
+  if (answer === undefined || answer.text.trim() === '') return bad('answer-missing');
+  if (typeof end.result !== 'string' || end.result.trim() !== answer.text.trim()) return bad('answer-contradictory');
+  const evidence = grokModelEvidence(inits[0]!, of('assistant')[0]!, end.modelUsage);
+  return 'problem' in evidence ? bad(evidence.problem) : { kind: 'reply', text: answer.text, models: evidence.models };
+}
+
 export function parseOutput(format: OutputFormat, stdout: string): ParseResult {
   switch (format) {
     case 'claude':
@@ -337,6 +483,8 @@ export function parseOutput(format: OutputFormat, stdout: string): ParseResult {
       return parseCodexLive(stdout);
     case 'grok':
       return parseGrok(stdout);
+    case 'grok-live':
+      return parseGrokLive(stdout);
   }
 }
 

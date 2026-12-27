@@ -198,7 +198,7 @@ function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
 function approvedProviderProblem(spec: LaunchSpec, policy: ApprovedProviderPolicy, platform: NodeJS.Platform, isolated: boolean): string | null {
   if (!isolated) return 'provider-needs-attempt-isolation';
   if (platform !== 'win32') return 'provider-needs-windows-containment';
-  const format = policy.provider === 'claude' ? 'claude-live' : policy.provider === 'codex' ? 'codex-live' : null;
+  const format = policy.provider === 'claude' ? 'claude-live' : policy.provider === 'codex' ? 'codex-live' : policy.provider === 'grok' ? 'grok-live' : null;
   if (format === null || spec.provider !== policy.provider || spec.outputFormat !== format) return 'provider-not-approved';
   const exe = spec.executable.absolutePath;
   if (exe === null || spec.executable.launcherKind !== 'exe' || !samePath(exe, policy.executablePath, platform)) return 'executable-not-approved';

@@ -137,7 +137,7 @@ export function LiveConfirmDialog({ preview, states, busy, onCancel, onConfirm }
       <pre className="pv-input" tabIndex={0} aria-label="Exact text to send">{preview.tooLarge ?? preview.firstTurnInput}</pre>
       <h3 className="pv-h">Fixed instructions sent with it</h3>
       <pre className="pv-input pv-instructions">{live.instructions}</pre>
-      <p className="small"><strong>Model:</strong> {live.model ?? 'None approved'}{live.reasoning !== null && `, ${live.reasoning} reasoning effort`}{provider === 'codex' && <span className="muted"> (requested; Codex does not report which model answered)</span>}</p>
+      <p className="small"><strong>Model:</strong> {live.model ?? 'None approved'}{live.reasoning !== null && `, ${live.reasoning} reasoning effort`}{provider === 'codex' && <span className="muted"> (requested; Codex does not report which model answered)</span>}{provider === 'grok' && <span className="muted"> (the answer is withheld if Grok Build names another model)</span>}</p>
       <p className="small muted">
         One attempt with no tools, no files and no automatic retry by Boardroom. {program} gets up to {Math.round(live.providerTimeoutMs / 1000)} seconds; with the safety checks the whole step ends within {Math.round(live.overallTimeoutMs / 60_000)} minutes. You can stop it at any time. {program} also adds technical details of its own, such as its version.
       </p>

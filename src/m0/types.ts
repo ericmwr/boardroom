@@ -16,9 +16,9 @@ export type ProviderId = 'codex' | 'claude' | 'grok' | 'fake';
 /**
  * 'claude' is the historical harness rule for Claude Code's JSON output.
  * 'claude-live' adds the requirements of a live reply (011A.1); an approved
- * provider can be started only with it. 'codex-live' is the same for Codex (012A).
+ * provider can be started only with it. 'codex-live' is the same for Codex (012A), 'grok-live' for Grok Build (013A).
  */
-export type OutputFormat = 'claude' | 'claude-live' | 'codex' | 'codex-live' | 'grok';
+export type OutputFormat = 'claude' | 'claude-live' | 'codex' | 'codex-live' | 'grok' | 'grok-live';
 
 /**
  * How an executable is launched.
@@ -261,7 +261,7 @@ export type ExecutionPolicy = FakeOnlyPolicy | ApprovedProviderPolicy;
  */
 export interface ApprovedProviderPolicy {
   mode: 'approved-provider';
-  provider: 'claude' | 'codex';
+  provider: 'claude' | 'codex' | 'grok';
   /** Absolute path of the approved native executable. */
   executablePath: string;
   /** Full approved SHA-256; the file is hashed again directly before the launch. */

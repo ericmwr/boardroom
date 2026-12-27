@@ -136,7 +136,7 @@ export interface RunRecord {
    * Which provider the run may start (012A), so that lifetime budgets stay
    * separate. Absent in entries written before 012A: those are Claude Code runs.
    */
-  provider?: 'claude' | 'codex';
+  provider?: 'claude' | 'codex' | 'grok';
 }
 
 /** 'containment-evidence-invalid' (004A.3, C-3): the Windows launcher broke the control protocol. */
@@ -177,7 +177,7 @@ export type ReserveResult =
   | { ok: false; outcome: 'rejected_duplicate' | 'blocked_unresolved_work' | 'budget_exhausted' | 'run_paused'; reason: string };
 
 type JournalEvent =
-  | { e: 'run'; runId: string; attemptBudget: number; provider?: 'claude' | 'codex' }
+  | { e: 'run'; runId: string; attemptBudget: number; provider?: 'claude' | 'codex' | 'grok' }
   | { e: 'reserve'; attemptId: string; runId: string; turnKey: string; at: string }
   | { e: 'dispatch'; attemptId: string }
   | { e: 'spawn'; attemptId: string; pid: number; posixGroup: boolean }
@@ -287,7 +287,7 @@ function validEvent(v: unknown): v is JournalEvent {
   const o = v as Record<string, unknown>;
   switch (o.e) {
     case 'run':
-      return isStr(o.runId) && typeof o.attemptBudget === 'number' && Number.isInteger(o.attemptBudget) && o.attemptBudget >= 1 && (o.provider === undefined || o.provider === 'claude' || o.provider === 'codex');
+      return isStr(o.runId) && typeof o.attemptBudget === 'number' && Number.isInteger(o.attemptBudget) && o.attemptBudget >= 1 && (o.provider === undefined || o.provider === 'claude' || o.provider === 'codex' || o.provider === 'grok');
     case 'reserve':
       return isStr(o.attemptId) && isStr(o.runId) && typeof o.turnKey === 'string' && isStr(o.at);
     case 'dispatch':
@@ -375,7 +375,7 @@ export class AttemptRegistry {
     }
   }
 
-  createRun(runId: string, attemptBudget: number, provider?: 'claude' | 'codex'): void {
+  createRun(runId: string, attemptBudget: number, provider?: 'claude' | 'codex' | 'grok'): void {
     if (this.#runs.has(runId)) throw new Error('run already exists');
     if (!Number.isInteger(attemptBudget) || attemptBudget < 1) throw new Error('attempt budget must be a positive integer');
     const named = provider !== undefined ? { provider } : {};
