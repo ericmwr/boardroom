@@ -27,9 +27,14 @@ const CLAUDE_COMPANION = /^\.(?:claude|credentials)\.json\.(?:lock|backup|corrup
 const CLAUDE_CONFIGURATION: ReadonlySet<string> = new Set(['claude.md', 'claude.local.md', 'agents.md', 'rules', 'agents', 'commands', 'output-styles', 'workflows', 'hooks', 'keybindings.json', 'themes', 'settings.local.json', 'managed-settings.json', '.mcp.json', 'mcp.json', '.claude']);
 
 
-/** Codex 0.180.0: names it writes itself while signing in or answering (012A record, section 5). */
+/**
+ * Codex 0.180.0: names it writes itself while signing in or answering (012A
+ * record, section 5). The two locks are exact names seen on Eric's PC after
+ * the sign-in and found in the program's credential storage code (A-052-03,
+ * 012B record, section 3). Never replace them by a pattern for lock files.
+ */
 const CODEX_MANAGED: ReadonlySet<string> = new Set([
-  'auth.json', 'installation_id', 'models_cache.json', 'version.json', 'cloud-config-bundle-cache.json', 'cap_sid', 'history.jsonl', 'session_index.jsonl', 'rollout-maintenance.lock',
+  'auth.json', 'auth.json.lock', 'auth.lock', 'installation_id', 'models_cache.json', 'version.json', 'cloud-config-bundle-cache.json', 'cap_sid', 'history.jsonl', 'session_index.jsonl', 'rollout-maintenance.lock',
   'log', 'sessions', 'archived_sessions', 'shell_snapshots', 'tmp', '.tmp', '.sandbox', '.sandbox-bin', '.sandbox-secrets',
 ]);
 const CODEX_DATABASE = /^(?:state|logs|goals|queue|memories|memories_v2|thread_history)_\d{1,3}\.sqlite(?:-wal|-shm|-journal)?$/;

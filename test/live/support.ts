@@ -37,7 +37,7 @@ export const CODEX_MODEL = 'gpt-0.1-test';
 /** Synthetic authorization: used by tests only. The repository's own values are pinned by LV-01. */
 export const AUTHORIZED: LiveAuthorization = { callBudget: 5, nativeIsolationRecord: 'synthetic-record', signInConfirmed: true, model: MODEL };
 
-/** Codex keeps the repository's own values (nothing authorized) unless a test supplies this. */
+/** Codex is not authorized in this world unless a test supplies this or the repository's own values (012B). */
 export const CODEX_AUTHORIZED: LiveAuthorization = { ...AUTHORIZED, model: CODEX_MODEL };
 
 /** What the repository held before 011B: nothing. */
@@ -117,6 +117,7 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
     inputs: { workRoot: WORK_ROOT, platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT },
     hooks: {
       authorization: AUTHORIZED,
+      codexAuthorization: NOTHING_AUTHORIZED,
       approvedIdentities: [{ provider: 'claude', sha256: exeSha256, publisher: 'Anthropic, PBC', version: '2.1.322', approvedIn: 'test' }, ...(codexSha256 !== '' ? [{ provider: 'codex' as const, sha256: codexSha256, publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: 'test' }] : [])],
       probe, homeInit,
       attempt: {

@@ -7,7 +7,8 @@
  * grants an authorization: options may only make the policy stricter.
  * LIVE_AUTHORIZATION and APPROVED_EXECUTABLE_IDENTITIES
  * (src/readiness/identity.ts) change only in a reviewed change made under a
- * separately authorized assignment. Both were filled in by Assignment 011B.
+ * separately authorized assignment. Filled in by Assignment 011B (Claude) and
+ * 012B (Codex).
  */
 
 export interface LivePolicy {
@@ -68,16 +69,16 @@ export const LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
 };
 
 /**
- * Codex (Assignment 012A): nothing is authorized. Sign-in, model and budget
- * are Eric's decisions and change only in a separately authorized change, as
- * they did for Claude. The isolation record is the accepted one: attempt
- * folders, launcher and cleanup are the same code for every provider.
+ * Codex, approved by Eric in Assignment 012B. Its lifetime budget is its own:
+ * no launch of Claude counts here and the other way round. The isolation
+ * record is the accepted one: attempt folders, launcher and cleanup are the
+ * same code for every provider.
  */
 export const CODEX_LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
-  callBudget: 0,
+  callBudget: 3,
   nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord,
-  signInConfirmed: false,
-  model: null,
+  signInConfirmed: true,
+  model: 'gpt-6.2-sol',
 };
 
 /** A full model name; aliases such as "opus" can change their meaning and are refused. */

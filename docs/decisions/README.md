@@ -11,7 +11,7 @@
 | [ADR-007](ADR-007-runtime-work-root-and-attempt-isolation.md) | Runtime work root and per-attempt working-directory isolation | Accepted with ADR-008 (010A, 2026-12-25; includes E-5, E-6 and AM-5); steps S1 to S3 accepted, S4 implemented, S5 is 010B | 2026-12-19 |
 | [ADR-008](ADR-008-journal-trust-anchor-and-private-application-folder.md) | Journal trust anchor and private application folder | Accepted (owner decisions S4-1 to S4-4, 009B) | 2026-12-24 |
 | [ADR-009](ADR-009-live-provider-gate.md) | Live provider gate and attempt journal | Proposed (011A) | 2026-12-26 |
-| [ADR-010](ADR-010-codex-subscription-use.md) | Personal use of Codex through a ChatGPT subscription (D8 for Codex) | Proposed (012A) | 2026-12-27 |
+| [ADR-010](ADR-010-codex-subscription-use.md) | Personal use of Codex through a ChatGPT subscription (D8 for Codex) | Accepted (012B; proposed in 012A) | 2026-12-27 |
 
 "Accepted" means the Product Owner and Architect made the decision
 (Assignment 000.3). The records themselves enter the repository when

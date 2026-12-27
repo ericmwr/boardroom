@@ -240,6 +240,7 @@ test('E2E-L6 live Codex: its own checklist, exact text, approval, running, answe
     assert.equal(await page.locator('.sim-tag').count(), 0);
     assert.match(await page.locator('.msg-codex .live-tag').getAttribute('title'), /real reply from Codex; model: gpt-0\.1-test \(requested; Codex does not report the model\)/);
     assert.ok(!(await page.locator('body').innerText()).includes('HIDDEN-REASONING-SENTINEL'));
+    assert.match(await page.locator('.live-section').innerText(), /4 live calls left of 5\.[\s\S]*4 of 5 left\./, 'headline and checklist agree (A-052-02)');
     await shot(page, '012A-4-codex-completed');
     await tab(page, 'Claude').click();
     await page.getByText('Ready for one question').waitFor(); // the Codex attempt did not use up the Claude check
