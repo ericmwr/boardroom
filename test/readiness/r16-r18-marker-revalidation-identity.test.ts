@@ -120,8 +120,8 @@ test('R18 executable content identity is separate from publisher verification an
     assert.ok(c.missingPrerequisites.some((m) => /Approved execution identity/.test(m)));
   });
 
-  await t.test('the reviewed list approves exactly one Claude executable; any other content differs from it, and nothing is approved for Codex or Grok (011B)', async () => {
-    assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude']);
+  await t.test('the reviewed list approves exactly one Claude and one Codex executable; any other content differs, neither stands for the other, and nothing is approved for Grok (011B, 012B)', async () => {
+    assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'codex']);
     const w = fakeWindows('r18-repository-list');
     const exe = installFakeClaudeNpm(w);
     const a = await assessReadiness(fakeOpts(w, { probe: mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null)), approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES }));
@@ -131,7 +131,11 @@ test('R18 executable content identity is separate from publisher verification an
     const approved = { ...c.executable.identity!, sha256: APPROVED_EXECUTABLE_IDENTITIES[0]!.sha256 };
     assert.equal(authorizationFor('claude', approved).approval, 'MATCHES_APPROVED_IDENTITY');
     assert.equal(authorizationFor('claude', approved).executionAuthorized, false);
-    for (const p of ['codex', 'grok'] as const) assert.equal(authorizationFor(p, approved).approval, 'NO_APPROVED_IDENTITY');
+    assert.equal(authorizationFor('codex', approved).approval, 'DIFFERS_FROM_APPROVED_IDENTITY', 'the Claude approval is not a Codex approval');
+    assert.equal(authorizationFor('grok', approved).approval, 'NO_APPROVED_IDENTITY');
+    const codex = { ...approved, sha256: APPROVED_EXECUTABLE_IDENTITIES[1]!.sha256 };
+    assert.deepEqual([authorizationFor('codex', codex).approval, authorizationFor('codex', codex).executionAuthorized], ['MATCHES_APPROVED_IDENTITY', false]);
+    assert.equal(authorizationFor('claude', codex).approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
   });
 
   await t.test('an unsigned or unexpected executable still gets an identity, and stays rejected or unverified', async () => {

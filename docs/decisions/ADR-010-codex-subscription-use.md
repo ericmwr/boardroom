@@ -1,6 +1,7 @@
 # ADR-010: Personal use of Codex through a ChatGPT subscription (D8 for Codex)
 
-- **Status:** **Proposed** (Assignment 012A). Eric decides; required before Codex runs, sign-in included
+- **Status:** **Accepted** by Eric (recorded in Assignment 012B, 2026-12-27), including the acknowledged uncertainty about
+  the terms. Proposed in Assignment 012A
 - **Date:** 2026-12-27
 - **Related:** [ADR-009](ADR-009-live-provider-gate.md), [012A record](../milestones/012A-live-codex-ask-record.md)
 
@@ -21,7 +22,7 @@ service, API key or automatic purchase.
 
 No clear prohibition of this use was found. A working sign-in would not prove permission.
 
-## Decision (proposed)
+## Decision
 
 Allow it only while all of these hold: private and personal use, every question confirmed by the owner, the
 official program, the owner's own account, no way around usage limits, no training of models with the answers.

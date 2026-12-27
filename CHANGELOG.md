@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 012B: first live Codex Ask enabled (from `755428b`)
+
+- Entered the values Eric approved: Codex 0.180.0 by its full SHA-256, `gpt-6.2-sol` with low effort, a lifetime
+  budget of three launches of its own, the confirmed ChatGPT sign-in. Claude's values are unchanged. Zero provider
+  calls made.
+- **A-052-03:** `auth.json.lock` and `auth.lock` are recognized as Codex's own files, by exact name only.
+- **A-052-02:** the checklist shows the current number of calls left right after an attempt.
+- Recorded the accepted Windows evidence, the procedure for the first question and the acceptance of ADR-010.
+
 ### Assignment 012A: live Codex Ask integration (from `579ed36`)
 
 - Live mode can address Claude or Codex. **Codex is disabled:** no program approval, sign-in, model or call.

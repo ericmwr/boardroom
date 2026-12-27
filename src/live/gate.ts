@@ -178,6 +178,7 @@ export class LiveGate {
   }
 
   status(): LiveStatus {
+    this.#budgetLine(); // a launch since the last check has used one call (A-052-02)
     return { ready: this.blocker() === null, checking: this.#running !== null, checkedAt: this.#checkedAt?.toISOString() ?? null, checks: this.#checks.map((c) => ({ ...c })), callBudget: this.#auth.callBudget, callsUsed: this.#used() };
   }
 
@@ -259,16 +260,25 @@ export class LiveGate {
     const approvedOk = this.#approved.length > 0;
     const isolationOk = typeof a.nativeIsolationRecord === 'string' && a.nativeIsolationRecord.trim() !== '';
     const signInOk = a.signInConfirmed === true;
-    const budgetOk = Number.isSafeInteger(a.callBudget) && a.callBudget >= 1;
     this.#set('isolation', isolationOk ? 'ok' : 'missing', isolationOk ? 'Passed and accepted.' : 'The Windows test of this version has not been accepted yet. It must pass before any live call.');
     this.#set('signin', signInOk ? 'ok' : 'missing', signInOk ? 'Confirmed by Eric. Boardroom does not read the sign-in.' : 'Not confirmed. Sign-in follows its own reviewed procedure.');
     this.#set('model', modelOk ? 'ok' : 'missing', modelOk ? `Requests ${model}${this.profile.reasoning === null ? '' : `, ${this.profile.reasoning} reasoning effort`}.` : 'No model has been chosen.');
     this.#set('identity', approvedOk ? 'ok' : 'missing', approvedOk ? 'An exact program version is approved.' : 'No program version has been approved for running.');
+    this.#budgetLine();
+    return isolationOk && signInOk && modelOk && approvedOk && this.#budgetOk;
+  }
+
+  get #budgetOk(): boolean {
+    return Number.isSafeInteger(this.#auth.callBudget) && this.#auth.callBudget >= 1;
+  }
+
+  /** From the same count as callsUsed, so the checklist and the headline always agree. The last word before a launch stays with #overBudget. */
+  #budgetLine(): void {
+    const a = this.#auth;
     const used = this.#used();
-    if (!budgetOk) this.#set('budget', 'missing', 'No live call is authorized.');
+    if (!this.#budgetOk) this.#set('budget', 'missing', 'No live call is authorized.');
     else if (used !== null && used >= a.callBudget) this.#set('budget', 'blocked', `All ${a.callBudget} authorized call(s) are used.`);
     else this.#set('budget', used === null ? 'not-checked' : 'ok', used === null ? `${a.callBudget} authorized; use not checked yet.` : `${a.callBudget - used} of ${a.callBudget} left.`);
-    return isolationOk && signInOk && modelOk && approvedOk && budgetOk;
   }
 
   /** This provider's launches in the journal. Entries from before 012A name no provider: only Claude Code could be started then. */

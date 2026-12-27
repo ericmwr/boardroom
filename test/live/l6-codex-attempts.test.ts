@@ -5,8 +5,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { store } from '../../src/app/store.ts';
 import { codexArguments } from '../../src/live/codex-arguments.ts';
-import { CODEX_LIVE_AUTHORIZATION, type LiveAuthorization } from '../../src/live/policy.ts';
+import { CODEX_LIVE_AUTHORIZATION, LIVE_AUTHORIZATION, type LiveAuthorization } from '../../src/live/policy.ts';
 import type { ApiAppState } from '../../src/server/api-types.ts';
+import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts';
 import { ATTEMPTS } from '../attempts/support.ts';
 import { probeResult, snapshotTree, tempDir } from '../readiness/helpers.ts';
 import { channel, cmd, get, post, rid, startApp } from '../web/helpers.ts';
@@ -108,10 +109,9 @@ test('LV-53 every single missing or invalid Codex authorization keeps only Codex
   ] as const) await blocks(w, id, { hooks: { codexAuthorization: { ...CODEX_AUTHORIZED, ...over } as unknown as LiveAuthorization } });
   await blocks(w, 'identity', { hooks: { ...BOTH.hooks, approvedIdentities: w.hooks.approvedIdentities!.filter((a) => a.provider === 'claude') } });
   assert.equal(fs.existsSync(w.journal), false);
-  const b = appOn(w); // the repository's own values
+  const b = appOn(w); // nothing authorized for Codex
   await b.live.codex.check();
   assert.deepEqual(['signin', 'model', 'budget'].map((x) => state(b, x)), ['missing', 'missing', 'missing']);
-  assert.equal(CODEX_LIVE_AUTHORIZATION.callBudget, 0);
   assert.equal((await askLive(b)).run.status, 'completed', 'Claude works although Codex is not available');
   await b.close();
 });
@@ -196,9 +196,9 @@ test('LV-56 budgets are separate, count over restarts and new databases, and nev
   await b.close();
   assert.equal(w.launches().length, 3);
 });
-async function blocksUsed(b: Bench): Promise<void> {
+async function blocksUsed(b: Bench, budget = 1): Promise<void> {
   await b.live.codex.check();
-  assert.match(b.live.codex.view().reason!, /All 1 authorized call\(s\) are used/);
+  assert.ok(b.live.codex.view().reason!.includes(`All ${budget} authorized call(s) are used`));
   const r = startLive(b, 'q', CODEX);
   assert.equal(r.ok === false && r.code, 'live_not_ready');
 }
@@ -318,4 +318,49 @@ test('LV-61 server: the check names one provider; one confirmed Codex question, 
   } finally {
     await app.close();
   }
+});
+
+test('LV-63 the repository\'s own Codex values: three launches over all time, across restarts and databases, then refused; Claude\'s count is untouched (012B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('cx-repository-budget', { codex: 'home' });
+  for (const f of ['auth.json', 'auth.json.lock', 'auth.lock']) fs.writeFileSync(path.join(w.codexHome, f), 'synthetic');
+  for (const d of ['log', 'tmp']) fs.mkdirSync(path.join(w.codexHome, d));
+  const own = { hooks: { authorization: LIVE_AUTHORIZATION, codexAuthorization: CODEX_LIVE_AUTHORIZATION } };
+  for (let used = 0; used < 3; used++) {
+    const b = appOn(w, own); // a new start with a new, empty database: only the attempt journal remembers
+    await b.live.codex.check();
+    assert.equal(b.live.codex.view().callsUsed, used);
+    const r = await askLive(b, undefined, 'codex');
+    assert.equal(r.run.status, 'completed', String(r.attempt.ineligible_reason));
+    assert.equal(r.attempt.reported_model, 'gpt-6.2-sol (requested; Codex does not report the model)');
+    await b.close();
+  }
+  const last = appOn(w, own);
+  await blocksUsed(last, 3);
+  await last.live.claude.check();
+  assert.deepEqual([last.live.claude.view().callsUsed, last.live.claude.view().callBudget, last.live.claude.view().ready], [0, 3, true]);
+  await last.close();
+  assert.equal(w.launches().length, 3);
+  for (const l of w.launches()) assert.deepEqual(l.args, [...codexArguments('gpt-6.2-sol')]);
+});
+
+test('LV-64 with the repository\'s own approvals any other Codex executable is blocked and nothing is opened (012B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('cx-repository-identity', { codex: 'home' });
+  await blocks(w, 'executable', { hooks: { codexAuthorization: CODEX_LIVE_AUTHORIZATION, approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES } });
+  assert.equal(fs.existsSync(w.journal), false);
+});
+
+test('LV-65 the checklist and the headline name the same number of calls left, also right after an attempt (A-052-02)', { skip: SKIP }, async () => {
+  const w = await liveWorld('cx-budget-line', { codex: 'home' });
+  const b = appOn(w, { hooks: { codexAuthorization: { ...CODEX_AUTHORIZED, callBudget: 2 } } });
+  const line = (p: 'claude' | 'codex'): string => b.live[p].view().checks.find((c) => c.id === 'budget')!.detail;
+  assert.equal(line('codex'), '2 authorized; use not checked yet.');
+  assert.equal((await askLive(b, undefined, 'codex')).run.status, 'completed');
+  assert.deepEqual([b.live.codex.view().callsUsed, line('codex')], [1, '1 of 2 left.']);
+  assert.deepEqual([b.live.claude.view().callsUsed, line('claude')], [0, '5 of 5 left.']);
+  assert.match(b.live.codex.view().reason!, /Check readiness/, 'a new check is still needed');
+  assert.equal((await askLive(b, undefined, 'codex')).run.status, 'completed');
+  assert.equal(line('codex'), 'All 2 authorized call(s) are used.');
+  assert.equal(b.live.codex.view().ready, false);
+  assert.equal(w.launches().length, 2);
+  await b.close();
 });

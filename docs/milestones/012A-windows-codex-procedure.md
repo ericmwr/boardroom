@@ -1,5 +1,8 @@
 # Codex on Eric's PC: folder, sign-in and first question
 
+**Session 1 is done** ([evidence](../reviews/M0B-prep/012B-windows-codex-evidence-record.md)); session 2 is replaced by the
+[012B procedure](012B-first-live-codex-procedure.md). Do not run this page again. Original text:
+
 **Proposed procedure for review. Nothing here is authorized.** Session 1 has a part that only reads, then two
 parts that each need Eric's authorization. Session 2 needs a later, small pull request.
 

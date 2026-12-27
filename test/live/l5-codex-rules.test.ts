@@ -15,9 +15,13 @@ import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts'
 import { buildHomes, tempDir } from '../readiness/helpers.ts';
 import { CODEX_MODEL } from './support.ts';
 
-test('LV-43 the repository authorizes nothing for Codex: no executable, no sign-in, no model, no call', () => {
-  assert.deepEqual({ ...CODEX_LIVE_AUTHORIZATION }, { callBudget: 0, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: false, model: null });
-  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider === 'codex'), []);
+test('LV-43 the repository authorizes for Codex exactly what Eric approved in 012B: three calls, one model, low effort, one executable', () => {
+  assert.deepEqual({ ...CODEX_LIVE_AUTHORIZATION }, { callBudget: 3, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'gpt-6.2-sol' });
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider !== 'claude'), [{ provider: 'codex', sha256: '1CED3037C27AB68BD7E53E7EF5801293FEA743EC7474B6318D2788C8D0BBF9A2'.toLowerCase(), publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: '012B' }]);
+  assert.notEqual(CODEX_LIVE_AUTHORIZATION, LIVE_AUTHORIZATION, 'Claude and Codex are authorized separately');
+  const a = codexArguments(CODEX_LIVE_AUTHORIZATION.model!);
+  assert.equal(a[a.indexOf('--model') + 1], 'gpt-6.2-sol');
+  assert.ok(a.includes('model_reasoning_effort="low"'));
   assert.deepEqual([LIVE_POLICY.providerTimeoutMs, LIVE_POLICY.overallTimeoutMs, LIVE_POLICY.sharedHistoryAllowed], [120_000, 360_000, false]);
 });
 
@@ -74,6 +78,38 @@ test('LV-45 dedicated Codex home: Codex\'s own files are accepted by name and ne
   assert.equal(classifyHomeEntry('auth.json', 'claude'), 'unknown');
   assert.equal(classifyHomeEntry('.credentials.json', 'codex'), 'unknown');
   assert.equal(classifyHomeEntry('settings.json', 'codex'), 'unknown');
+});
+
+test('LV-62 the home as Eric saw it after the sign-in: exactly these seven entries pass; any other lock or sign-in name blocks (A-052-03)', (t) => {
+  const home = path.join(buildHomes(tempDir('live-codex-observed'), ['codex']), 'codex');
+  for (const f of ['auth.json', 'auth.json.lock', 'auth.lock']) fs.writeFileSync(path.join(home, f), 'SENTINEL');
+  for (const d of ['log', 'tmp']) fs.mkdirSync(path.join(home, d));
+  assert.deepEqual(fs.readdirSync(home).sort(), ['auth.json', 'auth.json.lock', 'auth.lock', 'boardroom-home.json', 'config.toml', 'log', 'tmp']);
+  const touched: string[] = [];
+  for (const m of ['readFileSync', 'openSync', 'lstatSync', 'statSync'] as const) {
+    const original = fs[m] as (...a: unknown[]) => unknown;
+    t.mock.method(fs, m, (...a: unknown[]) => (touched.push(path.basename(String(a[0]))), original(...a)));
+  }
+  assert.deepEqual(homeConfigProblem(home, 'codex'), { problem: null, providerManaged: 5 });
+  assert.deepEqual([...new Set(touched)].sort(), ['boardroom-home.json', 'config.toml'], 'sign-in and lock files are neither opened nor measured');
+  t.mock.restoreAll();
+  for (const f of ['auth.json', 'auth.json.lock', 'auth.lock']) assert.equal(fs.readFileSync(path.join(home, f), 'utf8'), 'SENTINEL', 'unchanged');
+
+  for (const name of ['.lock', 'lock', 'auth.lock.lock', 'auth.json.lock.lock', 'auth.lock.json', 'auth.json.lock.1', 'auth.json.lock.bak', 'auth.json.bak', 'auth.json.tmp', 'auth2.json', 'auth.toml', 'xauth.lock', 'config.toml.lock', 'config.lock', 'boardroom-home.json.lock', 'installation_id.lock', 'gateway_oauth.json', 'gateway_oauth.lock', 'daemon.lock', 'accounts']) {
+    assert.equal(classifyHomeEntry(name, 'codex'), 'unknown', name);
+    fs.writeFileSync(path.join(home, name), '');
+    assert.equal(homeConfigProblem(home, 'codex').problem, 'home-unknown-entry', name);
+    fs.unlinkSync(path.join(home, name));
+  }
+  for (const name of ['AUTH.LOCK', 'Auth.json.lock', 'auth.lock ', ' auth.lock', 'auth.json.lock\n']) assert.equal(classifyHomeEntry(name, 'codex'), 'unknown', JSON.stringify(name));
+  for (const name of ['AGENTS.md', 'hooks.json', 'requirements.toml', 'auth.config.toml']) {
+    fs.writeFileSync(path.join(home, name), '');
+    assert.equal(homeConfigProblem(home, 'codex').problem, 'home-configuration-added', name);
+    fs.unlinkSync(path.join(home, name));
+  }
+  fs.appendFileSync(path.join(home, 'config.toml'), '\n');
+  assert.equal(homeConfigProblem(home, 'codex').problem, 'home-configuration-changed');
+  for (const name of ['auth.json.lock', 'auth.lock']) assert.equal(classifyHomeEntry(name, 'claude'), 'unknown', 'not a rule for the Claude folder');
 });
 
 const T = { type: 'thread.started', thread_id: 't' };
