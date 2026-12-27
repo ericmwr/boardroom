@@ -1,23 +1,25 @@
 /**
- * The real provider adapter (Assignment 011A for Claude Code, 012A for Codex):
+ * The real provider adapter (Assignment 011A for Claude Code, 012A for Codex,
+ * 013A for Grok Build):
  * one launch site for every live provider; the differences are in profile.ts.
  *
  * One invoke is at most one launch of the approved, unmodified executable, in
  * the dedicated home, through the harness (src/m0/spawn-attempt.ts) with
  * attempt isolation and the Windows Job Object launcher. The complete gate
  * runs again first. There is no retry, no other provider, no other account and
- * no other billing route: every failure is returned as it is. What Codex itself
- * may repeat inside one launch is described in the 012A record (X-3).
+ * no other billing route: every failure is returned as it is. What Codex and
+ * Grok Build may repeat inside one launch is described in the 012A record (X-3)
+ * and the 013A record (G-6).
  *
  * Boardroom never reads, copies or asks for a credential. Whether the
  * program is signed in is learned only from its own answer.
  */
 import type { AdapterOutcome, IntegrityEvidence, InvokeRequest, InvokeResult, ProbeResult, ProviderAdapter } from '../app/providers/contract.ts';
 import { buildChildEnv } from '../m0/child-env.ts';
-import { codexSaysNotSignedIn } from '../m0/output-parse.ts';
+import { codexSaysNotSignedIn, grokSaysNotSignedIn } from '../m0/output-parse.ts';
 import { runAttempt } from '../m0/spawn-attempt.ts';
 import type { AttemptResult, Outcome } from '../m0/types.ts';
-import { changedDuringAttempt, type LiveGate } from './gate.ts';
+import type { LiveGate } from './gate.ts';
 import type { LiveProvider } from './home-config.ts';
 import type { LiveProfile } from './profile.ts';
 
@@ -56,10 +58,12 @@ function evidenceOf(r: AttemptResult): IntegrityEvidence {
   };
 }
 
-/** What the output rules (parseClaudeLive, parseCodexLive) and the model check found, in Eric's words. The code follows in brackets. */
+/** What the output rules (parseClaudeLive, parseCodexLive, parseGrokLive) and the model check found, in Eric's words. The code follows in brackets. */
 function withheldNote(code: string, { name, program }: LiveProfile): string {
   if (code === 'answer-cut-off') return `${name}'s answer was cut off at a length limit, so it was withheld.`;
   if (code === 'tool-requested') return `${name} asked to use a tool, which is not allowed here, so the answer was withheld.`;
+  if (code === 'tools-offered' || code === 'connector-offered') return `${program} had tools or connections switched on that are not allowed here, so the answer was withheld.`;
+  if (code === 'sign-in-not-subscription') return `${program} did not use your subscription sign-in, so the answer was withheld. Check your account for a charge.`;
   if (code === 'model-rerouted') return `${program} reported that another model answered than the one approved, so the answer was withheld.`;
   if (code === 'model-not-approved' || code === 'model-mixed') return `${program} reported a different model than the one approved, so the answer was withheld.`;
   if (code.startsWith('model-')) return `${program} did not report clearly that only the approved model answered, so the answer was withheld.`;
@@ -73,9 +77,9 @@ function recordedModels(models: readonly string[]): string {
 
 const NO_PROCESS: IntegrityEvidence = { source: 'process', processTree: 'unknown', containment: 'unknown', unresolvedWork: false, protocolViolation: false, outputTruncated: false };
 
-/** Extra words for provider errors whose cause Codex names. Fixed text; the provider's own message is never shown. */
+/** Extra words for provider errors whose cause Codex or Grok Build names. Fixed text; the provider's own message is never shown. */
 const CAUSES: Readonly<Record<string, string>> = {
-  'subscription-restricted': ' It says that your plan or workspace may not use this.',
+  'subscription-restricted': ' It says that your plan or workspace may not use this. Boardroom changes no plan and buys nothing.',
   'model-unavailable': ' It says that the approved model is not available to your account.',
   'provider-busy': ' The service was busy or limited the request; this is not your plan\'s usage limit.',
   'context-too-long': ' The question was too long for the model.',
@@ -128,7 +132,7 @@ export class LiveAdapter implements ProviderAdapter {
           ...(h.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: h.verifyTimeoutMs } : {}),
         },
       );
-      return this.#result(ids, r, f.model, r.dispatched && changedDuringAttempt(f));
+      return this.#result(ids, r, f.model, r.dispatched && f.changed());
     } finally {
       this.#gate.invalidate();
     }
@@ -136,8 +140,9 @@ export class LiveAdapter implements ProviderAdapter {
 
   #result(ids: { attemptId: string; runId: string }, r: AttemptResult, model: string, changed: boolean): InvokeResult {
     const P = this.#gate.profile;
-    // Without a sign-in Codex prints nothing but a line on standard error; the line itself is never shown or kept.
-    const signedOut = P.id === 'codex' && r.outcome === 'unknown_failure' && r.diagnostics.stdoutBytes === 0 && codexSaysNotSignedIn(r.diagnostics.stderrExcerpt);
+    // Without a sign-in Codex and Grok can print nothing but a line on standard error; the line itself is never shown or kept.
+    const saysSignedOut = { claude: () => false, codex: codexSaysNotSignedIn, grok: grokSaysNotSignedIn }[P.id];
+    const signedOut = r.outcome === 'unknown_failure' && r.diagnostics.stdoutBytes === 0 && saysSignedOut(r.diagnostics.stderrExcerpt);
     const { outcome, note } = outcomes(P)[signedOut ? 'login_required' : r.outcome];
     const code = r.diagnostics.reasons[0];
     const integrity = evidenceOf(r);
@@ -152,7 +157,7 @@ export class LiveAdapter implements ProviderAdapter {
     }
     const found = r.diagnostics.parseNote;
     if (r.outcome === 'invalid_output' && !r.diagnostics.stdoutTruncated && found !== null && /^[a-z-]{1,40}$/.test(found)) return { ...base, outcome, note: `${withheldNote(found, P)} (${found})` };
-    const cause = P.id === 'codex' && r.outcome === 'unknown_failure' && found !== null ? CAUSES[found] : undefined;
+    const cause = P.id !== 'claude' && r.outcome === 'unknown_failure' && found !== null ? CAUSES[found] : undefined;
     if (cause !== undefined) return { ...base, outcome, note: `${note}${cause} (${found})` };
     return { ...base, outcome, note: code !== undefined && /^[a-z0-9:-]{1,80}$/.test(code) ? `${note} (${code})` : note };
   }

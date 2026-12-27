@@ -60,7 +60,7 @@ export interface ApiLiveCheck {
 }
 
 /** Providers that can be asked live. */
-export type ApiLiveProvider = 'claude' | 'codex';
+export type ApiLiveProvider = 'claude' | 'codex' | 'grok';
 
 /** The live Ask of one provider (011A, 012A). Reading it is passive; only POST /api/live/check runs the checks. */
 export interface ApiLive {

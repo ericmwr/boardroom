@@ -11,6 +11,7 @@
  * provider to paid usage. It cannot see account-side settings (credit balance,
  * auto-reload, extra usage, top-up). Those stay UNKNOWN until M0B.
  */
+import path from 'node:path';
 import type { ChildEnvPlan, ProviderId } from './types.ts';
 
 /** Exact credential and routing variable names (proposal 8.4). */
@@ -28,6 +29,17 @@ export const CREDENTIAL_VARIABLE_NAMES: readonly string[] = [
   'CLAUDE_CODE_USE_VERTEX',
   'CLAUDE_CODE_USE_FOUNDRY',
   'XAI_API_KEY',
+  // The unified Grok Build program (2.x) also accepts these (013A record, section 3). Exact names: other
+  // CURSOR_* names are set by the Cursor editor's own terminal and route nothing.
+  'CURSOR_API_KEY',
+  'CURSOR_API_KEY_FILE',
+  'CURSOR_AUTH_TOKEN',
+  'CURSOR_AUTH_TOKEN_FILE',
+  'CURSOR_ACCESS_TOKEN',
+  'CURSOR_API_ENDPOINT',
+  'CURSOR_API_BASE_URL',
+  'CURSOR_API_URL',
+  'CURSOR_BACKEND_URL',
 ];
 
 /** Any variable whose name starts with one of these is treated as provider-specific. */
@@ -39,6 +51,13 @@ export const PROVIDER_HOME_VARIABLES: Readonly<Record<Exclude<ProviderId, 'fake'
   claude: 'CLAUDE_CONFIG_DIR',
   grok: 'GROK_HOME',
 };
+
+/**
+ * A second variable Boardroom sets itself, always to one fixed folder inside
+ * the dedicated home (013A). The unified Grok Build program unpacks further
+ * programs and otherwise shares them with the personal Grok folder.
+ */
+export const PROVIDER_PARTS_VARIABLE = { provider: 'grok', name: 'GROK_AGENT_HOST_RUNTIME_DIR', folder: 'runtime' } as const;
 
 /** Proxy variables: reported (routing), not blocking. */
 export const PROXY_VARIABLE_NAMES: readonly string[] = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'];
@@ -60,7 +79,7 @@ export function providerForVariable(name: string): Exclude<ProviderId, 'fake'> |
   const n = upper(name);
   if (n.startsWith('OPENAI_') || n.startsWith('CODEX_')) return 'codex';
   if (n.startsWith('ANTHROPIC_') || n.startsWith('CLAUDE_CODE_') || n === 'CLAUDE_CONFIG_DIR') return 'claude';
-  if (n.startsWith('XAI_') || n.startsWith('GROK_')) return 'grok';
+  if (n.startsWith('XAI_') || n.startsWith('GROK_') || (n.startsWith('CURSOR_') && CREDENTIAL_VARIABLE_NAMES.includes(n))) return 'grok';
   return null;
 }
 
@@ -85,7 +104,7 @@ const PROVIDER_FORBIDDEN_ARGS: Readonly<Record<ProviderId, readonly string[]>> =
   // Claude: -c continue, -r resume.
   claude: ['-c', '-r', '--add-dir', '--allow-dangerously-skip-permissions', '--permission-mode=bypassPermissions', 'bypassPermissions'],
   // Grok: -c continue, -r resume.
-  grok: ['-c', '-r'],
+  grok: ['-c', '-r', '--fork', '--add-dir', '--trust', '--allow', '--allowedTools', '--allowed-tools', 'bypassPermissions', '--permission-mode=bypassPermissions'],
   fake: [],
 };
 
@@ -122,10 +141,11 @@ export function checkBillingGuard(input: GuardInput): GuardResult {
   const homeVar = provider === 'fake' ? null : PROVIDER_HOME_VARIABLES[provider];
 
   // 1. The planned child environment must not contain any denylisted name,
-  //    except the provider's own dedicated home variable.
+  //    except the provider's own dedicated home variable and Grok's fixed folder inside it.
   for (const name of Object.keys(input.childEnv.env)) {
     if (!isDenylistedName(name)) continue;
     if (homeVar !== null && upper(name) === homeVar) continue;
+    if (name === PROVIDER_PARTS_VARIABLE.name && provider === PROVIDER_PARTS_VARIABLE.provider && input.providerHome !== undefined && input.childEnv.env[name] === path.join(input.providerHome, PROVIDER_PARTS_VARIABLE.folder)) continue;
     reasons.push(`child environment contains denylisted variable ${upper(name)}`);
   }
 

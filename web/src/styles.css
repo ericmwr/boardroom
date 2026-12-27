@@ -345,7 +345,7 @@ code, pre { font-family: var(--mono); }
   * { animation: none !important; transition: none !important; }
 }
 
-/* ------------------------------------------------ live mode (011A, 012A) */
+/* ------------------------------------------------ live mode (011A, 012A, 013A) */
 .badge-live { flex: none; border: 1px solid var(--claude); color: #ffd9c6; border-radius: 7px; padding: 2px 10px; font-size: 13px; font-weight: 620; background: rgba(224,123,76,.2); }
 .live-tag { color: #ffd0b8; font-size: 11.5px; font-weight: 600; border: 1px solid var(--claude); border-radius: 5px; padding: 0 6px; }
 .seg-execution .seg-btn { padding: 5px 12px; }
@@ -373,3 +373,7 @@ code, pre { font-family: var(--mono); }
 .live-notice.by-codex svg { color: var(--codex); }
 .live-approve.by-codex input { accent-color: var(--codex); }
 .btn-live.by-codex { background: var(--codex); border-color: var(--codex); color: #08170f; }
+.live-notice.by-grok { border-color: var(--grok); background: rgba(143,196,242,.1); }
+.live-notice.by-grok svg { color: var(--grok); }
+.live-approve.by-grok input { accent-color: var(--grok); }
+.btn-live.by-grok { background: var(--grok); border-color: var(--grok); color: #07131f; }

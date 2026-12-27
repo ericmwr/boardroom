@@ -28,7 +28,7 @@ import { parseCommand, CommandError, type Command } from './commands.ts';
 import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
 import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, type PlannedTurn } from './plan.ts';
-import { PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
+import { isProviderId, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
 import { store, newId, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
 
 /** Spec v0.3 rule 6 defaults. */
@@ -36,7 +36,7 @@ export const DEFAULT_TURN_DEADLINE_MS = 120_000;
 export const DEFAULT_RUN_DEADLINE_MS = 600_000;
 
 /**
- * The live Ask of one provider (011A Claude, 012A Codex). Absent: every live
+ * The live Ask of one provider (011A Claude, 012A Codex, 013A Grok). Absent: every live
  * command for it is refused. The coordinator keeps its own checks (Ask, one
  * attempt, approved text);
  * readiness and authorization belong to the option and to its adapter, which
@@ -55,7 +55,7 @@ export interface LiveOption {
 }
 
 /** Only these providers can ever be live. */
-export type LiveOptions = Partial<Record<'claude' | 'codex', LiveOption>>;
+export type LiveOptions = Partial<Record<ProviderId, LiveOption>>;
 
 export interface CoordinatorOptions {
   db: Db;
@@ -153,7 +153,7 @@ export class Coordinator {
       // A real provider can never stand in for a simulated one; it is accepted only as `live`.
       if (a.simulated !== true) throw new Error(`adapter ${p} is not simulated; M1 runs simulated adapters only`);
     }
-    for (const [id, o] of Object.entries(opts.live ?? {})) if ((id !== 'claude' && id !== 'codex') || o.adapter.id !== id || o.adapter.simulated !== false) throw new Error('a live adapter must be the real adapter of its own provider');
+    for (const [id, o] of Object.entries(opts.live ?? {})) if (!isProviderId(id) || o.adapter.id !== id || o.adapter.simulated !== false) throw new Error('a live adapter must be the real adapter of its own provider');
     this.live = { ...opts.live };
     this.db = opts.db;
     this.adapters = opts.adapters;
@@ -363,7 +363,7 @@ export class Coordinator {
 
   /** Never another provider's option: a provider without its own is not live. */
   private liveOf(provider: ProviderId | null | undefined): LiveOption | undefined {
-    return provider === 'claude' || provider === 'codex' ? this.live[provider] : undefined;
+    return isProviderId(provider) ? this.live[provider] : undefined;
   }
 
   /** Attempt IDs whose adapter call has not settled (read-only view for the interface). */

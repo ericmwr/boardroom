@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 013A: live Grok Ask integration (from `524e7f6`)
+
+- Live mode can address Claude, Codex or Grok. **Grok is disabled:** no program approval, sign-in, model or
+  call. Zero provider calls made. Approved values, arguments and answer rules of Claude and Codex are unchanged.
+- New: fixed Grok arguments (question through standard input only), strict Grok answer rules, rules for Grok's own
+  files, and a file-by-file check of the programs that Grok Build unpacks. Database migration 5.
+- `X Corp.` is the expected signer of Grok Build; the merge confirms it. This approves no program. The Grok
+  configuration template is now `grok-config-v2`; no Grok folder existed.
+- Billing guard: credential names of the unified program (`CURSOR_API_KEY` and similar) block Grok.
+- Recorded the first live Codex Ask (successful). ADR-011 (D8 for Grok) and the Windows procedure proposed.
+- **Open:** whether Grok Build 2.x accepts Eric's existing plan. No new dependency; native binaries unchanged.
+
 ### Assignment 012B: first live Codex Ask enabled (from `755428b`)
 
 - Entered the values Eric approved: Codex 0.180.0 by its full SHA-256, `gpt-6.2-sol` with low effort, a lifetime

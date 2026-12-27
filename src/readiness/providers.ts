@@ -78,8 +78,10 @@ export const PROVIDER_SPECS: Readonly<Record<ReadinessProvider, ProviderSpec>> =
     displayName: 'xAI Grok Build',
     command: 'grok',
     homeVariable: PROVIDER_HOME_VARIABLES.grok,
-    expectedPublishers: [],
-    publisherReference: 'No publisher documented by xAI [003B section 2, row 3: UNKNOWN]',
+    // Pinned as the only accepted signer in the official Windows installer and seen on the installed grok.exe
+    // by the Architect (013A). Eric's merge of 013A confirms it.
+    expectedPublishers: ['X Corp.'],
+    publisherReference: 'Signer that the official Grok Build Windows installer accepts; signature of the installed 2.0.25 checked by the Architect (013A record, section 3); confirmed by Eric with the merge of 013A',
     npmNativeRelativePaths: [],
   },
 };

@@ -21,7 +21,7 @@ export const LIVE_NOT_CONFIGURED: ApiLive = {
   callBudget: 0, callsUsed: null, model: null, reasoning: null, instructions: '', providerTimeoutMs: 0, overallTimeoutMs: 0, sharedHistoryAllowed: false,
 };
 
-export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiAppState['live'] = { claude: LIVE_NOT_CONFIGURED, codex: LIVE_NOT_CONFIGURED }): ApiAppState {
+export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiAppState['live'] = { claude: LIVE_NOT_CONFIGURED, codex: LIVE_NOT_CONFIGURED, grok: LIVE_NOT_CONFIGURED }): ApiAppState {
   const channels: ApiChannelSummary[] = (db.prepare(
     `SELECT c.id, c.name, c.created_at,
        (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id) AS message_count,

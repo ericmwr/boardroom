@@ -196,7 +196,7 @@ export function createAppServer(opts: AppServerOptions): AppServer {
     if (p === '/api/live/check') {
       // Eric's explicit request; nothing else in the server ever starts the checks. They never start a provider.
       const provider = (body as { provider?: unknown } | null)?.provider;
-      if ((provider !== 'claude' && provider !== 'codex') || Object.keys(body as object).length !== 1) return json(res, 400, { ok: false, code: 'invalid_command', message: 'provider must be "claude" or "codex"' });
+      if ((provider !== 'claude' && provider !== 'codex' && provider !== 'grok') || Object.keys(body as object).length !== 1) return json(res, 400, { ok: false, code: 'invalid_command', message: 'provider must be "claude", "codex" or "grok"' });
       if (opts.live === undefined) return json(res, 409, { ok: false, code: 'live_unavailable', message: 'Boardroom was started without its work folder, so live mode is off' });
       if (store.activeRun(opts.db)?.execution === 'live' || opts.coordinator.hasUnresolvedWork()) return json(res, 409, { ok: false, code: 'run_active', message: 'a discussion is still running; check again when it has ended' });
       const changed = (): void => broadcast({ type: 'change', scope: 'channels', channelId: null });

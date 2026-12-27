@@ -3,7 +3,7 @@
  *
  * Starts the local browser application on the real M1 coordinator and SQLite
  * storage. Every provider is simulated by default. With --work-root the live
- * Ask of Claude and Codex (src/live/) is also set up, but it stays disabled until every
+ * Ask of Claude, Codex and Grok (src/live/) is also set up, but it stays disabled until every
  * reviewed authorization and readiness check is satisfied. Starting Boardroom
  * never checks, starts or contacts a provider.
  *

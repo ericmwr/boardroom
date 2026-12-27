@@ -33,6 +33,7 @@ export interface LiveProviderService {
 export interface LiveService {
   readonly claude: LiveProviderService;
   readonly codex: LiveProviderService;
+  readonly grok: LiveProviderService;
   readonly options: Readonly<Record<LiveProvider, LiveOption>>;
   view(): Record<LiveProvider, ApiLive>;
   check(provider: LiveProvider): Promise<void>;
@@ -64,14 +65,16 @@ export function createLiveService(i: LiveGateInputs, hooks: LiveHooks = {}): Liv
   const shared = new SharedAttempts(i, hooks);
   const claude = providerService('claude', i, shared, hooks);
   const codex = providerService('codex', i, shared, hooks);
+  const grok = providerService('grok', i, shared, hooks);
+  const all = { claude, codex, grok };
   return {
-    claude, codex,
-    options: { claude: claude.option, codex: codex.option },
-    view: () => ({ claude: claude.view(), codex: codex.view() }),
-    check: (provider) => (provider === 'claude' ? claude : codex).check(),
+    ...all,
+    options: { claude: claude.option, codex: codex.option, grok: grok.option },
+    view: () => ({ claude: claude.view(), codex: codex.view(), grok: grok.view() }),
+    check: (provider) => all[provider].check(),
     stopAll: () => stopAllAttempts(),
     close: async () => {
-      await Promise.all([claude.gate.close(), codex.gate.close()]);
+      await Promise.all(Object.values(all).map((p) => p.gate.close()));
       await shared.journal.close();
     },
   };

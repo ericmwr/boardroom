@@ -58,22 +58,58 @@ const CLAUDE_SETTINGS = `${JSON.stringify(
   2,
 )}\n`;
 
-const GROK_CONFIG = `# Boardroom-owned Grok Build configuration (template ${TEMPLATE_VERSION}, Assignment 004B).
+const GROK_CONFIG = `# Boardroom-owned Grok Build configuration (template ${TEMPLATE_VERSION}, Assignment 013A).
 # Used only when GROK_HOME points to this directory. Do not add personal settings here.
 # No model.api_key or model.env_key: a subscription sign-in is the only intended credential.
 # Model selection is NOT set here: every future Boardroom launch must pass an explicit
 # first-party Grok model with -m (third-party models in Grok Build bill credits from first use).
+disable_web_search = true
 
 [cli]
 auto_update = false
 
+[auth]
+preferred_method = "oidc"
+
+[models]
+max_retries = 0
+headless_retry_deadline_secs = 100
+
 [memory]
 enabled = false
+
+[memory_v2]
+enabled = false
+
+[workflows]
+enabled = false
+
+[goal]
+enabled = false
+
+[subagents]
+enabled = false
+
+[managed_mcps]
+enabled = false
+gateway_tools_enabled = false
 
 [features]
 telemetry = false
 feedback = false
 codebase_indexing = false
+campaigns = false
+image_gen = false
+video_gen = false
+web_fetch = false
+title_refresh = false
+session_recap = false
+turn_summary = false
+send_feedback_tool = false
+shared_daemon = false
+# Offers "Use your SuperGrok" at sign-in when the account holds such a plan. It needs the
+# provider's own settings service, so remote_fetch is left at its default.
+xai_subscription_route = true
 
 [session]
 load_envrc = false
@@ -95,6 +131,8 @@ hooks = false
 sessions = false
 
 [compat.codex]
+skills = false
+hooks = false
 sessions = false
 `;
 
@@ -132,9 +170,9 @@ export const TEMPLATES: Readonly<Record<ReadinessProvider, readonly TemplateFile
   grok: [
     {
       provider: 'grok',
-      id: 'grok-config-v1',
+      id: 'grok-config-v2',
       fileName: 'config.toml',
-      description: 'Grok config inside GROK_HOME: Claude and Cursor compatibility scanning off (skills, rules, agent instructions, MCP, hooks, sessions), memory off, auto-update off, telemetry off, .envrc loading off.',
+      description: 'Grok config inside GROK_HOME: Claude and Cursor compatibility scanning off (skills, rules, agent instructions, MCP, hooks, sessions), subscription sign-in only, memory, workflows, goals, subagents, connectors, media and web tools off, no retries, auto-update off, telemetry off, .envrc loading off.',
       content: GROK_CONFIG,
       settings: [
         { key: '[cli] auto_update', value: 'false', purpose: 'No auto-update of the verified binary', reference: 'Grok Build settings reference [003B G7]; user guide 05-configuration', versionDependent: false },
@@ -144,7 +182,14 @@ export const TEMPLATES: Readonly<Record<ReadinessProvider, readonly TemplateFile
         { key: '[session] load_envrc', value: 'false', purpose: 'Do not load .envrc variables into commands', reference: 'Grok Build settings reference', versionDependent: false },
         { key: '[compat.claude] skills/rules/agents/mcps/hooks/sessions', value: 'false', purpose: "Do not scan Eric's Claude configuration (~/.claude skills, rules, CLAUDE*.md, ~/.claude.json MCP, settings.json hooks)", reference: 'Grok Build user guide 05-configuration "Harness compatibility" [003B G7]', versionDependent: true },
         { key: '[compat.cursor] skills/rules/agents/mcps/hooks/sessions', value: 'false', purpose: 'Do not scan Cursor configuration', reference: 'Grok Build user guide 05-configuration [003B G7]', versionDependent: true },
-        { key: '[compat.codex] sessions', value: 'false', purpose: 'Do not scan Codex sessions (other Codex cells are documented as reserved and inert)', reference: 'Grok Build user guide 05-configuration', versionDependent: true },
+        { key: '[compat.codex] skills/hooks/sessions', value: 'false', purpose: 'Do not scan Codex skills, hooks or sessions', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: true },
+        { key: 'disable_web_search', value: 'true', purpose: 'No web search', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: false },
+        { key: '[auth] preferred_method', value: '"oidc"', purpose: 'Only a browser sign-in is used automatically, never an API key', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: false },
+        { key: '[models] max_retries / headless_retry_deadline_secs', value: '0 / 100', purpose: 'No repeated model call by this program, and an end before the time limit', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: true },
+        { key: '[memory_v2], [workflows], [goal], [subagents] enabled', value: 'false', purpose: 'No memory, workflows, goals or further agents', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: true },
+        { key: '[managed_mcps] enabled / gateway_tools_enabled', value: 'false', purpose: 'No connectors delivered by the service', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: true },
+        { key: '[features] campaigns, image_gen, video_gen, web_fetch, title_refresh, session_recap, turn_summary, send_feedback_tool, shared_daemon', value: 'false', purpose: 'No remotely sent setting changes, no media or fetch tools, no extra model calls for titles or summaries, no shared background service', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: true },
+        { key: '[features] xai_subscription_route', value: 'true', purpose: 'Lets an existing SuperGrok plan be chosen at sign-in, if the provider offers it', reference: 'Settings reference inside grok 2.0.25 (013A record, section 6)', versionDependent: true },
       ],
     },
   ],
