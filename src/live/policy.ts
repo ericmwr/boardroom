@@ -4,10 +4,10 @@
  *
  * Everything here is a reviewed constant. There is no setting, environment
  * variable, command-line option or browser control that raises a limit or
- * grants an authorization: options may only make the policy stricter. Live
- * mode therefore stays disabled until a reviewed change, made under a
- * separately authorized assignment, fills in LIVE_AUTHORIZATION and
- * APPROVED_EXECUTABLE_IDENTITIES (src/readiness/identity.ts).
+ * grants an authorization: options may only make the policy stricter.
+ * LIVE_AUTHORIZATION and APPROVED_EXECUTABLE_IDENTITIES
+ * (src/readiness/identity.ts) change only in a reviewed change made under a
+ * separately authorized assignment. Both were filled in by Assignment 011B.
  */
 
 export interface LivePolicy {
@@ -56,12 +56,15 @@ export interface LiveAuthorization {
   model: string | null;
 }
 
-/** 011A authorizes zero provider calls. */
+/**
+ * Approved by Eric in Assignment 011B. The budget is a lifetime maximum: it
+ * counts every launch ever made and never replenishes.
+ */
 export const LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
-  callBudget: 0,
-  nativeIsolationRecord: null,
-  signInConfirmed: false,
-  model: null,
+  callBudget: 3,
+  nativeIsolationRecord: 'docs/reviews/M0B-prep/011B-windows-evidence-record.md, run 20261227T004030-649Z',
+  signInConfirmed: true,
+  model: 'claude-sonnet-4-6',
 };
 
 /** A full model name; aliases such as "opus" can change their meaning and are refused. */

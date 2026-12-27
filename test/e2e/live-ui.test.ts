@@ -12,8 +12,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { LIVE_AUTHORIZATION } from '../../src/live/policy.ts';
-import { type LiveWorld, liveWorld, service, SKIP } from '../live/support.ts';
+import { type LiveWorld, liveWorld, NOTHING_AUTHORIZED, service, SKIP } from '../live/support.ts';
 import { type App, REPO, startApp } from '../web/helpers.ts';
 
 const DIST = path.join(REPO, 'web', 'dist');
@@ -72,9 +71,9 @@ async function confirm(page: any, question: string): Promise<void> {
   await page.getByRole('dialog').waitFor({ state: 'detached' });
 }
 
-test('E2E-L1 with the repository\'s own authorizations Live cannot be chosen; the checks say why; simulated mode still works', { skip }, async () => {
+test('E2E-L1 with nothing authorized Live cannot be chosen; the checks say why; simulated mode still works', { skip }, async () => {
   const w = await liveWorld('e2e-off');
-  await withApp(w, { hooks: { authorization: LIVE_AUTHORIZATION, approvedIdentities: [] } }, async (_app, page) => {
+  await withApp(w, { hooks: { authorization: NOTHING_AUTHORIZED, approvedIdentities: [] } }, async (_app, page) => {
     assert.equal(await liveRadio(page).isDisabled(), true);
     await page.getByRole('button', { name: 'Check readiness' }).click();
     await page.getByText(/Last check/).waitFor();

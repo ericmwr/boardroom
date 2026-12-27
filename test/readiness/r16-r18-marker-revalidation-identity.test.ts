@@ -114,11 +114,24 @@ test('R18 executable content identity is separate from publisher verification an
     assert.equal(c.executable.identity?.sha256Prefix, full.slice(0, 16));
     assert.equal(c.executable.authorization.executionAuthorized, false);
     assert.equal(c.executable.authorization.approval, 'NO_APPROVED_IDENTITY');
-    assert.equal(APPROVED_EXECUTABLE_IDENTITIES.length, 0, 'no identity is approved in this assignment');
     assert.equal(c.stages[1]!.status, 'COMPLETE_OFFLINE');
     assert.match(c.stages[1]!.remaining, /Execution authorized: no/);
     assert.notEqual(c.readiness, 'READY_FOR_PROVIDER_COMMAND_CHECKS');
     assert.ok(c.missingPrerequisites.some((m) => /Approved execution identity/.test(m)));
+  });
+
+  await t.test('the reviewed list approves exactly one Claude executable; any other content differs from it, and nothing is approved for Codex or Grok (011B)', async () => {
+    assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude']);
+    const w = fakeWindows('r18-repository-list');
+    const exe = installFakeClaudeNpm(w);
+    const a = await assessReadiness(fakeOpts(w, { probe: mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null)), approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES }));
+    const c = a.providers.find((p) => p.provider === 'claude')!;
+    assert.equal(c.executable.authorization.approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
+    assert.equal(c.readiness, 'BLOCKED');
+    const approved = { ...c.executable.identity!, sha256: APPROVED_EXECUTABLE_IDENTITIES[0]!.sha256 };
+    assert.equal(authorizationFor('claude', approved).approval, 'MATCHES_APPROVED_IDENTITY');
+    assert.equal(authorizationFor('claude', approved).executionAuthorized, false);
+    for (const p of ['codex', 'grok'] as const) assert.equal(authorizationFor(p, approved).approval, 'NO_APPROVED_IDENTITY');
   });
 
   await t.test('an unsigned or unexpected executable still gets an identity, and stays rejected or unverified', async () => {

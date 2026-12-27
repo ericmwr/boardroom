@@ -79,12 +79,12 @@ test('S3.2 boundaries: helper-native.ts verifies and starts the helper only; no 
   assert.equal((text.match(/fs\.\w+/g) ?? []).sort().join(','), 'fs.Stats,fs.lstatSync,fs.readFileSync', 'reads only');
 });
 
-test('S3.1 boundaries (updated 010A): no new dependency; readiness tool 0.7.0, schema 7; only readiness modules use the S3 modules', () => {
+test('S3.1 boundaries (updated 011B): no new dependency; readiness tool 0.7.1, schema 7; only readiness modules use the S3 modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies: Record<string, string> };
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@types/node', 'typescript']);
-  assert.equal(READINESS_TOOL_VERSION, '0.7.0');
-  assert.equal(READINESS_ASSIGNMENT_ID, '010A');
+  assert.equal(READINESS_TOOL_VERSION, '0.7.1');
+  assert.equal(READINESS_ASSIGNMENT_ID, '011B');
   assert.equal(READINESS_SCHEMA_VERSION, 7);
   const users = new Map<string, string[]>();
   for (const dir of ['src/readiness', 'tools/readiness', 'src/m0']) {

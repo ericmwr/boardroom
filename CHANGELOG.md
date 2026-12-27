@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 011B: first live Claude Ask enabled (from `61554d3`)
+
+- Entered the values Eric approved: Claude Code 2.1.322.0 by its full SHA-256, model `claude-sonnet-4-6`,
+  a lifetime budget of three launches, the confirmed sign-in and the accepted Windows run. No other
+  program change. Zero provider calls made.
+- Recorded the accepted Windows evidence and the procedure for the first live question.
+- Tests pin the approved values, the lifetime budget across restarts and the refusal of any other program.
+
 ### Assignment 011A.1: Architect Review 050 corrections (PR #38)
 
 - **A-050-01:** a live answer is used only with complete evidence that exactly the approved model answered.

@@ -31,8 +31,11 @@ import type { World } from '../s3/support/integration-world.ts';
 export const SKIP = IS_WINDOWS ? 'cloud-only: emulated Windows parts' : false;
 export const SIMULATED_CLAUDE = path.join(REPO_ROOT, 'test', 'fixtures', 'simulated-claude.mjs');
 export const MODEL = 'claude-test-model-1';
-/** What a later, separately authorized change would fill in. Synthetic: used by tests only. */
+/** Synthetic authorization: used by tests only. The repository's own values are pinned by LV-01. */
 export const AUTHORIZED: LiveAuthorization = { callBudget: 5, nativeIsolationRecord: 'synthetic-record', signInConfirmed: true, model: MODEL };
+
+/** What the repository held before 011B: nothing. */
+export const NOTHING_AUTHORIZED: LiveAuthorization = { callBudget: 0, nativeIsolationRecord: null, signInConfirmed: false, model: null };
 
 export interface Launch { args: string[]; stdin: string; cwd: string; envNames: string[]; home: string | null; temp: string | null; pid: number }
 

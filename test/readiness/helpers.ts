@@ -522,8 +522,9 @@ export function makeDirLink(target: string, link: string): void {
  * production code never supplies workRootIo.
  */
 export function fakeOpts(w: FakeWindows, extra: Partial<ReadinessOptions> = {}): ReadinessOptions {
+  // 011B: fixtures hold synthetic programs, so no identity is approved unless the test names one; never the repository's own list.
   // 005B.3D: writer presence is answered by the test (no writer), never by a real pipe or socket.
-  const o: ReadinessOptions = { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe(), workRootIo: simulatedDrive(w.root), journalWriterPresence: async () => ({ kind: 'none' }), ...extra };
+  const o: ReadinessOptions = { platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT, probe: emulatedProbe(), workRootIo: simulatedDrive(w.root), journalWriterPresence: async () => ({ kind: 'none' }), approvedIdentities: [], ...extra };
   bindDrive(o.probe, o.workRootIo);
   return o;
 }
