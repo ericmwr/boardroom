@@ -30,7 +30,7 @@ import { AttemptJournal } from './attempt-journal.ts';
 import { homeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
 import type { LiveAuthorization, LivePolicy } from './policy.ts';
 import { type LiveProfile, PROFILES } from './profile.ts';
-import { programPartsProblem, programPartsText } from './program-parts.ts';
+import { programPartsProblem, programPartsText, type ReviewedParts } from './program-parts.ts';
 
 export type LiveCheckState = 'ok' | 'missing' | 'blocked' | 'not-checked';
 
@@ -86,7 +86,7 @@ export interface LiveHooks {
   codexAuthorization?: LiveAuthorization;
   grokAuthorization?: LiveAuthorization;
   /** Replaces REVIEWED_PROGRAM_PARTS. */
-  programParts?: Readonly<Record<string, string>>;
+  programParts?: Readonly<Record<string, ReviewedParts>>;
   approvedIdentities?: readonly ApprovedExecutableIdentity[];
   probe?: MetadataProbe;
   attempt?: AttemptHooks;
