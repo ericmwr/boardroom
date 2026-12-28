@@ -390,3 +390,33 @@ code, pre { font-family: var(--mono); }
 .live-notice.by-grok svg { color: var(--grok); }
 .live-approve.by-grok input { accent-color: var(--grok); }
 .btn-live.by-grok { background: var(--grok); border-color: var(--grok); color: #07131f; }
+
+/* ------------------------------------------------ live Council (014A) */
+.launches { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 6px 0 10px; }
+.launches th, .launches td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line-soft); font-weight: 500; }
+.launches thead th { color: var(--muted); font-size: 12px; }
+.launches td { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.launches td.warn { color: var(--warn); }
+.council-section p { margin: 4px 0 8px; }
+.council-plan { gap: 8px; }
+.council-sharing { margin: 4px 0 8px; padding-left: 1.2em; display: flex; flex-direction: column; gap: 5px; }
+.approval { margin: 16px 0 8px 62px; padding: 14px 18px 18px; border: 1px solid var(--gold-line); border-radius: 12px; background: var(--bg-raise); scroll-margin-top: 10px; }
+.approval.by-codex { border-color: var(--codex); }
+.approval.by-claude { border-color: var(--claude); }
+.approval.by-grok { border-color: var(--grok); }
+.approval h3 { margin: 0 0 4px; font-size: 18px; }
+.approval p { margin: 6px 0; }
+.approval .pv-input { margin: 6px 0; }
+.shared-answer { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; margin: 6px 0; font-size: 14px; }
+.shared-answer summary { cursor: pointer; }
+.approval-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.msg-received { color: var(--muted); font-size: 12.5px; margin: 0 0 4px; }
+.msg-tools { margin: 6px 0 0 -8px; opacity: .6; }
+.msg:hover .msg-tools, .msg-tools:focus-within, .msg-summary .msg-tools { opacity: 1; }
+.msg-summary .msg-text { color: var(--text); font-size: 16.5px; line-height: 1.6; }
+.synthesis-note { margin: 14px 0 4px; padding: 8px 12px; border-left: 2px solid var(--gold-line); font-size: 14px; }
+.synthesis-note.is-open { border-left-color: var(--warn); }
+@media (max-width: 900px) {
+  .approval { margin-left: 0; padding: 12px 12px 14px; }
+  .approval-actions .btn { flex: 1 1 100%; white-space: normal; }
+}

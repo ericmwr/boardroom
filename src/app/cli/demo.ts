@@ -18,6 +18,7 @@ import { Coordinator, type RunEvent } from '../coordinator.ts';
 import { openDatabase, type Db } from '../db.ts';
 import { acquireInstanceLease, InstanceActiveError, type InstanceLease } from '../instance-lease.ts';
 import { planFor } from '../plan.ts';
+import { COUNCIL_EXAMPLE } from '../providers/council-example.ts';
 import { PAINTING_EXAMPLE } from '../providers/fixtures.ts';
 import { PROVIDER_LABELS, isProviderId, type ProviderId } from '../providers/contract.ts';
 import { SIM_BEHAVIORS, newSimulationControl, simulatedAdapters, type SimBehavior } from '../providers/simulated.ts';
@@ -47,6 +48,7 @@ const HELP = `Commands:
   ask <codex|claude|grok>    ask one agent (one attempt; you choose the question and context)
   council                    start a six-turn Council (six attempts maximum)
   example                    set up the painting-business example channel and start its Council
+  council-example            the 014A demonstration: Eric's question, six invented and labelled answers
   stop | pause | resume      control the active discussion
   wait                       wait until the active discussion finishes or pauses
   runs                       list the runs of the selected channel
@@ -115,14 +117,14 @@ async function main(): Promise<void> {
     else if (r.note !== undefined) out(r.note);
   };
 
-  const startDiscussion = async (mode: 'ask' | 'council', provider?: ProviderId, preset?: { question: string; select: 'all' }): Promise<void> => {
+  const startDiscussion = async (mode: 'ask' | 'council', provider?: ProviderId, preset?: { question: string; select: 'all' | 'none' }): Promise<void> => {
     if (channel === undefined) return out('Select or create a channel first.');
     const question = preset?.question ?? (await ask('Question: '));
     if (question.length === 0) return out('No question; nothing started.');
     const history = store.messages(db, channel.id);
     let selected: string[] = [];
     if (preset?.select === 'all') selected = history.map((m) => m.id);
-    else if (history.length > 0) {
+    else if (preset === undefined && history.length > 0) {
       out('Channel history:');
       for (const l of renderChannel(db, channel.id)) out(`  ${l.replace(/\s+/g, ' ').slice(0, 110)}${l.length > 110 ? '...' : ''}`);
       const pick = await ask("Share which messages? (numbers like '1 3', 'all', or Enter for none): ");
@@ -213,6 +215,13 @@ async function main(): Promise<void> {
           channel = ch;
           out(`Selected channel: ${ch.name}`);
           await startDiscussion('council', undefined, { question: PAINTING_EXAMPLE.question, select: 'all' });
+          break;
+        }
+        case 'council-example': {
+          const made = store.channelByName(db, COUNCIL_EXAMPLE.channel) === undefined ? coordinator.execute({ kind: 'create-channel', actor: 'human', name: COUNCIL_EXAMPLE.channel }) : { ok: true as const };
+          show(made);
+          channel = store.channelByName(db, COUNCIL_EXAMPLE.channel) ?? channel;
+          await startDiscussion('council', undefined, { question: COUNCIL_EXAMPLE.question, select: 'none' });
           break;
         }
         case 'stop':

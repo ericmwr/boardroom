@@ -32,7 +32,7 @@ export function renderRun(db: Db, runId: string): string[] {
   const plan = planFor(run.mode, run.ask_provider);
   const lines = [`Run ${run.id}`, describeRun(run), `Started ${run.created_at}${run.ended_at !== null ? `, ended ${run.ended_at}` : ''}`];
   const live = run.execution === 'live';
-  lines.push(live ? 'This run was a LIVE request to Claude Code.' : 'All provider replies in this run are SIMULATED fixtures. Simulated integrity checks establish no real process or Windows containment.');
+  lines.push(live ? `This run was LIVE: real requests to ${run.mode === 'council' ? 'Codex, Claude Code and Grok Build' : PROVIDER_LABELS[run.ask_provider!]}.` : 'All provider replies in this run are SIMULATED fixtures. Simulated integrity checks establish no real process or Windows containment.');
   const ctx = store.context(db, runId);
   lines.push('', `Frozen context (${ctx.length} selected message(s)):`);
   for (const c of ctx) lines.push(`  - ${who(c.author_kind, c.provider, store.message(db, c.message_id)?.simulated ?? 1)}: ${c.text}`);

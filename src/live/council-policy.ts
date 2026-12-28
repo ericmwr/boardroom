@@ -1,0 +1,46 @@
+/**
+ * What a live Council waits for (Assignment 014A): Eric's recorded decisions.
+ *
+ * A live Council gives one company's answers to another one. No approval of a
+ * single-provider Ask covers that, so each decision below is recorded on its
+ * own: a sentence that says where and when Eric decided it, or null. While one
+ * is null, no live Council can start and the adapter refuses every Council turn.
+ * There is no setting, option or browser control for any of this. A value
+ * changes only in a reviewed change under an assignment in which Eric decides
+ * exactly that. The reasons and the provider terms are in ADR-012.
+ *
+ * Launches are not decided here: they stay with each provider's own lifetime
+ * budget (policy.ts). A Council needs two launches of each provider.
+ */
+import type { Problem } from '../app/coordinator.ts';
+
+export type CouncilDecision = 'execution' | 'integration' | 'terms' | 'shareWithGrok' | 'shareWithClaude' | 'shareWithCodex';
+export type CouncilAuthorization = Readonly<Record<CouncilDecision, string | null>>;
+
+/** In the order Eric sees them. */
+export const COUNCIL_DECISIONS: Readonly<Record<CouncilDecision, { label: string; question: string }>> = {
+  execution: { label: 'Live Council approved', question: 'Whether real live Councils may run at all.' },
+  integration: { label: 'Integration verified', question: 'All three single questions worked on this computer, Grok included, and the combined version was accepted.' },
+  terms: { label: 'Provider terms accepted', question: 'No provider clearly allows or forbids giving its answers to another provider for private use. Eric accepts that open point or not.' },
+  shareWithGrok: { label: 'Answers to xAI (Grok)', question: 'Turn 4 gives the answers of Codex and Claude to Grok.' },
+  shareWithClaude: { label: 'Answers to Anthropic (Claude)', question: 'Turn 5 gives the critique by Grok, which may quote Codex, to Claude.' },
+  shareWithCodex: { label: 'Answers to OpenAI (Codex)', question: 'Turn 6 gives all answers of Claude and Grok to Codex.' },
+};
+
+/** Nothing is decided. Assignment 014A builds the live Council; it does not authorize it. */
+export const COUNCIL_AUTHORIZATION: CouncilAuthorization = Object.freeze({
+  execution: null, integration: null, terms: null, shareWithGrok: null, shareWithClaude: null, shareWithCodex: null,
+});
+
+export interface CouncilDecisionState { id: CouncilDecision; label: string; question: string; recorded: boolean }
+
+/** A value of the wrong kind counts as not decided. */
+export function councilDecisions(a: CouncilAuthorization): CouncilDecisionState[] {
+  return (Object.keys(COUNCIL_DECISIONS) as CouncilDecision[]).map((id) => ({ id, ...COUNCIL_DECISIONS[id], recorded: typeof a[id] === 'string' && a[id].trim() !== '' }));
+}
+
+export function councilProblem(a: CouncilAuthorization): Problem | null {
+  const open = councilDecisions(a).filter((d) => !d.recorded);
+  if (open.length === 0) return null;
+  return { code: 'live_council_not_authorized', message: `Live Council is switched off. ${open.length} of ${Object.keys(COUNCIL_DECISIONS).length} decisions by Eric are not recorded: ${open.map((d) => d.label).join(', ')}.` };
+}

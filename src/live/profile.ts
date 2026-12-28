@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import type { OutboundTurn } from '../app/coordinator.ts';
 import type { OutputFormat } from '../m0/types.ts';
 import type { EnvView } from '../readiness/env-access.ts';
 import type { EnvironmentReport } from '../readiness/types.ts';
@@ -28,6 +29,8 @@ export interface LiveProfile {
   instructions: string;
   outputFormat: OutputFormat;
   args: (model: string) => readonly string[];
+  /** The exact standard input for one turn. Pure; the coordinator applies it once and the adapter sends the result unchanged. */
+  outbound: (turn: OutboundTurn) => string;
   /** Null when the evidence is enough, otherwise a fixed code. */
   modelProblem: (reported: readonly string[] | undefined, model: string) => string | null;
   /** False when the program never says which model answered. */
@@ -41,7 +44,7 @@ export const PROFILES: Readonly<Record<LiveProvider, LiveProfile>> = {
   claude: {
     id: 'claude', name: 'Claude', program: 'Claude Code',
     authorization: LIVE_AUTHORIZATION, modelName: MODEL_NAME, reasoning: null, instructions: LIVE_SYSTEM_PROMPT, outputFormat: 'claude-live',
-    args: claudeArguments, modelProblem, reportsModel: true,
+    args: claudeArguments, outbound: (turn) => turn.text, modelProblem, reportsModel: true,
     // The whole managed folder, not only the one file readiness names: it can also hold drop-in settings, connectors and instructions.
     outsideClear: (e, env) => [e.claudeManagedSettings, e.anthropicProfilesDirectory].every((f) => f.value === 'absent') && folderAbsent(env.get('PROGRAMFILES'), 'ClaudeCode'),
     outsideText: { clear: 'No managed Claude settings and no Anthropic profile on this computer.', found: 'Managed Claude settings or an Anthropic profile may override the dedicated folder.' },
@@ -49,7 +52,7 @@ export const PROFILES: Readonly<Record<LiveProvider, LiveProfile>> = {
   codex: {
     id: 'codex', name: 'Codex', program: 'Codex',
     authorization: CODEX_LIVE_AUTHORIZATION, modelName: CODEX_MODEL_NAME, reasoning: CODEX_REASONING_EFFORT, instructions: CODEX_INSTRUCTIONS, outputFormat: 'codex-live',
-    args: codexArguments,
+    args: codexArguments, outbound: (turn) => turn.text,
     // Codex 0.180.0 names no model in its output; a reported re-route is refused by the output rules (record, limitation X-1).
     modelProblem: (reported) => (reported === undefined ? null : 'model-evidence-malformed'), reportsModel: false,
     // System-wide settings and requirements still apply with --ignore-user-config.
@@ -59,7 +62,7 @@ export const PROFILES: Readonly<Record<LiveProvider, LiveProfile>> = {
   grok: {
     id: 'grok', name: 'Grok', program: 'Grok Build',
     authorization: GROK_LIVE_AUTHORIZATION, modelName: GROK_MODEL_NAME, reasoning: GROK_REASONING_EFFORT, instructions: GROK_INSTRUCTIONS, outputFormat: 'grok-live',
-    args: grokArguments, modelProblem: grokModelProblem, reportsModel: true,
+    args: grokArguments, outbound: (turn) => turn.text, modelProblem: grokModelProblem, reportsModel: true,
     // The unified program also reads the Cursor editor's system folder and hook file, whatever its own home is.
     outsideClear: (_e, env) => folderAbsent(env.get('PROGRAMDATA'), 'Cursor') && folderAbsent(env.get('USERPROFILE'), '.cursor', 'hooks.json'),
     outsideText: { clear: 'No Cursor settings or hooks on this computer that Grok Build would also use.', found: 'Settings or hooks of the Cursor editor may also apply to Grok Build, or it could not be checked.' },

@@ -15,6 +15,13 @@
  *   running | stopping -> interrupted (found active when the application starts;
  *                needs the human's acknowledgement before a new run)
  *
+ * Live Council (014A): at every turn boundary the run stays `running` and waits.
+ * The coordinator checks the next speaker, freezes the exact text as an open
+ * approval and stops working. Only `approve-turn` for exactly that approval
+ * dispatches it. Whatever is not in order before a turn pauses the run with a
+ * reason and uses nothing; a turn that was sent and failed ends it as
+ * incomplete. Pausing, stopping, expiry and a restart withdraw an open approval.
+ *
  * Attempt accounting: the attempt row and the budget charge are committed in
  * one transaction BEFORE the adapter is invoked. Every dispatched attempt
  * counts, including failures. No attempt is ever retried automatically. A
@@ -25,15 +32,35 @@
 import { createHash } from 'node:crypto';
 import { type Db, transaction } from './db.ts';
 import { parseCommand, CommandError, type Command } from './commands.ts';
-import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, type BuiltInput } from './context.ts';
+import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, LIVE_COUNCIL_MAX_INPUT_CHARS, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
-import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, type PlannedTurn } from './plan.ts';
-import { ATTEMPT_STAGES, type AttemptStageName, isProviderId, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
-import { store, newId, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
+import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, COUNCIL_PLAN, type PlannedTurn } from './plan.ts';
+import { ATTEMPT_STAGES, type AttemptStageName, type ContextItem, isProviderId, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
+import { store, newId, type ApprovalRow, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
 
 /** Spec v0.3 rule 6 defaults. */
 export const DEFAULT_TURN_DEADLINE_MS = 120_000;
 export const DEFAULT_RUN_DEADLINE_MS = 600_000;
+/** How long one shown text of a live Council turn can be approved (014A). */
+export const APPROVAL_VALID_MS = 30 * 60_000;
+/**
+ * A live Council has no wall-clock deadline: Eric's reading time must not end it.
+ * Its working time is bounded instead, by the turn deadline times its six turns (activeLimitMs).
+ */
+export const NO_RUN_DEADLINE = '9999-12-31T23:59:59.999Z';
+
+/** One turn before it takes the form its provider receives; `text` is the common rendering (013D, 014A). */
+export interface OutboundTurn {
+  text: string;
+  instruction: string;
+  items: readonly ContextItem[];
+  omittedHistory: number;
+}
+
+export interface Problem {
+  code: string;
+  message: string;
+}
 
 /**
  * The live Ask of one provider (011A Claude, 012A Codex, 013A Grok). Absent: every live
@@ -50,8 +77,22 @@ export interface LiveOption {
   /** Whole operation: isolation checks before and after the provider's own deadline. */
   deadlineMs: number;
   sharedHistoryAllowed: boolean;
+  /** The exact text for this provider. Pure; applied once, before preview, approval and dispatch. */
+  outbound: (turn: OutboundTurn) => string;
+  /** Bound of the outbound text in UTF-8 bytes. */
+  maxInputBytes: number;
   /** Synchronous and passive: why a live start is refused right now, or null. */
-  blocker: () => { code: string; message: string } | null;
+  blocker: () => Problem | null;
+  /** Authorized launches of this provider that are left; null while the attempt record has not been read. */
+  remaining: () => number | null;
+  /** A fresh, complete readiness check that starts no provider; what is wrong, or null. */
+  recheck: () => Promise<Problem | null>;
+}
+
+/** The live Council as a whole (014A): Eric's recorded decisions. Absent: refused. */
+export interface LiveCouncilOption {
+  /** Synchronous and passive: which recorded decision is missing, or null. */
+  blocker: () => Problem | null;
 }
 
 /** Only these providers can ever be live. */
@@ -61,6 +102,8 @@ export interface CoordinatorOptions {
   db: Db;
   /** Set only by the application when a live configuration exists (011A). */
   live?: LiveOptions;
+  liveCouncil?: LiveCouncilOption;
+  approvalValidMs?: number;
   adapters: Readonly<Record<ProviderId, ProviderAdapter>>;
   turnDeadlineMs?: number;
   runDeadlineMs?: number;
@@ -87,7 +130,7 @@ export type StartPreview =
       ok: true;
       mode: 'ask' | 'council';
       execution: RunExecution;
-      /** SHA-256 of firstTurnInput; a live start must name it (011A). */
+      /** What a live start must name: SHA-256 of firstTurnInput (011A); for a Council, of the question and its plan (014A). */
       inputSha256: string;
       provider: ProviderId | null;
       attemptLimit: number;
@@ -127,6 +170,21 @@ interface ActiveAttempt {
 type Settlement = { kind: 'result'; result: InvokeResult } | { kind: 'error'; message: string } | { kind: 'aborted' };
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+/** What Eric approves when a live Council starts. The text of each turn is approved on its own later. */
+const councilStartSha256 = (question: string): string => sha256(JSON.stringify({ question, plan: COUNCIL_PLAN }));
+
+/** The working-time bound of a live Council and what its attempts have used of it. Waiting for Eric does not count. */
+export function activeLimitMs(run: Pick<RunRow, 'turn_deadline_ms' | 'attempt_limit'>): number {
+  return run.turn_deadline_ms * run.attempt_limit;
+}
+export function activeUsedMs(attempts: readonly { dispatched_at: string; settled_at: string | null }[], nowMs: number): number {
+  return attempts.reduce((n, a) => n + Math.max(0, (a.settled_at === null ? nowMs : Date.parse(a.settled_at)) - Date.parse(a.dispatched_at)), 0);
+}
+/** Turns from `from` on that each provider still has to take in the fixed plan. */
+export function turnsLeft(provider: ProviderId, from: number): number {
+  return COUNCIL_PLAN.filter((p) => p.turn >= from && p.speaker === provider).length;
+}
+const isLiveCouncil = (run: Pick<RunRow, 'execution' | 'mode'>): boolean => run.execution === 'live' && run.mode === 'council';
 
 export class Coordinator {
   readonly db: Db;
@@ -137,6 +195,9 @@ export class Coordinator {
   private readonly maxReplyChars: number | undefined;
   private readonly now: () => Date;
   private readonly live: LiveOptions;
+  private readonly liveCouncil: LiveCouncilOption | undefined;
+  private readonly approvalValidMs: number;
+  private approvalTimer: NodeJS.Timeout | undefined;
   private readonly instanceGuard: (() => void) | undefined;
   private readonly onBackgroundError: ((e: unknown) => void) | undefined;
   private readonly listeners = new Set<(e: RunEvent) => void>();
@@ -155,6 +216,8 @@ export class Coordinator {
     }
     for (const [id, o] of Object.entries(opts.live ?? {})) if (!isProviderId(id) || o.adapter.id !== id || o.adapter.simulated !== false) throw new Error('a live adapter must be the real adapter of its own provider');
     this.live = { ...opts.live };
+    this.liveCouncil = opts.liveCouncil;
+    this.approvalValidMs = opts.approvalValidMs ?? APPROVAL_VALID_MS;
     this.db = opts.db;
     this.adapters = opts.adapters;
     this.turnDeadlineMs = opts.turnDeadlineMs ?? DEFAULT_TURN_DEADLINE_MS;
@@ -210,6 +273,8 @@ export class Coordinator {
           return this.postMessage(cmd);
         case 'start-run':
           return this.startRun(cmd);
+        case 'approve-turn':
+          return this.approveTurn(cmd);
         case 'stop-run':
           return this.stopRun(cmd.runId);
         case 'pause-run':
@@ -274,6 +339,7 @@ export class Coordinator {
       const inChannel = 'SELECT id FROM runs WHERE channel_id = ?';
       this.db.prepare(`DELETE FROM run_events WHERE run_id IN (${inChannel})`).run(channelId);
       this.db.prepare(`DELETE FROM run_context WHERE run_id IN (${inChannel})`).run(channelId);
+      this.db.prepare(`DELETE FROM live_approvals WHERE run_id IN (${inChannel})`).run(channelId);
       this.db.prepare(`DELETE FROM attempts WHERE run_id IN (${inChannel})`).run(channelId);
       this.db.prepare('DELETE FROM messages WHERE channel_id = ?').run(channelId);
       this.db.prepare('DELETE FROM runs WHERE channel_id = ?').run(channelId);
@@ -313,12 +379,14 @@ export class Coordinator {
       context.push(m);
     }
     context.sort((a, b) => a.seq - b.seq);
-    if (cmd.execution === 'live') {
+    const liveCouncil = isLiveCouncil(cmd);
+    if (liveCouncil) blockers.push(...this.councilProblems(1, context.length, 'start'));
+    else if (cmd.execution === 'live') {
       const refused = this.liveProblem(cmd.provider, context.length);
       if (refused !== null) blockers.push(refused);
     }
     const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
-    const maxInputChars = this.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
+    const maxInputChars = this.inputBound(cmd);
     let firstTurnInput = '';
     let sharedChars = 0;
     let omittedHistory = 0;
@@ -334,7 +402,7 @@ export class Coordinator {
       blockers.push({ code: 'input_too_large', message: e.message });
     }
     return {
-      ok: true, mode: cmd.mode, execution: cmd.execution, inputSha256: sha256(firstTurnInput), provider: cmd.mode === 'ask' ? cmd.provider! : null,
+      ok: true, mode: cmd.mode, execution: cmd.execution, inputSha256: liveCouncil ? councilStartSha256(cmd.question) : sha256(firstTurnInput), provider: cmd.mode === 'ask' ? cmd.provider! : null,
       attemptLimit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT, blockers,
       context: context.map((m) => ({ messageId: m.id, seq: m.seq, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
       question: cmd.question,
@@ -346,15 +414,55 @@ export class Coordinator {
   /** The first turn's exact input for a start that has not happened yet. */
   private firstInput(cmd: Extract<Command, { kind: 'start-run' }>, context: readonly MessageRow[]): BuiltInput {
     const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
-    return buildTurnInput({
+    return this.outboundInput(cmd.execution, plan[0]!, buildTurnInput({
       runId: 'preview', mode: cmd.mode, planned: plan[0]!, totalTurns: plan.length,
       frozen: context.map((m) => ({ messageId: m.id, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
-      question: { messageId: 'preview-question', text: cmd.question }, eligible: [], maxChars: this.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS,
-    });
+      question: { messageId: 'preview-question', text: cmd.question }, eligible: [], maxChars: this.inputBound(cmd),
+    }));
+  }
+
+  /** Why a live Council could not start now, most important first; empty when it could (read-only view for the interface). */
+  liveCouncilProblems(): Problem[] {
+    return this.councilProblems(1, 0, 'start');
+  }
+
+  private inputBound(run: Pick<RunRow, 'execution' | 'mode'>): number {
+    return this.maxInputChars ?? (isLiveCouncil(run) ? LIVE_COUNCIL_MAX_INPUT_CHARS : DEFAULT_MAX_INPUT_CHARS);
+  }
+
+  /** The one place where a live turn takes the exact form its provider receives; preview, approval and dispatch all use it. */
+  private outboundInput(execution: RunExecution, planned: PlannedTurn, built: BuiltInput): BuiltInput {
+    const option = execution === 'live' ? this.liveOf(planned.speaker) : undefined;
+    if (option === undefined) return built;
+    const prompt = option.outbound({ text: built.prompt, instruction: planned.instruction, items: built.items, omittedHistory: built.omittedHistory });
+    if (Buffer.byteLength(prompt, 'utf8') > option.maxInputBytes) throw new InputTooLargeError(`the text for ${PROVIDER_LABELS[planned.speaker]} exceeds ${option.maxInputBytes} bytes`);
+    return { ...built, prompt };
+  }
+
+  /**
+   * Everything that speaks against the live turns from `from` on, most important first (014A). Passive.
+   * 'early' overlooks launches that are not known yet, because the check that reads them follows; 'start' also asks
+   * for the last readiness answer of every provider.
+   */
+  private councilProblems(from: number, sharedMessages: number, stage: 'early' | 'known' | 'start'): Problem[] {
+    if (this.liveCouncil === undefined || PROVIDERS.some((p) => this.live[p] === undefined)) return [{ code: 'live_unavailable', message: 'live mode is not configured for this start of Boardroom' }];
+    const out: Problem[] = [];
+    const decision = this.liveCouncil.blocker();
+    if (decision !== null) out.push(decision);
+    if (sharedMessages > 0) out.push({ code: 'live_no_history', message: 'a live Council shares no earlier messages; remove the shared context' });
+    for (const p of PROVIDERS) {
+      const needed = turnsLeft(p, from);
+      const left = this.live[p]!.remaining();
+      if (left !== null && left < needed) out.push({ code: 'live_budget', message: `${PROVIDER_LABELS[p]} has ${left} authorized launch(es) left, but this Council still needs ${needed}. No launch is started that the Council cannot finish.` });
+      const b = stage === 'start' ? this.live[p]!.blocker() : null;
+      if (b !== null) out.push({ code: b.code, message: `${PROVIDER_LABELS[p]}: ${b.message}` });
+      else if (stage !== 'early' && needed > 0 && left === null) out.push({ code: 'live_not_ready', message: `${PROVIDER_LABELS[p]}: the launches used so far are not known yet. Check readiness first.` });
+    }
+    return out;
   }
 
   /** Why a live start is refused now (011A), or null. Passive: it never checks or starts anything outside this process. */
-  private liveProblem(provider: ProviderId | undefined, sharedMessages: number): { code: string; message: string } | null {
+  private liveProblem(provider: ProviderId | undefined, sharedMessages: number): Problem | null {
     const live = this.liveOf(provider);
     if (live === undefined) return { code: 'live_unavailable', message: 'live mode is not configured for this start of Boardroom' };
     if (sharedMessages > 0 && !live.sharedHistoryAllowed) return { code: 'live_no_history', message: 'the first live Ask shares no earlier messages; remove the shared context' };
@@ -387,6 +495,7 @@ export class Coordinator {
       }
       return m;
     });
+    this.wakeWaitingCouncil();
     return note === undefined ? { ok: true, messageId: msg.id } : { ok: true, messageId: msg.id, note };
   }
 
@@ -408,8 +517,9 @@ export class Coordinator {
     context.sort((a, b) => a.seq - b.seq);
 
     const isLive = cmd.execution === 'live';
+    const liveCouncil = isLiveCouncil(cmd);
     if (isLive) {
-      const refused = this.liveProblem(cmd.provider, context.length);
+      const refused = liveCouncil ? (this.councilProblems(1, context.length, 'start')[0] ?? null) : this.liveProblem(cmd.provider, context.length);
       if (refused !== null) return { ok: false, ...refused };
       let prompt: string;
       try {
@@ -418,10 +528,10 @@ export class Coordinator {
         if (e instanceof InputTooLargeError) return { ok: false, code: 'input_too_large', message: e.message };
         throw e;
       }
-      if (sha256(prompt) !== cmd.confirmedInputSha256) return { ok: false, code: 'confirmation_mismatch', message: 'the text to send is not the text you approved; review the preview again' };
+      if ((liveCouncil ? councilStartSha256(cmd.question) : sha256(prompt)) !== cmd.confirmedInputSha256) return { ok: false, code: 'confirmation_mismatch', message: 'the text to send is not the text you approved; review the preview again' };
     }
-    const turnDeadlineMs = isLive ? this.liveOf(cmd.provider)!.deadlineMs : this.turnDeadlineMs;
-    const runDeadlineMs = isLive ? this.liveOf(cmd.provider)!.deadlineMs : this.runDeadlineMs;
+    const turnDeadlineMs = liveCouncil ? Math.max(...PROVIDERS.map((p) => this.live[p]!.deadlineMs)) : isLive ? this.liveOf(cmd.provider)!.deadlineMs : this.turnDeadlineMs;
+    const runDeadlineMs = isLive ? turnDeadlineMs : this.runDeadlineMs;
     const now = this.now();
     const runId = newId('run');
     this.tx(() => {
@@ -430,7 +540,7 @@ export class Coordinator {
         id: runId, request_id: cmd.requestId, channel_id: cmd.channelId, mode: cmd.mode, ask_provider: cmd.mode === 'ask' ? cmd.provider! : null,
         question_message_id: q.id, question: cmd.question, status: 'running', status_reason: null, pause_requested: 0,
         attempt_limit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT, attempts_used: 0, next_turn: 1,
-        turn_deadline_ms: turnDeadlineMs, run_deadline_at: new Date(now.getTime() + runDeadlineMs).toISOString(),
+        turn_deadline_ms: turnDeadlineMs, run_deadline_at: liveCouncil ? NO_RUN_DEADLINE : new Date(now.getTime() + runDeadlineMs).toISOString(),
         created_at: now.toISOString(), ended_at: null, reviewed_at: null, execution: cmd.execution,
       });
       context.forEach((m, i) => store.insertContext(this.db, { run_id: runId, position: i + 1, message_id: m.id, author_kind: m.author_kind, provider: m.provider, text: m.text }));
@@ -442,6 +552,71 @@ export class Coordinator {
     });
     this.launch(runId);
     return { ok: true, runId };
+  }
+
+  /**
+   * Eric's decision for one shown text (014A). It is accepted once, only for the open approval of the next turn, only
+   * with the hash of exactly that text and only while the text can still be rebuilt from what is stored. Marking the
+   * approval used and recording the attempt are one transaction, so two tabs can never send the same turn twice.
+   */
+  private approveTurn(cmd: Extract<Command, { kind: 'approve-turn' }>): CommandResult {
+    const { runId } = cmd;
+    const no = (code: string, message: string): CommandResult => ({ ok: false, code, message, runId });
+    const run = store.run(this.db, runId);
+    if (run === undefined) return { ok: false, code: 'unknown_run', message: 'unknown run' };
+    const a = store.approval(this.db, cmd.approvalId);
+    if (a === undefined || a.run_id !== runId) return no('unknown_approval', 'this approval does not belong to this discussion');
+    if (a.state === 'used') return no('approval_used', 'this turn was already approved; nothing was sent twice');
+    if (a.state === 'void') return no('approval_void', `this approval is no longer valid (${a.void_reason!}); nothing was sent`);
+    if (run.status !== 'running' || run.pause_requested === 1) return no('not_waiting', 'the discussion is not waiting for an approval; nothing was sent');
+    if (cmd.turn !== a.turn || cmd.provider !== a.speaker) return no('approval_mismatch', 'the approval was shown for another turn or provider; nothing was sent');
+    if (cmd.confirmedInputSha256 !== a.input_sha256) return no('confirmation_mismatch', 'the text to send is not the text you approved; nothing was sent');
+    if (this.unsettled.size > 0) return no('blocked_unresolved_work', 'earlier provider work has not settled; nothing was sent');
+    if (this.now().getTime() >= Date.parse(a.expires_at)) {
+      this.hold(runId, 'the approval expired before it was given');
+      return no('approval_expired', 'the shown text was open for too long and was withdrawn; nothing was sent. Resume to check again.');
+    }
+    const problem = this.councilProblems(a.turn, 0, 'known')[0];
+    if (problem !== undefined) {
+      this.hold(runId, problem.message);
+      return no(problem.code, `${problem.message} Nothing was sent.`);
+    }
+    const planned = COUNCIL_PLAN[a.turn - 1]!;
+    const input = this.buildInput(run, planned, COUNCIL_PLAN.length);
+    if (sha256(input.prompt) !== a.input_sha256 || input.prompt !== a.input_text) {
+      this.hold(runId, 'the text no longer matches what is stored');
+      return no('approval_stale', 'the text no longer matches what is stored; nothing was sent. Resume to see the new text.');
+    }
+    const deadlineMs = Math.min(run.turn_deadline_ms, Math.max(1, activeLimitMs(run) - activeUsedMs(store.attempts(this.db, runId), this.now().getTime())));
+    const attemptId = this.reserveAttempt(run, planned, input, deadlineMs, a);
+    if (attemptId === null) return no('not_waiting', 'the discussion changed in the meantime; nothing was sent');
+    clearTimeout(this.approvalTimer);
+    // The dispatch begins before this call returns, so a Stop that follows always finds the attempt.
+    this.track(runId, this.dispatch(run, planned, attemptId, input, deadlineMs).then(() => this.drive(runId)));
+    return { ok: true, runId };
+  }
+
+  /** Pauses a live Council before its next turn. Nothing is sent and no launch is used; Resume checks everything again. */
+  private hold(runId: string, reason: string): void {
+    this.tx(() => {
+      const run = store.run(this.db, runId)!;
+      this.withdrawApproval(runId, reason);
+      if (store.setRunStatus(this.db, runId, ['running'], 'paused', `turn ${run.next_turn} was not sent: ${reason}`, this.iso())) this.event(runId, 'run_paused', { nextTurn: run.next_turn, reason });
+    });
+  }
+
+  /** Inside a transaction: the open approval, if any, can never be used again. */
+  private withdrawApproval(runId: string, reason: string): void {
+    const a = store.voidApproval(this.db, runId, reason, this.iso());
+    if (a === undefined) return;
+    clearTimeout(this.approvalTimer);
+    this.event(runId, 'approval_withdrawn', { approvalId: a.id, turn: a.turn, reason });
+  }
+
+  /** A Council that waits for Eric has no loop running; a requested pause must still take effect at once. */
+  private wakeWaitingCouncil(): void {
+    const run = store.activeRun(this.db);
+    if (run !== undefined && isLiveCouncil(run) && run.status === 'running' && run.pause_requested === 1 && this.active === null) this.launch(run.id);
   }
 
   private stopRun(runId: string): CommandResult {
@@ -457,6 +632,7 @@ export class Coordinator {
     if (run.status !== 'running') return { ok: false, code: 'not_active', message: `run is ${run.status}`, runId };
     this.tx(() => {
       store.setRunStatus(this.db, runId, ['running'], 'stopping', 'stop requested by Eric', this.iso());
+      this.withdrawApproval(runId, 'stopped by Eric');
       this.event(runId, 'stop_requested', {});
     });
     if (this.active !== null && this.active.runId === runId && !this.active.controller.signal.aborted) {
@@ -510,7 +686,13 @@ export class Coordinator {
 
   private launch(runId: string): void {
     if (this.drives.has(runId)) return;
-    const p = this.background(this.drive(runId)).finally(() => this.drives.delete(runId));
+    this.track(runId, this.drive(runId));
+  }
+
+  private track(runId: string, work: Promise<void>): void {
+    const p: Promise<void> = this.background(work).finally(() => {
+      if (this.drives.get(runId) === p) this.drives.delete(runId);
+    });
     this.drives.set(runId, p);
   }
 
@@ -523,6 +705,7 @@ export class Coordinator {
       const plan = planFor(run.mode, run.ask_provider);
       if (run.pause_requested === 1) {
         this.tx(() => {
+          this.withdrawApproval(runId, 'the discussion was paused');
           store.setRunStatus(this.db, runId, ['running'], 'paused', 'paused before the next turn', this.iso());
           this.event(runId, 'run_paused', { nextTurn: run.next_turn });
         });
@@ -538,6 +721,10 @@ export class Coordinator {
       const remainingTurns = plan.length - run.next_turn + 1;
       const remainingBudget = run.attempt_limit - run.attempts_used;
       if (remainingBudget < remainingTurns) return this.endIncomplete(runId, `attempt budget (${remainingBudget} left) cannot cover the ${remainingTurns} remaining required turn(s)`);
+      if (isLiveCouncil(run)) {
+        if ((await this.propose(run, plan[run.next_turn - 1]!)) === 'again') continue;
+        return;
+      }
       if (run.execution === 'live' && this.liveOf(run.ask_provider) === undefined) return this.endIncomplete(runId, 'live mode is no longer configured');
       const nowMs = this.now().getTime();
       const runDeadline = Date.parse(run.run_deadline_at);
@@ -557,31 +744,87 @@ export class Coordinator {
     }
   }
 
+  /**
+   * The next live Council turn, up to the point where Eric decides (014A): decisions and launches for every turn that
+   * is left, a fresh readiness check of the next speaker, then the exact text as an open approval. Sends nothing.
+   */
+  private async propose(run: RunRow, planned: PlannedTurn): Promise<'waiting' | 'again'> {
+    const held = (problem: Problem): 'waiting' => {
+      this.hold(run.id, problem.message);
+      return 'waiting';
+    };
+    if (activeUsedMs(store.attempts(this.db, run.id), this.now().getTime()) >= activeLimitMs(run)) {
+      this.endIncomplete(run.id, 'the working time of this Council is used up');
+      return 'waiting';
+    }
+    const before = this.councilProblems(planned.turn, 0, 'early')[0];
+    if (before !== undefined) return held(before);
+    this.tx(() => this.event(run.id, 'turn_checking', { turn: planned.turn, speaker: planned.speaker }));
+    const notReady = await this.live[planned.speaker]!.recheck();
+    const now = store.run(this.db, run.id);
+    if (now === undefined || now.status !== 'running' || now.pause_requested === 1) return 'again'; // Stop or Pause came first
+    if (notReady !== null) return held({ code: notReady.code, message: `${PROVIDER_LABELS[planned.speaker]}: ${notReady.message}` });
+    const after = this.councilProblems(planned.turn, 0, 'known')[0];
+    if (after !== undefined) return held(after);
+    let input: BuiltInput;
+    try {
+      input = this.buildInput(now, planned, COUNCIL_PLAN.length);
+    } catch (e) {
+      if (!(e instanceof InputTooLargeError)) throw e;
+      this.endIncomplete(run.id, `turn ${planned.turn} was not sent: ${e.message}, and no earlier answer is shortened or left out`);
+      return 'waiting';
+    }
+    const at = this.now();
+    const id = newId('apr');
+    const expiresAt = new Date(at.getTime() + this.approvalValidMs).toISOString();
+    this.tx(() => {
+      store.insertApproval(this.db, { id, run_id: run.id, turn: planned.turn, speaker: planned.speaker, role: planned.role, input_text: input.prompt, input_sha256: sha256(input.prompt), created_at: at.toISOString(), expires_at: expiresAt });
+      this.event(run.id, 'approval_requested', { approvalId: id, turn: planned.turn, speaker: planned.speaker, role: planned.role, inputSha256: sha256(input.prompt), expiresAt });
+    });
+    clearTimeout(this.approvalTimer);
+    this.approvalTimer = setTimeout(() => {
+      try {
+        if (store.approval(this.db, id)?.state === 'open') this.hold(run.id, 'the approval expired before it was given');
+      } catch (e) {
+        this.onBackgroundError?.(e);
+      }
+    }, this.approvalValidMs);
+    this.approvalTimer.unref();
+    return 'waiting';
+  }
+
   private buildInput(run: RunRow, planned: PlannedTurn, totalTurns: number): BuiltInput {
     const frozen = store.context(this.db, run.id).map((c) => ({ messageId: c.message_id, author: c.author_kind === 'human' ? ('human' as const) : c.provider!, text: c.text }));
     // Only eligible replies of THIS run can feed later turns; withheld replies never do.
     const eligible = store.attempts(this.db, run.id).filter((a) => a.eligible === 1).map((a) => ({ turn: a.turn, attemptId: a.id, speaker: a.speaker, role: a.role, text: a.reply_text! }));
-    return buildTurnInput({
+    return this.outboundInput(run.execution, planned, buildTurnInput({
       runId: run.id, mode: run.mode, planned, totalTurns, frozen, question: { messageId: run.question_message_id, text: run.question }, eligible,
-      ...(this.maxInputChars !== undefined ? { maxChars: this.maxInputChars } : {}),
-    });
+      maxChars: this.inputBound(run),
+    }));
   }
 
-  /** Commits the attempt and charges the budget before anything is dispatched. */
-  private reserveAttempt(run: RunRow, planned: PlannedTurn, input: BuiltInput, deadlineMs: number): string | null {
+  /** Commits the attempt and charges the budget before anything is dispatched; for a live Council turn together with its approval. */
+  private reserveAttempt(run: RunRow, planned: PlannedTurn, input: BuiltInput, deadlineMs: number, approval?: ApprovalRow): string | null {
     const id = newId('att');
     const now = this.now();
     return this.tx(() => {
       const r = this.db.prepare("UPDATE runs SET attempts_used = attempts_used + 1 WHERE id = ? AND status = 'running' AND pause_requested = 0 AND attempts_used = ? AND next_turn = ?").run(run.id, run.attempts_used, planned.turn);
       if (Number(r.changes) !== 1) return null;
+      if (approval !== undefined) {
+        const used = this.db.prepare("UPDATE live_approvals SET state = 'used', decided_at = ?, attempt_id = ? WHERE id = ? AND state = 'open'").run(now.toISOString(), id, approval.id);
+        if (Number(used.changes) !== 1) throw new Error('the approval was decided in the meantime');
+        this.event(run.id, 'turn_approved', { approvalId: approval.id, turn: planned.turn, speaker: planned.speaker, inputSha256: approval.input_sha256 });
+      }
+      // A live Council turn records the hash of the exact text Eric approved; the database compares both.
+      const inputSha256 = approval?.input_sha256 ?? input.contentSha256;
       this.db.prepare(
         `INSERT INTO attempts (id, run_id, attempt_no, turn, speaker, role, status, input_sha256, input_sources, input_chars, dispatched_at, deadline_at)
          VALUES (?, ?, ?, ?, ?, ?, 'dispatched', ?, ?, ?, ?, ?)`,
-      ).run(id, run.id, run.attempts_used + 1, planned.turn, planned.speaker, planned.role, input.contentSha256,
+      ).run(id, run.id, run.attempts_used + 1, planned.turn, planned.speaker, planned.role, inputSha256,
         JSON.stringify(input.items.map((i) => ({ kind: i.kind, sourceId: i.sourceId }))), input.prompt.length, now.toISOString(), new Date(now.getTime() + deadlineMs).toISOString());
       this.event(run.id, 'attempt_dispatched', {
         attemptId: id, attemptNo: run.attempts_used + 1, turn: planned.turn, speaker: planned.speaker, role: planned.role,
-        inputSha256: input.contentSha256, omittedHistory: input.omittedHistory, deadlineMs, attemptsRemaining: run.attempt_limit - run.attempts_used - 1,
+        inputSha256, omittedHistory: input.omittedHistory, deadlineMs, attemptsRemaining: run.attempt_limit - run.attempts_used - 1,
       });
       return id;
     });
@@ -711,7 +954,7 @@ export class Coordinator {
       const remainingBudget = after.attempt_limit - after.attempts_used;
       const what = `turn ${planned.turn} (${PROVIDER_LABELS[planned.speaker]}, ${planned.role}) ended ${outcome}${outcome === 'timed_out' && run.execution !== 'live' ? ` (${reasons[0]})` : ''}`;
       if (outcome === 'quota_reached' || remainingBudget < remainingTurns) {
-        const why = outcome === 'quota_reached' ? 'quota reached; no provider switch' : `${remainingBudget} attempt(s) left for ${remainingTurns} required turn(s)`;
+        const why = isLiveCouncil(run) ? 'the discussion ends here; earlier answers are kept, nothing is tried again and no later turn is sent' : outcome === 'quota_reached' ? 'quota reached; no provider switch' : `${remainingBudget} attempt(s) left for ${remainingTurns} required turn(s)`;
         if (store.setRunStatus(this.db, run.id, ['running'], 'incomplete', `${what}; ${why}`, now)) this.event(run.id, 'run_incomplete', { reason: `${what}; ${why}` });
       } else if (store.setRunStatus(this.db, run.id, ['running'], 'paused', `${what}; an explicit resume retries this turn using the remaining budget`, now)) {
         this.event(run.id, 'run_paused', { nextTurn: after.next_turn, reason: what });
@@ -762,6 +1005,7 @@ export class Coordinator {
     const stale = this.db.prepare("SELECT * FROM runs WHERE status IN ('running', 'stopping')").all() as unknown as RunRow[];
     const orphan = store.dispatchedAttempts(this.db);
     if (stale.length === 0 && orphan.length === 0) return;
+    const orphanRuns = new Set(orphan.map((a) => a.run_id));
     this.tx(() => {
       const now = this.iso();
       for (const a of orphan) {
@@ -769,8 +1013,16 @@ export class Coordinator {
           .run('the application stopped while this attempt was dispatched; its result is unknown', now, a.id);
         this.event(a.run_id, 'attempt_interrupted', { attemptId: a.id, turn: a.turn, speaker: a.speaker });
       }
-      const runIds = new Set([...stale.map((r) => r.id), ...orphan.map((a) => a.run_id)]);
+      const runIds = new Set([...stale.map((r) => r.id), ...orphanRuns]);
       for (const id of runIds) {
+        this.withdrawApproval(id, 'Boardroom was restarted');
+        // 014A: a live Council between two turns had nothing on its way. It waits for Eric's Resume and never continues by itself.
+        const run = store.run(this.db, id)!;
+        if (isLiveCouncil(run) && run.status === 'running' && !orphanRuns.has(id)) {
+          store.setRunStatus(this.db, id, ['running'], 'paused', `Boardroom was restarted before turn ${run.next_turn} was sent; nothing was on its way`, now);
+          this.event(id, 'run_paused', { nextTurn: run.next_turn, reason: 'Boardroom was restarted' });
+          continue;
+        }
         const from: RunStatus[] = ['running', 'stopping', 'paused'];
         if (store.setRunStatus(this.db, id, from, 'interrupted', 'the application stopped during this run; review required before a new run', now)) {
           this.event(id, 'run_interrupted', { reviewRequired: true });

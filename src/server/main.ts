@@ -30,7 +30,7 @@ import type { ApiProvider } from './api-types.ts';
 import { createAppServer } from './server.ts';
 import { LocalSession, loadOrCreateSessionKey } from './session.ts';
 
-export const APP_VERSION = '0.5.0-012A';
+export const APP_VERSION = '0.6.0-014A';
 export const DEFAULT_PORT = 4800;
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -84,7 +84,7 @@ async function main(): Promise<number> {
     workRoot === undefined ? null : createLiveService({ ...hostInputs(), workRoot, repoRoot: REPO, policy: livePolicy, recordedLaunches: (provider) => recordedLaunches(db, provider) });
   const control = newSimulationControl({ delayMs, lateMs: 3000 });
   const coordinator = new Coordinator({ db, adapters: simulatedAdapters(control), turnDeadlineMs, instanceGuard: () => lease.assertHeld(),
-    ...(live !== null ? { live: live.options } : {}),
+    ...(live !== null ? { live: live.options, liveCouncil: live.council } : {}),
     onBackgroundError: (e) => {
       if ((e as { code?: unknown }).code === 'instance_lost') void shutdown(3, 'another instance took over this database');
       else {
@@ -103,7 +103,10 @@ async function main(): Promise<number> {
   /** Ends a live attempt and gives its verification a bounded time; closing the launcher ends its processes in any case. */
   const stopLiveWork = async (mayWrite: boolean): Promise<void> => {
     const active = store.activeRun(db);
-    const waiting = active?.execution === 'live' || coordinator.unsettledAttemptIds().some((id) => store.run(db, store.attempt(db, id)?.run_id ?? '')?.execution === 'live');
+    // A live Council between two turns has nothing on its way: it is kept, and the next start shows it as paused (014A).
+    const between = active?.execution === 'live' && active.mode === 'council' && coordinator.unsettledAttemptIds().length === 0;
+    if (between) await coordinator.quiesce();
+    const waiting = (active?.execution === 'live' && !between) || coordinator.unsettledAttemptIds().some((id) => store.run(db, store.attempt(db, id)?.run_id ?? '')?.execution === 'live');
     if (waiting) {
       out('Stopping the provider program and checking that it has ended. This can take up to a minute.');
       if (mayWrite && active?.execution === 'live') coordinator.execute({ kind: 'stop-run', actor: 'human', runId: active.id });

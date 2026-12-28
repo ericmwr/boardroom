@@ -1,10 +1,12 @@
 /** Labels and small formatting helpers (Assignment 007A). */
-import type { ApiProviderId, ApiRunStatus, ApiTurnRole } from '../../src/server/api-types.ts';
+import type { ApiProviderId, ApiRun, ApiRunStatus, ApiTurnRole } from '../../src/server/api-types.ts';
 
 export const PROVIDER_NAME: Record<ApiProviderId, string> = { codex: 'Codex', claude: 'Claude', grok: 'Grok' };
 export const PROVIDER_FULL: Record<ApiProviderId, string> = { codex: 'Codex', claude: 'Claude Code', grok: 'Grok Build' };
 
 export const ROLE_LABEL: Record<ApiTurnRole, string> = { ask: 'Answer', independent: 'Answer', critique: 'Critique', rebuttal: 'Rebuttal', summary: 'Summary' };
+
+export const ROLE_LONG: Record<ApiTurnRole, string> = { ask: 'Answer', independent: 'Independent answer', critique: 'Critique', rebuttal: 'Rebuttal', summary: 'Final synthesis' };
 
 export const STATUS_LABEL: Record<ApiRunStatus, string> = {
   running: 'Running', paused: 'Paused', stopping: 'Stopping', completed: 'Completed', incomplete: 'Incomplete', cancelled: 'Stopped', interrupted: 'Interrupted',
@@ -18,6 +20,17 @@ export const OUTCOME_LABEL: Record<string, string> = {
 
 export function isActive(s: ApiRunStatus): boolean {
   return s === 'running' || s === 'paused' || s === 'stopping';
+}
+
+/** The status in words; a live Council that waits for a decision says so (014A). */
+export function runLabel(r: Pick<ApiRun, 'status' | 'phase'>): string {
+  return r.phase === 'approval' ? 'Waiting for you' : STATUS_LABEL[r.status];
+}
+
+/** Seconds as m:ss. */
+export function clock(seconds: number): string {
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 export function time(iso: string): string {

@@ -1,9 +1,10 @@
 /** Right inspector: mode, timeline, budget, run controls, frozen context (Assignment 007A). */
 import { useState } from 'react';
-import type { ApiLiveProvider, ApiMessage, ApiRun } from '../../src/server/api-types.ts';
+import type { ApiCouncil, ApiLiveProvider, ApiMessage, ApiRun } from '../../src/server/api-types.ts';
+import { councilAuthorized, CouncilPanel } from './Council.tsx';
 import { LivePanel, type LiveStates } from './Live.tsx';
 import { Bubble, Check, ChevronsLeft, ChevronsRight, Cross, Doc, Folder, Pause, Play, Stop } from './icons.tsx';
-import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, STATUS_LABEL, isActive, plural } from './format.ts';
+import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, isActive, plural, runLabel } from './format.ts';
 
 interface Props {
   open: boolean;
@@ -18,6 +19,8 @@ interface Props {
   busy: boolean;
   unresolvedWork: boolean;
   live: LiveStates;
+  council: ApiCouncil;
+  onCheckAll: () => void;
   liveProvider: ApiLiveProvider;
   onLiveProvider: (p: ApiLiveProvider) => void;
   onCheckLive: () => void;
@@ -43,9 +46,10 @@ function Timeline({ run }: { run: ApiRun }) {
     <ol className="timeline" aria-label="Turns">
       {run.plan.map((t) => {
         const pausedHere = run.status === 'paused' && t.turn === run.nextTurn && t.state !== 'completed';
+        const waiting = run.phase === 'approval' && t.turn === run.nextTurn;
         const icon = t.state === 'completed' ? <Check /> : t.state === 'failed' ? <Cross /> : t.state === 'active' ? <span className="spinner" /> : null;
         return (
-          <li key={t.turn} className={`tl tl-${t.state} ${pausedHere ? 'tl-paused' : ''}`}>
+          <li key={t.turn} className={`tl tl-${t.state} ${pausedHere || waiting ? 'tl-paused' : ''}`}>
             <span className="tl-dot" aria-hidden="true">{icon}</span>
             <span className="tl-num">{t.turn}</span>
             <span className="tl-label">
@@ -53,6 +57,7 @@ function Timeline({ run }: { run: ApiRun }) {
             </span>
             <span className="sr-only">{t.state}{pausedHere ? ', paused here' : ''}</span>
             {pausedHere && <span className="tl-tag">paused</span>}
+            {waiting && <span className="tl-tag">your turn</span>}
           </li>
         );
       })}
@@ -82,7 +87,7 @@ export function Inspector(p: Props) {
     <aside className="inspector" aria-label="Discussion details">
       <div className="insp-top">
         <button type="button" className="icon-btn" onClick={p.onToggle} aria-label="Hide discussion details" title="Hide discussion details"><ChevronsRight /></button>
-        {r !== null && <span className={`pill st-${r.status}`}>{STATUS_LABEL[r.status]}</span>}
+        {r !== null && <span className={`pill st-${r.status}`}>{runLabel(r)}</span>}
       </div>
 
       {otherActive !== null && (
@@ -120,7 +125,7 @@ export function Inspector(p: Props) {
             {isActive(r.status) && (
               <div className="controls">
                 {r.status === 'paused' ? (
-                  <button type="button" className="btn" disabled={p.busy || p.unresolvedWork} onClick={() => p.onCommand('resume-run', r.id)} title={p.unresolvedWork ? 'Earlier simulated work has not settled yet' : 'Resume with the remaining budget'}>
+                  <button type="button" className="btn" disabled={p.busy || p.unresolvedWork} onClick={() => p.onCommand('resume-run', r.id)} title={p.unresolvedWork ? 'Earlier simulated work has not settled yet' : r.execution === 'live' ? 'Checks the next provider again; nothing is sent without your approval' : 'Resume with the remaining budget'}>
                     <Play /> Resume
                   </button>
                 ) : (
@@ -156,7 +161,8 @@ export function Inspector(p: Props) {
         </>
       )}
 
-      <LivePanel states={p.live} provider={p.liveProvider} onProvider={p.onLiveProvider} busy={p.busy} runActive={p.activeRun !== null || p.unresolvedWork} onCheck={p.onCheckLive} />
+      <CouncilPanel council={p.council} live={p.live} run={r} busy={p.busy} runActive={p.activeRun !== null || p.unresolvedWork} onCheckAll={p.onCheckAll} />
+      <LivePanel states={p.live} provider={p.liveProvider} onProvider={p.onLiveProvider} busy={p.busy} runActive={p.activeRun !== null || p.unresolvedWork} councilOn={councilAuthorized(p.council)} onCheck={p.onCheckLive} />
 
       <div className="insp-section">
         <h3 className="insp-h">Selected history</h3>
