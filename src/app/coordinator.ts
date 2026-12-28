@@ -28,7 +28,7 @@ import { parseCommand, CommandError, type Command } from './commands.ts';
 import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
 import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, type PlannedTurn } from './plan.ts';
-import { ATTEMPT_STAGES, type AttemptStageName, isProviderId, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
+import { ATTEMPT_STAGES, type AttemptStageName, isProviderId, type OutboundTurn, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
 import { store, newId, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
 
 /** Spec v0.3 rule 6 defaults. */
@@ -50,6 +50,10 @@ export interface LiveOption {
   /** Whole operation: isolation checks before and after the provider's own deadline. */
   deadlineMs: number;
   sharedHistoryAllowed: boolean;
+  /** The exact text this provider receives for a turn (013D). Pure; applied once, before the text is shown, hashed or sent. */
+  outbound: (turn: OutboundTurn) => string;
+  /** UTF-8 bytes the exact text may have. */
+  maxInputBytes: number;
   /** Synchronous and passive: why a live start is refused right now, or null. */
   blocker: () => { code: string; message: string } | null;
 }
@@ -343,10 +347,25 @@ export class Coordinator {
     };
   }
 
+  /**
+   * The exact text one turn sends. For a live turn the provider's own form is applied here and nowhere
+   * else, so the preview, the approved SHA-256 and the dispatch always use the same text (013D).
+   */
+  private exactInput(execution: RunExecution, planned: PlannedTurn, params: Parameters<typeof buildTurnInput>[0]): BuiltInput {
+    const built = buildTurnInput(params);
+    const live = execution === 'live' ? this.liveOf(planned.speaker) : undefined;
+    if (live === undefined) return built;
+    const prompt = live.outbound({ text: built.prompt, instruction: planned.instruction, items: built.items, omittedHistory: built.omittedHistory });
+    const maxChars = params.maxChars ?? DEFAULT_MAX_INPUT_CHARS;
+    if (prompt !== built.prompt && prompt.length > maxChars) throw new InputTooLargeError(`the complete text with Boardroom's instructions exceeds ${maxChars} characters`);
+    if (Buffer.byteLength(prompt, 'utf8') > live.maxInputBytes) throw new InputTooLargeError(`the complete text exceeds ${live.maxInputBytes} bytes`);
+    return { ...built, prompt };
+  }
+
   /** The first turn's exact input for a start that has not happened yet. */
   private firstInput(cmd: Extract<Command, { kind: 'start-run' }>, context: readonly MessageRow[]): BuiltInput {
     const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
-    return buildTurnInput({
+    return this.exactInput(cmd.execution, plan[0]!, {
       runId: 'preview', mode: cmd.mode, planned: plan[0]!, totalTurns: plan.length,
       frozen: context.map((m) => ({ messageId: m.id, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
       question: { messageId: 'preview-question', text: cmd.question }, eligible: [], maxChars: this.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS,
@@ -561,7 +580,7 @@ export class Coordinator {
     const frozen = store.context(this.db, run.id).map((c) => ({ messageId: c.message_id, author: c.author_kind === 'human' ? ('human' as const) : c.provider!, text: c.text }));
     // Only eligible replies of THIS run can feed later turns; withheld replies never do.
     const eligible = store.attempts(this.db, run.id).filter((a) => a.eligible === 1).map((a) => ({ turn: a.turn, attemptId: a.id, speaker: a.speaker, role: a.role, text: a.reply_text! }));
-    return buildTurnInput({
+    return this.exactInput(run.execution, planned, {
       runId: run.id, mode: run.mode, planned, totalTurns, frozen, question: { messageId: run.question_message_id, text: run.question }, eligible,
       ...(this.maxInputChars !== undefined ? { maxChars: this.maxInputChars } : {}),
     });

@@ -109,6 +109,8 @@ export class LiveAdapter implements ProviderAdapter {
     const { policy, profile } = this.#gate;
     const say = (stage: AttemptStageName): void => q.onStage?.(stage);
     if (q.mode !== 'ask' || q.turn !== 1 || q.role !== 'ask') return none('unsupported', 'Live mode supports one Ask only.');
+    const form = profile.promptProblem(q.prompt);
+    if (form !== null) return none('unsupported', `The prepared text does not have the form ${profile.name} needs, so nothing was started. (${form})`);
     try {
       say('checking');
       const ready = await this.#gate.launchFacts();
@@ -148,7 +150,7 @@ export class LiveAdapter implements ProviderAdapter {
     const primary = this.#outcome(r, model, changes.length > 0);
     const more = primary.outcome === 'success' ? [] : [...found.map((f) => f.text), ...(r.dispatched ? ['No answer was accepted.'] : [])];
     const note = [primary.note, ...more].filter((t) => t !== undefined && t !== '').join(' ');
-    return { ...ids, integrity: evidenceOf(r), ...primary, ...(note !== '' ? { note } : {}), evidence: attemptEvidence(r, primary.outcome, found) };
+    return { ...ids, integrity: evidenceOf(r), ...primary, ...(note !== '' ? { note } : {}), evidence: attemptEvidence(r, primary.outcome, found, this.#gate.profile.requestedTransport) };
   }
 
   #outcome(r: AttemptResult, model: string, changed: boolean): Pick<InvokeResult, 'outcome' | 'note' | 'replyText' | 'reportedModel'> {

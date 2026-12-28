@@ -49,7 +49,7 @@ export const GROK_AUTHORIZED: LiveAuthorization = { ...AUTHORIZED, model: GROK_M
 /** What the repository held before 011B: nothing. */
 export const NOTHING_AUTHORIZED: LiveAuthorization = { callBudget: 0, nativeIsolationRecord: null, signInConfirmed: false, model: null };
 
-export interface Launch { args: string[]; stdin: string; cwd: string; envNames: string[]; home: string | null; parts?: string | null; temp: string | null; pid: number }
+export interface Launch { args: string[]; stdin: string; cwd: string; envNames: string[]; home: string | null; parts?: string | null; fixed?: { http: string | null; shared: string | null; connectors: string | null }; temp: string | null; pid: number }
 
 export interface LiveWorld {
   x: World;
@@ -196,11 +196,11 @@ export interface Bench {
   close: () => Promise<void>;
 }
 
-export function appOn(w: LiveWorld, o: Parameters<typeof service>[2] & { dbFile?: string; channelId?: string } = {}): Bench {
+export function appOn(w: LiveWorld, o: Parameters<typeof service>[2] & { dbFile?: string; channelId?: string; maxInputChars?: number } = {}): Bench {
   const db = openDatabase(o.dbFile ?? ':memory:');
   const live = service(w, db, o);
   const errors: unknown[] = [];
-  const coord = new Coordinator({ db, adapters: simulatedAdapters(newSimulationControl({ delayMs: 0 })), turnDeadlineMs: 2000, live: live.options, onBackgroundError: (e) => void errors.push(e) });
+  const coord = new Coordinator({ db, adapters: simulatedAdapters(newSimulationControl({ delayMs: 0 })), turnDeadlineMs: 2000, live: live.options, ...(o.maxInputChars !== undefined ? { maxInputChars: o.maxInputChars } : {}), onBackgroundError: (e) => void errors.push(e) });
   const channelId = o.channelId ?? (coord.execute({ kind: 'create-channel', actor: 'human', name: 'Main' }) as { channelId: string }).channelId;
   return {
     db, live, coord, plan: w.plan, channelId, errors,

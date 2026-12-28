@@ -7,7 +7,7 @@
  * mutated.
  */
 import path from 'node:path';
-import { isDenylistedName, PROVIDER_HOME_VARIABLES, PROVIDER_PARTS_VARIABLE } from './billing-guard.ts';
+import { isDenylistedName, PROVIDER_FIXED_VARIABLES, PROVIDER_HOME_VARIABLES, PROVIDER_PARTS_VARIABLE } from './billing-guard.ts';
 import type { ChildEnvPlan, ProviderId } from './types.ts';
 
 /** Names copied from the parent when present (compared case-insensitively). */
@@ -66,7 +66,7 @@ export const WINDOWS_RUNTIME_ADDED_NAMES: readonly string[] = [
 export function classifyChildEnvName(name: string, platform: NodeJS.Platform = process.platform): 'allowlisted' | 'boardroom' | 'runtime-added' | 'unexpected' {
   const upper = name.toUpperCase();
   // Boardroom adds these itself (provider homes are never inherited, but are set by Boardroom).
-  if (BOARDROOM_ADDABLE_NAMES.includes(name) || name === PROVIDER_PARTS_VARIABLE.name || Object.values(PROVIDER_HOME_VARIABLES).includes(name)) return 'boardroom';
+  if (BOARDROOM_ADDABLE_NAMES.includes(name) || name === PROVIDER_PARTS_VARIABLE.name || Object.values(PROVIDER_FIXED_VARIABLES).some((v) => Object.hasOwn(v, name)) || Object.values(PROVIDER_HOME_VARIABLES).includes(name)) return 'boardroom';
   if (isDenylistedName(name)) return 'unexpected';
   if (ENV_ALLOWLIST.includes(upper)) return 'allowlisted';
   if (platform === 'win32' && (WINDOWS_RUNTIME_ADDED_NAMES.includes(upper) || name.startsWith('='))) return 'runtime-added';
@@ -120,6 +120,10 @@ export function buildChildEnv(options: ChildEnvOptions): ChildEnvPlan {
     if (options.provider === PROVIDER_PARTS_VARIABLE.provider) {
       env[PROVIDER_PARTS_VARIABLE.name] = path.join(options.providerHome, PROVIDER_PARTS_VARIABLE.folder);
       addedNames.push(PROVIDER_PARTS_VARIABLE.name);
+    }
+    for (const [name, value] of Object.entries(PROVIDER_FIXED_VARIABLES[options.provider] ?? {})) {
+      env[name] = value;
+      addedNames.push(name);
     }
   }
 

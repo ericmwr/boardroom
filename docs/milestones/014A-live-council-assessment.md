@@ -28,6 +28,9 @@ Written in 013B at Eric's request. **Nothing here is implemented or authorized.*
 
 ## 3. Budget
 
+**Correction (013D, 2026-12-28):** Claude has **one** launch left, not two. A Council is therefore not possible within the
+present budgets. The table below shows the state when this note was written.
+
 One Council uses **two launches of each provider**: Codex turns 1 and 6, Claude turns 2 and 5, Grok turns 3 and 4.
 Failed attempts count too.
 

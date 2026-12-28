@@ -52,7 +52,7 @@ function providerService(provider: LiveProvider, i: LiveGateInputs, shared: Shar
   const { policy, profile } = gate;
   return {
     gate,
-    option: { adapter: new LiveAdapter(gate), program: profile.program, deadlineMs: policy.overallTimeoutMs, sharedHistoryAllowed: policy.sharedHistoryAllowed, blocker: () => gate.blocker() },
+    option: { adapter: new LiveAdapter(gate), program: profile.program, deadlineMs: policy.overallTimeoutMs, sharedHistoryAllowed: policy.sharedHistoryAllowed, outbound: profile.outbound, maxInputBytes: policy.maxPromptBytes, blocker: () => gate.blocker() },
     view: () => ({
       configured: true, ...gate.status(), reason: gate.blocker()?.message ?? null, model: gate.model, reasoning: profile.reasoning, instructions: profile.instructions,
       providerTimeoutMs: policy.providerTimeoutMs, overallTimeoutMs: policy.overallTimeoutMs, sharedHistoryAllowed: policy.sharedHistoryAllowed,
