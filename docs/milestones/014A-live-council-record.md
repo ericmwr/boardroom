@@ -1,7 +1,7 @@
 # 014A: Live Council
 
-- **Base:** `main` at `8d0bdf23cd2da0916eae654d5077898745feb4ba`, fingerprint `ae58642d02c8b11a`, combined with
-  013D ([PR #46](https://github.com/ericmwr/boardroom/pull/46), `9ccf5a9`, not merged when this was written).
+- **Base:** `main` at `9d3d98db9b2f38ff9fa48cf3b9a06a17de0b982e` (013D merged with
+  [PR #46](https://github.com/ericmwr/boardroom/pull/46)), fingerprint `3f41d6c9747dabe0`. Work began at `8d0bdf2`.
   **Branch:** `claude/project-thread-7e01qk`. **Source fingerprint:** `611b59eade5633f4` (362 files)
 - **No provider was started or contacted.** No sign-in, no access to Eric's PC or database. Simulated programs only.
 - **The live Council is built and switched off.** Six decisions by Eric are missing ([ADR-012](../decisions/ADR-012-live-council-sharing.md)).
@@ -123,7 +123,8 @@ code changes none of them and reads the used launches from the record on the PC.
 
 ## 6. Tests
 
-Linux, Node.js 24, simulated providers only, on the combined code (013D and 014A).
+Linux, Node.js 24, simulated providers only, on the final code, combined with `main` after the
+merge of 013D. All suites below ran completely once on it (2026-12-28) without a failure.
 
 | Suite | Passed | Failed | Skipped |
 |---|---:|---:|---:|
@@ -135,7 +136,7 @@ Linux, Node.js 24, simulated providers only, on the combined code (013D and 014A
 | `npm run test:e2e` | 25 | 0 | 0 |
 | **Total** | **2,110** | **0** | **10** |
 
-In the first complete run LV-96 (Codex) failed, as already seen once in 013D: its one-second limit ended before the question was
+In an earlier complete run LV-96 (Codex) failed, as already seen once in 013D: its one-second limit ended before the question was
 handed over on a busy computer. The test now allows three seconds and checks the same facts; `test:live` then passed completely.
 
 Coverage: every turn, order and who receives what (LC-03), independence, decisions (LC-01, 02), forged, expired, repeated and
@@ -148,10 +149,10 @@ invented answers. `npm run demo` has a command `council-example` with the same t
 
 ## 7. Together with 013D
 
-This branch contains 013D as it is in PR #46. Conflicts were solved by keeping 013D's `exactInput`, `OutboundTurn` and Grok form;
-the Council uses them for every turn. 013D's own tests pass unchanged. **Merge PR #46 first**; then this pull request shows
-only 014A. If 013D changes in review, this branch is updated and all suites run again. The fingerprint in the 013D Windows
-procedure is for 013D alone.
+013D was merged unchanged (`9d3d98d`), and this branch contains that `main`. Conflicts were solved by keeping 013D's `exactInput`, `OutboundTurn` and Grok form;
+the Council uses them for every turn. 013D's own tests pass; only LV-96 (013C) got a longer limit (section 6). The
+fingerprint in the 013D Windows procedure is for 013D alone: if the second Grok question is asked with a version that contains
+014A, that procedure needs the new merge commit and fingerprint first.
 
 ## 8. Known limits
 
@@ -168,7 +169,7 @@ procedure is for 013D alone.
 
 ## 9. Shortest way to the first real Council
 
-1. Review and merge PR #46, then this pull request.
+1. Final review and merge of this pull request.
 2. One live Grok question on the PC, with Eric's authorization. It must succeed. **It leaves Grok one launch.**
 3. Eric decides ADR-012 and a launch budget. A Council needs two launches per provider, so after step 2 at least one
    more for Claude and one more for Grok. **Recommended: two more for each of the three**, so that one failed Council does not

@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Assignment 014A: live Council, built and switched off (from `8d0bdf2`, with 013D)
+### Assignment 014A: live Council, built and switched off (from `9d3d98d`)
 
 - The six turns of a Council run through the live path: fixed order and context, one launch per turn, no retry, no
   replacement. A failed turn ends the Council as incomplete and keeps the earlier answers.
