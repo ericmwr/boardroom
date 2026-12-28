@@ -1,6 +1,7 @@
 # 014A: what a live Council still needs (planning only)
 
-Written in 013B at Eric's request. **Nothing here is implemented or authorized.**
+Written in 013B at Eric's request. **Implemented since in 014A, switched off:** see the [record](014A-live-council-record.md),
+which governs where the two differ.
 
 ## 1. Reusable as it is
 
