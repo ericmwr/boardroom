@@ -442,7 +442,7 @@ test('E2E-L12 a Grok timeout reaches the open page without a refresh, with every
       assert.match(failed, /did not finish within 6 seconds and was stopped\. Its provider folder also changed during the attempt/, what);
       assert.match(failed, /No answer was accepted/);
       await page.locator('.attempt-details summary').click();
-      assert.match(await page.locator('.attempt-details').innerText(), /timeout-without-any-output[\s\S]*home-configuration-added/);
+      assert.match(await page.locator('.attempt-details').innerText(), /timeout-without-any-output[\s\S]*home-configuration-added[\s\S]*http1\.1 \(what was used is not reported\)/);
       assert.equal(await page.locator('.msg-agent').count(), 0);
       assert.equal(await page.evaluate('window.samePage'), true, 'never reloaded');
       if (prepare === null) await shot(page, '013C-2-timed-out');
@@ -477,5 +477,31 @@ test('E2E-L13 the read at the end fails twice: the page still reaches the final 
     await page.unroute('**/api/state');
     await page.locator('.run-end-bad').getByText('Stopped.').waitFor();
     assert.equal(await page.locator('.msg-agent').count(), 0);
+  });
+});
+
+test('E2E-L14 the text Eric approves for Grok holds the fixed instructions and the question in marked parts, and is exactly what is sent (013D)', { skip }, async () => {
+  const w = await liveWorld('e2e-grok-text', THREE);
+  w.plan.provider = 'grok';
+  await withApp(w, ALL, async (_app, page) => {
+    const question = 'Reply with exactly two lines.\nOn the second line write the number that results from multiplying 23 by 31.';
+    await tab(page, 'Grok').click();
+    await checkReady(page);
+    await liveRadio(page).click();
+    await page.getByRole('radio', { name: 'Grok', exact: true }).click();
+    await page.getByLabel('Your question or message').fill(question);
+    await page.keyboard.press('Control+Enter');
+    const dlg = page.getByRole('dialog', { name: 'Send this to Grok?' });
+    await dlg.waitFor();
+    const shown: string = await dlg.getByLabel('Exact text to send').textContent();
+    assert.match(shown, /^You are Grok, taking part in Boardroom[\s\S]*\] TASK\nAnswer the question\.\n[\s\S]*\] QUESTION from Eric\nReply with exactly two lines\.\n/);
+    assert.equal(await dlg.getByText('Fixed instructions sent with it').count(), 0, 'nothing is sent beside it');
+    await dlg.getByText(/fixed instructions are at the beginning of this text\. They are a request to Grok/).waitFor();
+    await shot(page, '013D-1-exact-text');
+    assert.equal(w.launches().length, 0);
+    await dlg.getByRole('checkbox', { name: /approve sending/ }).check();
+    await dlg.getByRole('button', { name: 'Send to Grok' }).click();
+    await page.getByText('Discussion complete').waitFor();
+    assert.deepEqual(w.launches().map((l) => l.stdin), [shown]);
   });
 });

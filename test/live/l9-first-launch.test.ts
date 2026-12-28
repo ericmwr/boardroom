@@ -287,6 +287,7 @@ function pc(): { env: Record<string, string>; home: string; base: string } {
     `${t(8)} PrivateClientError in xai_grok_private_client: request failed, token sk-SECRET123 refused`,
     `${t(9)} [agent-messages] {"text":"SECRET-ANSWER error"}`,
     `${t(10)} nothing of interest SECRET`,
+    `${t(2)} [AiConnectTransportHandler] transports rebuilt (init): none -> http1_sse, http1 reason client_disabled`,
     `2026-12-01T00:00:00.000Z error SECRET from an earlier day`,
   ].join('\n'));
   put(home, 'logs/unified.jsonl', `${JSON.stringify({ ts: t(5), lvl: 'warn', msg: 'waiting for the turn SECRET-NAME', ctx: { title: 'client session', error: 'HTTP/2 stream reset' }, prompt: 'SECRET-QUESTION 713' })}\n`);
@@ -322,6 +323,8 @@ test('LV-103 grok:evidence: one read-only report; it opens no sign-in, conversat
   assert.match(text, /1x \+8\.0s \[rpc\] … failed\n/);
   assert.match(text, /1x \+8\.0s … \{time\}/, 'a line with a path keeps its category only');
   assert.match(text, /HTTPS_PROXY/);
+  assert.match(text, /by kind: .*network 2x \(\+3\.0s to \+8\.0s\)/);
+  assert.match(text, /6\. CONNECTION[^\n]*\n   1x \+2\.0s prepared for HTTP\/1\.1 \(event stream\), as requested by this computer\n7\./);
   assert.match(text, /^SOURCE [0-9a-f]{16}$/m);
   assert.match(text, /RESULT: REPORT COMPLETE/);
   assert.deepEqual(snapshotTree(w.base), before, 'nothing was changed');

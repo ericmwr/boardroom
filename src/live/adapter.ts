@@ -116,6 +116,8 @@ export class LiveAdapter implements ProviderAdapter {
       if (undecided !== null) return none('unsupported', undecided.message);
       if (!COUNCIL_PLAN.some((p) => p.turn === q.turn && p.role === q.role && p.speaker === this.id)) return none('unsupported', 'This turn is not in the fixed Council plan.');
     } else if (q.mode !== 'ask' || q.turn !== 1 || q.role !== 'ask') return none('unsupported', 'Live mode supports one Ask or the fixed Council only.');
+    const form = profile.promptProblem(q.prompt);
+    if (form !== null) return none('unsupported', `The prepared text does not have the form ${profile.name} needs, so nothing was started. (${form})`);
     // Each launch is a run of its own in the attempt record: one provider, one attempt, nothing to repeat.
     const launchRun = q.mode === 'council' ? `${q.runId}-t${q.turn}` : q.runId;
     try {
@@ -157,7 +159,7 @@ export class LiveAdapter implements ProviderAdapter {
     const primary = this.#outcome(r, model, changes.length > 0);
     const more = primary.outcome === 'success' ? [] : [...found.map((f) => f.text), ...(r.dispatched ? ['No answer was accepted.'] : [])];
     const note = [primary.note, ...more].filter((t) => t !== undefined && t !== '').join(' ');
-    return { ...ids, integrity: evidenceOf(r), ...primary, ...(note !== '' ? { note } : {}), evidence: attemptEvidence(r, primary.outcome, found) };
+    return { ...ids, integrity: evidenceOf(r), ...primary, ...(note !== '' ? { note } : {}), evidence: attemptEvidence(r, primary.outcome, found, this.#gate.profile.requestedTransport) };
   }
 
   #outcome(r: AttemptResult, model: string, changed: boolean): Pick<InvokeResult, 'outcome' | 'note' | 'replyText' | 'reportedModel'> {

@@ -59,6 +59,22 @@ export const PROVIDER_HOME_VARIABLES: Readonly<Record<Exclude<ProviderId, 'fake'
  */
 export const PROVIDER_PARTS_VARIABLE = { provider: 'grok', name: 'GROK_AGENT_HOST_RUNTIME_DIR', folder: 'runtime' } as const;
 
+/**
+ * Fixed settings Boardroom gives a provider's process itself, with exactly
+ * these values (013D; evidence in the 013D record, sections 2 and 4). An
+ * inherited value never reaches the process.
+ */
+export const PROVIDER_FIXED_VARIABLES: Readonly<Partial<Record<ProviderId, Readonly<Record<string, string>>>>> = {
+  grok: {
+    // Grok's background service reaches xAI with HTTP/1.1 instead of HTTP/2. A request: the service can still decide otherwise.
+    GROK_HTTP_COMPATIBILITY: 'http1.1',
+    // Never a background service that another Grok window started with other settings.
+    GROK_SHARED_DAEMON: '0',
+    // The account's own connectors are not listed. No tool of theirs was ever allowed.
+    GROK_AGENT_HOST_HOSTED_MCP: '0',
+  },
+};
+
 /** Proxy variables: reported (routing), not blocking. */
 export const PROXY_VARIABLE_NAMES: readonly string[] = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'];
 
@@ -139,15 +155,18 @@ export function checkBillingGuard(input: GuardInput): GuardResult {
   }
   const provider = input.provider as ProviderId;
   const homeVar = provider === 'fake' ? null : PROVIDER_HOME_VARIABLES[provider];
+  const fixed = PROVIDER_FIXED_VARIABLES[provider] ?? {};
 
   // 1. The planned child environment must not contain any denylisted name,
-  //    except the provider's own dedicated home variable and Grok's fixed folder inside it.
+  //    except the provider's own dedicated home variable, Grok's fixed folder inside it and fixed settings with their exact value.
   for (const name of Object.keys(input.childEnv.env)) {
     if (!isDenylistedName(name)) continue;
     if (homeVar !== null && upper(name) === homeVar) continue;
     if (name === PROVIDER_PARTS_VARIABLE.name && provider === PROVIDER_PARTS_VARIABLE.provider && input.providerHome !== undefined && input.childEnv.env[name] === path.join(input.providerHome, PROVIDER_PARTS_VARIABLE.folder)) continue;
+    if (fixed[name] !== undefined && input.childEnv.env[name] === fixed[name]) continue;
     reasons.push(`child environment contains denylisted variable ${upper(name)}`);
   }
+  for (const [name, value] of Object.entries(fixed)) if (input.childEnv.env[name] !== value) reasons.push(`child environment lacks the fixed setting ${name}`);
 
   // 2. Parent environment: a credential or routing variable for this provider
   //    makes the configuration ambiguous, even though the allowlist strips it.

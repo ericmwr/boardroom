@@ -69,6 +69,8 @@ export interface AttemptEvidence {
   events: Record<string, number>;
   terminalEventSeen: boolean;
   errorSigns: string[];
+  /** Connection setting Boardroom asked the program for, never proof of what was used (013D). Null: none; absent before 013D. */
+  requestedTransport?: string | null;
   /** Processes of the attempt when the program ended or was stopped, launcher not included. */
   processesAtEnd: number | null;
   processesSettled: boolean;
@@ -107,6 +109,19 @@ export interface ContextItem {
   turn?: number;
   role?: TurnRole;
   text: string;
+}
+
+/**
+ * One turn before a live provider's own form is applied (013D). Boardroom's
+ * rendered text, and the parts it was rendered from.
+ */
+export interface OutboundTurn {
+  /** The rendered turn. A provider without a form of its own sends exactly this. */
+  text: string;
+  /** Boardroom's fixed instruction for the turn. */
+  instruction: string;
+  items: readonly ContextItem[];
+  omittedHistory: number;
 }
 
 export interface InvokeRequest {

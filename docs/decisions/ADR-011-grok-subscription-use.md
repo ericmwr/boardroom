@@ -33,3 +33,6 @@ with the answers. Stop if xAI's rules or a message from xAI say otherwise. If ce
 
 **Facts added in 013B:** Eric's plan is the unified Super plan. The sign-in goes through Cursor's page, and a question may
 pass through Cursor's service; the confirmation dialog says so.
+
+**Facts added in 013D:** Boardroom asks Grok Build for HTTP/1.1 through its documented setting; sign-in, address and plan stay the
+same. Its fixed instructions are part of the confirmed text, because Grok ignores a replaced system prompt on a subscription.

@@ -35,7 +35,7 @@ import { parseCommand, CommandError, type Command } from './commands.ts';
 import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, LIVE_COUNCIL_MAX_INPUT_CHARS, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
 import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, COUNCIL_PLAN, type PlannedTurn } from './plan.ts';
-import { ATTEMPT_STAGES, type AttemptStageName, type ContextItem, isProviderId, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
+import { ATTEMPT_STAGES, type AttemptStageName, isProviderId, type OutboundTurn, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
 import { store, newId, type ApprovalRow, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
 
 /** Spec v0.3 rule 6 defaults. */
@@ -48,14 +48,6 @@ export const APPROVAL_VALID_MS = 30 * 60_000;
  * Its working time is bounded instead, by the turn deadline times its six turns (activeLimitMs).
  */
 export const NO_RUN_DEADLINE = '9999-12-31T23:59:59.999Z';
-
-/** One turn before it takes the form its provider receives; `text` is the common rendering (013D, 014A). */
-export interface OutboundTurn {
-  text: string;
-  instruction: string;
-  items: readonly ContextItem[];
-  omittedHistory: number;
-}
 
 export interface Problem {
   code: string;
@@ -77,9 +69,9 @@ export interface LiveOption {
   /** Whole operation: isolation checks before and after the provider's own deadline. */
   deadlineMs: number;
   sharedHistoryAllowed: boolean;
-  /** The exact text for this provider. Pure; applied once, before preview, approval and dispatch. */
+  /** The exact text this provider receives for a turn (013D). Pure; applied once, before the text is shown, hashed or sent. */
   outbound: (turn: OutboundTurn) => string;
-  /** Bound of the outbound text in UTF-8 bytes. */
+  /** UTF-8 bytes the exact text may have. */
   maxInputBytes: number;
   /** Synchronous and passive: why a live start is refused right now, or null. */
   blocker: () => Problem | null;
@@ -411,14 +403,29 @@ export class Coordinator {
     };
   }
 
+  /**
+   * The exact text one turn sends. For a live turn the provider's own form is applied here and nowhere
+   * else, so the preview, the approved SHA-256 and the dispatch always use the same text (013D).
+   */
+  private exactInput(execution: RunExecution, planned: PlannedTurn, params: Parameters<typeof buildTurnInput>[0]): BuiltInput {
+    const built = buildTurnInput(params);
+    const live = execution === 'live' ? this.liveOf(planned.speaker) : undefined;
+    if (live === undefined) return built;
+    const prompt = live.outbound({ text: built.prompt, instruction: planned.instruction, items: built.items, omittedHistory: built.omittedHistory });
+    const maxChars = params.maxChars ?? DEFAULT_MAX_INPUT_CHARS;
+    if (prompt !== built.prompt && prompt.length > maxChars) throw new InputTooLargeError(`the complete text with Boardroom's instructions exceeds ${maxChars} characters`);
+    if (Buffer.byteLength(prompt, 'utf8') > live.maxInputBytes) throw new InputTooLargeError(`the complete text exceeds ${live.maxInputBytes} bytes`);
+    return { ...built, prompt };
+  }
+
   /** The first turn's exact input for a start that has not happened yet. */
   private firstInput(cmd: Extract<Command, { kind: 'start-run' }>, context: readonly MessageRow[]): BuiltInput {
     const plan = planFor(cmd.mode, cmd.mode === 'ask' ? cmd.provider! : null);
-    return this.outboundInput(cmd.execution, plan[0]!, buildTurnInput({
+    return this.exactInput(cmd.execution, plan[0]!, {
       runId: 'preview', mode: cmd.mode, planned: plan[0]!, totalTurns: plan.length,
       frozen: context.map((m) => ({ messageId: m.id, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
       question: { messageId: 'preview-question', text: cmd.question }, eligible: [], maxChars: this.inputBound(cmd),
-    }));
+    });
   }
 
   /** Why a live Council could not start now, most important first; empty when it could (read-only view for the interface). */
@@ -428,15 +435,6 @@ export class Coordinator {
 
   private inputBound(run: Pick<RunRow, 'execution' | 'mode'>): number {
     return this.maxInputChars ?? (isLiveCouncil(run) ? LIVE_COUNCIL_MAX_INPUT_CHARS : DEFAULT_MAX_INPUT_CHARS);
-  }
-
-  /** The one place where a live turn takes the exact form its provider receives; preview, approval and dispatch all use it. */
-  private outboundInput(execution: RunExecution, planned: PlannedTurn, built: BuiltInput): BuiltInput {
-    const option = execution === 'live' ? this.liveOf(planned.speaker) : undefined;
-    if (option === undefined) return built;
-    const prompt = option.outbound({ text: built.prompt, instruction: planned.instruction, items: built.items, omittedHistory: built.omittedHistory });
-    if (Buffer.byteLength(prompt, 'utf8') > option.maxInputBytes) throw new InputTooLargeError(`the text for ${PROVIDER_LABELS[planned.speaker]} exceeds ${option.maxInputBytes} bytes`);
-    return { ...built, prompt };
   }
 
   /**
@@ -797,10 +795,10 @@ export class Coordinator {
     const frozen = store.context(this.db, run.id).map((c) => ({ messageId: c.message_id, author: c.author_kind === 'human' ? ('human' as const) : c.provider!, text: c.text }));
     // Only eligible replies of THIS run can feed later turns; withheld replies never do.
     const eligible = store.attempts(this.db, run.id).filter((a) => a.eligible === 1).map((a) => ({ turn: a.turn, attemptId: a.id, speaker: a.speaker, role: a.role, text: a.reply_text! }));
-    return this.outboundInput(run.execution, planned, buildTurnInput({
+    return this.exactInput(run.execution, planned, {
       runId: run.id, mode: run.mode, planned, totalTurns, frozen, question: { messageId: run.question_message_id, text: run.question }, eligible,
       maxChars: this.inputBound(run),
-    }));
+    });
   }
 
   /** Commits the attempt and charges the budget before anything is dispatched; for a live Council turn together with its approval. */

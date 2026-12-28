@@ -16,7 +16,7 @@ const chunks = [];
 for await (const c of process.stdin) chunks.push(c);
 const stdin = Buffer.concat(chunks).toString('utf8');
 const home = process.env.GROK_HOME ?? '';
-fs.appendFileSync(plan.record, `${JSON.stringify({ args, stdin, cwd: process.cwd(), envNames: Object.keys(process.env).sort(), home: process.env.GROK_HOME ?? null, parts: process.env.GROK_AGENT_HOST_RUNTIME_DIR ?? null, temp: process.env.TEMP ?? null, pid: process.pid })}\n`);
+fs.appendFileSync(plan.record, `${JSON.stringify({ args, stdin, cwd: process.cwd(), envNames: Object.keys(process.env).sort(), home: process.env.GROK_HOME ?? null, parts: process.env.GROK_AGENT_HOST_RUNTIME_DIR ?? null, fixed: { http: process.env.GROK_HTTP_COMPATIBILITY ?? null, shared: process.env.GROK_SHARED_DAEMON ?? null, connectors: process.env.GROK_AGENT_HOST_HOSTED_MCP ?? null }, temp: process.env.TEMP ?? null, pid: process.pid })}\n`);
 
 const model = args[args.indexOf('--model') + 1];
 const ids = { session_id: 'synthetic-session' };
@@ -51,6 +51,7 @@ const scenarios = {
   'adds-configuration-hang': () => (fs.mkdirSync(path.join(home, 'skills'), { recursive: true }), hang()),
   'partial-hang': () => (process.stdout.write(`${JSON.stringify(init())}\n`), hang()),
   'final-hang': () => (process.stdout.write(`${good().map((e) => JSON.stringify(e)).join('\n')}\n`), hang()),
+  'stall-hang': () => (process.stderr.write('SECRET-STDERR [mcp] listing the hosted MCP servers failed: x\n[NAL client stall detector] Bidirectional stream stall detected\n[HttpProtocolSessionFallback] http1Sse fallback applied (this session only; issuer x)\n'), hang()),
   'asks-hang': () => (process.stderr.write('SECRET-STDERR Press Enter to continue\n'), hang()),
   'helper-stays': () => { // a background service that outlives the program, as Grok's own can
     spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }).unref();
