@@ -11,7 +11,7 @@ import { LIVE_PROVIDERS } from '../../src/live/profile.ts';
 import { errorSigns, outputShape } from '../../src/m0/output-signs.ts';
 import { runView } from '../../src/server/views.ts';
 import { grokEvidence } from '../../tools/grok-evidence/run.ts';
-import { lineTime, mask } from '../../tools/grok-evidence/masking.ts';
+import { lineTime, logText, mask, VOCABULARY } from '../../tools/grok-evidence/masking.ts';
 import { buildHomes, REPO_ROOT, snapshotTree, tempDir } from '../readiness/helpers.ts';
 import { appOn, askLive, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, liveWorld, type LiveWorld, outcome, SKIP, startLive } from './support.ts';
 
@@ -280,13 +280,16 @@ function pc(): { env: Record<string, string>; home: string; base: string } {
   const t = (s: number): string => new Date(start + s * 1000).toISOString();
   put(home, 'agent-host/run-1/daemon.log', [
     `${t(1)} [managed-skills] synced 2 skills; goal ready`,
-    `${t(3)} [rpc] RunTurn failed: ConnectError: [unavailable] stream reset by eric@example.com at C:\\Users\\Eric\\x ECONNRESET 10.1.2.3`,
-    `${t(8)} [rpc] RunTurn failed: ConnectError: [unavailable] stream reset by other@example.com at D:\\y ECONNRESET 10.9.9.9`,
+    `${t(3)} [rpc] RunSSE failed: ConnectError: [unavailable] stream reset by eric@example.com ECONNRESET 10.1.2.3 at C:\\Users\\Eric\\client`,
+    `${t(8)} [rpc] RunSSE failed: ConnectError: [unavailable] stream reset by other@example.com ECONNRESET 10.9.9.9 at D:\\server`,
+    `${t(8)} [rpc] PrivateClientName failed`,
+    `${t(8)} open C:\\Work\\Main Client\\PrivateClientService\\server log failed: timeout`,
+    `${t(8)} PrivateClientError in xai_grok_private_client: request failed, token sk-SECRET123 refused`,
     `${t(9)} [agent-messages] {"text":"SECRET-ANSWER error"}`,
     `${t(10)} nothing of interest SECRET`,
     `2026-12-01T00:00:00.000Z error SECRET from an earlier day`,
   ].join('\n'));
-  put(home, 'logs/unified.jsonl', `${JSON.stringify({ ts: t(5), level: 'warn', msg: 'waiting for the turn SECRET-NAME', prompt: 'SECRET-QUESTION 713' })}\n`);
+  put(home, 'logs/unified.jsonl', `${JSON.stringify({ ts: t(5), lvl: 'warn', msg: 'waiting for the turn SECRET-NAME', ctx: { title: 'client session', error: 'HTTP/2 stream reset' }, prompt: 'SECRET-QUESTION 713' })}\n`);
   put(home, 'logs/session-messages.jsonl', 'SECRET error error');
   return { env, home, base };
 }
@@ -304,7 +307,7 @@ test('LV-103 grok:evidence: one read-only report; it opens no sign-in, conversat
   const text = r.lines.join('\n');
   assert.equal(r.code, 0);
   for (const n of ['auth.json', 'updates.jsonl', 'session-messages.jsonl']) assert.ok(!opened.includes(n), n);
-  assert.doesNotMatch(text, /SECRET|example|Eric|10\.1|4711|4712|01234567|live-evidence|[A-Z]:\\|\/tmp|713/);
+  assert.doesNotMatch(text, /SECRET|Private|private_|title|client|example|Eric|10\.1|4711|4712|01234567|live-evidence|[A-Z]:\\|\/tmp|713/);
   assert.match(text, /outcome timed_out; steps reserve, dispatch, spawn, containment, close/);
   assert.match(text, /live calls used: Claude 1, Codex 0, Grok 1/);
   assert.match(text, /count from the start of the Grok process/);
@@ -314,8 +317,10 @@ test('LV-103 grok:evidence: one read-only report; it opens no sign-in, conversat
   assert.match(text, /managed-skills: folder; .*reviewed form/);
   assert.match(text, /1 file\(s\), \d+ bytes; first written/);
   assert.match(text, /1x \+1\.0s \[managed-skills\]/);
-  assert.match(text, /2x \+3\.0s to \+8\.0s \[rpc\] .*RunTurn failed ConnectError unavailable stream reset .* ECONNRESET/);
-  assert.match(text, /1x \+5\.0s .*waiting for the turn/);
+  assert.match(text, /2x \+3\.0s to \+8\.0s \[rpc\] RunSSE failed ConnectError unavailable stream reset by … ECONNRESET … \{network, stream, service\}/);
+  assert.match(text, /1x \+5\.0s warn … waiting for the turn … http\/2 stream reset \{stream\}/);
+  assert.match(text, /1x \+8\.0s \[rpc\] … failed\n/);
+  assert.match(text, /1x \+8\.0s … \{time\}/, 'a line with a path keeps its category only');
   assert.match(text, /HTTPS_PROXY/);
   assert.match(text, /^SOURCE [0-9a-f]{16}$/m);
   assert.match(text, /RESULT: REPORT COMPLETE/);
@@ -330,10 +335,62 @@ test('LV-104 grok:evidence can only read; log words come from a fixed list', () 
   assert.deepEqual([...new Set([...source.matchAll(/\bfs\.([a-z]\w+)/g)].map((m) => m[1]))].sort(), ['closeSync', 'lstatSync', 'openSync', 'readFileSync', 'readSync', 'readdirSync']);
   assert.deepEqual([...new Set([...source.matchAll(/openSync\([^)]*\)/g)].map((m) => m[0]))], ["openSync(file, 'r')"]);
   assert.doesNotMatch(source, /child_process|node:net|node:http|fetch\(|spawn\(/);
-  assert.equal(mask('Eric Mustermann asked 713'), null);
-  assert.equal(mask('stream closed for Eric with 429 after 713 ms'), 'stream closed for … with 429 after …');
-  assert.equal(mask('[rpc] GetThing failed'), 'rpc GetThing failed');
-  assert.equal(mask('x'.repeat(5000)), null);
   assert.equal(lineTime('2026-12-28T10:00:00.123456Z x'), Date.parse('2026-12-28T10:00:00.123Z'));
   assert.equal(lineTime('no time'), null);
+});
+
+const said = (line: string): string => mask(logText(line)) ?? '';
+
+test('LV-105 grok:evidence shows no unknown method, module, service, error name, path part or credential (A-057-01)', () => {
+  assert.equal(mask('[rpc] PrivateClientName failed'), 'rpc … failed');
+  for (const line of [
+    'open C:\\Work\\PrivateClientService\\server.log failed', 'open C:\\Main Client\\PrivateClientService\\session store failed', '/srv/PrivateClientService/client session failed',
+    'file:///srv/PrivateClientService/x closed', 'GET https://PrivateClientService.example/server?token=client failed with 503', '\\\\PrivateClientService\\client stream closed',
+    'xai_grok_private_client: request failed', 'xai_agent_private: connection closed', 'PrivateClientError: failed to connect', 'PrivateClientTimeout PrivateClientException closed stream',
+    'EPRIVATECLIENT ERR_PRIVATE_CLIENT NGHTTP2_PRIVATE CERT_PRIVATE request failed', 'aiserver.v1.PrivateClientService/PrivateMethod failed: timeout', '[rpc] privateClientName failed the request',
+    'authorization: Bearer sk-ant-PRIVATE0123456789 refused', 'token=xai-PRIVATE0123456789 expired session', 'api_key="PRIVATE client session" rejected request', 'eyJPRIVATE.eyJPRIVATE.PRIVATE token refused',
+    'session private-client-session closed', 'title "client session plan" failed request', "name 'client session plan' failed request", 'title "client session plan', 'private@client.example request refused', 'Pr\u00edvate stream-client server_client closed connection',
+    '{"msg":"request failed","ctx":{"title":"client session plan","PrivateClientName":"client session","error":"PrivateClientService closed"}}', '{"msg":"client session plan',
+  ]) {
+    const shown = said(line);
+    assert.doesNotMatch(shown, /private|pr\u00edvate|sk-|xai|eyJ|example|plan|main|store|\bclient\b|[\\/@=_](?!\d)/i, `${line} gave ${shown}`);
+  }
+  // Every shown word is a complete entry of the fixed list; a listed word with anything added to it is not shown.
+  for (const w of VOCABULARY) {
+    assert.equal(mask(`request ${w} failed`)!.split(' {')[0], `request ${w} failed`);
+    for (const x of [`Private${w}`, `${w}Private`, `${w}-7f3a`, `${w}.private`, `${w}_x`]) {
+      const shown = (mask(`request ${x} failed`, 1) ?? '').split(' {')[0];
+      assert.equal(shown, w.includes('/') ? 'request …' : 'request … failed', x);
+    }
+  }
+  assert.equal(mask('REQUEST FAILED'), 'request failed', 'the spelling of the list, not of the line');
+  assert.equal(mask('Eric Mustermann asked 713'), null);
+  assert.equal(mask('stream closed for Eric with 429 after 713 ms'), 'stream closed for … with 429 after … {limit, stream}');
+  assert.equal(mask('x'.repeat(5000)), null);
+});
+
+test('LV-106 grok:evidence keeps the known signals', () => {
+  for (const [line, want] of [
+    ['[rpc] GetManagedSkills failed: ConnectError: [unauthenticated] not signed in (401)', 'rpc GetManagedSkills failed ConnectError unauthenticated not signed in 401 {asks-for-sign-in}'],
+    ['connect ECONNREFUSED 10.1.2.3:443', 'connect ECONNREFUSED … {network}'],
+    ['ConnectError: [deadline_exceeded] request timed out', 'ConnectError … request timed out {time}'],
+    ['[agent-host-daemon] privacy mode unavailable, retrying: fetch failed', 'agent-host-daemon privacy mode unavailable retrying fetch failed {retry, service}'],
+    ['stream closed with error code NGHTTP2_REFUSED_STREAM', 'stream closed with error code NGHTTP2_REFUSED_STREAM {stream}'],
+    ['ERR_HTTP2_GOAWAY_SESSION: session closed', 'ERR_HTTP2_GOAWAY_SESSION session closed {stream}'],
+    ['GatewayRateLimitedError: too many requests, status 429', 'GatewayRateLimitedError too … requests status 429 {limit}'],
+    ['server error: 503 unavailable, retry 2/5 waiting', 'server error 503 unavailable retry … waiting {retry, service}'],
+    ['{"ts":"2026-12-28T10:00:00Z","lvl":"warn","msg":"daemon call retried","ctx":{"code":"ECONNRESET","status":502}}', 'warn … daemon call retried … ECONNRESET … 502 {network, service}'],
+    ['UNABLE_TO_VERIFY_LEAF_SIGNATURE tls handshake failed', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE tls handshake failed {network}'],
+  ] as const) assert.equal(said(line), want);
+  // A path hides the rest of the line, but not the kind of trouble.
+  assert.match(said('request to C:\\Work\\x failed: ETIMEDOUT, retrying'), /^request to … \{network, time, retry\}$/);
+});
+
+test('LV-107 grok:evidence shows only Boardroom\'s own codes from the attempt record', () => {
+  const w = pc();
+  const file = path.join(w.env.LOCALAPPDATA!, 'Boardroom', 'state', 'attempts.jsonl');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"outcome":"timed_out"', '"outcome":"private_client"') + '{"e":"private-client","attemptId":"a3"}\n');
+  const text = grokEvidence({ env: w.env }).lines.join('\n');
+  assert.doesNotMatch(text, /private/i);
+  assert.match(text, /outcome other; steps reserve, dispatch, spawn, containment, close, other/);
 });

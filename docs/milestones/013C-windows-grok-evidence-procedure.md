@@ -30,7 +30,7 @@ $commit = "<merge commit, 40 characters>"
 }
 ```
 
-3. The first line of the output must be `SOURCE 2ac6a3e49aeb4a7a` or it is another version: then say so. Send the **whole
+3. The first line of the output must be `SOURCE ae58642d02c8b11a` or it is another version: then say so. Send the **whole
    output**, from `SOURCE` to `RESULT`. It is made to be shared: it holds times, sizes, fixed words and names that
    Boardroom knows. Please still look over it; if anything in it looks private, do not send that line and say so.
 4. Also useful, from [the usage page](https://grok.com/dashboard/usage): has any use of the weekly pool or any charge

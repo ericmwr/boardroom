@@ -18,7 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a changed folder is withheld as `integrity_failed`. Same for Claude and Codex.
 - **A-056-04:** real steps and elapsed time for live questions; the browser reaches the final state without a refresh,
   also after missed events, failed reads or a silent connection. Stop is always available.
-- New read-only command `npm run grok:evidence`; fixed-code records for every live attempt. LV-93 to LV-104, M3-26 to
+- **A-057-01 (013C.1):** `grok:evidence` shows only complete words from fixed lists and fixed categories; unknown methods,
+  modules, services, error names, path parts and credentials are hidden (LV-105 to LV-107).
+- New read-only command `npm run grok:evidence`; fixed-code records for every live attempt. LV-93 to LV-107, M3-26 to
   M3-31, E2E-L12, E2E-L13. Zero provider calls; no new dependency, native change or database migration.
 
 ### Assignment 013B: first live Grok Ask enabled (from `0f73962`)

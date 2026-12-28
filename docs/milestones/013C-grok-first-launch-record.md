@@ -1,7 +1,7 @@
 # 013C: the first live Grok question timed out
 
 - **Base:** `main` at `fde83f42ae74e08cdc633e0a404dfe02aeadd84f`, fingerprint `08e4a29f7e3d91e7`.
-  **Branch:** `claude/project-thread-k5knhw`. **Source fingerprint:** `2ac6a3e49aeb4a7a` (351 files)
+  **Branch:** `claude/project-thread-k5knhw`. **Source fingerprint:** `ae58642d02c8b11a` (351 files)
 - **No provider was started or contacted.** No sign-in, no access to Eric's PC. Cloud only, simulated providers.
 - Related: [Windows evidence](../reviews/M0B-prep/013C-first-live-grok-timeout-evidence-record.md),
   [what Eric does next](013C-windows-grok-evidence-procedure.md), [014A assessment](014A-live-council-assessment.md)
@@ -110,6 +110,14 @@ A request for input is recognized only if Grok prints it in a known wording.
 entries, whether a conversation was saved and when, and Grok's log lines reduced to a fixed list of general words. It
 never opens sign-ins, conversations, settings or databases, and writes nothing.
 
+**A-057-01 (Review 057, corrected in 013C.1).** The first version let unknown names through: anything after `[rpc]`, and
+every name that looked like a module, a service or an error. `[rpc] PrivateClientName failed` was shown in full. Now a
+word is shown only if the whole word is on a fixed, reviewed list: general technical words, HTTP status numbers, error
+names of the system, and 31 names from the reviewed program. Everything else is `…`. Text in quotes and everything from
+a path on is dropped; of structured lines only the message, level, code and error fields are looked at. Each line also
+gets fixed categories such as `{network, retry}`, so that the kind of trouble stays visible. The outcome and steps of
+Boardroom's own record are checked against fixed lists too. The cost: an unlisted but harmless technical name is hidden.
+
 ## 6. Files
 
 - **New:** `src/live/grok-home-entries.ts`, `src/live/attempt-evidence.ts`, `src/m0/output-signs.ts`,
@@ -134,13 +142,13 @@ Linux, Node.js 24.24.0, simulated providers only. All on the fingerprint above.
 | `test:s3` | 1055 / 0 / 3 |
 | `test:ci`, `test:attempts` | 14 / 0 / 0, 132 / 0 / 0 |
 | `npm run test:app`, `npm run test:web` | 35 / 0 / 0, 31 / 0 / 0 |
-| `npm run test:live` | 155 / 0 / 0 |
+| `npm run test:live` | 158 / 0 / 0 |
 | `npm run test:e2e` | 20 / 0 / 0 |
 
-Total: 2,069 passed, 0 failed, 10 skipped. The skipped tests need Windows, the cross compiler or another
+Total: 2,072 passed, 0 failed, 10 skipped. The skipped tests need Windows, the cross compiler or another
 user account, as before. The native programs were not changed.
 
-New: LV-93 to LV-104, M3-26 to M3-31, E2E-L12 and E2E-L13. LV-21, LV-51, LV-68, LV-74 and LV-86 were changed on purpose:
+New: LV-93 to LV-107, M3-26 to M3-31, E2E-L12 and E2E-L13. LV-21, LV-51, LV-68, LV-74 and LV-86 were changed on purpose:
 they expected the old message, refused every `installed-plugins` folder, or allowed one read-only command only.
 
 ## 8. What stays uncertain

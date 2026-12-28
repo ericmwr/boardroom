@@ -139,7 +139,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Ask for Claude, Codex and Grok, each off until every check of its own passes (011A, 011B, 012A, 013A); `--live-timeout-ms` only shortens its limit |
 | `npm run grok:parts` | Read-only check of every program Grok unpacked, for use before the first sign-in (013A.1): the launch rule `programPartsProblem`, no options, one RESULT line without a path; starts, writes and authorizes nothing |
 | `npm run grok:evidence` | Read-only report on the last live Grok attempt (013C): record, launch rules, new folder entries, log lines through a fixed word list (`tools/grok-evidence/masking.ts`); no options; starts, writes and authorizes nothing; never opens sign-ins, conversations, settings or databases |
-| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, 013C, LV-01 to LV-104): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
+| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, 013C, LV-01 to LV-107): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-31 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard; 013C M3-26 to M3-31 browser synchronization); not in `test:all` |
 | `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L13 (live mode, simulated Claude, Codex and Grok; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
@@ -736,7 +736,8 @@ outcome of an attempt always comes first and findings beside it (`attempt-eviden
 never accept an answer with a finding of a change. Stages, evidence and `output-signs.ts` hold fixed codes, times and counts only: never
 provider text, a path or a stage that implies the model is working. The browser reaches the stored state only through
 `web/src/sync.ts`: no single event or read may matter, and reading never starts or repeats anything. Do not raise the
-120 s or set `GROK_HTTP_COMPATIBILITY` without log evidence.
+120 s or set `GROK_HTTP_COMPATIBILITY` without log evidence. `grok:evidence` shows a log word only when the whole word is on a
+fixed list in `masking.ts` (A-057-01): never a pattern for names, never an entry taken from a report without a review.
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted

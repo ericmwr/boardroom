@@ -23,7 +23,7 @@ import { GROK_CHECKED } from '../../src/live/grok-home-entries.ts';
 import { classifyHomeEntry, homeConfigProblem } from '../../src/live/home-config.ts';
 import { programPartsProblem, type ReviewedParts } from '../../src/live/program-parts.ts';
 import { sourceFingerprint } from '../diagnostics/source-info.ts';
-import { lineTime, mask, TROUBLE } from './masking.ts';
+import { lineTime, logText, mask, TROUBLE } from './masking.ts';
 
 export interface GrokEvidenceDeps {
   env: Readonly<Record<string, string | undefined>>;
@@ -43,6 +43,12 @@ const MAX_LOG_BYTES = 8 * 1024 * 1024;
 const MAX_LOG_FILES = 12;
 const MAX_ENTRIES = 3000;
 const MAX_KINDS = 45;
+/** Boardroom's own codes in its attempt record; any other value is shown as 'other'. */
+const OUTCOMES: ReadonlySet<string> = new Set(['none', 'success', 'refusal', 'invalid_output', 'timed_out', 'cancelled', 'login_required', 'quota_reached', 'unavailable', 'unsupported', 'interrupted', 'unknown_failure', 'blocked_isolation']);
+const STEPS: ReadonlySet<string> = new Set([
+  'reserve', 'dispatch', 'spawn', 'identity', 'containment', 'close', 'accept', 'interrupted', 'unresolved', 'resolved', 'acknowledged', 'eligibility', 'integrity-ack', 'workdir', 'workdir-ack', 'workdir-intent', 'workdir-verified',
+  'workdir-integrity', 'workdir-cleanup', 'workdir-cleanup-deferred', 'workdir-final', 'workdir-quarantined', 'workdir-removed',
+]);
 
 interface Seen {
   rel: string[];
@@ -112,7 +118,7 @@ function lastAttempt(file: string): Attempt | null {
   const outcome = String(mine.find((l) => l.e === 'close')?.outcome ?? 'none');
   return {
     used, exactStart: exact, startedAt: exact ? Number(BigInt(created) / 10_000n - 11_644_473_600_000n) : reserved.get(id)!.at,
-    outcome: /^[a-z_]{1,40}$/.test(outcome) ? outcome : 'other', steps: [...new Set(mine.map((l) => String(l.e)))].filter((e) => /^[a-z-]{1,30}$/.test(e)),
+    outcome: OUTCOMES.has(outcome) ? outcome : 'other', steps: [...new Set(mine.map((l) => (STEPS.has(String(l.e)) ? String(l.e) : 'other')))],
   };
 }
 
@@ -188,7 +194,7 @@ export function grokEvidence(d: GrokEvidenceDeps): { code: 0 | 3; lines: string[
   const saved = walk(path.join(home, 'sessions'), 4).filter((e) => e.file && e.changed >= a.startedAt - 5_000);
   out.push(saved.length === 0 ? '   nothing was written since the attempt began' : `   ${saved.length} file(s), ${saved.reduce((n, e) => n + e.size, 0)} bytes; first written ${at(Math.min(...saved.map((e) => e.born)))}, last changed ${at(Math.max(...saved.map((e) => e.changed)))}`);
 
-  out.push('5. GROK\'S LOG FILES (general words only; "…" stands for anything else)');
+  out.push('5. GROK\'S LOG FILES (words of a fixed list; "…" is anything else, {} the kind of trouble)');
   const logs = LOG_FOLDERS.flatMap((f) => walk(path.join(home, f), 5, [f]))
     .filter((e) => e.file && LOG_FILE.test(e.rel.at(-1)!) && !e.rel.slice(1).some((x) => NOT_A_LOG.test(x)) && e.changed >= a.startedAt - 60_000)
     .sort((x, y) => y.changed - x.changed);
@@ -216,10 +222,11 @@ export function grokEvidence(d: GrokEvidenceDeps): { code: 0 | 3; lines: string[
         first ??= t;
         last = t;
       }
-      const known = /\[(?:managed-skills|rpc|sessions|agent-host-daemon|agent-store|agent-harness|host-server-client|ai-code-tracking)\]/.exec(line);
-      if (known === null && !TROUBLE.test(line)) continue;
+      const said = logText(line);
+      const known = /\[(?:managed-skills|rpc|sessions|agent-host-daemon|agent-store|agent-harness|host-server-client|ai-code-tracking)\]/.exec(said);
+      if (known === null && !TROUBLE.test(said)) continue;
       trouble++;
-      const m = mask(line);
+      const m = known === null ? mask(said) : mask(said.slice(said.indexOf(known[0]) + known[0].length), 1);
       if (m === null) continue;
       const kind = known === null ? m : `${known[0]} ${m}`;
       const k = kinds.get(kind) ?? { n: 0, first: t, last: t };
