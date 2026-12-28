@@ -14,20 +14,21 @@
  * Boardroom never reads, copies or asks for a credential. Whether the
  * program is signed in is learned only from its own answer.
  */
-import type { AdapterOutcome, IntegrityEvidence, InvokeRequest, InvokeResult, ProbeResult, ProviderAdapter } from '../app/providers/contract.ts';
+import type { AdapterOutcome, AttemptStageName, IntegrityEvidence, InvokeRequest, InvokeResult, ProbeResult, ProviderAdapter } from '../app/providers/contract.ts';
 import { buildChildEnv } from '../m0/child-env.ts';
 import { codexSaysNotSignedIn, grokSaysNotSignedIn } from '../m0/output-parse.ts';
 import { runAttempt } from '../m0/spawn-attempt.ts';
 import type { AttemptResult, Outcome } from '../m0/types.ts';
-import type { LiveGate } from './gate.ts';
+import { attemptEvidence, findingsOf } from './attempt-evidence.ts';
+import type { ChangeCode, LiveGate } from './gate.ts';
 import type { LiveProvider } from './home-config.ts';
 import type { LiveProfile } from './profile.ts';
 
-const outcomes = ({ name, program }: LiveProfile): Readonly<Record<Outcome, { outcome: AdapterOutcome; note: string }>> => ({
+const outcomes = ({ name, program }: LiveProfile, timeoutMs: number): Readonly<Record<Outcome, { outcome: AdapterOutcome; note: string }>> => ({
   success: { outcome: 'success', note: '' },
   refusal: { outcome: 'refusal', note: `${name} declined to answer.` },
   invalid_output: { outcome: 'invalid_response', note: `${program} returned output that was incomplete, too large or not in the expected form.` },
-  timed_out: { outcome: 'timed_out', note: `${program} did not finish in time and was stopped.` },
+  timed_out: { outcome: 'timed_out', note: `${program} did not finish within ${Math.round(timeoutMs / 1000)} seconds and was stopped.` },
   cancelled: { outcome: 'cancelled', note: 'Stopped by you.' },
   login_required: { outcome: 'login_required', note: `${program} reports that it is not signed in, or that the sign-in has expired. Boardroom never signs in for you.` },
   quota_reached: { outcome: 'quota_reached', note: `${program} reports that your plan's usage limit is reached. Nothing else was tried.` },
@@ -47,7 +48,8 @@ const outcomes = ({ name, program }: LiveProfile): Readonly<Record<Outcome, { ou
 /** What the harness proved about one attempt. Anything it did not prove stays unknown. */
 function evidenceOf(r: AttemptResult): IntegrityEvidence {
   const c = r.diagnostics.containment;
-  const contained = r.accepted && r.workdir?.eligible === true && r.treeTerminated === true && c !== null && c.basis === 'job-empty' && c.launcherHashVerified && c.providerInJob === true && c.protocolViolation === null;
+  // What the launcher proved stays true when the answer is missing or withheld for another reason (A-056-03).
+  const contained = r.treeTerminated === true && c !== null && c.basis === 'job-empty' && c.launcherHashVerified && c.providerInJob === true && c.protocolViolation === null;
   return {
     source: 'process',
     processTree: r.treeTerminated === true ? 'terminated' : r.treeTerminated === false ? 'survivors' : 'unknown',
@@ -105,8 +107,10 @@ export class LiveAdapter implements ProviderAdapter {
     const ids = { attemptId: q.attemptId, runId: q.runId };
     const none = (outcome: AdapterOutcome, note: string): InvokeResult => ({ ...ids, outcome, integrity: NO_PROCESS, note });
     const { policy, profile } = this.#gate;
+    const say = (stage: AttemptStageName): void => q.onStage?.(stage);
     if (q.mode !== 'ask' || q.turn !== 1 || q.role !== 'ask') return none('unsupported', 'Live mode supports one Ask only.');
     try {
+      say('checking');
       const ready = await this.#gate.launchFacts();
       if (q.signal.aborted) return none('cancelled', `Stopped before ${profile.program} was started.`);
       if (!ready.ok) return none('unavailable', ready.note);
@@ -125,40 +129,47 @@ export class LiveAdapter implements ProviderAdapter {
           signal: q.signal,
         },
         {
-          registry: f.registry, isolation: f.isolation, workRoot: '', platform: this.#gate.platform,
+          onStage: say, registry: f.registry, isolation: f.isolation, workRoot: '', platform: this.#gate.platform,
           policy: { mode: 'approved-provider', provider: profile.id, executablePath: f.executablePath, sha256: f.sha256, args, revalidate: f.revalidate },
           ...(h.containment !== undefined ? { containment: h.containment } : {}),
           ...(h.terminateDeps !== undefined ? { terminateDeps: h.terminateDeps } : {}),
           ...(h.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: h.verifyTimeoutMs } : {}),
         },
       );
-      return this.#result(ids, r, f.model, r.dispatched && f.changed());
+      return this.#result(ids, r, f.model, r.dispatched ? f.changed() : []);
     } finally {
       this.#gate.invalidate();
     }
   }
 
-  #result(ids: { attemptId: string; runId: string }, r: AttemptResult, model: string, changed: boolean): InvokeResult {
+  /** The outcome first, then what was found next to it: neither ever hides the other. */
+  #result(ids: { attemptId: string; runId: string }, r: AttemptResult, model: string, changes: readonly ChangeCode[]): InvokeResult {
+    const found = findingsOf(r, changes, this.#gate.profile);
+    const primary = this.#outcome(r, model, changes.length > 0);
+    const more = primary.outcome === 'success' ? [] : [...found.map((f) => f.text), ...(r.dispatched ? ['No answer was accepted.'] : [])];
+    const note = [primary.note, ...more].filter((t) => t !== undefined && t !== '').join(' ');
+    return { ...ids, integrity: evidenceOf(r), ...primary, ...(note !== '' ? { note } : {}), evidence: attemptEvidence(r, primary.outcome, found) };
+  }
+
+  #outcome(r: AttemptResult, model: string, changed: boolean): Pick<InvokeResult, 'outcome' | 'note' | 'replyText' | 'reportedModel'> {
     const P = this.#gate.profile;
     // Without a sign-in Codex and Grok can print nothing but a line on standard error; the line itself is never shown or kept.
     const saysSignedOut = { claude: () => false, codex: codexSaysNotSignedIn, grok: grokSaysNotSignedIn }[P.id];
     const signedOut = r.outcome === 'unknown_failure' && r.diagnostics.stdoutBytes === 0 && saysSignedOut(r.diagnostics.stderrExcerpt);
-    const { outcome, note } = outcomes(P)[signedOut ? 'login_required' : r.outcome];
+    const { outcome, note } = outcomes(P, this.#gate.policy.providerTimeoutMs)[signedOut ? 'login_required' : r.outcome];
     const code = r.diagnostics.reasons[0];
-    const integrity = evidenceOf(r);
-    const base = { ...ids, integrity };
-    if (changed) return { ...base, outcome: 'unknown_failure', note: `The ${P.name} program or its settings changed during the attempt, so the answer was withheld.` };
-    if (r.outcome === 'success' && !r.accepted) return { ...base, outcome: 'unknown_failure', note: `The answer was withheld because the attempt could not be verified afterwards (${r.workdir?.eligibilityReason ?? 'not-accepted'}).` };
     if (r.outcome === 'success') {
-      const reportedModel = r.reportedModels !== undefined ? { reportedModel: recordedModels(r.reportedModels) } : P.reportsModel ? {} : { reportedModel: `${model} (requested; ${P.program} does not report the model)` };
+      const reportedModel = r.reportedModels !== undefined ? { reportedModel: recordedModels(r.reportedModels) } : P.reportsModel || !r.accepted ? {} : { reportedModel: `${model} (requested; ${P.program} does not report the model)` };
+      if (!r.accepted) return { outcome: 'integrity_failed', ...reportedModel, note: `${P.name} answered, but the attempt could not be verified afterwards, so the answer was withheld (${r.workdir?.eligibilityReason ?? 'not-accepted'}).` };
       const problem = P.modelProblem(r.reportedModels, model);
-      if (problem !== null) return { ...base, outcome: 'invalid_response', ...reportedModel, note: `${withheldNote(problem, P)} (${problem})` };
-      return { ...base, outcome, ...reportedModel, ...(r.replyText !== undefined ? { replyText: r.replyText } : {}) };
+      if (problem !== null) return { outcome: 'invalid_response', ...reportedModel, note: `${withheldNote(problem, P)} (${problem})` };
+      if (changed) return { outcome: 'integrity_failed', ...reportedModel, note: `${P.name} answered, but its program or folder changed during the attempt, so the answer was withheld.` };
+      return { outcome, ...reportedModel, ...(r.replyText !== undefined ? { replyText: r.replyText } : {}) };
     }
     const found = r.diagnostics.parseNote;
-    if (r.outcome === 'invalid_output' && !r.diagnostics.stdoutTruncated && found !== null && /^[a-z-]{1,40}$/.test(found)) return { ...base, outcome, note: `${withheldNote(found, P)} (${found})` };
+    if (r.outcome === 'invalid_output' && !r.diagnostics.stdoutTruncated && found !== null && /^[a-z-]{1,40}$/.test(found)) return { outcome, note: `${withheldNote(found, P)} (${found})` };
     const cause = P.id !== 'claude' && r.outcome === 'unknown_failure' && found !== null ? CAUSES[found] : undefined;
-    if (cause !== undefined) return { ...base, outcome, note: `${note}${cause} (${found})` };
-    return { ...base, outcome, note: code !== undefined && /^[a-z0-9:-]{1,80}$/.test(code) ? `${note} (${code})` : note };
+    if (cause !== undefined) return { outcome, note: `${note}${cause} (${found})` };
+    return { outcome, note: code !== undefined && /^[a-z0-9:-]{1,80}$/.test(code) ? `${note} (${code})` : note };
   }
 }

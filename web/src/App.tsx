@@ -15,6 +15,7 @@ import { DeleteDialog, LiveConfirmDialog, PreviewDialog } from './Dialogs.tsx';
 import { Inspector, StopButton } from './Inspector.tsx';
 import { isLiveProvider, LIVE_PROVIDERS } from './Live.tsx';
 import { Sidebar } from './Sidebar.tsx';
+import { type ReadResult, Sync } from './sync.ts';
 import { Transcript } from './Transcript.tsx';
 import { ChevronsLeft, Logo, Menu } from './icons.tsx';
 import { PROVIDER_FULL, PROVIDER_NAME, STATUS_LABEL, isActive } from './format.ts';
@@ -85,7 +86,6 @@ export function App() {
 
   const channelRef = useRef(channelId);
   channelRef.current = channelId;
-  const seq = useRef(0);
 
   const toast = useCallback((text: string, tone: Toast['tone'] = 'error') => {
     const id = Date.now() + Math.random();
@@ -99,61 +99,82 @@ export function App() {
     else setLive('reconnecting');
   }, [toast]);
 
-  const refresh = useCallback(async () => {
-    const mine = ++seq.current;
+  const instanceRef = useRef<string | null>(null);
+  const workingRef = useRef(false);
+  workingRef.current = state !== null && (state.activeRun !== null || state.unresolvedWork || LIVE_PROVIDERS.some((p) => state.live[p].checking));
+
+  /** One read of the stored state. What it shows replaces what is on screen; it never starts anything. */
+  const readState = useCallback(async (): Promise<ReadResult> => {
     try {
+      const wanted = channelRef.current;
       const s = await api.state();
-      let cid = channelRef.current;
-      if (cid === null || !s.channels.some((c) => c.id === cid)) cid = s.channels[0]?.id ?? null;
+      const cid = wanted !== null && s.channels.some((c) => c.id === wanted) ? wanted : s.channels[0]?.id ?? null;
       const v = cid === null ? null : await api.channel(cid);
-      if (mine !== seq.current) return;
+      if (channelRef.current !== wanted) return 'ok'; // another channel was chosen meanwhile; its own read follows
       setState(s);
-      if (cid !== channelRef.current) {
+      if (cid !== wanted) {
         channelRef.current = cid;
         setChannelId(cid);
         pref.set('channel', cid);
       }
       setView(v);
       setFatal(null);
+      return 'ok';
     } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) return 'again';
       handleError(e);
+      return 'stop';
     }
   }, [handleError]);
 
-  useEffect(() => {
-    loadSession().then((s) => {
-      setSession(s);
-      return refresh();
-    }, (e: unknown) => setFatal(e instanceof ApiError && e.status === 401 ? { kind: 'no_session' } : { kind: 'offline' }));
-  }, [refresh]);
+  const sync = useRef<Sync | null>(null);
+  const refresh = useCallback(async () => {
+    await sync.current?.refresh();
+  }, []);
 
-  // Live updates: every event only triggers a re-read of stored state.
+  // Live updates: every event only triggers a re-read of stored state (sync.ts).
   useEffect(() => {
-    if (session === null) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = (): void => {
-      if (timer !== null) return;
-      timer = setTimeout(() => {
-        timer = null;
-        void refresh();
-      }, 60);
-    };
-    const es = new EventSource('/api/events');
-    es.addEventListener('open', () => setLive('live'));
-    es.addEventListener('error', () => setLive('reconnecting'));
-    es.addEventListener('update', (ev) => {
-      setLive('live');
-      const e = JSON.parse((ev as MessageEvent<string>).data) as ApiStreamEvent;
-      if (e.type === 'hello' && e.instanceId !== session.instanceId) {
-        void loadSession().then(setSession, () => setFatal({ kind: 'no_session' }));
-      }
-      schedule();
+    const newSession = (): void => void loadSession().then((s) => {
+      instanceRef.current = s.instanceId;
+      setSession(s);
+    }, () => setFatal({ kind: 'no_session' }));
+    const keeper = new Sync({
+      read: readState,
+      working: () => workingRef.current,
+      connection: setLive,
+      open: ({ alive, news, lost }) => {
+        const es = new EventSource('/api/events');
+        es.addEventListener('open', alive);
+        es.addEventListener('beat', alive);
+        es.addEventListener('error', lost);
+        es.addEventListener('update', (ev) => {
+          const e = JSON.parse((ev as MessageEvent<string>).data) as ApiStreamEvent;
+          if (e.type === 'hello' && instanceRef.current !== null && e.instanceId !== instanceRef.current) newSession();
+          news();
+        });
+        return { close: () => es.close(), ended: () => es.readyState === EventSource.CLOSED };
+      },
     });
-    return () => {
-      es.close();
-      if (timer !== null) clearTimeout(timer);
+    sync.current = keeper;
+    const wake = (): void => {
+      if (document.visibilityState === 'visible') keeper.wake();
     };
-  }, [session, refresh]);
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
+    loadSession().then((s) => {
+      if (sync.current !== keeper) return;
+      instanceRef.current = s.instanceId;
+      setSession(s);
+      keeper.start();
+      void keeper.refresh();
+    }, (e: unknown) => setFatal(e instanceof ApiError && e.status === 401 ? { kind: 'no_session' } : { kind: 'offline' }));
+    return () => {
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
+      keeper.close();
+      sync.current = null;
+    };
+  }, [readState]);
 
   const selectChannel = (id: string): void => {
     if (id === channelRef.current) return setNavOpen(false);
@@ -370,7 +391,7 @@ export function App() {
             {view !== null && title !== view.channel.name && <span className="muted">#{view.channel.name}</span>}
             {focusRun !== null && <span className={`pill st-${focusRun.status}`}>{STATUS_LABEL[focusRun.status]}</span>}
             {live !== 'live' && <span className="pill st-reconnecting" title="The live update stream is reconnecting; stored state is unchanged">{live === 'connecting' ? 'Connecting…' : 'Reconnecting…'}</span>}
-            {headerStop && activeInfo !== null && <StopButton runId={activeInfo.id} status={activeInfo.status} onCommand={runCommand} busy={busy} />}
+            {headerStop && activeInfo !== null && <StopButton runId={activeInfo.id} status={activeInfo.status} onCommand={runCommand} />}
             {(narrow || !inspectorOpen) && (
               <button type="button" className="icon-btn" onClick={() => { setInspectorOpen(true); if (!narrow) pref.set('inspector', null); }} aria-label="Show discussion details" title="Show discussion details"><ChevronsLeft /></button>
             )}
@@ -388,7 +409,7 @@ export function App() {
           <Transcript
             view={view} userName={session.userName} focusRunId={focusRun?.id ?? null} selection={selection}
             maxSelection={session.limits.maxContextMessages} onToggleSelect={toggleSelect}
-            onReview={(id) => runCommand('acknowledge-interrupted', id)} scrollToRun={scrollToRun}
+            onReview={(id) => runCommand('acknowledge-interrupted', id)} scrollToRun={scrollToRun} live={state.live}
           />
         )}
 

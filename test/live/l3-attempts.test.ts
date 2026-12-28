@@ -60,8 +60,8 @@ for (const [scenario, outcomeName, note] of [
   ['api-error', 'unknown_failure', /reported an error/],
   ['refusal', 'refusal', /declined/],
   ['crash', 'unknown_failure', /reported an error/],
-  ['adds-configuration', 'unknown_failure', /changed during the attempt/],
-  ['changes-settings', 'unknown_failure', /changed during the attempt/],
+  ['adds-configuration', 'integrity_failed', /Claude answered, but .*withheld.*provider folder also changed/],
+  ['changes-settings', 'integrity_failed', /own Claude settings were changed during the attempt/],
 ] as const) {
   test(`LV-21 ${scenario}: ends as ${outcomeName}, once, without a message or a retry`, { skip: SKIP }, async () => {
     const w = await liveWorld(`s-${scenario}`);

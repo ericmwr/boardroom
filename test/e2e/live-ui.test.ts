@@ -119,7 +119,7 @@ test('E2E-L2 a live question: exact text, approval required, running, answer, re
     await shot(page, 'live-2-confirm');
     await page.getByRole('checkbox', { name: /approve sending/ }).check();
     await send.click();
-    await page.getByText(/waiting for Claude/).waitFor();
+    await page.getByText(/Claude Code is running; waiting for its answer/).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Stop the discussion' }).first().isEnabled(), true);
     await shot(page, 'live-3-running');
     await page.locator('.msg-agent .live-tag').waitFor();
@@ -159,7 +159,7 @@ test('E2E-L4 narrow window: the switch, the confirmation and Stop stay reachable
     await page.setViewportSize({ width: 420, height: 860 });
     await liveRadio(page).click();
     await confirm(page, 'A question on a narrow window');
-    await page.getByText(/waiting for Claude/).waitFor();
+    await page.getByText(/Claude Code is running; waiting for its answer/).waitFor();
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true);
     await shot(page, 'live-6-narrow');
     await page.getByRole('button', { name: 'Stop the discussion' }).first().click();
@@ -232,7 +232,7 @@ test('E2E-L6 live Codex: its own checklist, exact text, approval, running, answe
     await shot(page, '012A-3-codex-confirmation');
     await page.getByRole('checkbox', { name: /approve sending it to OpenAI once/ }).check();
     await page.getByRole('button', { name: 'Send to Codex' }).click();
-    await page.getByText(/waiting for Codex/).waitFor();
+    await page.getByText(/Codex is running; waiting for its answer/).waitFor();
     await page.locator('.msg-codex .live-tag').waitFor();
     await page.getByText('Discussion complete').waitFor();
     assert.equal(await page.locator('.sim-tag').count(), 0);
@@ -338,7 +338,7 @@ test('E2E-L9 live Grok: its own checklist, exact text, approval, running, answer
     await shot(page, '013A-3-grok-confirmation');
     await page.getByRole('checkbox', { name: /approve sending it to xAI once/ }).check();
     await page.getByRole('button', { name: 'Send to Grok' }).click();
-    await page.getByText(/waiting for Grok/).waitFor();
+    await page.getByText(/Grok Build is running; waiting for its answer/).waitFor();
     await page.locator('.msg-grok .live-tag').waitFor();
     await page.getByText('Discussion complete').waitFor();
     assert.equal(await page.locator('.sim-tag').count(), 0);
@@ -400,4 +400,82 @@ test('E2E-L11 Grok failures are named plainly; a hostile Grok reply is shown as 
       assert.equal(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
     });
   }
+});
+
+/** What a browser meets when the connection has trouble while a live question runs. */
+const TROUBLE = {
+  'nothing special': null,
+  /** The event stream never delivers anything, without an error. */
+  'a silent stream': (page: any) => page.route('**/api/events', () => {}),
+  /** The browser gives the stream up for good: this answer is no event stream. */
+  'a stream that is refused': (page: any) => page.route('**/api/events', (r: any) => r.fulfill({ status: 503, body: '' })),
+} as const;
+
+test('E2E-L12 a Grok timeout reaches the open page without a refresh, with every step, the folder finding and the details; also when events are missed', { skip }, async () => {
+  for (const [what, prepare] of Object.entries(TROUBLE)) {
+    const w = await liveWorld('e2e-timeout', { grok: 'parts' });
+    Object.assign(w.plan, { provider: 'grok', scenario: 'adds-configuration-hang' });
+    await withApp(w, { ...ALL, policy: { providerTimeoutMs: 6_000 } }, async (_app, page) => {
+      await tab(page, 'Grok').click();
+      await checkReady(page);
+      await liveRadio(page).click();
+      if (prepare !== null) {
+        await prepare(page);
+        await page.reload(); // the page now lives with this trouble from its start
+        await page.waitForSelector('.ws-head');
+        await page.getByRole('button', { name: 'General', exact: true }).click();
+        await tab(page, 'Grok').click();
+        await page.getByText('Ready for one question').waitFor();
+        await liveRadio(page).click();
+      }
+      await confirm(page, 'What is 23 x 31?', 'Grok');
+      await page.evaluate('window.samePage = true');
+      const steps = page.getByRole('list', { name: 'Steps of this live question' });
+      await steps.locator('[aria-current=step]').getByText(/Grok Build is running; waiting for its answer/).waitFor();
+      assert.equal(await steps.locator('.lp-done').count(), 3, 'the steps before are done');
+      assert.doesNotMatch(await steps.innerText(), /thinking|generating|%/i);
+      assert.match(await page.locator('.live-progress').innerText(), /0:0\d of at most 0:06[\s\S]*since you sent it/);
+      assert.doesNotMatch(await page.locator('.live-section').innerText(), /Checking/, 'the panel no longer says that it is checking');
+      if (prepare === null) await shot(page, '013C-1-waiting');
+      await page.locator('.run-end-bad').getByText('Timed out.').waitFor();
+      const failed = await page.locator('.attempt-failed').innerText();
+      assert.match(failed, /did not finish within 6 seconds and was stopped\. Its provider folder also changed during the attempt/, what);
+      assert.match(failed, /No answer was accepted/);
+      await page.locator('.attempt-details summary').click();
+      assert.match(await page.locator('.attempt-details').innerText(), /timeout-without-any-output[\s\S]*home-configuration-added/);
+      assert.equal(await page.locator('.msg-agent').count(), 0);
+      assert.equal(await page.evaluate('window.samePage'), true, 'never reloaded');
+      if (prepare === null) await shot(page, '013C-2-timed-out');
+      assert.match(await page.locator('.live-section').innerText(), /4 live calls left of 5\./);
+    });
+  }
+});
+
+test('E2E-L13 the read at the end fails twice: the page still reaches the final state; Stop works while reads fail', { skip }, async () => {
+  const w = await liveWorld('e2e-reads', { grok: 'parts' });
+  Object.assign(w.plan, { provider: 'grok', scenario: 'hang' });
+  await withApp(w, { ...ALL, policy: { providerTimeoutMs: 1_500 } }, async (_app, page) => {
+    await tab(page, 'Grok').click();
+    await checkReady(page);
+    await liveRadio(page).click();
+    await confirm(page, 'A question', 'Grok');
+    await page.getByText(/Grok Build is running/).waitFor();
+    let failed = 0;
+    await page.route('**/api/state', (r: any) => (failed < 2 ? (failed++, r.abort()) : r.continue()));
+    await page.locator('.run-end-bad').getByText('Timed out.').waitFor();
+    assert.equal(failed, 2);
+  });
+  await withApp(w, ALL, async (_app, page) => {
+    await tab(page, 'Grok').click();
+    await checkReady(page);
+    await liveRadio(page).click();
+    await confirm(page, 'A question', 'Grok');
+    await page.getByText(/Grok Build is running/).waitFor();
+    await page.route('**/api/state', (r: any) => r.abort());
+    await page.getByRole('button', { name: 'Stop the discussion' }).first().click();
+    await new Promise((r) => setTimeout(r, 300));
+    await page.unroute('**/api/state');
+    await page.locator('.run-end-bad').getByText('Stopped.').waitFor();
+    assert.equal(await page.locator('.msg-agent').count(), 0);
+  });
 });

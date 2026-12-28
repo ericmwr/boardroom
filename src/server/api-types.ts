@@ -111,6 +111,31 @@ export interface ApiMessage {
 
 export type ApiTurnState = 'completed' | 'active' | 'pending' | 'failed';
 
+export type ApiAttemptStage = 'checking' | 'preparing' | 'starting' | 'waiting' | 'ending';
+
+/** What a live attempt showed besides its outcome: times, counts and fixed codes (013C). */
+export interface ApiAttemptEvidence {
+  primary: string;
+  code: string | null;
+  findings: { code: string; text: string }[];
+  launched: boolean;
+  processStartedAt: string | null;
+  questionHandedOverMs: number | null;
+  firstOutputMs: number | null;
+  lastOutputMs: number | null;
+  endedMs: number | null;
+  endedByItself: boolean;
+  exitCode: number | null;
+  outputBytes: number;
+  errorBytes: number;
+  events: Record<string, number>;
+  terminalEventSeen: boolean;
+  errorSigns: string[];
+  processesAtEnd: number | null;
+  processesSettled: boolean;
+  workFolderRemoved: boolean | null;
+}
+
 export interface ApiAttempt {
   id: string;
   attemptNo: number;
@@ -128,6 +153,10 @@ export interface ApiAttempt {
   /** The provider call behind this attempt has ended (it can end after Stop). */
   adapterSettled: boolean;
   reportedModel: string | null;
+  /** Live only: the real steps so far, in order, each with the time it began. */
+  stages: { stage: ApiAttemptStage; at: string }[];
+  /** Live only; null until the provider call has ended, and for attempts from before 013C. */
+  evidence: ApiAttemptEvidence | null;
 }
 
 export interface ApiPlannedTurn {

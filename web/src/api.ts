@@ -16,11 +16,14 @@ export class ApiError extends Error {
 
 let csrf = '';
 
+/** A local read answers at once; one that does not is given up and repeated (sync.ts). */
+const READ_TIMEOUT_MS = 8_000;
+
 async function read<T>(path: string): Promise<T> {
-  const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' }, cache: 'no-store' });
+  const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+  if (res.ok) return (await res.json()) as T; // a cut-off body is a failed read, never an empty state
   const body = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
-  if (!res.ok) throw new ApiError(res.status, body.code ?? 'error', body.message ?? `request failed (${res.status})`);
-  return body as T;
+  throw new ApiError(res.status, body.code ?? 'error', body.message ?? `request failed (${res.status})`);
 }
 
 async function write<T>(path: string, payload: unknown): Promise<T> {

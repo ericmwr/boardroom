@@ -1,7 +1,7 @@
 /** Transcript entries: messages, failed attempts and run status (Assignment 007A). */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ApiAttempt, ApiMessage, ApiProviderId, ApiRun } from '../../src/server/api-types.ts';
-import { liveEndTitle } from './Live.tsx';
+import { AttemptDetails, liveEndTitle, STAGES, stageText } from './Live.tsx';
 import { Markdown } from './Markdown.tsx';
 import { Alert, ProviderMark } from './icons.tsx';
 import { OUTCOME_LABEL, PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, initials, plural, time } from './format.ts';
@@ -67,19 +67,58 @@ export function MessageCard(props: {
 }
 
 export function FailedAttempt({ attempt }: { attempt: ApiAttempt }) {
+  // Found after Stop had already decided the attempt: shown next to it, never instead of it.
+  const late = (attempt.evidence?.findings ?? []).filter((f) => !(attempt.reason ?? '').includes(f.text));
   return (
     <div className="attempt-failed" role="note">
       <Alert />
       <div>
         <strong>Turn {attempt.turn} · {PROVIDER_FULL[attempt.speaker]} · {ROLE_LABEL[attempt.role]}</strong> — attempt {attempt.attemptNo} {OUTCOME_LABEL[attempt.outcome ?? ''] ?? attempt.outcome ?? 'ended'}.
         {attempt.reason !== null && <span className="muted"> {attempt.reason.replace(/\.$/, '')}.</span>}
+        {late.map((f) => <span key={f.code} className="muted"> {f.text}</span>)}
+        {attempt.evidence !== null && <AttemptDetails evidence={attempt.evidence} />}
         <div className="muted small">Not part of the discussion or any later context.{attempt.lateResultRejected ? ' A late result arrived and was rejected.' : ''}</div>
       </div>
     </div>
   );
 }
 
-export function Thinking({ speaker, turn, role, paused, live }: { live: boolean; speaker: ApiProviderId; turn: number; role: ApiAttempt['role']; paused: boolean }) {
+/** Seconds since `from`, counted by this browser's clock. */
+function useElapsed(from: string): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
+}
+const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+function LiveProgress({ attempt, timeoutMs }: { attempt: ApiAttempt; timeoutMs: number }) {
+  const current = attempt.stages.at(-1) ?? null;
+  const total = useElapsed(attempt.dispatchedAt);
+  const inStage = useElapsed(current?.at ?? attempt.dispatchedAt);
+  const reached = current === null ? -1 : STAGES.indexOf(current.stage);
+  return (
+    <div className="live-progress">
+      <ol aria-label="Steps of this live question">
+        {STAGES.map((s, i) => {
+          const state = i === reached ? 'now' : attempt.stages.some((x) => x.stage === s) ? 'done' : 'open';
+          return (
+            <li key={s} className={`lp lp-${state}`} aria-current={state === 'now' ? 'step' : undefined}>
+              <span className="lp-dot" aria-hidden="true">{state === 'done' ? '✓' : ''}</span>
+              <span>{stageText(s, attempt.speaker)}{state === 'now' && s === 'waiting' && timeoutMs > 0 && <span className="muted" aria-hidden="true"> {clock(inStage)} of at most {clock(Math.round(timeoutMs / 1000))}</span>}</span>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="muted small"><span aria-hidden="true">{clock(total)} since you sent it. </span>You can stop at any time.</div>
+    </div>
+  );
+}
+
+export function Thinking({ attempt, paused, live, timeoutMs }: { attempt: ApiAttempt; paused: boolean; live: boolean; timeoutMs: number }) {
+  const { speaker, turn, role } = attempt;
   return (
     <div className={`msg msg-agent msg-${speaker} msg-thinking`} aria-live="polite">
       <Avatar provider={speaker} userName="" />
@@ -89,7 +128,7 @@ export function Thinking({ speaker, turn, role, paused, live }: { live: boolean;
           <span className="msg-turn">Turn {turn}</span>
           {role !== 'independent' && role !== 'ask' && <span className="msg-role">{ROLE_LABEL[role]}</span>}
         </header>
-        <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : live ? `live: checking, then waiting for ${PROVIDER_NAME[speaker]}. This can take a few minutes` : 'responding (simulated)'}</em></div>
+        {live ? <LiveProgress attempt={attempt} timeoutMs={timeoutMs} /> : <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : 'responding (simulated)'}</em></div>}
       </div>
     </div>
   );

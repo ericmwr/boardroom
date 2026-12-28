@@ -82,10 +82,10 @@ for (const [scenario, outcomeName, note] of [
   ['api-error', 'unknown_failure', /busy or limited.*\(provider-busy\)/],
   ['refusal', 'refusal', /Grok declined/],
   ['crash', 'unknown_failure', /Grok Build reported an error/],
-  ['adds-configuration', 'unknown_failure', /Grok program or its settings changed/],
-  ['other-sign-in-page', 'unknown_failure', /changed during the attempt/],
-  ['changes-settings', 'unknown_failure', /changed during the attempt/],
-  ['changes-parts', 'unknown_failure', /changed during the attempt/],
+  ['adds-configuration', 'integrity_failed', /Grok answered, but .*withheld.*provider folder also changed/],
+  ['other-sign-in-page', 'integrity_failed', /no longer has the reviewed form/],
+  ['changes-settings', 'integrity_failed', /own Grok settings were changed during the attempt/],
+  ['changes-parts', 'integrity_failed', /Further Grok program files changed/],
 ] as const) {
   test(`LV-74 Grok ${scenario}: ends as ${outcomeName}, once, without a message or a retry`, { skip: SKIP }, async () => {
     const w = await liveWorld(`gk-${scenario}`, { grok: 'parts' });

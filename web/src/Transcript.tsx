@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ApiChannelView, ApiMessage, ApiRun, ApiTurnRole } from '../../src/server/api-types.ts';
 import { ArrowDown } from './icons.tsx';
+import type { LiveStates } from './Live.tsx';
 import { FailedAttempt, MessageCard, RunStatusBanner, Thinking } from './Message.tsx';
 import { PROVIDER_FULL } from './format.ts';
 
@@ -16,6 +17,7 @@ interface Props {
   onToggleSelect: (id: string) => void;
   onReview: (runId: string) => void;
   scrollToRun: { runId: string; nonce: number } | null;
+  live: LiveStates;
 }
 
 function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>; p: Props }) {
@@ -43,7 +45,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
             {a.eligible && msg !== undefined ? (
               <MessageCard message={msg} attempt={a} summary={a.role === 'summary'} userName={p.userName} {...pick(msg)} />
             ) : a.status === 'dispatched' ? (
-              activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking speaker={a.speaker} turn={a.turn} role={a.role} paused={run.pauseRequested} live={run.execution === 'live'} /> : null
+              activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking attempt={a} paused={run.pauseRequested} live={run.execution === 'live'} timeoutMs={p.live[a.speaker].providerTimeoutMs} /> : null
             ) : (
               <FailedAttempt attempt={a} />
             )}

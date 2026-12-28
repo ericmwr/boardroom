@@ -28,10 +28,11 @@ function excerpt(s: string, n = 90): string {
   return one.length <= n ? one : `${one.slice(0, n - 1)}…`;
 }
 
-export function StopButton({ runId, status, onCommand, busy, compact }: { runId: string; status: string; onCommand: Props['onCommand']; busy: boolean; compact?: boolean }) {
+/** Never waits for another command: Stop must work at any time while a discussion runs (A-056-04). */
+export function StopButton({ runId, status, onCommand, compact }: { runId: string; status: string; onCommand: Props['onCommand']; compact?: boolean }) {
   const can = status === 'running' || status === 'paused';
   return (
-    <button type="button" className={`btn btn-stop ${compact === true ? 'btn-icon' : ''}`} disabled={!can || busy} onClick={() => onCommand('stop-run', runId)} aria-label="Stop the discussion" title={status === 'stopping' ? 'Stopping…' : 'Stop the discussion now'}>
+    <button type="button" className={`btn btn-stop ${compact === true ? 'btn-icon' : ''}`} disabled={!can} onClick={() => onCommand('stop-run', runId)} aria-label="Stop the discussion" title={status === 'stopping' ? 'Stopping…' : 'Stop the discussion now'}>
       <Stop /> {compact === true ? null : status === 'stopping' ? 'Stopping…' : 'Stop'}
     </button>
   );
@@ -69,7 +70,7 @@ export function Inspector(p: Props) {
         {p.activeRun !== null && (
           <>
             <span className={`rail-status st-${p.activeRun.status}`} title={`Discussion ${p.activeRun.status}`} />
-            <StopButton runId={p.activeRun.id} status={p.activeRun.status} onCommand={p.onCommand} busy={p.busy} compact />
+            <StopButton runId={p.activeRun.id} status={p.activeRun.status} onCommand={p.onCommand} compact />
           </>
         )}
       </aside>
@@ -87,7 +88,7 @@ export function Inspector(p: Props) {
       {otherActive !== null && (
         <div className="insp-section insp-alert">
           <div>A discussion is {otherActive.status}{otherActive.channelName !== null ? ` in #${otherActive.channelName}` : ''}.</div>
-          <StopButton runId={otherActive.id} status={otherActive.status} onCommand={p.onCommand} busy={p.busy} />
+          <StopButton runId={otherActive.id} status={otherActive.status} onCommand={p.onCommand} />
         </div>
       )}
 
@@ -127,7 +128,7 @@ export function Inspector(p: Props) {
                     <Pause /> {r.pauseRequested ? 'Pausing…' : 'Pause'}
                   </button>
                 )}
-                <StopButton runId={r.id} status={r.status} onCommand={p.onCommand} busy={p.busy} />
+                <StopButton runId={r.id} status={r.status} onCommand={p.onCommand} />
               </div>
             )}
             {r.statusReason !== null && !isActive(r.status) && <p className="muted small reason">{r.statusReason}</p>}

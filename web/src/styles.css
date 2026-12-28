@@ -169,6 +169,19 @@ code, pre { font-family: var(--mono); }
 .typing span:nth-child(2) { animation-delay: .15s; }
 .typing span:nth-child(3) { animation-delay: .3s; }
 .typing em { font-style: normal; margin-left: 6px; font-size: 14px; }
+@keyframes lp-pulse { 50% { opacity: .35; } }
+.live-progress { padding-top: 4px; font-size: 14px; }
+.live-progress ol { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
+.lp { display: grid; grid-template-columns: 16px 1fr; gap: 8px; align-items: baseline; color: var(--muted); }
+.lp-now { color: var(--text); }
+.lp-dot { width: 14px; font-size: 12px; text-align: center; }
+.lp-now .lp-dot::before, .lp-open .lp-dot::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--muted); }
+.lp-now .lp-dot::before { background: var(--warn); border-color: var(--warn); animation: lp-pulse 1.6s infinite ease-in-out; }
+.attempt-details { margin: 4px 0; font-size: 13px; color: var(--muted); }
+.attempt-details summary { cursor: pointer; }
+.attempt-details dl { margin: 6px 0; display: grid; gap: 2px; }
+.attempt-details dl > div { display: grid; grid-template-columns: minmax(120px, 170px) 1fr; gap: 10px; }
+.attempt-details dd { margin: 0; overflow-wrap: anywhere; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
 .avatar { width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; }

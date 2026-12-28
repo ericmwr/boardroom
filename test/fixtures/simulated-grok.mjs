@@ -7,6 +7,7 @@
 //
 // argv: <plan as JSON: {scenario, record, reply?, delayMs?, lines?}> <the real arguments...>
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 
 const plan = JSON.parse(process.argv[2]);
@@ -28,7 +29,33 @@ const failed = (message) => end({ subtype: 'error_during_execution', is_error: t
 const good = () => [init(), answer(), end()];
 const print = (events, code = 0) => process.stdout.write(events.map((e) => (typeof e === 'string' ? e : JSON.stringify(e))).join('\n') + '\n', () => process.exit(code));
 
+/** The five entries Grok 2.0.25 added on its first question (013C), in the reviewed form. */
+const firstUse = () => {
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  put('agent_id', '01234567-89ab-5cde-8f01-23456789abcd');
+  put('worktrees.db', `SQLite format 3\0${'x'.repeat(100)}`);
+  put('ai-tracking/ai-code-tracking.db', `SQLite format 3\0${'x'.repeat(100)}`);
+  put('installed-plugins/registry.lock', '');
+  for (const id of ['goal', 'loop']) put(`managed-skills/${id}/SKILL.md`, 'SYNTHETIC-SKILL-TEXT');
+  put('managed-skills/.sync-manifest.json', JSON.stringify({ version: 1, skills: { goal: { lastSyncedAt: 1 }, loop: { lastSyncedAt: 1 } }, lastInventoryAt: 1 }));
+  for (const d of ['bundled', 'sessions']) fs.mkdirSync(path.join(home, d), { recursive: true });
+};
+const hang = () => void setInterval(() => {}, 1000);
+
 const scenarios = {
+  'first-use': () => (firstUse(), print(good())),
+  'first-use-hang': () => (firstUse(), hang()),
+  'adds-configuration-hang': () => (fs.mkdirSync(path.join(home, 'skills'), { recursive: true }), hang()),
+  'partial-hang': () => (process.stdout.write(`${JSON.stringify(init())}\n`), hang()),
+  'final-hang': () => (process.stdout.write(`${good().map((e) => JSON.stringify(e)).join('\n')}\n`), hang()),
+  'asks-hang': () => (process.stderr.write('SECRET-STDERR Press Enter to continue\n'), hang()),
+  'helper-stays': () => { // a background service that outlives the program, as Grok's own can
+    spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }).unref();
+    print(good());
+  },
   success: () => print(good()),
   'slow-success': () => setTimeout(() => print(good()), plan.delayMs ?? 1500),
   'own-files': () => { // Grok Build maintains its own state (E-9, 013A)

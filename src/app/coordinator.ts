@@ -28,7 +28,7 @@ import { parseCommand, CommandError, type Command } from './commands.ts';
 import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
 import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, type PlannedTurn } from './plan.ts';
-import { isProviderId, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
+import { ATTEMPT_STAGES, type AttemptStageName, isProviderId, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
 import { store, newId, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
 
 /** Spec v0.3 rule 6 defaults. */
@@ -601,6 +601,7 @@ export class Coordinator {
     const adapter = run.execution === 'live' ? this.liveOf(planned.speaker)!.adapter : this.adapters[planned.speaker];
     const call: Promise<Settlement> = (async () => adapter.invoke({
       attemptId, runId: run.id, mode: run.mode, turn: planned.turn, role: planned.role, prompt: input.prompt, items: input.items, deadlineMs, signal: controller.signal,
+      ...(run.execution === 'live' ? { onStage: (stage: AttemptStageName) => this.recordStage(run.id, attemptId, stage) } : {}),
     }))().then((result): Settlement => ({ kind: 'result', result }), (e: unknown): Settlement => ({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
     const tracked = this.background(call.then((s) => {
       this.unsettled.delete(attemptId);
@@ -618,12 +619,23 @@ export class Coordinator {
     this.settleAttempt(run, planned, attemptId, first, active.abortReason);
   }
 
+  /** A real step of a live attempt (013C). It changes no state, and a failure to record it never reaches the adapter. */
+  private recordStage(runId: string, attemptId: string, stage: AttemptStageName): void {
+    if (!ATTEMPT_STAGES.includes(stage) || store.attempt(this.db, attemptId)?.adapter_settled !== 0) return;
+    try {
+      this.tx(() => this.event(runId, 'attempt_stage', { attemptId, stage }));
+    } catch (e) {
+      this.onBackgroundError?.(e);
+    }
+  }
+
   private settleAttempt(run: RunRow, planned: PlannedTurn, attemptId: string, s: Settlement, abortReason: 'stop' | 'deadline' | null): void {
     const now = this.iso();
     const adapterDone = s.kind !== 'aborted' ? 1 : 0;
     const policy: IntegrityPolicy = run.execution === 'live' ? 'process' : 'simulated';
     this.tx(() => {
       const current = store.run(this.db, run.id)!;
+      this.recordEvidence(run, attemptId, s);
       let outcome: string;
       let reply: string | null = null;
       let model: string | null = null;
@@ -651,7 +663,8 @@ export class Coordinator {
         const r = s.result;
         const d = decideEligibility({ result: r, expected: { attemptId, runId: run.id }, policy, ...(this.maxReplyChars !== undefined ? { maxReplyChars: this.maxReplyChars } : {}) });
         eligible = d.eligible;
-        reasons = r.note === undefined || eligible ? d.reasons : [r.note, ...d.reasons];
+        // The adapter's sentence already says how a live attempt ended.
+        reasons = r.note === undefined || eligible ? d.reasons : [r.note, ...d.reasons.filter((x) => r.evidence === undefined || (x !== `outcome ${r.outcome}` && x !== 'empty reply'))];
         reply = typeof r.replyText === 'string' && r.replyText.length > 0 ? r.replyText : null;
         model = typeof r.reportedModel === 'string' ? r.reportedModel : null;
         integrity = JSON.stringify(r.integrity ?? null);
@@ -696,7 +709,7 @@ export class Coordinator {
       const plan = planFor(after.mode, after.ask_provider);
       const remainingTurns = plan.length - after.next_turn + 1;
       const remainingBudget = after.attempt_limit - after.attempts_used;
-      const what = `turn ${planned.turn} (${PROVIDER_LABELS[planned.speaker]}, ${planned.role}) ended ${outcome}${outcome === 'timed_out' ? ` (${reasons[0]})` : ''}`;
+      const what = `turn ${planned.turn} (${PROVIDER_LABELS[planned.speaker]}, ${planned.role}) ended ${outcome}${outcome === 'timed_out' && run.execution !== 'live' ? ` (${reasons[0]})` : ''}`;
       if (outcome === 'quota_reached' || remainingBudget < remainingTurns) {
         const why = outcome === 'quota_reached' ? 'quota reached; no provider switch' : `${remainingBudget} attempt(s) left for ${remainingTurns} required turn(s)`;
         if (store.setRunStatus(this.db, run.id, ['running'], 'incomplete', `${what}; ${why}`, now)) this.event(run.id, 'run_incomplete', { reason: `${what}; ${why}` });
@@ -715,10 +728,16 @@ export class Coordinator {
     return null;
   }
 
+  /** Kept next to the outcome and never instead of it; also when Stop had already decided the attempt (A-056-03). */
+  private recordEvidence(run: RunRow, attemptId: string, s: Settlement): void {
+    if (run.execution === 'live' && s.kind === 'result' && s.result.evidence !== undefined) this.event(run.id, 'attempt_evidence', { attemptId, ...s.result.evidence });
+  }
+
   /** Records what an adapter delivered after its attempt was already decided (Stop or deadline). */
   private recordAfterDecision(runId: string, attemptId: string, s: Settlement): void {
     const late = s.kind === 'result' && s.result.outcome === 'success';
     this.tx(() => {
+      this.recordEvidence(store.run(this.db, runId)!, attemptId, s);
       this.db.prepare('UPDATE attempts SET adapter_settled = 1, late_result_at = CASE WHEN ? THEN ? ELSE late_result_at END WHERE id = ?').run(late ? 1 : 0, this.iso(), attemptId);
       this.event(runId, late ? 'late_result_rejected' : 'adapter_settled_after_abort', {
         attemptId, outcome: s.kind === 'result' ? s.result.outcome : s.kind,

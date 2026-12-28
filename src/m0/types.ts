@@ -188,7 +188,26 @@ export interface RedactedDiagnostics {
   /** Names-only reasons from the billing guard or registry. */
   reasons: string[];
   parseNote: string | null;
+  /** How far the program got (013C): times, counts and fixed codes only. */
+  activity: AttemptActivity;
 }
+
+/** Null or empty: not observed. Never holds anything the program wrote. */
+export interface AttemptActivity {
+  processStartedAt: string | null;
+  /** The whole question was handed over and standard input was closed. */
+  inputClosedAt: string | null;
+  firstOutputAt: string | null;
+  lastOutputAt: string | null;
+  /** Lines per recognized type (output-signs.ts). */
+  events: Record<string, number>;
+  terminalEventSeen: boolean;
+  /** Fixed codes for what standard error is about. */
+  errorSigns: string[];
+}
+
+/** Real steps of one attempt, reported as they happen (013C). None of them says that a model is working. */
+export type AttemptStage = 'preparing' | 'starting' | 'waiting' | 'ending';
 
 export interface AttemptResult {
   /** null when the launch was refused before a reservation was made. */
