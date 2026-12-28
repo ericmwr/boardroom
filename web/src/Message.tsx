@@ -5,7 +5,7 @@ import { receives, SynthesisNote } from './Council.tsx';
 import { AttemptDetails, liveEndTitle, STAGES, stageText } from './Live.tsx';
 import { CopyButton, Markdown } from './Markdown.tsx';
 import { Alert, ProviderMark } from './icons.tsx';
-import { clock, OUTCOME_LABEL, PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, initials, plural, time } from './format.ts';
+import { clock, ROLE_LONG, OUTCOME_LABEL, PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, initials, plural, time } from './format.ts';
 
 const LONG_CHARS = 1400;
 const LONG_LINES = 22;
@@ -163,13 +163,22 @@ export function RunStatusBanner({ run, onReview }: { run: ApiRun; onReview: (id:
           <strong>Paused before turn {run.nextTurn}.</strong> {run.statusReason === null ? '' : `${run.statusReason.replace(/\.$/, '')}.`} {council ? `Nothing is on its way. Resume checks ${PROVIDER_FULL[run.plan[run.nextTurn - 1]!.speaker]} again and shows you the text of turn ${run.nextTurn}; or Stop.` : `Resume to continue (${plural(run.attemptsRemaining, 'attempt')} left), or Stop.`}
         </div>
       );
-    case 'incomplete':
+    case 'incomplete': {
+      const last = run.attempts.at(-1);
+      if (council && last !== undefined && last.outcome !== 'reply') {
+        return (
+          <div className="run-end run-end-bad" role="status">
+            <span><strong>Incomplete: no final synthesis.</strong> Turn {last.turn} ({PROVIDER_FULL[last.speaker]}, {ROLE_LONG[last.role].toLowerCase()}) gave no usable answer: {liveEndTitle(last.outcome, last.speaker).toLowerCase()} The earlier answers are kept and can be copied. Nothing was tried again and no later turn was sent. {used}.</span>
+          </div>
+        );
+      }
       return (
         <div className="run-end run-end-bad" role="status">
           <strong>Incomplete: no final verdict.</strong> {run.statusReason ?? ''}
           {run.missingTurns.length > 0 && <> Missing turn{run.missingTurns.length === 1 ? '' : 's'}: {run.missingTurns.join(', ')}.</>} {used}.
         </div>
       );
+    }
     case 'cancelled':
       return <div className="run-end run-end-bad" role="status"><strong>Stopped.</strong> {run.statusReason ?? ''} {run.missingTurns.length > 0 ? 'No final verdict.' : ''} {used}.</div>;
     case 'interrupted':

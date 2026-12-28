@@ -53,7 +53,7 @@ export function CouncilPanel({ council, live, run, busy, runActive, onCheckAll }
       {council.configured && <Launches council={council} />}
       {run?.working != null && <p className="muted small">Working time {clock(run.working.usedMs / 1000)} of at most {clock(run.working.limitMs / 1000)}. Your reading time does not count.</p>}
       {council.decisions.length > 0 && (
-        <details className="live-checks">
+        <details className="council-checks">
           <summary>{recorded} of {council.decisions.length} decisions recorded</summary>
           <ul>
             {council.decisions.map((d) => (
@@ -148,7 +148,7 @@ export function ApprovalCard({ run, live, a }: { run: ApiRun; live: ApiAppState[
   return (
     <section className={`approval by-${provider}`} id={`approval-${p.id}`} aria-label={`Your approval for turn ${p.turn}`}>
       <h3><span className={`name-${provider}`}>Turn {p.turn} · {name} · {ROLE_LONG[p.role]}</span></h3>
-      <p><strong>Send this to {to.company}?</strong> Nothing has been sent for this turn yet. {sources.length > 0 && <>It would give {to.company} text written with {sources.join(' and ')}.</>}</p>
+      <p><strong>Send this to {to.company}?</strong> Nothing has been sent for this turn yet. {sources.length > 0 && <>It would give {to.company} answers written by {sources.join(' and ')} programs.</>}</p>
       <h4 className="pv-h">Earlier answers inside this text ({p.shares.length})</h4>
       {p.shares.length === 0 ? <div className="muted small">None. {name} receives only your question.</div> : p.shares.map((x) => (
         <details key={x.turn} className="shared-answer">

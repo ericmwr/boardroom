@@ -127,7 +127,7 @@ code, pre { font-family: var(--mono); }
 .st-reconnecting { color: var(--muted); }
 
 .transcript-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.transcript { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.transcript { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 .transcript-inner { max-width: 880px; margin: 0 auto; padding: 18px 40px 30px; }
 .empty { padding: 60px 8px; color: var(--text-2); max-width: 560px; }
 .empty h2 { color: var(--text); margin: 0 0 8px; font-size: 21px; }
@@ -244,7 +244,7 @@ code, pre { font-family: var(--mono); }
 .composer-foot .reserved { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; opacity: .75; }
 
 /* ------------------------------------------------------------ inspector */
-.inspector { background: var(--bg-side); border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 22px 24px; min-height: 0; }
+.inspector { position: relative; background: var(--bg-side); border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 22px 24px; min-height: 0; }
 .inspector.is-collapsed { padding: 18px 8px; display: flex; flex-direction: column; align-items: center; gap: 14px; overflow: visible; }
 .is-narrow .inspector:not(.is-collapsed) { position: fixed; inset: 0 0 0 auto; width: min(360px, 90vw); z-index: 40; box-shadow: 0 0 40px rgba(0,0,0,.5); }
 .rail-status { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
@@ -366,9 +366,9 @@ code, pre { font-family: var(--mono); }
 .live-state { display: inline-block; font-weight: 600; color: var(--text-2); margin-bottom: 4px; }
 .live-state.is-ready { color: var(--codex); }
 .live-section p { margin: 4px 0 8px; }
-.live-checks { margin: 6px 0 10px; font-size: 13.5px; }
-.live-checks summary { cursor: pointer; color: var(--gold); }
-.live-checks ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.live-checks, .council-checks { margin: 6px 0 10px; font-size: 13.5px; }
+.live-checks summary, .council-checks summary { cursor: pointer; color: var(--gold); }
+.live-checks ul, .council-checks ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .lc { display: grid; grid-template-columns: 18px 1fr; gap: 8px; line-height: 1.4; }
 .lc-dot { width: 15px; height: 15px; margin-top: 2px; border-radius: 50%; border: 1.5px solid #5d5446; display: grid; place-items: center; }
 .lc-dot svg { width: 10px; height: 10px; }

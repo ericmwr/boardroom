@@ -93,7 +93,11 @@ export function Transcript(p: Props) {
     toBottom(false);
   }, [p.view.channel.id]);
   const waiting = p.view.runs.find((r) => r.approval !== null)?.approval?.id ?? null;
+  const before = useRef<string | null>(null);
   useEffect(() => {
+    // Whoever has just decided about a text wants to see what happens next.
+    if (before.current !== null && waiting === null) atBottom.current = true;
+    before.current = waiting;
     if (!atBottom.current) return setShowJump(true);
     // A text that waits for approval is read from its beginning.
     const card = waiting === null ? null : document.getElementById(`approval-${waiting}`);

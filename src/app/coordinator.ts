@@ -453,7 +453,7 @@ export class Coordinator {
     for (const p of PROVIDERS) {
       const needed = turnsLeft(p, from);
       const left = this.live[p]!.remaining();
-      if (left !== null && left < needed) out.push({ code: 'live_budget', message: `${PROVIDER_LABELS[p]} has ${left} authorized launch(es) left, but this Council still needs ${needed}. No launch is started that the Council cannot finish.` });
+      if (left !== null && left < needed) out.push({ code: 'live_budget', message: `${PROVIDER_LABELS[p]} has ${left} authorized ${left === 1 ? 'launch' : 'launches'} left, but this Council still needs ${needed}. No launch is started that the Council cannot finish.` });
       const b = stage === 'start' ? this.live[p]!.blocker() : null;
       if (b !== null) out.push({ code: b.code, message: `${PROVIDER_LABELS[p]}: ${b.message}` });
       else if (stage !== 'early' && needed > 0 && left === null) out.push({ code: 'live_not_ready', message: `${PROVIDER_LABELS[p]}: the launches used so far are not known yet. Check readiness first.` });
