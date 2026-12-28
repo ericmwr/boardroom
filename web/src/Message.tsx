@@ -1,10 +1,11 @@
 /** Transcript entries: messages, failed attempts and run status (Assignment 007A). */
 import { useEffect, useState } from 'react';
-import type { ApiAttempt, ApiMessage, ApiProviderId, ApiRun } from '../../src/server/api-types.ts';
+import type { ApiAttempt, ApiMessage, ApiProviderId, ApiRun, ApiSynthesis } from '../../src/server/api-types.ts';
+import { receives, SynthesisNote } from './Council.tsx';
 import { AttemptDetails, liveEndTitle, STAGES, stageText } from './Live.tsx';
-import { Markdown } from './Markdown.tsx';
+import { CopyButton, Markdown } from './Markdown.tsx';
 import { Alert, ProviderMark } from './icons.tsx';
-import { OUTCOME_LABEL, PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, initials, plural, time } from './format.ts';
+import { clock, ROLE_LONG, OUTCOME_LABEL, PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, initials, plural, time } from './format.ts';
 
 const LONG_CHARS = 1400;
 const LONG_LINES = 22;
@@ -14,10 +15,10 @@ export function Avatar({ provider, userName }: { provider: ApiProviderId | null;
   return <div className={`avatar avatar-${provider}`} aria-hidden="true"><ProviderMark provider={provider} /></div>;
 }
 
-function Body({ text }: { text: string }) {
+function Body({ text, full }: { text: string; full?: boolean }) {
   const lines = text.split('\n').length;
   const long = text.length > LONG_CHARS || lines > LONG_LINES;
-  const [open, setOpen] = useState(!long);
+  const [open, setOpen] = useState(full === true || !long);
   return (
     <>
       <div className={`msg-text ${long && !open ? 'is-clamped' : ''}`}>
@@ -37,6 +38,9 @@ export function MessageCard(props: {
   userName: string;
   attempt?: ApiAttempt;
   summary?: boolean;
+  synthesis?: ApiSynthesis | null;
+  /** Council turns: the earlier turns this one was given. */
+  sees?: readonly number[];
   selected: boolean;
   canSelect: boolean;
   onToggleSelect: (id: string) => void;
@@ -60,7 +64,10 @@ export function MessageCard(props: {
             <span>Context</span>
           </label>
         </header>
-        <Body text={m.text} />
+        {props.sees !== undefined && <div className="msg-received">Received {receives(props.sees)}</div>}
+        <Body text={m.text} full={props.summary === true} />
+        {props.synthesis != null && <SynthesisNote synthesis={props.synthesis} />}
+        {m.provider !== null && <div className="msg-tools"><CopyButton text={m.text} label={props.summary === true ? 'Copy synthesis' : 'Copy'} what={props.summary === true ? 'Copy synthesis' : `Copy the reply by ${name}`} /></div>}
       </div>
     </article>
   );
@@ -92,7 +99,6 @@ function useElapsed(from: string): number {
   }, []);
   return Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
 }
-const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 function LiveProgress({ attempt, timeoutMs }: { attempt: ApiAttempt; timeoutMs: number }) {
   const current = attempt.stages.at(-1) ?? null;
@@ -136,7 +142,8 @@ export function Thinking({ attempt, paused, live, timeoutMs }: { attempt: ApiAtt
 
 export function RunStatusBanner({ run, onReview }: { run: ApiRun; onReview: (id: string) => void }) {
   const used = `${run.attemptsUsed} of ${run.attemptLimit} attempts used`;
-  if (run.execution === 'live' && (run.status === 'incomplete' || run.status === 'cancelled')) {
+  const council = run.execution === 'live' && run.mode === 'council';
+  if (run.execution === 'live' && !council && (run.status === 'incomplete' || run.status === 'cancelled')) {
     const last = run.attempts.at(-1);
     const who = last?.speaker ?? 'claude';
     return (
@@ -153,16 +160,25 @@ export function RunStatusBanner({ run, onReview }: { run: ApiRun; onReview: (id:
     case 'paused':
       return (
         <div className="run-end run-end-paused" role="status">
-          <strong>Paused before turn {run.nextTurn}.</strong> {run.statusReason ?? ''} Resume to continue ({plural(run.attemptsRemaining, 'attempt')} left), or Stop.
+          <strong>Paused before turn {run.nextTurn}.</strong> {run.statusReason === null ? '' : `${run.statusReason.replace(/\.$/, '')}.`} {council ? `Nothing is on its way. Resume checks ${PROVIDER_FULL[run.plan[run.nextTurn - 1]!.speaker]} again and shows you the text of turn ${run.nextTurn}; or Stop.` : `Resume to continue (${plural(run.attemptsRemaining, 'attempt')} left), or Stop.`}
         </div>
       );
-    case 'incomplete':
+    case 'incomplete': {
+      const last = run.attempts.at(-1);
+      if (council && last !== undefined && last.outcome !== 'reply') {
+        return (
+          <div className="run-end run-end-bad" role="status">
+            <span><strong>Incomplete: no final synthesis.</strong> Turn {last.turn} ({PROVIDER_FULL[last.speaker]}, {ROLE_LONG[last.role].toLowerCase()}) gave no usable answer: {liveEndTitle(last.outcome, last.speaker).toLowerCase()} The earlier answers are kept and can be copied. Nothing was tried again and no later turn was sent. {used}.</span>
+          </div>
+        );
+      }
       return (
         <div className="run-end run-end-bad" role="status">
           <strong>Incomplete: no final verdict.</strong> {run.statusReason ?? ''}
           {run.missingTurns.length > 0 && <> Missing turn{run.missingTurns.length === 1 ? '' : 's'}: {run.missingTurns.join(', ')}.</>} {used}.
         </div>
       );
+    }
     case 'cancelled':
       return <div className="run-end run-end-bad" role="status"><strong>Stopped.</strong> {run.statusReason ?? ''} {run.missingTurns.length > 0 ? 'No final verdict.' : ''} {used}.</div>;
     case 'interrupted':

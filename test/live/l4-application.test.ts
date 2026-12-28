@@ -8,13 +8,13 @@ import type { ApiAppState, ApiChannelView } from '../../src/server/api-types.ts'
 import { channel, cmd, get, post, raw, rid, startApp, stream } from '../web/helpers.ts';
 import { appOn, askLive, liveWorld, service, SKIP, startLive } from './support.ts';
 
-test('LV-30 live is one Ask to one provider only, never a Council, an unknown provider or shared history', { skip: SKIP }, async () => {
+test('LV-30 live is one Ask to one provider, never an unapproved Council, an unknown provider or shared history', { skip: SKIP }, async () => {
   const w = await liveWorld('shape');
   const b = appOn(w);
   await b.live.claude.check();
   const code = (r: ReturnType<typeof startLive>): string | undefined => (r.ok ? 'ok' : r.code);
   const council = b.coord.execute({ kind: 'start-run', actor: 'human', requestId: rid(), channelId: b.channelId, mode: 'council', question: 'q', contextMessageIds: [], execution: 'live', confirmedInputSha256: '0'.repeat(64) });
-  assert.equal(code(council), 'live_not_supported');
+  assert.equal(code(council), 'live_council_not_authorized');
   for (const provider of ['codex', 'grok']) assert.equal(code(startLive(b, 'q', { provider })), 'live_not_ready', 'known, but nothing is authorized for it');
   const note = b.coord.execute({ kind: 'post-message', actor: 'human', requestId: rid(), channelId: b.channelId, text: 'earlier' });
   assert.ok(note.ok);

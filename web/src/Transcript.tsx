@@ -2,9 +2,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ApiChannelView, ApiMessage, ApiRun, ApiTurnRole } from '../../src/server/api-types.ts';
 import { ArrowDown } from './icons.tsx';
+import { type ApprovalActions, ApprovalCard } from './Council.tsx';
 import type { LiveStates } from './Live.tsx';
 import { FailedAttempt, MessageCard, RunStatusBanner, Thinking } from './Message.tsx';
-import { PROVIDER_FULL } from './format.ts';
+import { PROVIDER_FULL, ROLE_LONG } from './format.ts';
 
 const SECTION: Record<ApiTurnRole, string> = { ask: 'Answer', independent: 'Independent answers', critique: 'Critique', rebuttal: 'Rebuttal', summary: 'Final synthesis' };
 
@@ -18,6 +19,7 @@ interface Props {
   onReview: (runId: string) => void;
   scrollToRun: { runId: string; nonce: number } | null;
   live: LiveStates;
+  approval: ApprovalActions;
 }
 
 function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>; p: Props }) {
@@ -43,7 +45,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
           <Fragment key={a.id}>
             {showDivider && <div className="section-divider"><span>{SECTION[a.role]}</span></div>}
             {a.eligible && msg !== undefined ? (
-              <MessageCard message={msg} attempt={a} summary={a.role === 'summary'} userName={p.userName} {...pick(msg)} />
+              <MessageCard message={msg} attempt={a} summary={a.role === 'summary'} synthesis={a.role === 'summary' ? run.synthesis : null} sees={run.mode === 'council' ? run.plan[a.turn - 1]!.sees : undefined} userName={p.userName} {...pick(msg)} />
             ) : a.status === 'dispatched' ? (
               activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking attempt={a} paused={run.pauseRequested} live={run.execution === 'live'} timeoutMs={p.live[a.speaker].providerTimeoutMs} /> : null
             ) : (
@@ -52,7 +54,11 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
           </Fragment>
         );
       })}
-      {run.status === 'running' && dispatched === undefined && !run.pauseRequested && run.nextTurn <= run.totalTurns && (
+      {run.phase === 'approval' && run.approval !== null && <ApprovalCard key={run.approval.id} run={run} live={p.live} a={p.approval} />}
+      {run.phase === 'checking' && !run.pauseRequested && run.nextTurn <= run.totalTurns && (
+        <div className="run-end muted" role="status">Checking {PROVIDER_FULL[run.plan[run.nextTurn - 1]!.speaker]} before turn {run.nextTurn} ({ROLE_LONG[run.plan[run.nextTurn - 1]!.role].toLowerCase()}). Nothing is sent before you approve it.</div>
+      )}
+      {run.phase === null && run.status === 'running' && dispatched === undefined && !run.pauseRequested && run.nextTurn <= run.totalTurns && (
         <div className="run-end muted">Preparing turn {run.nextTurn}…</div>
       )}
       <RunStatusBanner run={run} onReview={p.onReview} />
@@ -66,7 +72,7 @@ export function Transcript(p: Props) {
   const [showJump, setShowJump] = useState(false);
   const byId = new Map(p.view.messages.map((m) => [m.id, m]));
   const runs = new Map(p.view.runs.map((r) => [r.id, r]));
-  const signature = `${p.view.channel.id}:${p.view.messages.length}:${p.view.runs.map((r) => `${r.status}${r.attempts.length}${r.pauseRequested ? 'p' : ''}`).join(',')}`;
+  const signature = `${p.view.channel.id}:${p.view.messages.length}:${p.view.runs.map((r) => `${r.status}${r.attempts.length}${r.pauseRequested ? 'p' : ''}${r.phase ?? ''}`).join(',')}`;
 
   const onScroll = (): void => {
     const el = box.current;
@@ -86,10 +92,18 @@ export function Transcript(p: Props) {
     atBottom.current = true;
     toBottom(false);
   }, [p.view.channel.id]);
+  const waiting = p.view.runs.find((r) => r.approval !== null)?.approval?.id ?? null;
+  const before = useRef<string | null>(null);
   useEffect(() => {
-    if (atBottom.current) toBottom(false);
-    else setShowJump(true);
-  }, [signature]);
+    // Whoever has just decided about a text wants to see what happens next.
+    if (before.current !== null && waiting === null) atBottom.current = true;
+    before.current = waiting;
+    if (!atBottom.current) return setShowJump(true);
+    // A text that waits for approval is read from its beginning.
+    const card = waiting === null ? null : document.getElementById(`approval-${waiting}`);
+    if (card === null) toBottom(false);
+    else card.scrollIntoView({ block: 'start' });
+  }, [signature, waiting]);
   useEffect(() => {
     if (p.scrollToRun === null) return;
     const el = document.getElementById(`run-${p.scrollToRun.runId}`);

@@ -27,6 +27,7 @@ import { createWindowsProbe, type MetadataProbe, NULL_PROBE } from '../readiness
 import type { ApprovedExecutableIdentity } from '../readiness/types.ts';
 import type { LockProvider } from '../workroot/writer-lock.ts';
 import { AttemptJournal } from './attempt-journal.ts';
+import { COUNCIL_AUTHORIZATION, type CouncilAuthorization } from './council-policy.ts';
 import { homeConfigProblem, type HomeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
 import type { LiveAuthorization, LivePolicy } from './policy.ts';
 import { type LiveProfile, PROFILES } from './profile.ts';
@@ -87,6 +88,8 @@ export interface LiveHooks {
   authorization?: LiveAuthorization;
   codexAuthorization?: LiveAuthorization;
   grokAuthorization?: LiveAuthorization;
+  /** Replaces COUNCIL_AUTHORIZATION (014A). */
+  councilAuthorization?: CouncilAuthorization;
   /** Replaces REVIEWED_PROGRAM_PARTS. */
   programParts?: Readonly<Record<string, ReviewedParts>>;
   approvedIdentities?: readonly ApprovedExecutableIdentity[];
@@ -232,6 +235,17 @@ export class LiveGate {
     const facts = this.#facts as LaunchFacts | null;
     if (facts !== null && s.ready) return { ok: true, facts };
     return { ok: false, note: this.blocker()?.message ?? 'The live checks did not pass.' };
+  }
+
+  /** Eric's decisions on a live Council (014A). */
+  get councilAuthorization(): CouncilAuthorization {
+    return this.hooks.councilAuthorization ?? COUNCIL_AUTHORIZATION;
+  }
+
+  /** Authorized launches that are left, or null until the attempt record has been read. */
+  remaining(): number | null {
+    const used = this.#used();
+    return used === null ? null : Math.max(0, this.#auth.callBudget - used);
   }
 
   /** The approved model, or null; for display. */

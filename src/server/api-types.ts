@@ -85,7 +85,31 @@ export interface ApiLive {
   sharedHistoryAllowed: boolean;
 }
 
+/** The live Council (014A). Reading it is passive. Launches are each provider's own lifetime budget. */
+export interface ApiCouncil {
+  configured: boolean;
+  /** True when a live Council could start now. */
+  available: boolean;
+  /** Why it cannot, most important first. */
+  reasons: string[];
+  /** Eric's recorded decisions. */
+  decisions: { id: string; label: string; question: string; recorded: boolean }[];
+  providers: {
+    provider: ApiProviderId;
+    authorized: number;
+    /** Null until the attempt record has been read. */
+    used: number | null;
+    remaining: number | null;
+    /** Launches one complete Council needs. */
+    needed: number;
+    /** Of the remaining ones, held for turns the active Council has not sent yet. */
+    reserved: number;
+    ready: boolean;
+  }[];
+}
+
 export interface ApiAppState {
+  council: ApiCouncil;
   live: Record<ApiLiveProvider, ApiLive>;
   instanceId: string;
   channels: ApiChannelSummary[];
@@ -168,6 +192,25 @@ export interface ApiPlannedTurn {
   state: ApiTurnState;
 }
 
+/** The exact text of one live Council turn that waits for Eric's decision (014A). */
+export interface ApiApproval {
+  id: string;
+  turn: number;
+  speaker: ApiProviderId;
+  role: ApiTurnRole;
+  text: string;
+  sha256: string;
+  expiresAt: string;
+  /** The earlier answers inside that text. */
+  shares: { turn: number; speaker: ApiProviderId; role: ApiTurnRole; text: string }[];
+}
+
+/** What the final synthesis says about itself; Boardroom judges nothing (014A). */
+export interface ApiSynthesis {
+  disagreement: 'yes' | 'none-reported' | 'not-stated';
+  missingSections: string[];
+}
+
 export interface ApiRun {
   id: string;
   channelId: string;
@@ -190,6 +233,12 @@ export interface ApiRun {
   reviewedAt: string | null;
   plan: ApiPlannedTurn[];
   attempts: ApiAttempt[];
+  /** A running live Council only: checking the next speaker, waiting for Eric, or a turn is on its way. */
+  phase: 'checking' | 'approval' | 'sending' | null;
+  approval: ApiApproval | null;
+  /** A live Council only: working time of its launches; waiting for Eric does not count. */
+  working: { usedMs: number; limitMs: number } | null;
+  synthesis: ApiSynthesis | null;
   context: { position: number; messageId: string; authorKind: 'human' | 'agent'; provider: ApiProviderId | null; text: string }[];
   missingTurns: number[];
 }

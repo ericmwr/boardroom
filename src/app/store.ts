@@ -29,6 +29,11 @@ export interface AttemptRow {
   reported_model: string | null; eligible: number; ineligible_reason: string | null; integrity_json: string | null;
   adapter_settled: number; late_result_at: string | null; dispatched_at: string; deadline_at: string; settled_at: string | null;
 }
+/** One exact text of one live Council turn, waiting for or bound to Eric's decision (014A). */
+export interface ApprovalRow {
+  id: string; run_id: string; turn: number; speaker: ProviderId; role: TurnRole; input_text: string; input_sha256: string;
+  state: 'open' | 'used' | 'void'; created_at: string; expires_at: string; decided_at: string | null; void_reason: string | null; attempt_id: string | null;
+}
 export interface ContextRow { run_id: string; position: number; message_id: string; author_kind: 'human' | 'agent'; provider: ProviderId | null; text: string }
 export interface EventRow { run_id: string; seq: number; at: string; type: string; data: string }
 
@@ -97,6 +102,19 @@ export const store = {
   attempt: (db: Db, id: string) => one<AttemptRow>(db, 'SELECT * FROM attempts WHERE id = ?', id),
   attempts: (db: Db, runId: string) => all<AttemptRow>(db, 'SELECT * FROM attempts WHERE run_id = ? ORDER BY attempt_no', runId),
   dispatchedAttempts: (db: Db) => all<AttemptRow>(db, "SELECT * FROM attempts WHERE status = 'dispatched'"),
+
+  approval: (db: Db, id: string) => one<ApprovalRow>(db, 'SELECT * FROM live_approvals WHERE id = ?', id),
+  openApproval: (db: Db, runId: string) => one<ApprovalRow>(db, "SELECT * FROM live_approvals WHERE run_id = ? AND state = 'open'", runId),
+  insertApproval(db: Db, a: Pick<ApprovalRow, 'id' | 'run_id' | 'turn' | 'speaker' | 'role' | 'input_text' | 'input_sha256' | 'created_at' | 'expires_at'>): void {
+    db.prepare("INSERT INTO live_approvals (id, run_id, turn, speaker, role, input_text, input_sha256, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)")
+      .run(a.id, a.run_id, a.turn, a.speaker, a.role, a.input_text, a.input_sha256, a.created_at, a.expires_at);
+  },
+  /** Withdraws the run's open approval, if any; it can never be used afterwards. Returns it. */
+  voidApproval(db: Db, runId: string, reason: string, now: string): ApprovalRow | undefined {
+    const open = store.openApproval(db, runId);
+    if (open !== undefined) db.prepare("UPDATE live_approvals SET state = 'void', void_reason = ?, decided_at = ? WHERE id = ? AND state = 'open'").run(reason, now, open.id);
+    return open;
+  },
 
   events: (db: Db, runId: string) => all<EventRow>(db, 'SELECT * FROM run_events WHERE run_id = ? ORDER BY seq', runId),
   appendEvent(db: Db, runId: string, type: string, data: Record<string, unknown>, now: string): EventRow {

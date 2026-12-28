@@ -142,7 +142,7 @@ for (const provider of LIVE_PROVIDERS) {
   test(`LV-96 ${provider}: a timeout stays a timeout when its folder also changed; both are recorded, the call counts and nothing is accepted (A-056-03)`, { skip: SKIP }, async () => {
     const w = await liveWorld(`both-${provider}`, THREE);
     w.plan.scenario = 'hang';
-    const b = appOn(w, { ...ALL, policy: { providerTimeoutMs: 1_000 } });
+    const b = appOn(w, { ...ALL, policy: { providerTimeoutMs: 3_000 } }); // long enough to hand over the question on a busy computer
     await b.live[provider].check();
     Object.assign(b.plan, { provider });
     const s = startLive(b, 'q', { provider });
@@ -153,13 +153,13 @@ for (const provider of LIVE_PROVIDERS) {
     const r = outcome(b, s.runId!);
     const reason = String(r.attempt.ineligible_reason);
     assert.deepEqual([r.attempt.outcome, r.attempt.eligible, r.attempt.reply_text, r.run.status, r.replies.length], ['timed_out', 0, null, 'incomplete', 0]);
-    assert.match(reason, /did not finish within 1 seconds and was stopped\. Its provider folder also changed during the attempt: .* No answer was accepted\.$/);
+    assert.match(reason, /did not finish within 3 seconds and was stopped\. Its provider folder also changed during the attempt: .* No answer was accepted\.$/);
     assert.doesNotMatch(reason, /[\\/]|hooks|containment|empty reply/);
     const integrity = JSON.parse(r.attempt.integrity_json!) as Record<string, unknown>;
     assert.deepEqual([integrity.containment, integrity.processTree, integrity.unresolvedWork], ['job-object-contained', 'terminated', false], 'what the launcher proved is kept');
     const e = evidence(b, r.run.id);
     assert.deepEqual([e.primary, e.findings.map((f) => f.code), e.outputBytes, e.endedByItself, e.processesSettled, e.workFolderRemoved], ['timeout-without-any-output', ['home-configuration-added'], 0, false, true, true]);
-    assert.ok(e.questionHandedOverMs !== null && e.endedMs! >= 900, 'the question was handed over and the input closed');
+    assert.ok(e.questionHandedOverMs !== null && e.endedMs! >= 2_900, 'the question was handed over and the input closed');
     assert.equal(b.live[provider].view().callsUsed, 1);
     await b.live[provider].check();
     assert.equal(b.live[provider].view().ready, false, 'the change still blocks the next question');

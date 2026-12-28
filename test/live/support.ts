@@ -200,7 +200,7 @@ export function appOn(w: LiveWorld, o: Parameters<typeof service>[2] & { dbFile?
   const db = openDatabase(o.dbFile ?? ':memory:');
   const live = service(w, db, o);
   const errors: unknown[] = [];
-  const coord = new Coordinator({ db, adapters: simulatedAdapters(newSimulationControl({ delayMs: 0 })), turnDeadlineMs: 2000, live: live.options, ...(o.maxInputChars !== undefined ? { maxInputChars: o.maxInputChars } : {}), onBackgroundError: (e) => void errors.push(e) });
+  const coord = new Coordinator({ db, adapters: simulatedAdapters(newSimulationControl({ delayMs: 0 })), turnDeadlineMs: 2000, live: live.options, liveCouncil: live.council, ...(o.maxInputChars !== undefined ? { maxInputChars: o.maxInputChars } : {}), onBackgroundError: (e) => void errors.push(e) });
   const channelId = o.channelId ?? (coord.execute({ kind: 'create-channel', actor: 'human', name: 'Main' }) as { channelId: string }).channelId;
   return {
     db, live, coord, plan: w.plan, channelId, errors,

@@ -108,9 +108,9 @@ test('E2E-02 Council with context preview, live timeline, sections and final syn
   const app = await startApp({ staticDir: DIST, delayMs: 150 });
   try {
     const { page, ctx } = await open(app);
-    await createChannel(page, 'Ideal Painting');
+    await createChannel(page, 'Quillbrook Painting');
     await createChannel(page, 'General');
-    await page.getByRole('button', { name: 'Ideal Painting', exact: true }).click();
+    await page.getByRole('button', { name: 'Quillbrook Painting', exact: true }).click();
     const box = page.getByLabel('Your question or message');
     await box.fill('We are a 3-painter company, booked 9 weeks out.');
     await page.getByRole('button', { name: 'Post note' }).click();
@@ -135,7 +135,7 @@ test('E2E-02 Council with context preview, live timeline, sections and final syn
     // A second tab opened before the start follows the run live.
     const tab2 = await ctx.newPage();
     await tab2.goto('/');
-    await tab2.getByRole('button', { name: 'Ideal Painting', exact: true }).click();
+    await tab2.getByRole('button', { name: 'Quillbrook Painting', exact: true }).click();
     await page.getByRole('button', { name: 'Start Council' }).click();
     await page.locator('.tl-active').waitFor();
     await tab2.locator('.tl-active').waitFor();

@@ -283,4 +283,69 @@ WHEN NEW.execution = 'live' AND NOT (NEW.mode = 'ask' AND NEW.ask_provider IN ('
 BEGIN SELECT RAISE(ABORT, 'a live run is one Ask to Claude, Codex or Grok with one attempt'); END;
 `,
   },
+  {
+    // Assignment 014A: a live run may also be the fixed six-turn Council, and each of its turns needs Eric's own approval.
+    // Purely additive: no table is rebuilt and no existing row changes.
+    version: 6,
+    name: 'live-council',
+    sql: `
+DROP TRIGGER runs_live_shape;
+CREATE TRIGGER runs_live_shape BEFORE INSERT ON runs
+WHEN NEW.execution = 'live' AND NOT (
+  (NEW.mode = 'ask' AND NEW.ask_provider IN ('claude', 'codex', 'grok') AND NEW.attempt_limit = 1) OR
+  (NEW.mode = 'council' AND NEW.ask_provider IS NULL AND NEW.attempt_limit = 6))
+BEGIN SELECT RAISE(ABORT, 'a live run is one Ask to Claude, Codex or Grok with one attempt, or one Council with six'); END;
+
+-- One row per exact text shown to Eric for one turn. "used" means Eric approved it and its one attempt was recorded.
+CREATE TABLE live_approvals (
+  id            TEXT PRIMARY KEY,
+  run_id        TEXT NOT NULL REFERENCES runs(id),
+  turn          INTEGER NOT NULL,
+  speaker       TEXT NOT NULL,
+  role          TEXT NOT NULL,
+  input_text    TEXT NOT NULL,
+  input_sha256  TEXT NOT NULL CHECK (length(input_sha256) = 64),
+  state         TEXT NOT NULL CHECK (state IN ('open', 'used', 'void')),
+  created_at    TEXT NOT NULL,
+  expires_at    TEXT NOT NULL,
+  decided_at    TEXT,
+  void_reason   TEXT,
+  attempt_id    TEXT UNIQUE,
+  CHECK ((state = 'open' AND decided_at IS NULL AND attempt_id IS NULL AND void_reason IS NULL) OR
+         (state = 'used' AND decided_at IS NOT NULL AND attempt_id IS NOT NULL AND void_reason IS NULL) OR
+         (state = 'void' AND decided_at IS NOT NULL AND attempt_id IS NULL AND void_reason IS NOT NULL))
+);
+CREATE UNIQUE INDEX live_approvals_one_open ON live_approvals (run_id) WHERE state = 'open';
+CREATE UNIQUE INDEX live_approvals_once_per_turn ON live_approvals (run_id, turn) WHERE state = 'used';
+
+CREATE TRIGGER live_approvals_shape BEFORE INSERT ON live_approvals
+WHEN NEW.state <> 'open' OR NOT (${COUNCIL_ORDER_CHECK})
+  OR NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = NEW.run_id AND r.execution = 'live' AND r.mode = 'council' AND r.status = 'running' AND r.next_turn = NEW.turn)
+BEGIN SELECT RAISE(ABORT, 'an approval is asked only for the next turn of a running live Council'); END;
+
+CREATE TRIGGER live_approvals_immutable
+BEFORE UPDATE OF id, run_id, turn, speaker, role, input_text, input_sha256, created_at, expires_at ON live_approvals
+BEGIN SELECT RAISE(ABORT, 'what an approval covers is immutable'); END;
+
+CREATE TRIGGER live_approvals_final BEFORE UPDATE ON live_approvals
+WHEN OLD.state <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a decided approval is final'); END;
+
+CREATE TRIGGER live_approvals_delete_guard BEFORE DELETE ON live_approvals
+WHEN NOT EXISTS (SELECT 1 FROM channel_deletions d JOIN runs r ON r.channel_id = d.channel_id WHERE r.id = OLD.run_id)
+BEGIN SELECT RAISE(ABORT, 'approvals are removed only with their channel'); END;
+
+-- No turn of a live Council can be recorded, and so none can be sent, without its own approval of exactly this text.
+CREATE TRIGGER attempts_live_council_approved BEFORE INSERT ON attempts
+WHEN (SELECT execution = 'live' AND mode = 'council' FROM runs WHERE id = NEW.run_id) AND NOT EXISTS (
+  SELECT 1 FROM live_approvals a JOIN runs r ON r.id = a.run_id
+  WHERE a.attempt_id = NEW.id AND a.state = 'used' AND a.run_id = NEW.run_id AND a.turn = NEW.turn AND r.next_turn = NEW.turn
+    AND a.speaker = NEW.speaker AND a.role = NEW.role AND a.input_sha256 = NEW.input_sha256)
+BEGIN SELECT RAISE(ABORT, 'a live Council turn needs the approval of its exact text'); END;
+
+CREATE TRIGGER run_context_not_for_live_council BEFORE INSERT ON run_context
+WHEN (SELECT execution = 'live' AND mode = 'council' FROM runs WHERE id = NEW.run_id)
+BEGIN SELECT RAISE(ABORT, 'a live Council shares no earlier messages'); END;
+`,
+  },
 ];

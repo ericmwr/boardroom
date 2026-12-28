@@ -14,6 +14,8 @@ export interface ComposerDraft {
 
 interface Props {
   live: LiveStates;
+  /** Every decision for a live Council is recorded (014A). */
+  councilOn: boolean;
   /** Switches to live mode with the provider that fits; the caller decides which. */
   onLive: () => void;
   draft: ComposerDraft;
@@ -63,7 +65,7 @@ export function Composer(p: Props) {
     }
   };
 
-  const budget = isLive ? `Live · Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt` : draft.mode === 'council' ? 'Council · 6 turns · at most 6 attempts' : `Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt`;
+  const budget = isLive && draft.mode === 'council' ? 'Live · Council · you approve each of 6 turns' : isLive ? `Live · Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt` : draft.mode === 'council' ? 'Council · 6 turns · at most 6 attempts' : `Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt`;
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); if (canStart) p.onStart(); }} aria-label="Message composer">
       {p.startBlocked !== null && (
@@ -86,7 +88,7 @@ export function Composer(p: Props) {
           <ExecutionSwitch value={draft.execution} live={p.live} onChange={(execution) => (execution === 'live' ? p.onLive() : p.onDraft({ ...draft, execution }))} />
           <div className="seg" role="radiogroup" aria-label="Discussion mode">
             {(['ask', 'council'] as const).map((m) => (
-              <button key={m} type="button" role="radio" aria-checked={draft.mode === m} disabled={isLive && m === 'council'} title={isLive && m === 'council' ? 'Council is not available in live mode' : undefined} className={`seg-btn ${draft.mode === m ? 'is-on' : ''}`} onClick={() => p.onDraft({ ...draft, mode: m })}>
+              <button key={m} type="button" role="radio" aria-checked={draft.mode === m} disabled={isLive && m === 'council' && !p.councilOn} title={isLive && m === 'council' && !p.councilOn ? 'Live Council is switched off. The Live Council section in the details says what is missing.' : undefined} className={`seg-btn ${draft.mode === m ? 'is-on' : ''}`} onClick={() => p.onDraft({ ...draft, mode: m })}>
                 <span className="radio-dot" aria-hidden="true" />
                 {m === 'ask' ? 'Ask' : 'Council'}
               </button>
@@ -122,6 +124,7 @@ export function Composer(p: Props) {
       <div className="composer-foot">
         <span className={tooLong ? 'warn' : ''}>{tooLong ? `${(draft.text.length - p.maxChars).toLocaleString()} characters over the limit` : 'Ctrl+Enter to review and start · Ctrl+Shift+Enter to post a note'}</span>
         {p.noteWarning !== null && !empty && <span className="warn">{p.noteWarning}</span>}
+        {isLive && !p.councilOn && <span>Live Council is switched off: your decisions on it are not recorded yet.</span>}
         {providerBlocked && <span className="warn">{provider?.label} is unavailable: {provider?.reason}</span>}
         <span className="reserved" title="Planned for Assignment 007B; not available in this version"><Folder size={14} /> Project context: not available yet</span>
       </div>

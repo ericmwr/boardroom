@@ -14,12 +14,14 @@
  * Boardroom never reads, copies or asks for a credential. Whether the
  * program is signed in is learned only from its own answer.
  */
+import { COUNCIL_PLAN } from '../app/plan.ts';
 import type { AdapterOutcome, AttemptStageName, IntegrityEvidence, InvokeRequest, InvokeResult, ProbeResult, ProviderAdapter } from '../app/providers/contract.ts';
 import { buildChildEnv } from '../m0/child-env.ts';
 import { codexSaysNotSignedIn, grokSaysNotSignedIn } from '../m0/output-parse.ts';
 import { runAttempt } from '../m0/spawn-attempt.ts';
 import type { AttemptResult, Outcome } from '../m0/types.ts';
 import { attemptEvidence, findingsOf } from './attempt-evidence.ts';
+import { councilProblem } from './council-policy.ts';
 import type { ChangeCode, LiveGate } from './gate.ts';
 import type { LiveProvider } from './home-config.ts';
 import type { LiveProfile } from './profile.ts';
@@ -108,9 +110,16 @@ export class LiveAdapter implements ProviderAdapter {
     const none = (outcome: AdapterOutcome, note: string): InvokeResult => ({ ...ids, outcome, integrity: NO_PROCESS, note });
     const { policy, profile } = this.#gate;
     const say = (stage: AttemptStageName): void => q.onStage?.(stage);
-    if (q.mode !== 'ask' || q.turn !== 1 || q.role !== 'ask') return none('unsupported', 'Live mode supports one Ask only.');
+    if (q.mode === 'council') {
+      // Checked here once more: nothing above this line can make an undecided Council run.
+      const undecided = councilProblem(this.#gate.councilAuthorization);
+      if (undecided !== null) return none('unsupported', undecided.message);
+      if (!COUNCIL_PLAN.some((p) => p.turn === q.turn && p.role === q.role && p.speaker === this.id)) return none('unsupported', 'This turn is not in the fixed Council plan.');
+    } else if (q.mode !== 'ask' || q.turn !== 1 || q.role !== 'ask') return none('unsupported', 'Live mode supports one Ask or the fixed Council only.');
     const form = profile.promptProblem(q.prompt);
     if (form !== null) return none('unsupported', `The prepared text does not have the form ${profile.name} needs, so nothing was started. (${form})`);
+    // Each launch is a run of its own in the attempt record: one provider, one attempt, nothing to repeat.
+    const launchRun = q.mode === 'council' ? `${q.runId}-t${q.turn}` : q.runId;
     try {
       say('checking');
       const ready = await this.#gate.launchFacts();
@@ -118,11 +127,11 @@ export class LiveAdapter implements ProviderAdapter {
       if (!ready.ok) return none('unavailable', ready.note);
       const f = ready.facts;
       const args = profile.args(f.model);
-      f.registry.createRun(q.runId, 1, profile.id);
+      f.registry.createRun(launchRun, 1, profile.id);
       const h = this.#gate.hooks;
       const r = await runAttempt(
         {
-          runId: q.runId, turnKey: q.attemptId, provider: profile.id, outputFormat: profile.outputFormat,
+          runId: launchRun, turnKey: q.attemptId, provider: profile.id, outputFormat: profile.outputFormat,
           executable: { name: profile.id, absolutePath: f.executablePath, launcherKind: 'exe', source: 'explicit', isShim: false, otherCandidates: [] },
           args, stdinText: q.prompt,
           env: buildChildEnv({ parentEnv: this.#gate.env, provider: profile.id, providerHome: f.home }),

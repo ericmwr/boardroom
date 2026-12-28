@@ -5,7 +5,7 @@ import { type LiveStates, RECIPIENT } from './Live.tsx';
 import { Alert } from './icons.tsx';
 import { PROVIDER_FULL, PROVIDER_NAME, ROLE_LABEL, plural } from './format.ts';
 
-function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;

@@ -326,7 +326,7 @@ test('LV-83 server: one confirmed Grok question, sent twice, starts once; hostil
   }
 });
 
-test('LV-84 a database from before Grok keeps its live Claude and Codex history unchanged and then accepts a Grok question; Council stays refused by the database', { skip: SKIP }, async () => {
+test('LV-84 a database from before Grok keeps its live Claude and Codex history unchanged and then accepts a Grok question; a live Council with one attempt stays refused by the database', { skip: SKIP }, async () => {
   const w = await liveWorld('gk-migration', THREE);
   const file = path.join(tempDir('live-db'), 'boardroom.sqlite');
   const all = (db: Bench['db'], table: string) => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all();
@@ -338,13 +338,13 @@ test('LV-84 a database from before Grok keeps its live Claude and Codex history 
   const history = ['channels', 'runs', 'attempts', 'messages'].map((t) => all(old.db, t));
   await old.close();
   const back = openDatabase(file);
-  back.exec("DROP TRIGGER runs_live_shape; CREATE TRIGGER runs_live_shape BEFORE INSERT ON runs WHEN NEW.execution = 'live' AND NEW.ask_provider NOT IN ('claude', 'codex') BEGIN SELECT RAISE(ABORT, 'before 013A'); END; DELETE FROM schema_migrations WHERE version = 5");
+  back.exec("DROP TRIGGER runs_live_shape; CREATE TRIGGER runs_live_shape BEFORE INSERT ON runs WHEN NEW.execution = 'live' AND NEW.ask_provider NOT IN ('claude', 'codex') BEGIN SELECT RAISE(ABORT, 'before 013A'); END; DROP TRIGGER attempts_live_council_approved; DROP TRIGGER run_context_not_for_live_council; DROP TABLE live_approvals; DELETE FROM schema_migrations WHERE version >= 5");
   back.close();
 
   const b = appOn(w, { ...ALL, dbFile: file, channelId });
   assert.deepEqual(['channels', 'runs', 'attempts', 'messages'].map((t) => all(b.db, t)), history);
   assert.equal((await askLive(b, undefined, 'grok')).run.status, 'completed');
-  assert.throws(() => b.db.exec("INSERT INTO runs SELECT 'x', 'x', channel_id, 'council', NULL, question_message_id, question, 'completed', NULL, 0, 6, 0, 1, turn_deadline_ms, run_deadline_at, created_at, ended_at, NULL, 'live' FROM runs LIMIT 1"), /one Ask to Claude, Codex or Grok/);
+  assert.throws(() => b.db.exec("INSERT INTO runs SELECT 'x', 'x', channel_id, 'ask', NULL, question_message_id, question, 'completed', NULL, 0, 6, 0, 1, turn_deadline_ms, run_deadline_at, created_at, ended_at, NULL, 'live' FROM runs LIMIT 1"), /one Ask to Claude, Codex or Grok/);
   await b.close();
 });
 
@@ -412,10 +412,10 @@ test('LV-92 with all three providers approved a live Council is still refused be
   const w = await liveWorld('gk-no-council', THREE);
   const b = appOn(w, ALL);
   for (const p of LIVE_PROVIDERS) await b.live[p].check();
-  for (const provider of [null, 'grok']) {
-    const start = { channelId: b.channelId, mode: 'council', provider, question: 'q', contextMessageIds: [], execution: 'live' };
+  for (const over of [{}, { provider: null }, { provider: 'grok' }]) {
+    const start = { channelId: b.channelId, mode: 'council', ...over, question: 'q', contextMessageIds: [], execution: 'live' };
     const preview = b.coord.previewStart(start);
-    assert.equal(preview.ok, false);
+    assert.ok(!preview.ok || preview.blockers.some((x) => x.code === 'live_council_not_authorized'));
     const r = b.coord.execute({ kind: 'start-run', actor: 'human', requestId: rid(), ...start, confirmedInputSha256: '0'.repeat(64) });
     assert.equal(r.ok, false);
   }

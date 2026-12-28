@@ -8,6 +8,7 @@
  * generic, clearly simulated reply derived only from the turn's own input.
  */
 import type { InvokeRequest, ProviderId } from './contract.ts';
+import { councilExampleReply } from './council-example.ts';
 
 export const PAINTING_EXAMPLE = {
   channel: 'painting-business',
@@ -49,6 +50,8 @@ function excerpt(s: string, n = 140): string {
 
 export function fixtureReply(provider: ProviderId, req: InvokeRequest): string {
   const question = req.items.find((i) => i.kind === 'question')?.text ?? '';
+  const example = councilExampleReply(provider, req.role, question);
+  if (example !== undefined) return example;
   if (PAINTING_PATTERN.test(question)) {
     const t = PAINTING[`${provider}:${req.role}`];
     if (t !== undefined) return t;

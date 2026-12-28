@@ -1,0 +1,63 @@
+# ADR-012: Giving answers of one provider to another in a live Council
+
+- **Status:** **Proposed** (Assignment 014A). Nothing below is approved. Until Eric decides, a live Council cannot start
+- **Date:** 2026-12-28
+- **Related:** [ADR-009](ADR-009-live-provider-gate.md), [ADR-010](ADR-010-codex-subscription-use.md),
+  [ADR-011](ADR-011-grok-subscription-use.md), [014A record](../milestones/014A-live-council-record.md)
+
+## The use in question
+
+The owner writes one question. Codex, Claude and Grok answer it one after the other, each through its official program and
+the owner's own plan. From turn 4 on, a provider also receives earlier answers of this same discussion:
+
+| Turn | Receiver | Receives answers written by |
+|---:|---|---|
+| 4 | xAI (Grok), possibly through Cursor's service | OpenAI (Codex), Anthropic (Claude), itself |
+| 5 | Anthropic (Claude) | itself, xAI (whose critique may quote Codex) |
+| 6 | OpenAI (Codex) | all three |
+
+The owner reads and approves the exact text before each launch. Private use, no resale, no training of models.
+ADR-009 to ADR-011 cover single questions only. **They do not cover this.**
+
+## What the providers' pages say (read 2026-12-28; this is not legal advice)
+
+| Kind | OpenAI | Anthropic | xAI |
+|---|---|---|---|
+| **Documented permission** | The user owns the output; [non-interactive use of Codex](https://learn.chatgpt.com/docs/non-interactive-mode) is documented | Outputs are assigned to the user; plan limits assume ordinary individual use of [Claude Code and the Agent SDK](https://code.claude.com/docs/ja/legal-and-compliance) | The user owns the output |
+| **Restriction** | No output for models that compete with OpenAI; no automatic or programmatic extraction of output ([terms](https://www.openai.com/policies/terms-of-use/)) | No competing products or training of models; automated access only where permitted ([terms](https://www.anthropic.com/legal/consumer-terms)) | No output for machine-learning models or for "any products or services that compete with SpaceXSI, whether directly or indirectly"; no unauthorized automated access ([policy](https://spacexsi.com/legal/acceptable-use-policy)) |
+| **Silent about** | Giving output to another provider | Giving output to another provider | Giving output to another provider |
+
+**Ambiguities:** whether a private tool that lets three assistants discuss could be called a competing product; whether a
+local program that starts the official command after a human approval is "automated access"; whether text that contains a
+rival's answer counts as anything special.
+
+**Assumptions, not facts:** that owning an answer includes showing it to another service, and that approving every
+single launch keeps the use ordinary and personal.
+
+**Result:** no page clearly allows this use and none clearly forbids it. That is a risk only the owner can accept. The
+possible consequences are a warning, a limit or the loss of an account. Written answers from the providers' support would
+settle it.
+
+**What the companies may keep:** each receives the question and the answers named above and keeps them under its own terms.
+Depending on the owner's settings, OpenAI and xAI may use them to improve models.
+
+## The six decisions
+
+Each is a value in `src/live/council-policy.ts`: a sentence that names Eric's decision, or `null`. Today all are `null`. While
+one is missing, the browser, the start command, every turn and the adapter refuse. There is no option, variable or button.
+
+| Value | Decision for Eric | Recommendation |
+|---|---|---|
+| `terms` | Accept the open points above for private use | Accept, or ask support first if an account would be hard to lose |
+| `shareWithGrok` | Answers of Codex and Claude go to xAI | Together with `terms` |
+| `shareWithClaude` | Grok's critique goes to Anthropic | Together with `terms` |
+| `shareWithCodex` | All answers of Claude and Grok go to OpenAI | Together with `terms` |
+| `integration` | The live path is accepted: a successful live Grok question on the PC and a reviewed version that contains 013D and 014A | Only after that Grok question |
+| `execution` | Live Councils may run | Last, with the launch budget |
+
+The launch budget is decided separately ([record, section 5](../milestones/014A-live-council-record.md)).
+
+## Consequences
+
+- A Council always needs six approvals by the owner. There is no approval for future turns.
+- If a provider's terms or a message from it say otherwise, set the value back to `null`.

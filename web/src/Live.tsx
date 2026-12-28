@@ -40,7 +40,7 @@ function checkIcon(s: ApiLiveCheck['state']) {
 }
 
 /** One provider's readiness at a time; looking at it starts nothing. */
-export function LivePanel({ states, provider, onProvider, busy, runActive, onCheck }: { states: LiveStates; provider: ApiLiveProvider; onProvider: (p: ApiLiveProvider) => void; busy: boolean; runActive: boolean; onCheck: () => void }) {
+export function LivePanel({ states, provider, onProvider, busy, runActive, councilOn, onCheck }: { states: LiveStates; councilOn: boolean; provider: ApiLiveProvider; onProvider: (p: ApiLiveProvider) => void; busy: boolean; runActive: boolean; onCheck: () => void }) {
   const live: ApiLive = states[provider];
   const name = PROVIDER_NAME[provider];
   const open = live.checks.filter((c) => c.state !== 'ok').length;
@@ -62,7 +62,7 @@ export function LivePanel({ states, provider, onProvider, busy, runActive, onChe
         <>
           <p className="small">
             {live.callsUsed === null ? `${plural(live.callBudget, 'live call')} authorized.` : `${plural(Math.max(0, live.callBudget - live.callsUsed), 'live call')} left of ${live.callBudget}.`}
-            <span className="muted"> Only for {name}. Council stays simulated.</span>
+            <span className="muted"> Only for {name}. {councilOn ? 'A Council needs two.' : 'Council stays simulated.'}</span>
           </p>
           <details className="live-checks">
             <summary>{open === 0 ? `All ${live.checks.length} checks passed` : `${open} of ${live.checks.length} checks open`}</summary>

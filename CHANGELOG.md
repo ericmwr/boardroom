@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 014A: live Council, built and switched off (from `9d3d98d`)
+
+- The six turns of a Council run through the live path: fixed order and context, one launch per turn, no retry, no
+  replacement. A failed turn ends the Council as incomplete and keeps the earlier answers.
+- Eric approves the exact text of every turn; an approval counts once and becomes void on Pause, Stop, restart, a new message or
+  after 30 minutes. New command `approve-turn`; migration 6 adds `live_approvals` and rules in the database.
+- All launches must be available before the start and again before every turn. No budget changed.
+- Six owner decisions in `src/live/council-policy.ts` are empty, so no real Council can start (ADR-012, Proposed).
+- Browser: reasons and launches, review before the start, approval of each turn, synthesis with its statement on disagreement, copy
+  buttons. New role instructions and quoted earlier answers also apply to the simulated Council.
+- LC-01 to LC-24, M1-46, M1-47, E2E-C1 to E2E-C4. Zero provider calls; dependencies and native code unchanged.
+
 ### Assignment 013D: Grok connection and instructions (from `8d0bdf2`)
 
 - Grok's process gets three fixed settings: HTTP/1.1 requested, no shared background service, no account connectors. No

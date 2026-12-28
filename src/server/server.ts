@@ -16,7 +16,7 @@ import { MAX_CONTEXT_MESSAGES, MAX_TEXT_CHARS } from '../app/commands.ts';
 import type { Coordinator, RunEvent } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import { store } from '../app/store.ts';
-import type { ApiAppState, ApiCommandResult, ApiLiveProvider, ApiProvider, ApiSession, ApiStreamEvent } from './api-types.ts';
+import type { ApiAppState, ApiCommandResult, ApiCouncil, ApiLiveProvider, ApiProvider, ApiSession, ApiStreamEvent } from './api-types.ts';
 import { CSRF_HEADER, type LocalSession } from './session.ts';
 import { appState, channelView, runView } from './views.ts';
 
@@ -50,7 +50,7 @@ export interface AppServerOptions {
   /** Built client (web/dist). Null or missing: a page explains how to build it. */
   staticDir: string | null;
   /** Live Ask (011A, 012A); absent when Boardroom was started without a work root. */
-  live?: { view(): ApiAppState['live']; check(provider: ApiLiveProvider): Promise<void> };
+  live?: { view(): ApiAppState['live']; check(provider: ApiLiveProvider): Promise<void>; council?: { decisions(): ApiCouncil['decisions'] } };
   log?: (line: string) => void;
 }
 
@@ -151,7 +151,7 @@ export function createAppServer(opts: AppServerOptions): AppServer {
         };
         return json(res, 200, body);
       }
-      if (p === '/api/state') return json(res, 200, appState(opts.db, opts.coordinator, opts.instanceId, opts.live?.view()));
+      if (p === '/api/state') return json(res, 200, appState(opts.db, opts.coordinator, opts.instanceId, opts.live?.view(), opts.live?.council?.decisions()));
       const ch = /^\/api\/channels\/([^/]+)$/.exec(p);
       if (ch !== null) {
         if (!ID.test(ch[1]!)) return refuse(req, res, 400, 'invalid_id', 'invalid channel ID');

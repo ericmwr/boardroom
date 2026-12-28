@@ -41,26 +41,32 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+export function CopyButton({ text, label, what }: { text: string; label: string; what: string }) {
   const [copied, setCopied] = useState<'idle' | 'ok' | 'fail'>('idle');
+  return (
+    <button
+      type="button"
+      className="md-copy"
+      onClick={() => {
+        void copyText(text).then((ok) => {
+          setCopied(ok ? 'ok' : 'fail');
+          setTimeout(() => setCopied('idle'), 1600);
+        });
+      }}
+      aria-label={what}
+    >
+      {copied === 'ok' ? <Check /> : <Copy />}
+      <span>{copied === 'ok' ? 'Copied' : copied === 'fail' ? 'Copy failed' : label}</span>
+    </button>
+  );
+}
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
   return (
     <div className="md-code">
       <div className="md-code-bar">
         <span>{lang === '' ? 'code' : lang}</span>
-        <button
-          type="button"
-          className="md-copy"
-          onClick={() => {
-            void copyText(code).then((ok) => {
-              setCopied(ok ? 'ok' : 'fail');
-              setTimeout(() => setCopied('idle'), 1600);
-            });
-          }}
-          aria-label="Copy code"
-        >
-          {copied === 'ok' ? <Check /> : <Copy />}
-          <span>{copied === 'ok' ? 'Copied' : copied === 'fail' ? 'Copy failed' : 'Copy'}</span>
-        </button>
+        <CopyButton text={code} label="Copy" what="Copy code" />
       </div>
       <pre><code>{code}</code></pre>
     </div>

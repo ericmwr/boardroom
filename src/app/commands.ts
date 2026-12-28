@@ -14,6 +14,10 @@
  * 011A adds the live Ask: `execution: 'live'` is accepted only for an Ask to
  * Claude, Codex or Grok and only together with the SHA-256 of the exact text the human saw
  * and approved in the preview. A command without `execution` is simulated.
+ *
+ * 014A adds the live Council. Its start is approved like an Ask's, but sends
+ * nothing: every one of its six turns needs its own `approve-turn`, which names
+ * the approval shown, its turn, its provider and the SHA-256 of its exact text.
  */
 import { isProviderId, type ProviderId } from './providers/contract.ts';
 
@@ -32,9 +36,10 @@ export type Command =
       question: string;
       contextMessageIds: string[];
       execution: 'simulated' | 'live';
-      /** Live only: SHA-256 of the previewed input text that the human approved. */
+      /** Live only: SHA-256 of the previewed input text that the human approved; for a Council, of its question and plan. */
       confirmedInputSha256?: string;
     }
+  | { kind: 'approve-turn'; actor: 'human'; runId: string; approvalId: string; turn: number; provider: ProviderId; confirmedInputSha256: string }
   | { kind: 'stop-run'; actor: 'human'; runId: string }
   | { kind: 'pause-run'; actor: 'human'; runId: string }
   | { kind: 'resume-run'; actor: 'human'; runId: string }
@@ -43,6 +48,7 @@ export type Command =
 export const MAX_TEXT_CHARS = 16_000;
 export const MAX_CONTEXT_MESSAGES = 50;
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
 const CHANNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,62}$/;
 
 export class CommandError extends Error {
@@ -59,6 +65,7 @@ const SHAPES: Record<string, { required: string[]; optional: string[] }> = {
   'delete-channel': { required: ['kind', 'actor', 'channelId', 'confirmName'], optional: [] },
   'post-message': { required: ['kind', 'actor', 'requestId', 'channelId', 'text'], optional: [] },
   'start-run': { required: ['kind', 'actor', 'requestId', 'channelId', 'mode', 'question', 'contextMessageIds'], optional: ['provider', 'execution', 'confirmedInputSha256'] },
+  'approve-turn': { required: ['kind', 'actor', 'runId', 'approvalId', 'turn', 'provider', 'confirmedInputSha256'], optional: [] },
   'stop-run': { required: ['kind', 'actor', 'runId'], optional: [] },
   'pause-run': { required: ['kind', 'actor', 'runId'], optional: [] },
   'resume-run': { required: ['kind', 'actor', 'runId'], optional: [] },
@@ -116,9 +123,8 @@ export function parseCommand(input: unknown): Command {
       if (execution !== 'simulated' && execution !== 'live') fail('execution must be "simulated" or "live"');
       const confirmed = o.confirmedInputSha256;
       if (execution === 'live') {
-        if (mode !== 'ask' || !isProviderId(o.provider)) throw new CommandError('live_not_supported', 'live mode supports only an Ask to one provider');
-        if (typeof confirmed !== 'string' || !/^[0-9a-f]{64}$/.test(confirmed)) throw new CommandError('confirmation_missing', 'a live Ask needs your approval of the exact text shown in the preview');
-      } else if (Object.hasOwn(o, 'confirmedInputSha256')) fail('confirmedInputSha256 belongs to a live Ask');
+        if (typeof confirmed !== 'string' || !SHA256.test(confirmed)) throw new CommandError('confirmation_missing', 'a live discussion needs your approval of exactly what the preview shows');
+      } else if (Object.hasOwn(o, 'confirmedInputSha256')) fail('confirmedInputSha256 belongs to a live discussion');
       const ctx = o.contextMessageIds;
       if (!Array.isArray(ctx) || ctx.length > MAX_CONTEXT_MESSAGES) fail(`contextMessageIds must be a list of at most ${MAX_CONTEXT_MESSAGES} IDs`);
       const ids = ctx.map((x, i) => id(x, `contextMessageIds[${i}]`));
@@ -126,6 +132,11 @@ export function parseCommand(input: unknown): Command {
       const base = { kind, actor: 'human' as const, requestId: id(o.requestId, 'requestId'), channelId: id(o.channelId, 'channelId'), question: text(o.question, 'question'), contextMessageIds: ids, execution: execution as 'simulated' | 'live', ...(execution === 'live' ? { confirmedInputSha256: confirmed as string } : {}) };
       return mode === 'ask' ? { ...base, mode, provider: o.provider as ProviderId } : { ...base, mode };
     }
+    case 'approve-turn':
+      if (!Number.isInteger(o.turn) || (o.turn as number) < 1 || (o.turn as number) > 6) fail('turn must be a whole number from 1 to 6');
+      if (!isProviderId(o.provider)) fail('provider must be "codex", "claude" or "grok"');
+      if (typeof o.confirmedInputSha256 !== 'string' || !SHA256.test(o.confirmedInputSha256)) throw new CommandError('confirmation_missing', 'a live turn needs your approval of the exact text shown');
+      return { kind, actor: 'human', runId: id(o.runId, 'runId'), approvalId: id(o.approvalId, 'approvalId'), turn: o.turn as number, provider: o.provider, confirmedInputSha256: o.confirmedInputSha256 };
     default:
       return { kind: kind as 'stop-run' | 'pause-run' | 'resume-run' | 'acknowledge-interrupted', actor: 'human', runId: id(o.runId, 'runId') };
   }

@@ -2,11 +2,13 @@
  * Read models for the browser (Assignment 007A, M3). Reads only: building a
  * view never starts, resumes or retries work.
  */
-import type { Coordinator } from '../app/coordinator.ts';
+import { activeLimitMs, activeUsedMs, type Coordinator, turnsLeft } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import { planFor } from '../app/plan.ts';
+import { PROVIDERS } from '../app/providers/contract.ts';
 import { store, type AttemptRow, type RunRow } from '../app/store.ts';
-import type { ApiAppState, ApiLive, ApiAttempt, ApiAttemptEvidence, ApiAttemptStage, ApiChannelSummary, ApiChannelView, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
+import { readSynthesis } from '../app/synthesis.ts';
+import type { ApiAppState, ApiLive, ApiAttempt, ApiAttemptEvidence, ApiAttemptStage, ApiChannelSummary, ApiChannelView, ApiCouncil, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
 
 const ACTIVE = new Set(['running', 'paused', 'stopping']);
 
@@ -21,7 +23,22 @@ export const LIVE_NOT_CONFIGURED: ApiLive = {
   callBudget: 0, callsUsed: null, model: null, reasoning: null, instructions: '', providerTimeoutMs: 0, overallTimeoutMs: 0, sharedHistoryAllowed: false,
 };
 
-export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiAppState['live'] = { claude: LIVE_NOT_CONFIGURED, codex: LIVE_NOT_CONFIGURED, grok: LIVE_NOT_CONFIGURED }): ApiAppState {
+function councilView(db: Db, coord: Coordinator, live: ApiAppState['live'], decisions: ApiCouncil['decisions']): ApiCouncil {
+  const active = store.activeRun(db);
+  const council = active?.execution === 'live' && active.mode === 'council' ? active : undefined;
+  const sending = council !== undefined && store.attempts(db, council.id).some((a) => a.status === 'dispatched');
+  const next = council === undefined ? 7 : council.next_turn + (sending ? 1 : 0);
+  const problems = coord.liveCouncilProblems();
+  return {
+    configured: PROVIDERS.every((p) => live[p].configured), available: problems.length === 0, reasons: problems.map((p) => p.message), decisions,
+    providers: PROVIDERS.map((p) => {
+      const { callBudget, callsUsed, ready } = live[p];
+      return { provider: p, authorized: callBudget, used: callsUsed, remaining: callsUsed === null ? null : Math.max(0, callBudget - callsUsed), needed: turnsLeft(p, 1), reserved: turnsLeft(p, next), ready };
+    }),
+  };
+}
+
+export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiAppState['live'] = { claude: LIVE_NOT_CONFIGURED, codex: LIVE_NOT_CONFIGURED, grok: LIVE_NOT_CONFIGURED }, decisions: ApiCouncil['decisions'] = []): ApiAppState {
   const channels: ApiChannelSummary[] = (db.prepare(
     `SELECT c.id, c.name, c.created_at,
        (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id) AS message_count,
@@ -41,6 +58,7 @@ export function appState(db: Db, coord: Coordinator, instanceId: string, live: A
   const active = store.activeRun(db);
   return {
     live,
+    council: councilView(db, coord, live, decisions),
     instanceId,
     channels,
     recentRuns,
@@ -75,6 +93,21 @@ function attemptView(a: AttemptRow, messageByAttempt: Map<string, string>, detai
   };
 }
 
+/** What only a live Council has: where it stands between Eric and the providers. */
+function councilState(db: Db, run: RunRow, attempts: readonly AttemptRow[]): Pick<ApiRun, 'phase' | 'approval' | 'working'> {
+  if (run.execution !== 'live' || run.mode !== 'council') return { phase: null, approval: null, working: null };
+  const a = store.openApproval(db, run.id);
+  const planned = a === undefined ? undefined : planFor('council', null)[a.turn - 1]!;
+  return {
+    phase: run.status !== 'running' ? null : attempts.some((x) => x.status === 'dispatched') ? 'sending' : a !== undefined ? 'approval' : 'checking',
+    approval: a === undefined ? null : {
+      id: a.id, turn: a.turn, speaker: a.speaker, role: a.role, text: a.input_text, sha256: a.input_sha256, expiresAt: a.expires_at,
+      shares: attempts.filter((x) => x.eligible === 1 && planned!.sees.includes(x.turn)).map((x) => ({ turn: x.turn, speaker: x.speaker, role: x.role, text: x.reply_text! })),
+    },
+    working: { usedMs: activeUsedMs(attempts, Date.now()), limitMs: activeLimitMs(run) },
+  };
+}
+
 export function runView(db: Db, run: RunRow, messageByAttempt?: Map<string, string>): ApiRun {
   const byAttempt = messageByAttempt ?? new Map(store.messages(db, run.channel_id).filter((m) => m.attempt_id !== null && m.run_id === run.id).map((m) => [m.attempt_id!, m.id]));
   const attempts = store.attempts(db, run.id);
@@ -88,6 +121,7 @@ export function runView(db: Db, run: RunRow, messageByAttempt?: Map<string, stri
     else if (mine.length > 0) state = 'failed';
     return { turn: p.turn, speaker: p.speaker, role: p.role, sees: [...p.sees], state };
   });
+  const last = run.mode === 'council' ? attempts.find((a) => a.role === 'summary' && a.eligible === 1) : undefined;
   const missing = turns.filter((t) => t.state !== 'completed').map((t) => t.turn);
   return {
     id: run.id, channelId: run.channel_id, mode: run.mode, execution: run.execution, askProvider: run.ask_provider, status: run.status, statusReason: run.status_reason,
@@ -97,6 +131,7 @@ export function runView(db: Db, run: RunRow, messageByAttempt?: Map<string, stri
     reviewRequired: run.status === 'interrupted' && run.reviewed_at === null, reviewedAt: run.reviewed_at,
     plan: turns, attempts: attempts.map((a) => attemptView(a, byAttempt, details)),
     context: store.context(db, run.id).map((c) => ({ position: c.position, messageId: c.message_id, authorKind: c.author_kind, provider: c.provider, text: c.text })),
+    ...councilState(db, run, attempts), synthesis: last === undefined ? null : readSynthesis(last.reply_text!),
     missingTurns: missing,
   };
 }
