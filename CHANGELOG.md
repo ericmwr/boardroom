@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 013B: first live Grok Ask enabled (from `0f73962`)
+
+- Grok Build 2.0.25 by its exact SHA-256, `grok-4.7` with low effort, sign-in confirmed, own lifetime budget of three
+  launches (approved by Eric). Claude's and Codex's approvals, records and budgets are unchanged.
+- **A-055-01:** `memtrace`, `managed_config.lock` and `sign-in-page.json` are accepted by exact name and only in the
+  reviewed form (plain folder, empty file, exact content). Everything else still blocks. New reason `home-entry-unexpected`.
+- The confirmation dialog also names Cursor's service and data settings.
+- LV-89 to LV-92. ADR-011 Accepted. First-question procedure as one PowerShell block. Planning note for 014A (live
+  Council). Zero provider calls; no new dependency or native change.
+
 ### Assignment 013A.2: real layout of Grok's unpacked programs (from `376133a`)
 
 - `grok:parts`, readiness and the launch checks accept the layout seen on Eric's PC: the folder named after the pinned archive hash, one empty lock

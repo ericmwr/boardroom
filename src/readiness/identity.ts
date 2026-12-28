@@ -28,13 +28,15 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 /**
  * Approved execution identities. Adding, replacing or removing an entry
  * requires a reviewed change under a separately authorized assignment (F-010).
- * Every other executable, an updated Claude Code or Codex included, stays blocked.
+ * Every other executable, an updated Claude Code, Codex or Grok Build included, stays blocked.
  */
 export const APPROVED_EXECUTABLE_IDENTITIES: readonly ApprovedExecutableIdentity[] = [
   // Inspected by the Architect on Eric's PC: Authenticode Valid.
   { provider: 'claude', sha256: '345996b4bdbae21d817f750fae2f34cbf8d81224a5444c78136091d121beb298', publisher: 'Anthropic, PBC', version: '2.1.322.0', approvedIn: '011B' },
   // Inspected on Eric's PC: Authenticode Valid; the same bytes as the published npm package 0.180.0-win32-x64.
   { provider: 'codex', sha256: '1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2', publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: '012B' },
+  // Inspected on Eric's PC: Authenticode Valid; the same bytes as the published release. Its unpacked programs are pinned in src/live/program-parts.ts.
+  { provider: 'grok', sha256: 'a9dbc7d1083fac53dae9d4d9f3601b1622290fb2b86ef4468add647ac8bdf1d3', publisher: 'X Corp.', version: '2.0.25', approvedIn: '013B' },
 ];
 
 function identity(status: ExecutableIdentity['status'], reason: string, extra: Partial<ExecutableIdentity> = {}): ExecutableIdentity {

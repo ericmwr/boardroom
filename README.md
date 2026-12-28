@@ -3,8 +3,8 @@ A multi-provider AI collaboration platform enabling structured conversations, in
 
 > **Status: early development.** A local browser application runs with
 > **simulated** providers. One live question at a time to Claude Code or Codex
-> works on the owner's PC, for at most three launches each; Grok is built but switched off. There is
-> no installer yet. See
+> works on the owner's PC, for at most three launches each; Grok is approved for three and not used yet.
+> There is no installer yet. See
 > [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Running the local application (Windows, simulated providers)

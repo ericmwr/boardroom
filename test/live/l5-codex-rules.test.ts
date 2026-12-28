@@ -17,7 +17,7 @@ import { CODEX_MODEL } from './support.ts';
 
 test('LV-43 the repository authorizes for Codex exactly what Eric approved in 012B: three calls, one model, low effort, one executable', () => {
   assert.deepEqual({ ...CODEX_LIVE_AUTHORIZATION }, { callBudget: 3, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'gpt-6.2-sol' });
-  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider !== 'claude'), [{ provider: 'codex', sha256: '1CED3037C27AB68BD7E53E7EF5801293FEA743EC7474B6318D2788C8D0BBF9A2'.toLowerCase(), publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: '012B' }]);
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider === 'codex'), [{ provider: 'codex', sha256: '1CED3037C27AB68BD7E53E7EF5801293FEA743EC7474B6318D2788C8D0BBF9A2'.toLowerCase(), publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: '012B' }]);
   assert.notEqual(CODEX_LIVE_AUTHORIZATION, LIVE_AUTHORIZATION, 'Claude and Codex are authorized separately');
   const a = codexArguments(CODEX_LIVE_AUTHORIZATION.model!);
   assert.equal(a[a.indexOf('--model') + 1], 'gpt-6.2-sol');

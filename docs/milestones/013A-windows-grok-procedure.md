@@ -1,7 +1,7 @@
 # Grok on Eric's PC: folder, unpacking, sign-in and first question
 
-**Proposed procedure for review. Nothing here is authorized.** Session 1 has a part that only reads, then three
-parts that each need Eric's authorization. Session 2 needs a later, small pull request.
+**Finished: session 1 was completed by Eric, including the sign-in (recorded in 013B). Repeat nothing of it.** Session 2
+is replaced by the [013B procedure](013B-first-live-grok-procedure.md).
 
 **Rules**
 
@@ -228,7 +228,7 @@ This starts Grok for the first time, without a question and without a sign-in. I
 One small pull request enters the values Eric approves: the SHA-256 of `grok.exe`, the confirmed sign-in, the model
 and the budget, plus any reviewed name from step 13. Nothing else.
 
-# Session 2. The first live question
+# Session 2. The first live question (REPLACED by the 013B procedure, do not use)
 
 1. Account page: Auto Top-up and on-demand off. Note the usage shown. Use Grok nowhere else until the end.
 2. New window, steps 2 and 3 with the newly merged version, then step 14 again: the same 011B folder, with

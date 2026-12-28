@@ -6,8 +6,9 @@ import { test } from 'node:test';
 import { openDatabase } from '../../src/app/db.ts';
 import { store } from '../../src/app/store.ts';
 import { grokArguments } from '../../src/live/grok-arguments.ts';
+import { GROK_SIGN_IN_PAGE } from '../../src/live/home-config.ts';
 import { LIVE_PROVIDERS } from '../../src/live/profile.ts';
-import { type LiveAuthorization } from '../../src/live/policy.ts';
+import { CODEX_LIVE_AUTHORIZATION, GROK_LIVE_AUTHORIZATION, LIVE_AUTHORIZATION, type LiveAuthorization } from '../../src/live/policy.ts';
 import type { ApiAppState } from '../../src/server/api-types.ts';
 import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts';
 import { ATTEMPTS } from '../attempts/support.ts';
@@ -82,6 +83,7 @@ for (const [scenario, outcomeName, note] of [
   ['refusal', 'refusal', /Grok declined/],
   ['crash', 'unknown_failure', /Grok Build reported an error/],
   ['adds-configuration', 'unknown_failure', /Grok program or its settings changed/],
+  ['other-sign-in-page', 'unknown_failure', /changed during the attempt/],
   ['changes-settings', 'unknown_failure', /changed during the attempt/],
   ['changes-parts', 'unknown_failure', /changed during the attempt/],
 ] as const) {
@@ -115,7 +117,7 @@ test('LV-76 every single missing or invalid Grok authorization keeps only Grok o
     ['model', { model: null }], ['model', { model: MODEL }], ['model', { model: 'grok-0.1-test-fast' }],
   ] as const) await blocks(w, id, { hooks: { grokAuthorization: { ...GROK_AUTHORIZED, ...over } as unknown as LiveAuthorization } });
   await blocks(w, 'identity', { hooks: { ...ALL.hooks, approvedIdentities: w.hooks.approvedIdentities!.filter((a) => a.provider !== 'grok') } });
-  await blocks(w, 'identity', { hooks: { ...ALL.hooks, approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES } });
+  await blocks(w, 'identity', { hooks: { ...ALL.hooks, approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider !== 'grok') } });
   assert.equal(fs.existsSync(w.journal), false);
   const b = appOn(w, { hooks: { codexAuthorization: CODEX_AUTHORIZED } }); // nothing authorized for Grok
   await b.live.grok.check();
@@ -343,5 +345,82 @@ test('LV-84 a database from before Grok keeps its live Claude and Codex history 
   assert.deepEqual(['channels', 'runs', 'attempts', 'messages'].map((t) => all(b.db, t)), history);
   assert.equal((await askLive(b, undefined, 'grok')).run.status, 'completed');
   assert.throws(() => b.db.exec("INSERT INTO runs SELECT 'x', 'x', channel_id, 'council', NULL, question_message_id, question, 'completed', NULL, 0, 6, 0, 1, turn_deadline_ms, run_deadline_at, created_at, ended_at, NULL, 'live' FROM runs LIMIT 1"), /one Ask to Claude, Codex or Grok/);
+  await b.close();
+});
+
+/** The home as it is on Eric's PC after the sign-in, with synthetic contents (A-055-01). */
+function signedIn(w: LiveWorld): void {
+  for (const d of ['agent-host', 'docs', 'logs', 'memtrace']) fs.mkdirSync(path.join(w.grokHome, d));
+  for (const f of ['auth.json', 'auth.json.commit.lock', 'auth.json.lock']) fs.writeFileSync(path.join(w.grokHome, f), 'synthetic');
+  fs.writeFileSync(path.join(w.grokHome, 'managed_config.lock'), '');
+  fs.writeFileSync(path.join(w.grokHome, 'sign-in-page.json'), GROK_SIGN_IN_PAGE);
+}
+
+test('LV-90 the repository\'s own values with the observed home: three Grok launches over all time, withheld and failed ones included, across restarts and databases; Claude and Codex keep their counts (013B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('gk-repository-budget', THREE);
+  signedIn(w);
+  // The simulated Claude Code always names its own synthetic model.
+  const own = { hooks: { authorization: { ...LIVE_AUTHORIZATION, model: MODEL }, codexAuthorization: CODEX_LIVE_AUTHORIZATION, grokAuthorization: GROK_LIVE_AUTHORIZATION } };
+  const counts = async (b: Bench): Promise<(number | null)[][]> => {
+    for (const p of LIVE_PROVIDERS) await b.live[p].check();
+    return LIVE_PROVIDERS.map((p) => [b.live[p].view().callBudget, b.live[p].view().callsUsed]);
+  };
+  const before = appOn(w, own); // the position before the first Grok question: one Claude and one Codex launch
+  for (const p of ['claude', 'codex'] as const) assert.equal((await askLive(before, undefined, p)).run.status, 'completed');
+  assert.deepEqual(await counts(before), [[3, 1], [3, 1], [3, 0]]);
+  assert.equal(before.live.grok.view().ready, true);
+  await before.close();
+  for (const [used, scenario, status] of [[0, 'success', 'completed'], [1, 'contradictory', 'incomplete'], [2, 'crash', 'incomplete']] as const) {
+    const b = appOn(w, own); // a new start with a new, empty database, as after extracting a new version
+    assert.deepEqual(await counts(b), [[3, 1], [3, 1], [3, used]]);
+    w.plan.scenario = scenario;
+    const r = await askLive(b, undefined, 'grok');
+    assert.equal(r.run.status, status, String(r.attempt.ineligible_reason));
+    assert.equal(r.replies.length, status === 'completed' ? 1 : 0);
+    if (status === 'completed') assert.equal(r.attempt.reported_model, 'grok-4.7');
+    await b.close();
+  }
+  const last = appOn(w, own);
+  assert.deepEqual(await counts(last), [[3, 1], [3, 1], [3, 3]]);
+  assert.match(last.live.grok.view().reason!, /All 3 authorized call\(s\) are used/);
+  const r = startLive(last, 'q', GROK);
+  assert.equal(r.ok === false && r.code, 'live_not_ready');
+  assert.deepEqual([last.live.claude.view().ready, last.live.codex.view().ready], [true, true]);
+  await last.close();
+  assert.equal(w.launches().length, 5);
+  for (const l of w.launches().slice(2)) assert.deepEqual(l.args, [...grokArguments('grok-4.7')]);
+});
+
+test('LV-91 with the repository\'s own approvals any other Grok executable is blocked and nothing is opened; a changed form of an observed entry blocks Grok only (013B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('gk-repository-identity', THREE);
+  signedIn(w);
+  await blocks(w, 'executable', { hooks: { ...ALL.hooks, grokAuthorization: GROK_LIVE_AUTHORIZATION, approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES } }, /not the approved version/);
+  assert.equal(fs.existsSync(w.journal), false);
+  const lock = path.join(w.grokHome, 'managed_config.lock');
+  fs.writeFileSync(lock, 'x');
+  await blocks(w, 'config', ALL, /does not have the reviewed form/);
+  fs.writeFileSync(lock, '');
+  fs.writeFileSync(path.join(w.grokHome, 'managed_config.toml'), '');
+  await blocks(w, 'config', ALL, /instruction or configuration entries/);
+  const b = appOn(w, ALL);
+  for (const p of LIVE_PROVIDERS) await b.live[p].check();
+  assert.deepEqual(LIVE_PROVIDERS.map((p) => b.live[p].view().ready), [true, true, false]);
+  await b.close();
+});
+
+test('LV-92 with all three providers approved a live Council is still refused before anything is recorded or started (013B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('gk-no-council', THREE);
+  const b = appOn(w, ALL);
+  for (const p of LIVE_PROVIDERS) await b.live[p].check();
+  for (const provider of [null, 'grok']) {
+    const start = { channelId: b.channelId, mode: 'council', provider, question: 'q', contextMessageIds: [], execution: 'live' };
+    const preview = b.coord.previewStart(start);
+    assert.equal(preview.ok, false);
+    const r = b.coord.execute({ kind: 'start-run', actor: 'human', requestId: rid(), ...start, confirmedInputSha256: '0'.repeat(64) });
+    assert.equal(r.ok, false);
+  }
+  await b.coord.quiesce();
+  assert.equal((b.db.prepare('SELECT COUNT(*) AS n FROM runs').get() as { n: number }).n, 0);
+  assert.equal(w.launches().length, 0);
   await b.close();
 });

@@ -19,7 +19,8 @@ provider adapters, coordinator, terminal demo); `src/server/` and `web/`
 hold the M3 local browser application (Assignment 007A); `src/live/` holds
 the live Ask: Claude (011A), enabled by 011B for at most three launches
 over all time, by Eric only, Codex (012A), enabled by 012B for at most three
-launches of its own, by Eric only, and Grok (013A), built but disabled. The repository also contains the
+launches of its own, by Eric only, and Grok (013A), enabled by 013B for at most three
+launches of its own, by Eric only. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -137,7 +138,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run boardroom:install` | Install and build the browser client in `web/` (its own package and lock file; `--ignore-scripts`) |
 | `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Ask for Claude, Codex and Grok, each off until every check of its own passes (011A, 011B, 012A, 013A); `--live-timeout-ms` only shortens its limit |
 | `npm run grok:parts` | Read-only check of every program Grok unpacked, for use before the first sign-in (013A.1): the launch rule `programPartsProblem`, no options, one RESULT line without a path; starts, writes and authorizes nothing |
-| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, LV-01 to LV-88): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
+| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, LV-01 to LV-92): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-25 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard); not in `test:all` |
 | `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L11 (live mode, simulated Claude, Codex and Grok; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
@@ -169,7 +170,7 @@ Read the job's process-ID list only through the bounds-checked code in
 
 Provider readiness rules (ADR-005, Accepted 2026-12-25): no readiness result
 grants authority to run a provider (`executionAuthorized` is always
-false and `APPROVED_EXECUTABLE_IDENTITIES`, one Claude Code entry since 011B, one Codex entry since 012B,
+false and `APPROVED_EXECUTABLE_IDENTITIES`, one Claude Code entry since 011B, one Codex entry since 012B, one Grok entry since 013B,
 changes only in a separately authorized, reviewed change); only `NO_CONTAMINATION_FOUND`
 isolation satisfies the top readiness level (`UNCERTAIN` is a missing
 prerequisite, `CONTAMINATED` blocks; F-011); readiness tests build
@@ -709,7 +710,7 @@ warning text and file names. The home rules name Codex's files exactly (`auth.js
 never add a pattern for lock files. `OPENAI_*` names are removed only in the window that starts Boardroom, never in
 Eric's permanent settings.
 
-Third live provider (013A; ADR-011, Proposed): `GROK_LIVE_AUTHORIZATION` and a Grok entry in
+Third live provider (013A, 013B; ADR-011, Accepted): `GROK_LIVE_AUTHORIZATION` and a Grok entry in
 `APPROVED_EXECUTABLE_IDENTITIES` change only under an assignment in which Eric authorizes exactly that. `grok.exe`
 unpacks about 670 further program files, so its identity is never enough: keep `programPartsProblem` at readiness,
 directly before dispatch and after the attempt, keep `GROK_AGENT_HOST_RUNTIME_DIR` fixed to `<home>/runtime`, and add
@@ -723,7 +724,9 @@ tool, a connector, a sign-in other than `oauth` or another model. The answer lin
 `tools/grok-parts/run.ts` imports `src/live/`, for the one read-only check (LV-86). Never a `-fast` or third-party model, `--allow`,
 `--trust` or an approval bypass. A plan refusal is `subscription-restricted`, never "limit reached". Never set
 `features.remote_fetch=false` in the template (it breaks the existing-SuperGrok choice). Changing the Grok template
-after its home exists makes the home refuse.
+after its home exists makes the home refuse. `memtrace`, `managed_config.lock` and `sign-in-page.json` (A-055-01) pass only
+by exact name and in the form of `GROK_CHECKED`: never a pattern, never another sign-in page without a review, and keep
+`managed_config.toml`, `managed_config.sig.json` and `requirements.toml` blocked.
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted
