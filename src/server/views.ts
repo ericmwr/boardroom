@@ -6,7 +6,7 @@ import type { Coordinator } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import { planFor } from '../app/plan.ts';
 import { store, type AttemptRow, type RunRow } from '../app/store.ts';
-import type { ApiAppState, ApiLive, ApiAttempt, ApiChannelSummary, ApiChannelView, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
+import type { ApiAppState, ApiLive, ApiAttempt, ApiAttemptEvidence, ApiAttemptStage, ApiChannelSummary, ApiChannelView, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
 
 const ACTIVE = new Set(['running', 'paused', 'stopping']);
 
@@ -50,8 +50,24 @@ export function appState(db: Db, coord: Coordinator, instanceId: string, live: A
   };
 }
 
-function attemptView(a: AttemptRow, messageByAttempt: Map<string, string>): ApiAttempt {
+/** Steps and evidence of a live run's attempts, from its append-only events (013C). */
+function liveDetails(db: Db, run: RunRow): Map<string, Pick<ApiAttempt, 'stages' | 'evidence'>> {
+  const out = new Map<string, Pick<ApiAttempt, 'stages' | 'evidence'>>();
+  if (run.execution !== 'live') return out;
+  for (const e of store.events(db, run.id)) {
+    if (e.type !== 'attempt_stage' && e.type !== 'attempt_evidence') continue;
+    const { attemptId, ...data } = JSON.parse(e.data) as { attemptId: string } & Record<string, unknown>;
+    const d = out.get(attemptId) ?? { stages: [], evidence: null };
+    if (e.type === 'attempt_stage') d.stages.push({ stage: data.stage as ApiAttemptStage, at: e.at });
+    else d.evidence = data as unknown as ApiAttemptEvidence;
+    out.set(attemptId, d);
+  }
+  return out;
+}
+
+function attemptView(a: AttemptRow, messageByAttempt: Map<string, string>, details: Map<string, Pick<ApiAttempt, 'stages' | 'evidence'>>): ApiAttempt {
   return {
+    ...(details.get(a.id) ?? { stages: [], evidence: null }),
     id: a.id, attemptNo: a.attempt_no, turn: a.turn, speaker: a.speaker, role: a.role, status: a.status, outcome: a.outcome,
     eligible: a.eligible === 1, reason: a.ineligible_reason, messageId: messageByAttempt.get(a.id) ?? null,
     lateResultRejected: a.late_result_at !== null, dispatchedAt: a.dispatched_at, settledAt: a.settled_at,
@@ -62,6 +78,7 @@ function attemptView(a: AttemptRow, messageByAttempt: Map<string, string>): ApiA
 export function runView(db: Db, run: RunRow, messageByAttempt?: Map<string, string>): ApiRun {
   const byAttempt = messageByAttempt ?? new Map(store.messages(db, run.channel_id).filter((m) => m.attempt_id !== null && m.run_id === run.id).map((m) => [m.attempt_id!, m.id]));
   const attempts = store.attempts(db, run.id);
+  const details = liveDetails(db, run);
   const plan = planFor(run.mode, run.ask_provider);
   const turns: ApiPlannedTurn[] = plan.map((p) => {
     const mine = attempts.filter((a) => a.turn === p.turn);
@@ -78,7 +95,7 @@ export function runView(db: Db, run: RunRow, messageByAttempt?: Map<string, stri
     attemptsRemaining: run.attempt_limit - run.attempts_used, nextTurn: run.next_turn, totalTurns: plan.length,
     questionMessageId: run.question_message_id, question: run.question, createdAt: run.created_at, endedAt: run.ended_at,
     reviewRequired: run.status === 'interrupted' && run.reviewed_at === null, reviewedAt: run.reviewed_at,
-    plan: turns, attempts: attempts.map((a) => attemptView(a, byAttempt)),
+    plan: turns, attempts: attempts.map((a) => attemptView(a, byAttempt, details)),
     context: store.context(db, run.id).map((c) => ({ position: c.position, messageId: c.message_id, authorKind: c.author_kind, provider: c.provider, text: c.text })),
     missingTurns: missing,
   };

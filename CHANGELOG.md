@@ -8,6 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 013C: Grok's first live question timed out (from `fde83f4`)
+
+- **A-056-01:** stage of the timeout localized from Grok's own code (signed in, service reached, turn open, no end within
+  120 s). Final cause open. Time limit, arguments, budgets and Grok's configuration unchanged.
+- **A-056-02:** `agent_id`, `worktrees.db`, `ai-tracking`, `installed-plugins` and `managed-skills` are accepted only in an
+  exact form. Extensions, other skills, scripts, settings and links still block.
+- **A-056-03:** a timeout, Stop or failure is no longer hidden by a folder change; both are recorded. A good answer with
+  a changed folder is withheld as `integrity_failed`. Same for Claude and Codex.
+- **A-056-04:** real steps and elapsed time for live questions; the browser reaches the final state without a refresh,
+  also after missed events, failed reads or a silent connection. Stop is always available.
+- **A-057-01 (013C.1):** `grok:evidence` shows only complete words from fixed lists and fixed categories; unknown methods,
+  modules, services, error names, path parts and credentials are hidden (LV-105 to LV-107).
+- New read-only command `npm run grok:evidence`; fixed-code records for every live attempt. LV-93 to LV-107, M3-26 to
+  M3-31, E2E-L12, E2E-L13. Zero provider calls; no new dependency, native change or database migration.
+
 ### Assignment 013B: first live Grok Ask enabled (from `0f73962`)
 
 - Grok Build 2.0.25 by its exact SHA-256, `grok-4.7` with low effort, sign-in confirmed, own lifetime budget of three

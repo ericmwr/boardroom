@@ -27,10 +27,10 @@ import { createWindowsProbe, type MetadataProbe, NULL_PROBE } from '../readiness
 import type { ApprovedExecutableIdentity } from '../readiness/types.ts';
 import type { LockProvider } from '../workroot/writer-lock.ts';
 import { AttemptJournal } from './attempt-journal.ts';
-import { homeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
+import { homeConfigProblem, type HomeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
 import type { LiveAuthorization, LivePolicy } from './policy.ts';
 import { type LiveProfile, PROFILES } from './profile.ts';
-import { programPartsProblem, programPartsText, type ReviewedParts } from './program-parts.ts';
+import { type PartsProblem, programPartsProblem, programPartsText, type ReviewedParts } from './program-parts.ts';
 
 export type LiveCheckState = 'ok' | 'missing' | 'blocked' | 'not-checked';
 
@@ -52,6 +52,8 @@ export interface LiveStatus {
   callsUsed: number | null;
 }
 
+export type ChangeCode = 'program-changed' | HomeConfigProblem | PartsProblem;
+
 /** What the adapter needs for one launch; exists only after a complete pass. */
 export interface LaunchFacts {
   provider: LiveProvider;
@@ -63,8 +65,8 @@ export interface LaunchFacts {
   isolation: AttemptFolders;
   /** Last synchronous check: a fixed code or null. */
   revalidate: () => string | null;
-  /** After an attempt: whether the program, its parts or the settings are no longer the approved ones. */
-  changed: () => boolean;
+  /** After an attempt: fixed codes for what is no longer as it was approved before the launch; empty when nothing changed (A-056-03). */
+  changed: () => ChangeCode[];
 }
 
 export interface LiveGateInputs {
@@ -377,7 +379,7 @@ export class LiveGate {
     this.#facts = {
       provider: P.id, executablePath, sha256, home, model: this.#auth.model!, registry: j.registry, isolation: folders,
       revalidate: () => (this.#closed ? 'live-gate-closed' : !this.#journal.unchanged() ? 'attempt-journal-replaced' : (homeConfigProblem(home, P.id).problem ?? programPartsProblem(P.id, sha256, home, h.programParts) ?? this.#overBudget(j.registry))),
-      changed: () => !verifyIdentityBeforeExecution(executablePath, sha256).ok || homeConfigProblem(home, P.id).problem !== null || programPartsProblem(P.id, sha256, home, h.programParts) !== null,
+      changed: () => [verifyIdentityBeforeExecution(executablePath, sha256).ok ? null : ('program-changed' as const), homeConfigProblem(home, P.id).problem, programPartsProblem(P.id, sha256, home, h.programParts)].filter((c) => c !== null),
     };
   }
 

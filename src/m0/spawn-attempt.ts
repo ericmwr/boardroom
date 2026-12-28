@@ -46,6 +46,7 @@ import type { AttemptRegistry } from './attempt-registry.ts';
 import { checkBillingGuard } from './billing-guard.ts';
 import { withAttemptTemp } from './child-env.ts';
 import { classifyOutcome, parseOutput } from './output-parse.ts';
+import { errorSigns, outputShape } from './output-signs.ts';
 import { DescendantTracker, getIdentity, pidExists, probeStates, terminateTree, type InspectDeps, type TerminateDeps } from './process-tree.ts';
 import { verifyIdentityBeforeExecution } from '../readiness/identity.ts';
 import { excerpt, redact } from './redact.ts';
@@ -55,6 +56,7 @@ import {
   isUncertainState,
   type ApprovedProviderPolicy,
   type AttemptResult,
+  type AttemptStage,
   type ExecutionPolicy,
   type LaunchSpec,
   type Outcome,
@@ -116,6 +118,8 @@ export interface HarnessContext {
   isolation?: AttemptIsolation;
   /** Directory under which a new empty working directory is created per attempt; not used with isolation. */
   workRoot: string;
+  /** Told about each real step of the attempt (013C); never decides anything. */
+  onStage?: (stage: AttemptStage) => void;
   /** Optional JSON-lines event log (redacted; never prompts, arguments or env values). */
   logPath?: string;
   /** Extra literals to redact (tests pass synthetic sentinels). */
@@ -249,7 +253,17 @@ function emptyDiagnostics(spec: LaunchSpec): RedactedDiagnostics {
     containment: null,
     reasons: [],
     parseNote: null,
+    activity: { processStartedAt: null, inputClosedAt: null, firstOutputAt: null, lastOutputAt: null, events: {}, terminalEventSeen: false, errorSigns: [] },
   };
+}
+
+/** An observer never affects the attempt. */
+function stage(ctx: HarnessContext, s: AttemptStage): void {
+  try {
+    ctx.onStage?.(s);
+  } catch {
+    // ignored on purpose
+  }
 }
 
 function writeLog(ctx: HarnessContext, event: Record<string, unknown>): void {
@@ -601,6 +615,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
 
   // 4c. The work root and earlier attempt folders allow a launch now (010B).
   if (isolated !== null) {
+    stage(ctx, 'preparing');
     const blocked = await isolated.isolation.admit();
     if (isolated.stopRequested()) return refuse('cancelled', ['stop requested before dispatch']);
     if (blocked !== null) return refuse('blocked_isolation', [blocked]);
@@ -666,6 +681,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
   // attempt with this entry but no PID entry as possibly launched.
   ctx.registry.recordDispatch(attemptId);
   ctx.faultHooks?.afterDispatch?.();
+  stage(ctx, 'starting');
 
   // The single process-creation call of the harness. On Windows the target is
   // the containment launcher, which creates the provider inside a Job Object.
@@ -714,6 +730,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
       ? null
       : new LauncherChannel(child.stdio[3] as never, (m) => {
           if (m.t === 'exited' && providerExit === null) {
+            if (stopReason === null) stage(ctx, 'ending');
             providerExit = { code: m.code, at: nowIso() };
             diagnostics.exitObservedAt = providerExit.at;
             if (containmentEv !== null) containmentEv.activeAtProviderExit = m.active;
@@ -731,11 +748,22 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     }
     buf.push(chunk);
   };
+  const { activity } = diagnostics;
+  child.stdout!.on('data', () => {
+    if (outputClosed) return;
+    activity.lastOutputAt = nowIso();
+    activity.firstOutputAt ??= activity.lastOutputAt;
+  });
   child.stdout!.on('data', onData(stdout));
   child.stderr!.on('data', onData(stderr));
   child.stdin!.on('error', () => {
     /* child closed stdin early; recorded through exit status */
   });
+  const handOver = (input: Buffer | undefined): void => {
+    child.stdin!.once('finish', () => (activity.inputClosedAt = nowIso()));
+    child.stdin!.end(input);
+    stage(ctx, 'waiting');
+  };
 
   if (child.pid === undefined) {
     await exited;
@@ -751,6 +779,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
   }
 
   const pid = child.pid;
+  if (channel === null) activity.processStartedAt = nowIso(); // Windows: the launcher only; the provider starts with 'ready'
   ctx.faultHooks?.afterSpawnBeforeRecord?.(pid);
   // Journal the PID at once (synchronously, before anything else is awaited),
   // so a parent crash leaves the PID on record. The start token follows.
@@ -763,7 +792,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
   const promptBuffer = spec.stdinText === undefined ? undefined : Buffer.from(spec.stdinText, 'utf8');
   // POSIX: deliver the prompt on stdin now. Windows: only after the launcher
   // reported the provider contained (the prompt never leaves for an uncontained process).
-  if (channel === null) child.stdin!.end(promptBuffer);
+  if (channel === null) handOver(promptBuffer);
   // Identity (start time) is read without delaying the deadline or Stop handling.
   const identityReady: Promise<ProcessIdentity> = getIdentity(pid, platform).then(
     (id) => id ?? { pid, startToken: null },
@@ -842,7 +871,8 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     }
     if (ready !== null && stopReason === null) {
       ctx.registry.recordContainment(attemptId, { mode: 'windows-job', providerPid: ready.pid, providerCreated: ready.created });
-      child.stdin!.end(promptBuffer);
+      activity.processStartedAt = nowIso();
+      handOver(promptBuffer);
       ctx.faultHooks?.onLauncherReady?.(endLauncher);
     } else {
       child.stdin!.end();
@@ -897,6 +927,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     else diagnostics.deadlineReachedAt = nowIso();
     // Close the reservation now: any result or output for this attempt is late from here on.
     ctx.registry.close(attemptId, reason);
+    stage(ctx, 'ending');
     if (channel !== null) {
       termination = terminateJob(terminateReason ?? reason);
       return;
@@ -1014,6 +1045,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
   diagnostics.stderrBytes = stderr.total;
   diagnostics.stdoutTruncated = stdout.truncated;
   diagnostics.stderrTruncated = stderr.truncated;
+  Object.assign(activity, outputShape(stdout.text()), { errorSigns: errorSigns(stderr.text()) });
   diagnostics.stderrExcerpt = excerpt(redact(stderr.text(), { literals: ctx.redactLiterals ?? [] }), 2_000);
 
   let outcome: Outcome;

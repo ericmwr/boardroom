@@ -33,7 +33,47 @@ export type AdapterOutcome =
   | 'unavailable'
   | 'unsupported'
   | 'invalid_response'
+  /** The provider answered, but what was checked afterwards does not allow the answer (013C). */
+  | 'integrity_failed'
   | 'unknown_failure';
+
+/**
+ * Real steps of a live attempt, in this order (013C). They describe what
+ * Boardroom does. None of them says that the provider's model is working.
+ */
+export const ATTEMPT_STAGES = ['checking', 'preparing', 'starting', 'waiting', 'ending'] as const;
+export type AttemptStageName = (typeof ATTEMPT_STAGES)[number];
+
+/** Something found next to the outcome, which it never replaces (A-056-03). Fixed code and fixed sentence. */
+export interface AttemptFinding {
+  code: string;
+  text: string;
+}
+
+/** What a live attempt showed: times, counts and fixed codes; never provider text, a path or a name from a folder (013C). */
+export interface AttemptEvidence {
+  primary: string;
+  code: string | null;
+  findings: AttemptFinding[];
+  launched: boolean;
+  processStartedAt: string | null;
+  /** Milliseconds after the start of the provider's process; null when it was not observed. */
+  questionHandedOverMs: number | null;
+  firstOutputMs: number | null;
+  lastOutputMs: number | null;
+  endedMs: number | null;
+  endedByItself: boolean;
+  exitCode: number | null;
+  outputBytes: number;
+  errorBytes: number;
+  events: Record<string, number>;
+  terminalEventSeen: boolean;
+  errorSigns: string[];
+  /** Processes of the attempt when the program ended or was stopped, launcher not included. */
+  processesAtEnd: number | null;
+  processesSettled: boolean;
+  workFolderRemoved: boolean | null;
+}
 
 /**
  * Execution and containment evidence supplied by the adapter for one attempt.
@@ -83,6 +123,8 @@ export interface InvokeRequest {
   deadlineMs: number;
   /** Aborted on manual stop or deadline. */
   signal: AbortSignal;
+  /** Live adapters only: called when a step really begins, also after Stop while the attempt is being ended. */
+  onStage?: (stage: AttemptStageName) => void;
 }
 
 export interface InvokeResult {
@@ -95,6 +137,8 @@ export interface InvokeResult {
   integrity: IntegrityEvidence;
   /** A plain sentence chosen by the adapter that explains the outcome (011A). Never provider text. */
   note?: string;
+  /** Live adapters only (013C). */
+  evidence?: AttemptEvidence;
 }
 
 export interface ProbeResult {

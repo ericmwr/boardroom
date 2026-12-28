@@ -1,5 +1,5 @@
 /** Live mode: availability and readiness checks of Claude, Codex and Grok, each on its own (Assignments 011A, 012A, 013A). */
-import type { ApiAppState, ApiLive, ApiLiveCheck, ApiLiveProvider, ApiProviderId } from '../../src/server/api-types.ts';
+import type { ApiAppState, ApiAttemptEvidence, ApiAttemptStage, ApiLive, ApiLiveCheck, ApiLiveProvider, ApiProviderId } from '../../src/server/api-types.ts';
 import { Check, Cross } from './icons.tsx';
 import { plural, PROVIDER_FULL, PROVIDER_NAME, time } from './format.ts';
 
@@ -55,9 +55,9 @@ export function LivePanel({ states, provider, onProvider, busy, runActive, onChe
         ))}
       </div>
       <div className={`live-state ${live.ready ? 'is-ready' : ''}`} role="status">
-        {live.checking ? 'Checking…' : live.ready ? 'Ready for one question' : live.checks.length > 0 && live.checks.every((c) => c.state === 'ok') ? 'Needs a new check' : 'Off'}
+        {live.checking ? 'Checking…' : runActive ? 'A discussion is running' : live.ready ? 'Ready for one question' : live.checks.length > 0 && live.checks.every((c) => c.state === 'ok') ? 'Needs a new check' : 'Off'}
       </div>
-      {!live.checking && live.reason !== null && <p className="muted small">{live.reason}</p>}
+      {!live.checking && !runActive && live.reason !== null && <p className="muted small">{live.reason}</p>}
       {live.configured && (
         <>
           <p className="small">
@@ -92,4 +92,45 @@ const liveEnd = (name: string, program: string): Record<string, string> => ({
 });
 export function liveEndTitle(outcome: string | null | undefined, provider: ApiProviderId): string {
   return liveEnd(PROVIDER_NAME[provider], PROVIDER_FULL[provider])[outcome ?? ''] ?? 'No answer.';
+}
+
+/** What Boardroom is doing during a live attempt. Real steps only; none of them claims that the model is working. */
+export const STAGES: readonly ApiAttemptStage[] = ['checking', 'preparing', 'starting', 'waiting', 'ending'];
+export function stageText(stage: ApiAttemptStage, provider: ApiProviderId): string {
+  const program = PROVIDER_FULL[provider];
+  return {
+    checking: 'Checking readiness once more', preparing: 'Preparing a private work folder', starting: `Starting ${program}`,
+    waiting: `${program} is running; waiting for its answer`, ending: `Ending ${program}, checking the result and cleaning up`,
+  }[stage];
+}
+
+const PRIMARY: Record<string, string> = {
+  'timeout-at-start': 'It did not get far enough to receive the question.', 'timeout-asking-for-input': 'It seems to have waited for an input that nobody can give here.',
+  'timeout-without-any-output': 'It received the question but printed nothing at all.', 'timeout-during-the-answer': 'It had begun to print its answer but did not finish.',
+  'timeout-after-the-final-line': 'It printed its final line but did not end.', 'ended-without-output': 'It ended without printing anything.', 'launch-failed': 'It could not be started safely.', 'not-launched': 'It was not started, so no live call was used.',
+};
+const seconds = (ms: number | null): string => (ms === null ? 'not seen' : `${(ms / 1000).toFixed(1)} s`);
+
+/** Technical details of a failed live attempt: numbers and fixed codes, for a review. */
+export function AttemptDetails({ evidence: e }: { evidence: ApiAttemptEvidence }) {
+  const rows: [string, string][] = [
+    ['Classification', e.primary], ...(e.code === null ? [] : [['Reported cause', e.code] as [string, string]]),
+    ['Also found', e.findings.map((f) => f.code).join(', ') || 'nothing'],
+    ['Question handed over', seconds(e.questionHandedOverMs)], ['First output', seconds(e.firstOutputMs)], ['Last output', seconds(e.lastOutputMs)],
+    ['Ended', e.launched ? `${seconds(e.endedMs)}, ${e.endedByItself ? `by itself${e.exitCode === null ? '' : ` (code ${e.exitCode})`}` : 'stopped by Boardroom'}` : 'never started'],
+    ['Output', `${e.outputBytes.toLocaleString()} bytes; error output ${e.errorBytes.toLocaleString()} bytes`],
+    ['Recognized lines', Object.entries(e.events).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'], ['Final line seen', e.terminalEventSeen ? 'yes' : 'no'],
+    ['Error output is about', e.errorSigns.join(', ') || 'nothing recognized'],
+    ['Processes at the end', e.processesAtEnd === null ? 'not seen' : String(e.processesAtEnd)], ['All processes ended', e.processesSettled ? 'yes' : 'not confirmed'],
+    ['Work folder removed', e.workFolderRemoved === null ? 'none was made' : e.workFolderRemoved ? 'yes' : 'no'],
+  ];
+  return (
+    <>
+      {PRIMARY[e.primary] !== undefined && <div className="small">{PRIMARY[e.primary]}</div>}
+      <details className="attempt-details">
+        <summary>Technical details</summary>
+        <dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      </details>
+    </>
+  );
 }

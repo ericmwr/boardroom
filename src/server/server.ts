@@ -117,8 +117,9 @@ export function createAppServer(opts: AppServerOptions): AppServer {
     broadcast({ type: 'run', runId: e.runId, channelId: store.run(opts.db, e.runId)?.channel_id ?? null, event: e.type, seq: e.seq });
   });
   const keepAlive = setInterval(() => {
-    for (const s of streams) s.write(': keep-alive\n\n');
-  }, 15_000);
+    // An event, not a comment: the browser must be able to notice that a stream fell silent (A-056-04).
+    for (const s of streams) s.write('event: beat\ndata: {}\n\n');
+  }, 10_000);
   keepAlive.unref();
 
   const readBody = (req: http.IncomingMessage): Promise<string | null> => new Promise((resolve, reject) => {

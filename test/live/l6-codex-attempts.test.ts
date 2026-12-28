@@ -73,8 +73,8 @@ for (const [scenario, outcomeName, note] of [
   ['api-error', 'unknown_failure', /busy or limited.*\(provider-busy\)/],
   ['refusal', 'refusal', /Codex declined/],
   ['crash', 'unknown_failure', /Codex reported an error/],
-  ['adds-configuration', 'unknown_failure', /Codex program or its settings changed/],
-  ['changes-settings', 'unknown_failure', /changed during the attempt/],
+  ['adds-configuration', 'integrity_failed', /Codex answered, but .*withheld.*provider folder also changed/],
+  ['changes-settings', 'integrity_failed', /own Codex settings were changed during the attempt/],
 ] as const) {
   test(`LV-51 Codex ${scenario}: ends as ${outcomeName}, once, without a message or a retry`, { skip: SKIP }, async () => {
     const w = await liveWorld(`cx-${scenario}`, { codex: 'home' });

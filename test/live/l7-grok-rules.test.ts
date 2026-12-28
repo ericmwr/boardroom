@@ -69,7 +69,7 @@ test('LV-68 dedicated Grok home: its own files are accepted by exact name and ne
   assert.deepEqual(homeConfigProblem(home, 'grok'), { problem: null, providerManaged: 7 });
   assert.deepEqual(opened.sort(), ['boardroom-home.json', 'config.toml'], 'the sign-in is never opened');
   t.mock.restoreAll();
-  for (const [name, problem] of [['AGENTS.md', 'home-configuration-added'], ['Claude.md', 'home-configuration-added'], ['hooks', 'home-configuration-added'], ['skills', 'home-configuration-added'], ['plugins', 'home-configuration-added'], ['installed-plugins', 'home-configuration-added'], ['mcp.json', 'home-configuration-added'], ['managed_config.toml', 'home-configuration-added'], ['trusted_folders.toml', 'home-configuration-added'], ['memory', 'home-configuration-added'], ['bin', 'home-unknown-entry'], ['downloads', 'home-unknown-entry'], ['vendor', 'home-unknown-entry'], ['auth.json.bak', 'home-unknown-entry'], ['auth.lock', 'home-unknown-entry'], ['something-new', 'home-unknown-entry']] as const) {
+  for (const [name, problem] of [['AGENTS.md', 'home-configuration-added'], ['Claude.md', 'home-configuration-added'], ['hooks', 'home-configuration-added'], ['skills', 'home-configuration-added'], ['plugins', 'home-configuration-added'], ['mcp.json', 'home-configuration-added'], ['managed_config.toml', 'home-configuration-added'], ['trusted_folders.toml', 'home-configuration-added'], ['memory', 'home-configuration-added'], ['bin', 'home-unknown-entry'], ['downloads', 'home-unknown-entry'], ['vendor', 'home-unknown-entry'], ['auth.json.bak', 'home-unknown-entry'], ['auth.lock', 'home-unknown-entry'], ['something-new', 'home-unknown-entry']] as const) {
     fs.mkdirSync(path.join(home, name));
     assert.equal(homeConfigProblem(home, 'grok').problem, problem, name);
     fs.rmdirSync(path.join(home, name));
@@ -333,10 +333,10 @@ test('LV-86 grok:parts: the read-only check before the sign-in uses the launch r
     assert.doesNotMatch(r.text, /[\\/]|live-grok-cmd|SYNTHETIC|OTHER|4444|5e5e/, 'no path, computer name or machine id');
   }
 
-  // Outside the application start, this command alone reaches src/live, and only for the one rule.
+  // Outside the application start, only the two read-only commands reach src/live; this one only for the one rule.
   const tools = path.join(REPO_ROOT, 'tools');
   const users = (fs.readdirSync(tools, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && /from '[^']*\/live\//.test(fs.readFileSync(path.join(tools, f), 'utf8')));
-  assert.deepEqual(users, [path.join('grok-parts', 'run.ts')]);
+  assert.deepEqual(users.sort(), [path.join('grok-evidence', 'run.ts'), path.join('grok-parts', 'run.ts')], 'the two read-only commands (013A.1, 013C)');
   const source = fs.readFileSync(path.join(tools, 'grok-parts', 'run.ts'), 'utf8');
   assert.deepEqual([...source.matchAll(/from '([^']+)'/g)].map((m) => m[1]), ['node:crypto', 'node:fs', 'node:path', 'node:url', '../../src/live/program-parts.ts']);
   assert.deepEqual([...new Set([...source.matchAll(/\bfs\.(\w+)/g)].map((m) => m[1]))], ['readFileSync']);

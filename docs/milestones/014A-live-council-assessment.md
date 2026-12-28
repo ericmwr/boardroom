@@ -60,6 +60,21 @@ separate Council budget with 014A, for example two more launches per provider, i
 | Stop | Ends the running program; no further turn starts; unsettled work blocks new launches, as today |
 | Restart in the middle | Marked interrupted, never continued by itself, as today |
 
+### Added in 013C, after the Grok timeout
+
+- **Reusable now for a Council:** the real steps per attempt, the outcome with separate findings, the timing record, and
+  a browser that reaches the final state without a refresh. All three providers use the same code.
+- **A timeout in the middle** (for example Grok in turn 3): turns 1 and 2 stay visible and keep their "accepted" mark. The
+  failed turn shows its own outcome and findings. The Council ends as **incomplete**, names the missing turns and the
+  launches used per provider, and shows no summary, because turn 6 would otherwise look like a verdict. Nothing is
+  handed to another provider. The engine already works this way in simulation.
+- **To be built in 014A:** "Continue from the failed turn", only by Eric, with the exact text again, and only if the
+  budget covers all remaining turns. Otherwise the launches already used would be lost.
+- **To be decided:** the limit per turn. One turn may take up to 120 s today; no answer from Grok has been timed yet.
+- **Changed condition:** a successful live Grok question comes first. Each further Grok launch also lowers what is
+  left for a Council: after the second one, Grok has 1 and a Council needs 2. **A Council budget is then required, not
+  only recommended.**
+
 ## 6. Shortest defensible path
 
 1. The first live Grok question succeeds and is reviewed. If it is withheld, that is corrected first.
