@@ -71,7 +71,7 @@ function classify(r: AttemptResult, outcome: AdapterOutcome, code: string | null
 
 const since = (from: string | null, to: string | null): number | null => (from === null || to === null ? null : Math.max(0, Date.parse(to) - Date.parse(from)));
 
-export function attemptEvidence(r: AttemptResult, outcome: AdapterOutcome, findings: readonly AttemptFinding[]): AttemptEvidence {
+export function attemptEvidence(r: AttemptResult, outcome: AdapterOutcome, findings: readonly AttemptFinding[], requestedTransport: string | null): AttemptEvidence {
   const d = r.diagnostics;
   const a = d.activity;
   const c = d.containment;
@@ -93,6 +93,7 @@ export function attemptEvidence(r: AttemptResult, outcome: AdapterOutcome, findi
     events: { ...a.events },
     terminalEventSeen: a.terminalEventSeen,
     errorSigns: [...a.errorSigns],
+    requestedTransport,
     processesAtEnd: c?.activeAtProviderExit ?? c?.jobMembersTotal ?? null,
     processesSettled: r.treeTerminated === true || r.treeTerminated === 'not-needed',
     workFolderRemoved: r.workdir?.removed ?? null,

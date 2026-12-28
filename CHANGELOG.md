@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 013D: Grok connection and instructions (from `8d0bdf2`)
+
+- Grok's process gets three fixed settings: HTTP/1.1 requested, no shared background service, no account connectors. No
+  other provider gets them; an inherited or different value refuses the launch.
+- `--system-prompt-override` removed: it has no effect on a subscription. The fixed instructions, the task, the question and
+  quoted material are now marked parts of the text Eric approves. Size limits count the complete text.
+- New fixed kinds `stall`, `transport-change`, `connectors`; requested connection in the attempt record; `grok:evidence`
+  shows the connection only if Grok's own log reports it.
+- Correction: Claude has one launch left, not two. LV-108 to LV-114, E2E-L14. Zero provider calls; time limit, budgets, Grok's
+  settings file, dependencies, native code and database unchanged.
+
 ### Assignment 013C: Grok's first live question timed out (from `fde83f4`)
 
 - **A-056-01:** stage of the timeout localized from Grok's own code (signed in, service reached, turn open, no end within

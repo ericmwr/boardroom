@@ -120,6 +120,7 @@ export function AttemptDetails({ evidence: e }: { evidence: ApiAttemptEvidence }
     ['Ended', e.launched ? `${seconds(e.endedMs)}, ${e.endedByItself ? `by itself${e.exitCode === null ? '' : ` (code ${e.exitCode})`}` : 'stopped by Boardroom'}` : 'never started'],
     ['Output', `${e.outputBytes.toLocaleString()} bytes; error output ${e.errorBytes.toLocaleString()} bytes`],
     ['Recognized lines', Object.entries(e.events).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'], ['Final line seen', e.terminalEventSeen ? 'yes' : 'no'],
+    ...(e.requestedTransport == null ? [] : [['Requested connection', `${e.requestedTransport} (what was used is not reported)`] as [string, string]]),
     ['Error output is about', e.errorSigns.join(', ') || 'nothing recognized'],
     ['Processes at the end', e.processesAtEnd === null ? 'not seen' : String(e.processesAtEnd)], ['All processes ended', e.processesSettled ? 'yes' : 'not confirmed'],
     ['Work folder removed', e.workFolderRemoved === null ? 'none was made' : e.workFolderRemoved ? 'yes' : 'no'],

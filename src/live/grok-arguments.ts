@@ -11,14 +11,13 @@
  * nothing may be approved while nobody is asked. parseGrokLive refuses an
  * answer if any tool that could act was offered or used all the same.
  *
+ * Boardroom's instructions are part of the question text (grok-prompt.ts, 013D):
+ * --system-prompt-override has no effect on a subscription and is not used.
+ *
  * Never added: --allow, --always-approve, --yolo, --trust, --add-dir,
  * --resume, --continue, --plugin-dir, --worktree, --agent, a fast model.
  */
 import { GROK_MODEL_NAME } from './policy.ts';
-
-/** Replaces Grok's own system prompt. Shown to the user in the confirmation. Not a security boundary. */
-export const GROK_INSTRUCTIONS =
-  'You are Grok, answering one question in Boardroom, a local discussion application. Answer in plain text or Markdown. You have no usable tools, no files, no internet access and no memory of earlier conversations; if a question needs them, say so. Do not call any tool. Reply once; there is no follow-up.';
 
 /** The lowest level the current models list. */
 export const GROK_REASONING_EFFORT = 'low';
@@ -56,7 +55,6 @@ export function grokArguments(model: string): readonly string[] {
     '--no-plan',
     '--no-memory',
     '--no-wait-for-background',
-    '--system-prompt-override', GROK_INSTRUCTIONS,
     '--verbatim',
     '-p',
   ]);

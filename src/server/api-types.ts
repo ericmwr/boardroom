@@ -78,7 +78,7 @@ export interface ApiLive {
   model: string | null;
   /** Requested reasoning effort; null when Boardroom sets none. */
   reasoning: string | null;
-  /** Fixed instructions sent together with the approved text. */
+  /** Fixed instructions sent together with the approved text; empty when they are part of that text (Grok, 013D). */
   instructions: string;
   providerTimeoutMs: number;
   overallTimeoutMs: number;
@@ -131,6 +131,7 @@ export interface ApiAttemptEvidence {
   events: Record<string, number>;
   terminalEventSeen: boolean;
   errorSigns: string[];
+  requestedTransport?: string | null;
   processesAtEnd: number | null;
   processesSettled: boolean;
   workFolderRemoved: boolean | null;

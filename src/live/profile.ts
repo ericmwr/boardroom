@@ -5,12 +5,15 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import type { OutboundTurn } from '../app/providers/contract.ts';
+import { PROVIDER_FIXED_VARIABLES } from '../m0/billing-guard.ts';
 import type { OutputFormat } from '../m0/types.ts';
 import type { EnvView } from '../readiness/env-access.ts';
 import type { EnvironmentReport } from '../readiness/types.ts';
 import { claudeArguments, LIVE_SYSTEM_PROMPT, modelProblem } from './arguments.ts';
 import { CODEX_INSTRUCTIONS, CODEX_REASONING_EFFORT, codexArguments } from './codex-arguments.ts';
-import { GROK_INSTRUCTIONS, GROK_REASONING_EFFORT, grokArguments, grokModelProblem } from './grok-arguments.ts';
+import { GROK_REASONING_EFFORT, grokArguments, grokModelProblem } from './grok-arguments.ts';
+import { composeGrokPrompt, grokPromptProblem } from './grok-prompt.ts';
 import type { LiveProvider } from './home-config.ts';
 import { CODEX_LIVE_AUTHORIZATION, CODEX_MODEL_NAME, GROK_LIVE_AUTHORIZATION, GROK_MODEL_NAME, LIVE_AUTHORIZATION, type LiveAuthorization, MODEL_NAME } from './policy.ts';
 
@@ -25,7 +28,14 @@ export interface LiveProfile {
   modelName: RegExp;
   /** Requested reasoning effort, or null when Boardroom sets none. */
   reasoning: string | null;
+  /** Fixed instructions sent beside the text; empty when `outbound` puts them into it. */
   instructions: string;
+  /** The exact text this provider receives for a turn. Applied once, by the coordinator, before the text is shown and hashed. */
+  outbound: (turn: OutboundTurn) => string;
+  /** Null when the text has this provider's form; checked by the adapter before a launch. */
+  promptProblem: (prompt: string) => string | null;
+  /** Connection setting requested from the program; never proof of what it used. */
+  requestedTransport: string | null;
   outputFormat: OutputFormat;
   args: (model: string) => readonly string[];
   /** Null when the evidence is enough, otherwise a fixed code. */
@@ -37,10 +47,12 @@ export interface LiveProfile {
   outsideText: { clear: string; found: string };
 }
 
+const AS_RENDERED = { outbound: (t: OutboundTurn) => t.text, promptProblem: () => null, requestedTransport: null };
+
 export const PROFILES: Readonly<Record<LiveProvider, LiveProfile>> = {
   claude: {
     id: 'claude', name: 'Claude', program: 'Claude Code',
-    authorization: LIVE_AUTHORIZATION, modelName: MODEL_NAME, reasoning: null, instructions: LIVE_SYSTEM_PROMPT, outputFormat: 'claude-live',
+    authorization: LIVE_AUTHORIZATION, modelName: MODEL_NAME, reasoning: null, instructions: LIVE_SYSTEM_PROMPT, ...AS_RENDERED, outputFormat: 'claude-live',
     args: claudeArguments, modelProblem, reportsModel: true,
     // The whole managed folder, not only the one file readiness names: it can also hold drop-in settings, connectors and instructions.
     outsideClear: (e, env) => [e.claudeManagedSettings, e.anthropicProfilesDirectory].every((f) => f.value === 'absent') && folderAbsent(env.get('PROGRAMFILES'), 'ClaudeCode'),
@@ -48,7 +60,7 @@ export const PROFILES: Readonly<Record<LiveProvider, LiveProfile>> = {
   },
   codex: {
     id: 'codex', name: 'Codex', program: 'Codex',
-    authorization: CODEX_LIVE_AUTHORIZATION, modelName: CODEX_MODEL_NAME, reasoning: CODEX_REASONING_EFFORT, instructions: CODEX_INSTRUCTIONS, outputFormat: 'codex-live',
+    authorization: CODEX_LIVE_AUTHORIZATION, modelName: CODEX_MODEL_NAME, reasoning: CODEX_REASONING_EFFORT, instructions: CODEX_INSTRUCTIONS, ...AS_RENDERED, outputFormat: 'codex-live',
     args: codexArguments,
     // Codex 0.180.0 names no model in its output; a reported re-route is refused by the output rules (record, limitation X-1).
     modelProblem: (reported) => (reported === undefined ? null : 'model-evidence-malformed'), reportsModel: false,
@@ -58,7 +70,8 @@ export const PROFILES: Readonly<Record<LiveProvider, LiveProfile>> = {
   },
   grok: {
     id: 'grok', name: 'Grok', program: 'Grok Build',
-    authorization: GROK_LIVE_AUTHORIZATION, modelName: GROK_MODEL_NAME, reasoning: GROK_REASONING_EFFORT, instructions: GROK_INSTRUCTIONS, outputFormat: 'grok-live',
+    authorization: GROK_LIVE_AUTHORIZATION, modelName: GROK_MODEL_NAME, reasoning: GROK_REASONING_EFFORT, instructions: '', outputFormat: 'grok-live',
+    outbound: composeGrokPrompt, promptProblem: grokPromptProblem, requestedTransport: PROVIDER_FIXED_VARIABLES.grok!.GROK_HTTP_COMPATIBILITY!,
     args: grokArguments, modelProblem: grokModelProblem, reportsModel: true,
     // The unified program also reads the Cursor editor's system folder and hook file, whatever its own home is.
     outsideClear: (_e, env) => folderAbsent(env.get('PROGRAMDATA'), 'Cursor') && folderAbsent(env.get('USERPROFILE'), '.cursor', 'hooks.json'),

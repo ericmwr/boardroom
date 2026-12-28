@@ -23,7 +23,9 @@ import { GROK_CHECKED } from '../../src/live/grok-home-entries.ts';
 import { classifyHomeEntry, homeConfigProblem } from '../../src/live/home-config.ts';
 import { programPartsProblem, type ReviewedParts } from '../../src/live/program-parts.ts';
 import { sourceFingerprint } from '../diagnostics/source-info.ts';
+import { errorSigns } from '../../src/m0/output-signs.ts';
 import { lineTime, logText, mask, TROUBLE } from './masking.ts';
+import { transportSeen } from './transport.ts';
 
 export interface GrokEvidenceDeps {
   env: Readonly<Record<string, string | undefined>>;
@@ -200,7 +202,17 @@ export function grokEvidence(d: GrokEvidenceDeps): { code: 0 | 3; lines: string[
     .sort((x, y) => y.changed - x.changed);
   if (logs.length === 0) out.push('   no log file was written since the attempt began');
   if (logs.length > MAX_LOG_FILES) out.push(`   ${logs.length} files; the ${MAX_LOG_FILES} newest are read`);
-  const kinds = new Map<string, { n: number; first: number | null; last: number | null }>();
+  type Count = { n: number; first: number | null; last: number | null };
+  const kinds = new Map<string, Count>();
+  const signs = new Map<string, Count>();
+  const transports = new Map<string, Count>();
+  const count = (m: Map<string, Count>, key: string, t: number | null): void => {
+    const k = m.get(key) ?? { n: 0, first: t, last: t };
+    k.n++;
+    k.first ??= t;
+    k.last = t ?? k.last;
+    m.set(key, k);
+  };
   for (const [i, e] of logs.slice(0, MAX_LOG_FILES).entries()) {
     let text: string;
     try {
@@ -223,25 +235,31 @@ export function grokEvidence(d: GrokEvidenceDeps): { code: 0 | 3; lines: string[
         last = t;
       }
       const said = logText(line);
+      const via = transportSeen(said);
+      if (via !== null) count(transports, via, t);
       const known = /\[(?:managed-skills|rpc|sessions|agent-host-daemon|agent-store|agent-harness|host-server-client|ai-code-tracking)\]/.exec(said);
       if (known === null && !TROUBLE.test(said)) continue;
       trouble++;
+      for (const s of errorSigns(said)) count(signs, s, t);
       const m = known === null ? mask(said) : mask(said.slice(said.indexOf(known[0]) + known[0].length), 1);
       if (m === null) continue;
       const kind = known === null ? m : `${known[0]} ${m}`;
-      const k = kinds.get(kind) ?? { n: 0, first: t, last: t };
-      k.n++;
-      k.first ??= t;
-      k.last = t ?? k.last;
-      kinds.set(kind, k);
+      count(kinds, kind, t);
     }
     out.push(`   file ${i + 1} in ${e.rel[0]}: ${e.size} bytes, changed ${at(e.changed)}; ${lines} line(s)${first === null || last === null ? ' without times' : ` from ${at(first)} to ${at(last)}`}, ${trouble} of interest`);
   }
+  const when = (k: Count): string => (k.first === null ? '' : `${at(k.first)}${k.last !== null && k.last !== k.first ? ` to ${at(k.last)}` : ''} `);
   const sorted = [...kinds].sort(([, x], [, y]) => (x.first ?? Infinity) - (y.first ?? Infinity) || y.n - x.n);
-  for (const [kind, k] of sorted.slice(0, MAX_KINDS)) out.push(`   ${k.n}x ${k.first === null ? '' : `${at(k.first)}${k.last !== null && k.last !== k.first ? ` to ${at(k.last)}` : ''} `}${kind}`);
+  for (const [kind, k] of sorted.slice(0, MAX_KINDS)) out.push(`   ${k.n}x ${when(k)}${kind}`);
   if (sorted.length > MAX_KINDS) out.push(`   and ${sorted.length - MAX_KINDS} further kinds of line`);
 
-  out.push('6. NETWORK SETTINGS OF THIS WINDOW (names only)');
+  if (signs.size > 0) out.push(`   by kind: ${[...signs].map(([s, k]) => `${s} ${k.n}x${k.first === null ? '' : ` (${when(k).trim()})`}`).join(', ')}`);
+
+  out.push('6. CONNECTION THE GROK SERVICE REPORTED');
+  if (transports.size === 0) out.push('   not reported in the log files, so it is unknown');
+  for (const [s, k] of transports) out.push(`   ${k.n}x ${when(k)}${s}`);
+
+  out.push('7. NETWORK SETTINGS OF THIS WINDOW (names only)');
   const proxies = Object.keys(d.env).map((n) => n.toUpperCase()).filter((n) => ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'].includes(n)).sort();
   out.push(`   ${proxies.join(', ') || 'no proxy or certificate setting'}`);
   out.push('RESULT: REPORT COMPLETE. Nothing was started, sent or changed. No question is authorized by this.');
