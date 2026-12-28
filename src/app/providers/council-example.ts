@@ -1,30 +1,30 @@
 /**
  * The demonstration Council of Assignment 014A.
  *
- * Eric supplied the question. Everything below it is an invented example text:
- * no provider wrote it, it uses no information about the two names in the
- * question, and each reply says so in its first line. It shows what a useful
+ * The company in the question is fictional (ADR-003, Review 060). Everything
+ * below it is an invented example text: no provider wrote it, and each reply
+ * says so in its first line. It shows what a useful
  * Council looks like: independent positions that differ, a critique of named
  * claims, a rebuttal that concedes and defends, and a synthesis that keeps the
  * disagreement visible.
  */
 export const COUNCIL_EXAMPLE = {
   channel: 'council-example',
-  question: 'Should Ideal Painting prioritize hiring another experienced painter, investing in production equipment, or completing PaintFactor as an internal productivity system before expanding?',
+  question: 'Should Quillbrook Painting prioritize hiring another experienced painter, investing in production equipment, or completing its internal estimating application before expanding?',
 } as const;
 
-const NOTE = '*Simulated example. No provider wrote this answer, and it knows nothing about the real company.*';
+const NOTE = '*Simulated example. No provider wrote this answer, and the company is fictional.*';
 
 const TURNS: Readonly<Record<string, string>> = {
-  'codex:independent': `**Recommendation:** finish the internal productivity system first, in a deliberately small version, and only then add people or equipment.
+  'codex:independent': `**Recommendation:** finish the internal estimating application first, in a deliberately small version, and only then add people or equipment.
 
-**Reasoning.** Expansion multiplies whatever the company already does. If estimating, scheduling and job costing are uneven, another painter or a new machine makes the unevenness larger and harder to see. A system that records hours and materials per job also tells you which of the other two options pays back.
+**Reasoning.** Expansion multiplies whatever the company already does. If estimates are uneven, another painter or a new machine makes the losses larger and harder to see. An application that compares estimated with actual hours and materials per job also tells you which of the other two options pays back.
 
 **Assumptions**
-- The system is far enough along to be useful within about one season.
+- The application is far enough along to be useful within about one season.
 - The owner has the time to finish it without neglecting current jobs.
 
-**Risks and uncertainty.** Software projects run late, and an internal tool earns nothing until crews use it. I have no figures for backlog, margins or remaining work.
+**Risks and uncertainty.** Software projects run late, and an internal tool earns nothing until every estimate goes through it. I have no figures for backlog, margins or remaining work.
 
 **What would change my position:** a steady backlog of refused work, or a realistic completion date more than six months away.`,
 
@@ -75,7 +75,7 @@ const TURNS: Readonly<Record<string, string>> = {
   'codex:summary': `*Simulated example. No provider wrote this synthesis.*
 
 ## 1. Executive recommendation
-Do not commit to any of the three yet. Spend six to eight weeks recording refused jobs and hours per job, using only the part of the productivity system that this needs. Then hire if the refused work is spread over the year, or choose equipment if it is seasonal and the jobs suit it.
+Do not commit to any of the three yet. Spend six to eight weeks recording refused jobs and hours per job, using only the part of the estimating application that this needs. Then hire if the refused work is spread over the year, or choose equipment if it is seasonal and the jobs suit it.
 
 ## 2. Areas of agreement
 - A measurement should come before a large commitment.
@@ -91,7 +91,7 @@ This agreement is not proof. All three participants worked without the company's
 ## 4. Strongest arguments on each side
 - **Hiring:** only people can cover two sites on the same day.
 - **Equipment:** it can be rented and measured before any purchase, and it keeps a resale value.
-- **Internal system:** without records, nobody can tell which of the other two options pays back.
+- **Estimating application:** without records, nobody can tell which of the other two options pays back.
 
 ## 5. Risks and assumptions
 - Demand is assumed, not shown.
@@ -101,12 +101,12 @@ This agreement is not proof. All three participants worked without the company's
 
 ## 6. Outstanding questions
 - How many jobs were refused or delayed in each month of the last year?
-- How much work is left until the system is useful to a crew?
+- How much work is left until the application is used for every estimate?
 - Which share of the jobs suits production equipment?
 
 ## 7. Recommended next actions
 1. Start a log of refused and delayed jobs this week.
-2. Record hours per job, in the internal system if that part works, otherwise in a spreadsheet.
+2. Record hours per job, in the estimating application if that part works, otherwise in a spreadsheet.
 3. Rent equipment for two suitable jobs and compare the hours.
 4. Decide after eight weeks, with these figures.
 

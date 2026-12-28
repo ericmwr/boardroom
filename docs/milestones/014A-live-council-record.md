@@ -2,7 +2,7 @@
 
 - **Base:** `main` at `8d0bdf23cd2da0916eae654d5077898745feb4ba`, fingerprint `ae58642d02c8b11a`, combined with
   013D ([PR #46](https://github.com/ericmwr/boardroom/pull/46), `9ccf5a9`, not merged when this was written).
-  **Branch:** `claude/project-thread-7e01qk`. **Source fingerprint:** `4ba0244ee2651d9f` (362 files)
+  **Branch:** `claude/project-thread-7e01qk`. **Source fingerprint:** `611b59eade5633f4` (362 files)
 - **No provider was started or contacted.** No sign-in, no access to Eric's PC or database. Simulated programs only.
 - **The live Council is built and switched off.** Six decisions by Eric are missing ([ADR-012](../decisions/ADR-012-live-council-sharing.md)).
 - Related: [assessment before the work](014A-live-council-assessment.md), [013D](013D-grok-transport-and-instructions.md)
@@ -162,10 +162,9 @@ procedure is for 013D alone.
 - An ended Council cannot be continued. "Continue from the failed turn", proposed in 013C, was left out: 014A allows no
   retries and no partial continuation. It would be a new decision.
 - The size of a complete text is limited by the smallest of the providers' limits; a Council with very long answers can end early.
-- **Conflict between rules, reported:** the project asks for neutral examples (ADR-003), but Eric prescribed a demonstration
-  question that names his company and another project. It is used word for word in the demonstration only. The answers are
-  invented and use no knowledge of either. The repository is public, so the question is public. A neutral question can replace
-  it in one file: `src/app/providers/council-example.ts`.
+- **Fictional example (Review 060):** the demonstration, the browser tests and the screenshots use an invented painting contractor and
+  its internal estimating application. The first delivery used the prescribed question with two real names. They remain in the
+  earlier commits of this branch, because history is never rewritten here; a squash merge would keep them out of `main`'s new commits.
 
 ## 9. Shortest way to the first real Council
 

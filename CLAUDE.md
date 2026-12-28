@@ -751,8 +751,8 @@ approval of its exact stored text (`live_approvals`), used up in the transaction
 in advance, for several turns, or by a timer. No launch starts unless every remaining turn can be paid for; never a
 retry, a replaced provider, a skipped turn or a partial continuation. Earlier answers are quoted, never shortened, and never decide anything. Count
 a launch only if its program was started. The live Council shares no history, files or folders. The browser repeats what the synthesis says
-about disagreement (`synthesis.ts`) and never judges it. The example question names Eric's company by Eric's order: use it only in
-`council-example.ts` and its tests.
+about disagreement (`synthesis.ts`) and never judges it. Examples, tests and screenshots name
+only the fictional company of `council-example.ts`, never Eric's company or another project (Review 060).
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted

@@ -143,7 +143,7 @@ test('E2E-C2 a complete Council: consent, budget, six approvals with the shared 
     assert.equal(await card(page, 4).getByRole('checkbox').isChecked(), false, 'every turn starts without an approval');
     assert.equal(await card(page, 4).locator('.shared-answer').count(), 3);
     await card(page, 4).locator('.shared-answer summary').first().click();
-    assert.match(await card(page, 4).locator('.shared-answer').first().innerText(), /finish the internal productivity system first/);
+    assert.match(await card(page, 4).locator('.shared-answer').first().innerText(), /finish the internal estimating application first/);
     assert.match(await card(page, 4).getByLabel('Exact text to send').innerText(), /ANSWER by Codex, turn 1, independent/);
     await card(page, 4).evaluate((e: any) => e.scrollIntoView({ block: 'start' }));
     await shot(page, '014A-3-later-turn-shared-answers');
