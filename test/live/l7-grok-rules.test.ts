@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { GROK_DENIED, GROK_INSTRUCTIONS, GROK_TOOLS_OFF, grokArguments, grokModelProblem } from '../../src/live/grok-arguments.ts';
-import { classifyHomeEntry, homeConfigProblem } from '../../src/live/home-config.ts';
+import { classifyHomeEntry, GROK_SIGN_IN_PAGE, homeConfigProblem, homeConfigText } from '../../src/live/home-config.ts';
 import { CODEX_LIVE_AUTHORIZATION, GROK_LIVE_AUTHORIZATION, GROK_MODEL_NAME, LIVE_AUTHORIZATION, LIVE_POLICY } from '../../src/live/policy.ts';
 import { programPartsProblem, programPartsText, REVIEWED_PROGRAM_PARTS, type ReviewedParts } from '../../src/live/program-parts.ts';
 import { checkBillingGuard } from '../../src/m0/billing-guard.ts';
@@ -17,12 +17,16 @@ import { buildHomes, REPO_ROOT, tempDir } from '../readiness/helpers.ts';
 import { checkGrokParts } from '../../tools/grok-parts/run.ts';
 import { GROK_MODEL, PARTS_ARCHIVE, PARTS_HOST, partsRoot, recordParts, unpackParts } from './support.ts';
 
-test('LV-66 the repository authorizes nothing for Grok; the values for Claude and Codex are the ones Eric approved (013A)', () => {
-  assert.deepEqual({ ...GROK_LIVE_AUTHORIZATION }, { callBudget: 0, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: false, model: null });
-  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'codex'], 'no Grok program is approved');
+test('LV-66 the repository authorizes for Grok exactly what Eric approved in 013B: three calls, one model, low effort, one executable with its reviewed programs; Claude and Codex are unchanged', () => {
+  assert.deepEqual({ ...GROK_LIVE_AUTHORIZATION }, { callBudget: 3, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'grok-4.7' });
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'codex', 'grok']);
+  const sha256 = 'A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3'.toLowerCase();
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES[2], { provider: 'grok', sha256, publisher: 'X Corp.', version: '2.0.25', approvedIn: '013B' });
+  const a = grokArguments(GROK_LIVE_AUTHORIZATION.model!);
+  assert.deepEqual([a[a.indexOf('--model') + 1], a[a.indexOf('--effort') + 1]], ['grok-4.7', 'low']);
   assert.deepEqual([LIVE_AUTHORIZATION.callBudget, LIVE_AUTHORIZATION.signInConfirmed, CODEX_LIVE_AUTHORIZATION.callBudget, CODEX_LIVE_AUTHORIZATION.signInConfirmed], [3, true, 3, true]);
   assert.deepEqual([LIVE_POLICY.providerTimeoutMs, LIVE_POLICY.overallTimeoutMs, LIVE_POLICY.sharedHistoryAllowed], [120_000, 360_000, false]);
-  assert.deepEqual(REVIEWED_PROGRAM_PARTS, { [('A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3').toLowerCase()]: { archive: 'a559578bd459b3b9c26e9126eeabe055512abef32f1bb035c0284c4dfa1b5401', checksums: '0bbbb6b6693fcdaa8cfdc160b9edc2b9bbeea97af08c6b06da482de00541c117' } }, 'the archive and checksum list of the program Eric installed; not an approval to run it');
+  assert.deepEqual(REVIEWED_PROGRAM_PARTS, { [sha256]: { archive: 'a559578bd459b3b9c26e9126eeabe055512abef32f1bb035c0284c4dfa1b5401', checksums: '0bbbb6b6693fcdaa8cfdc160b9edc2b9bbeea97af08c6b06da482de00541c117' } }, 'the archive and checksum list of exactly the approved program');
 });
 
 test('LV-67 Grok arguments: fixed, one turn, low effort, every acting tool off and denied, no update, no question text, no bypass', () => {
@@ -76,6 +80,66 @@ test('LV-68 dedicated Grok home: its own files are accepted by exact name and ne
   assert.equal(classifyHomeEntry('auth.json', 'claude'), 'unknown');
   assert.equal(classifyHomeEntry('.credentials.json', 'grok'), 'unknown');
   assert.equal(classifyHomeEntry('auth.json.commit.lock', 'codex'), 'unknown');
+});
+
+test('LV-89 the Grok home as seen on the PC after the sign-in: exactly these twelve entries pass, the three new ones only in their reviewed form (A-055-01)', (t) => {
+  const home = path.join(buildHomes(tempDir('live-grok-observed'), ['grok']), 'grok');
+  const at = (n: string): string => path.join(home, n);
+  const judge = (): string | null => homeConfigProblem(home, 'grok').problem;
+  for (const d of ['agent-host', 'docs', 'logs', 'memtrace', 'runtime']) fs.mkdirSync(at(d));
+  for (const f of ['auth.json', 'auth.json.commit.lock', 'auth.json.lock']) fs.writeFileSync(at(f), 'SENTINEL');
+  fs.writeFileSync(at('managed_config.lock'), '');
+  fs.writeFileSync(at('sign-in-page.json'), GROK_SIGN_IN_PAGE);
+  assert.equal(Buffer.byteLength(GROK_SIGN_IN_PAGE), 17, 'the size seen on the PC; the program\'s other two values give 15 and 23');
+  assert.deepEqual(fs.readdirSync(home).sort(), ['agent-host', 'auth.json', 'auth.json.commit.lock', 'auth.json.lock', 'boardroom-home.json', 'config.toml', 'docs', 'logs', 'managed_config.lock', 'memtrace', 'runtime', 'sign-in-page.json']);
+  const touched: string[] = [];
+  for (const m of ['readFileSync', 'openSync'] as const) {
+    const original = fs[m] as (...a: unknown[]) => unknown;
+    t.mock.method(fs, m, (...a: unknown[]) => (touched.push(path.basename(String(a[0]))), original(...a)));
+  }
+  assert.deepEqual(homeConfigProblem(home, 'grok'), { problem: null, providerManaged: 10 });
+  assert.deepEqual([...new Set(touched)].sort(), ['boardroom-home.json', 'config.toml', 'sign-in-page.json'], 'no sign-in or lock file is opened');
+  t.mock.restoreAll();
+  fs.writeFileSync(path.join(at('memtrace'), '1-2.jsonl'), '{}');
+  assert.equal(judge(), null, 'its measurements may grow');
+  for (const n of ['memtrace', 'managed_config.lock', 'sign-in-page.json']) {
+    const aside = path.join(path.dirname(home), 'aside');
+    fs.renameSync(at(n), aside);
+    assert.equal(judge(), null, `${n} is not required`);
+    fs.symlinkSync(aside, at(n));
+    assert.equal(judge(), 'home-entry-unexpected', `${n} as a link`);
+    fs.unlinkSync(at(n));
+    if (n === 'memtrace') fs.writeFileSync(at(n), '');
+    else fs.mkdirSync(at(n));
+    assert.equal(judge(), 'home-entry-unexpected', `${n} of another type`);
+    fs.rmSync(at(n), { recursive: true });
+    if (n !== 'memtrace') {
+      fs.linkSync(aside, at(n));
+      assert.equal(judge(), 'home-entry-unexpected', `${n} with a second name`);
+      fs.unlinkSync(at(n));
+      for (const content of ['x', '{"page":"grok"}', '{"page":"organization"}', '{"page":"cursos"}', '{"page":"cursor"}\n', '{"page":"CURSOR"}', ...(n === 'sign-in-page.json' ? [''] : [GROK_SIGN_IN_PAGE])]) {
+        fs.writeFileSync(at(n), content);
+        assert.equal(judge(), 'home-entry-unexpected', `${n}: ${JSON.stringify(content)}`);
+        fs.unlinkSync(at(n));
+      }
+    }
+    fs.renameSync(aside, at(n));
+    assert.equal(judge(), null);
+  }
+  assert.doesNotMatch(homeConfigText('home-entry-unexpected', 'grok'), /[\\/]|\.json|\.lock|memtrace/, 'the message names no entry');
+  for (const name of ['memtrace2', 'memtrace.json', 'MemTrace', '.memtrace', 'managed_config.lock.lock', 'managed_config', 'managed_config.json', 'managed_config.lock.bak', 'Managed_Config.lock', 'requirements.lock', 'config.toml.lock', 'config.lock', 'sign-in-page.json.tmp', 'sign-in-page.lock', 'sign-in-page', 'sign-in-page2.json', 'sign_in_page.json', 'cursor-cli-login.json', 'x.lock', 'x.json', 'trace-exports']) {
+    assert.equal(classifyHomeEntry(name, 'grok'), 'unknown', name);
+    fs.writeFileSync(at(name), '');
+    assert.equal(judge(), 'home-unknown-entry', name);
+    fs.unlinkSync(at(name));
+  }
+  for (const name of ['managed_config.toml', 'Managed_Config.TOML', 'managed_config.sig.json', 'requirements.toml', 'AGENTS.md', 'hooks', 'hooks.json', 'plugins', 'installed-plugins', 'trusted_folders.toml', 'sandbox_grants.toml', 'mcp.json', 'settings.json', 'skills']) {
+    fs.writeFileSync(at(name), '');
+    assert.equal(judge(), 'home-configuration-added', name);
+    fs.unlinkSync(at(name));
+  }
+  assert.equal(judge(), null);
+  for (const p of ['claude', 'codex'] as const) for (const n of ['memtrace', 'managed_config.lock', 'sign-in-page.json']) assert.equal(classifyHomeEntry(n, p), 'unknown', `${n} is a rule for Grok only`);
 });
 
 test('LV-69 unpacked programs: only the complete, unchanged and unlinked reviewed set passes; nothing is written', () => {

@@ -1,6 +1,7 @@
 # ADR-011: Personal use of Grok Build through a subscription (D8 for Grok)
 
-- **Status:** **Proposed** in Assignment 013A. Nothing is authorized by this record
+- **Status:** **Accepted** by Eric (recorded in Assignment 013B, 2026-12-28), with sign-in storage in the dedicated folder and
+  Grok's own copies of conversations there. Proposed in Assignment 013A
 - **Date:** 2026-12-27
 - **Related:** [ADR-009](ADR-009-live-provider-gate.md), [ADR-010](ADR-010-codex-subscription-use.md),
   [013A record](../milestones/013A-live-grok-ask-record.md)
@@ -22,11 +23,13 @@ key, purchase or plan change.
 
 No clear prohibition of this use was found. A working sign-in would not prove permission.
 
-## Proposed decision
+## Decision
 
 Allow it only while all of these hold: private and personal use, every question confirmed by the owner, the
 official program, the owner's own account and existing plan, no way around usage limits, no training of models
 with the answers. Stop if xAI's rules or a message from xAI say otherwise. If certainty is wanted first, ask xAI's support in writing.
 
-**Not covered:** giving Grok's answers to other providers in a live Council, and the change to a unified X
-Subscription. Both are separate decisions.
+**Not covered:** giving Grok's answers to other providers in a live Council. That is a separate decision.
+
+**Facts added in 013B:** Eric's plan is the unified Super plan. The sign-in goes through Cursor's page, and a question may
+pass through Cursor's service; the confirmation dialog says so.

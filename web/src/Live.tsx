@@ -12,7 +12,7 @@ export const isLiveProvider = (p: ApiProviderId): p is ApiLiveProvider => LIVE_P
 export const RECIPIENT: Record<ApiLiveProvider, { company: string; plan: string; terms: string }> = {
   claude: { company: 'Anthropic', plan: 'Claude plan', terms: 'Anthropic may keep it under its own terms.' },
   codex: { company: 'OpenAI', plan: 'ChatGPT plan', terms: 'OpenAI may keep it under its own terms and, depending on your ChatGPT data settings, use it to improve its models.' },
-  grok: { company: 'xAI', plan: 'SuperGrok or X subscription', terms: 'xAI may keep it under its own terms and, depending on your Grok data settings, use it to improve its models. Grok Build also saves its own copy of the conversation in the dedicated Grok folder on this computer.' },
+  grok: { company: 'xAI', plan: 'SuperGrok or X subscription', terms: 'xAI may keep it under its own terms and, depending on your Grok and Cursor data settings, use it to improve its models. Grok Build signs in through Cursor and may also send it through Cursor\'s service. It also saves its own copy of the conversation in the dedicated Grok folder on this computer.' },
 };
 
 const STATE_TEXT: Record<ApiLiveCheck['state'], string> = { ok: 'passed', missing: 'waiting', blocked: 'blocked', 'not-checked': 'not checked' };

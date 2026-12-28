@@ -7,8 +7,8 @@
  * grants an authorization: options may only make the policy stricter.
  * LIVE_AUTHORIZATION and APPROVED_EXECUTABLE_IDENTITIES
  * (src/readiness/identity.ts) change only in a reviewed change made under a
- * separately authorized assignment. Filled in by Assignment 011B (Claude) and
- * 012B (Codex).
+ * separately authorized assignment. Filled in by Assignments 011B (Claude),
+ * 012B (Codex) and 013B (Grok).
  */
 
 export interface LivePolicy {
@@ -82,15 +82,15 @@ export const CODEX_LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
 };
 
 /**
- * Grok (Assignment 013A): nothing is authorized. Only the isolation record is
- * filled in, because it is about Boardroom's own launch path, which is the
- * same code for every provider.
+ * Grok, approved by Eric in Assignment 013B. A lifetime budget of its own, as
+ * for the two others; the isolation record is about Boardroom's own launch
+ * path, which is the same code for every provider.
  */
 export const GROK_LIVE_AUTHORIZATION: Readonly<LiveAuthorization> = {
-  callBudget: 0,
+  callBudget: 3,
   nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord,
-  signInConfirmed: false,
-  model: null,
+  signInConfirmed: true,
+  model: 'grok-4.7',
 };
 
 /** A full model name; aliases such as "opus" can change their meaning and are refused. */

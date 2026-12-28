@@ -33,7 +33,8 @@ const scenarios = {
   'slow-success': () => setTimeout(() => print(good()), plan.delayMs ?? 1500),
   'own-files': () => { // Grok Build maintains its own state (E-9, 013A)
     for (const f of ['auth.json', 'auth.json.lock', 'version.json', 'active_sessions.json']) fs.writeFileSync(path.join(home, f), 'synthetic');
-    for (const d of ['sessions', 'logs']) fs.mkdirSync(path.join(home, d), { recursive: true });
+    fs.writeFileSync(path.join(home, 'managed_config.lock'), '');
+    for (const d of ['sessions', 'logs', 'memtrace']) fs.mkdirSync(path.join(home, d), { recursive: true });
     // Its start marks the unpacked copy as used and fills Node's compile cache (013A.2).
     const runtime = path.join(home, 'runtime');
     for (const n of fs.readdirSync(runtime).filter((x) => x.startsWith('.'))) fs.utimesSync(path.join(runtime, n), new Date(), new Date());
@@ -43,6 +44,10 @@ const scenarios = {
   },
   'adds-configuration': () => {
     fs.mkdirSync(path.join(home, 'skills'));
+    print(good());
+  },
+  'other-sign-in-page': () => {
+    fs.writeFileSync(path.join(home, 'sign-in-page.json'), '{"page":"grok"}');
     print(good());
   },
   'changes-settings': () => {

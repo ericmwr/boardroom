@@ -13,7 +13,6 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { CODEX_AUTHORIZED, CODEX_MODEL, GROK_AUTHORIZED, GROK_MODEL, type LiveWorld, liveWorld, NOTHING_AUTHORIZED, service, SKIP } from '../live/support.ts';
-import { GROK_LIVE_AUTHORIZATION } from '../../src/live/policy.ts';
 import { type App, REPO, startApp } from '../web/helpers.ts';
 
 const DIST = path.join(REPO, 'web', 'dist');
@@ -332,6 +331,7 @@ test('E2E-L9 live Grok: its own checklist, exact text, approval, running, answer
     const text = await dlg.innerText();
     assert.match(text, /xAI under your SuperGrok or X subscription/);
     assert.match(text, /withheld if Grok Build names another model/);
+    assert.match(text, /signs in through Cursor/);
     assert.doesNotMatch(text, /Anthropic|Claude|OpenAI|Codex/);
     assert.match(await page.getByLabel('Exact text to send').innerText(), /Should I rent a sprayer or buy one\?/);
     assert.equal(await page.getByRole('button', { name: 'Send to Grok' }).isDisabled(), true);
@@ -354,9 +354,9 @@ test('E2E-L9 live Grok: its own checklist, exact text, approval, running, answer
   });
 });
 
-test('E2E-L10 a blocked Grok, as this version is delivered, is explained and cannot be sent; Claude stays available', { skip }, async () => {
+test('E2E-L10 a Grok without any authorization is explained and cannot be sent; Claude stays available', { skip }, async () => {
   const w = await liveWorld('e2e-grok-blocked', THREE);
-  await withApp(w, { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_LIVE_AUTHORIZATION, approvedIdentities: w.hooks.approvedIdentities!.filter((a) => a.provider !== 'grok') } }, async (_app, page) => {
+  await withApp(w, { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: NOTHING_AUTHORIZED, approvedIdentities: w.hooks.approvedIdentities!.filter((a) => a.provider !== 'grok') } }, async (_app, page) => {
     await checkReady(page);
     await liveRadio(page).click();
     await page.getByRole('radio', { name: 'Grok', exact: true }).click();
