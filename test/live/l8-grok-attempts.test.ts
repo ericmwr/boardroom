@@ -356,7 +356,7 @@ function signedIn(w: LiveWorld): void {
   fs.writeFileSync(path.join(w.grokHome, 'sign-in-page.json'), GROK_SIGN_IN_PAGE);
 }
 
-test('LV-90 the repository\'s own values with the observed home: three Grok launches over all time, withheld and failed ones included, across restarts and databases; Claude and Codex keep their counts (013B)', { skip: SKIP }, async () => {
+test('LV-90 the repository\'s own values with the observed home: 13 Grok launches over all time, withheld and failed ones included, across restarts and databases; Claude and Codex keep their counts (013B, 014B)', { skip: SKIP }, async () => {
   const w = await liveWorld('gk-repository-budget', THREE);
   signedIn(w);
   // The simulated Claude Code always names its own synthetic model.
@@ -367,12 +367,14 @@ test('LV-90 the repository\'s own values with the observed home: three Grok laun
   };
   const before = appOn(w, own); // the position before the first Grok question: one Claude and one Codex launch
   for (const p of ['claude', 'codex'] as const) assert.equal((await askLive(before, undefined, p)).run.status, 'completed');
-  assert.deepEqual(await counts(before), [[3, 1], [3, 1], [3, 0]]);
+  assert.deepEqual(await counts(before), [[13, 1], [13, 1], [13, 0]]);
   assert.equal(before.live.grok.view().ready, true);
   await before.close();
-  for (const [used, scenario, status] of [[0, 'success', 'completed'], [1, 'contradictory', 'incomplete'], [2, 'crash', 'incomplete']] as const) {
+  for (let used = 0; used < 13; used++) {
+    const scenario = used === 1 ? 'contradictory' : used === 2 ? 'crash' : 'success';
+    const status = scenario === 'success' ? 'completed' : 'incomplete';
     const b = appOn(w, own); // a new start with a new, empty database, as after extracting a new version
-    assert.deepEqual(await counts(b), [[3, 1], [3, 1], [3, used]]);
+    assert.deepEqual(await counts(b), [[13, 1], [13, 1], [13, used]]);
     w.plan.scenario = scenario;
     const r = await askLive(b, undefined, 'grok');
     assert.equal(r.run.status, status, String(r.attempt.ineligible_reason));
@@ -381,13 +383,13 @@ test('LV-90 the repository\'s own values with the observed home: three Grok laun
     await b.close();
   }
   const last = appOn(w, own);
-  assert.deepEqual(await counts(last), [[3, 1], [3, 1], [3, 3]]);
-  assert.match(last.live.grok.view().reason!, /All 3 authorized call\(s\) are used/);
+  assert.deepEqual(await counts(last), [[13, 1], [13, 1], [13, 13]]);
+  assert.match(last.live.grok.view().reason!, /All 13 authorized call\(s\) are used/);
   const r = startLive(last, 'q', GROK);
   assert.equal(r.ok === false && r.code, 'live_not_ready');
   assert.deepEqual([last.live.claude.view().ready, last.live.codex.view().ready], [true, true]);
   await last.close();
-  assert.equal(w.launches().length, 5);
+  assert.equal(w.launches().length, 15);
   for (const l of w.launches().slice(2)) assert.deepEqual(l.args, [...grokArguments('grok-4.7')]);
 });
 

@@ -27,11 +27,34 @@ export class InstanceActiveError extends Error {
   readonly code = 'instance_active';
   readonly expiresAt: string;
   readonly label: string;
-  constructor(label: string, expiresAt: string) {
+  readonly since: string;
+  constructor(label: string, expiresAt: string, since: string) {
     super(`another Boardroom instance (${label}) owns this database; its lease expires at ${expiresAt} unless it renews`);
     this.label = label;
     this.expiresAt = expiresAt;
+    this.since = since;
   }
+}
+
+/** What the browser application writes into its lease, so that a second start can name the first one (014B). */
+export const instanceLabel = (port: number, pid: number): string => `browser application, port ${port}, process ${pid}`;
+
+/** How to find and close exactly the Boardroom that holds the database. A label from an older version has no process number. */
+export function runningInstanceText(e: InstanceActiveError): string[] {
+  const m = /^browser application, port (\d{1,5})(?:, process (\d{1,10}))?$/.exec(e.label);
+  const [port, pid] = [m?.[1], m?.[2]];
+  return [
+    'Boardroom is already running with this database. Nothing was changed.',
+    `  Running since: ${new Date(e.since).toLocaleString()}`,
+    ...(port === undefined ? [`  Started as: ${e.label}`] : [`  Address: http://127.0.0.1:${port}/`]),
+    ...(pid === undefined ? [] : [`  Process number: ${pid} (node)`]),
+    'To close it: go to the PowerShell window that shows this address and press Ctrl+C once. Then start again.',
+    ...(pid === undefined ? [] : [
+      `If you cannot find that window, check the number first:  Get-Process -Id ${pid}`,
+      `Only if it says "node":  Stop-Process -Id ${pid}   (a discussion that is running then ends as interrupted)`,
+    ]),
+    `If it was closed abruptly, wait until ${new Date(e.expiresAt).toLocaleTimeString()} and start again. Do not close other programs.`,
+  ];
 }
 
 export class LeaseLostError extends Error {
@@ -68,7 +91,7 @@ export function acquireInstanceLease(db: Db, opts: { label: string; ttlMs?: numb
   const tookOver = transaction(db, () => {
     const t = now();
     const row = readLease(db);
-    if (row !== undefined && Date.parse(row.expires_at) > t.getTime()) throw new InstanceActiveError(row.label, row.expires_at);
+    if (row !== undefined && Date.parse(row.expires_at) > t.getTime()) throw new InstanceActiveError(row.label, row.expires_at, row.acquired_at);
     const expires = new Date(t.getTime() + ttlMs).toISOString();
     db.prepare(
       `INSERT INTO app_instance (slot, holder, label, acquired_at, heartbeat_at, expires_at) VALUES (1, ?, ?, ?, ?, ?)

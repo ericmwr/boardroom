@@ -6,6 +6,7 @@ import { activeLimitMs, activeUsedMs, type Coordinator, turnsLeft } from '../app
 import type { Db } from '../app/db.ts';
 import { planFor } from '../app/plan.ts';
 import { PROVIDERS } from '../app/providers/contract.ts';
+import { startLinesOnly } from '../app/evidence.ts';
 import { store, type AttemptRow, type RunRow } from '../app/store.ts';
 import { readSynthesis } from '../app/synthesis.ts';
 import type { ApiAppState, ApiLive, ApiAttempt, ApiAttemptEvidence, ApiAttemptStage, ApiChannelSummary, ApiChannelView, ApiCouncil, ApiMessage, ApiPlannedTurn, ApiRecentRun, ApiRun, ApiTurnState } from './api-types.ts';
@@ -68,6 +69,14 @@ export function appState(db: Db, coord: Coordinator, instanceId: string, live: A
   };
 }
 
+/**
+ * A record from before 014B called every timeout with some output "during the answer" (A-063-01). The stored record
+ * is never changed; what its own line counts disprove is corrected when it is read.
+ */
+export function readEvidence(e: ApiAttemptEvidence): ApiAttemptEvidence {
+  return e.answerText === undefined && e.primary === 'timeout-during-the-answer' && startLinesOnly(e.events) ? { ...e, primary: 'timeout-after-start-lines-only', answerText: 'none' } : e;
+}
+
 /** Steps and evidence of a live run's attempts, from its append-only events (013C). */
 function liveDetails(db: Db, run: RunRow): Map<string, Pick<ApiAttempt, 'stages' | 'evidence'>> {
   const out = new Map<string, Pick<ApiAttempt, 'stages' | 'evidence'>>();
@@ -77,7 +86,7 @@ function liveDetails(db: Db, run: RunRow): Map<string, Pick<ApiAttempt, 'stages'
     const { attemptId, ...data } = JSON.parse(e.data) as { attemptId: string } & Record<string, unknown>;
     const d = out.get(attemptId) ?? { stages: [], evidence: null };
     if (e.type === 'attempt_stage') d.stages.push({ stage: data.stage as ApiAttemptStage, at: e.at });
-    else d.evidence = data as unknown as ApiAttemptEvidence;
+    else d.evidence = readEvidence(data as unknown as ApiAttemptEvidence);
     out.set(attemptId, d);
   }
   return out;
@@ -104,7 +113,7 @@ function councilState(db: Db, run: RunRow, attempts: readonly AttemptRow[]): Pic
       id: a.id, turn: a.turn, speaker: a.speaker, role: a.role, text: a.input_text, sha256: a.input_sha256, expiresAt: a.expires_at,
       shares: attempts.filter((x) => x.eligible === 1 && planned!.sees.includes(x.turn)).map((x) => ({ turn: x.turn, speaker: x.speaker, role: x.role, text: x.reply_text! })),
     },
-    working: { usedMs: activeUsedMs(attempts, Date.now()), limitMs: activeLimitMs(run) },
+    working: { usedMs: activeUsedMs(attempts, Date.now()), limitMs: activeLimitMs(db, run) },
   };
 }
 

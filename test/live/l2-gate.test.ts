@@ -176,12 +176,12 @@ test('LV-18 the call budget counts launches across restarts, also when the journ
   assert.equal(w.launches().length, 1);
 });
 
-test('LV-41 the repository\'s own budget: three launches over all time, across restarts and databases, then refused (011B)', { skip: SKIP }, async () => {
+test('LV-41 the repository\'s own budget: 13 launches over all time, across restarts and databases, then refused (011B, 014B)', { skip: SKIP }, async () => {
   const w = await liveWorld('repository-budget');
   w.plan.scenario = 'custom';
   w.plan.over = { modelUsage: { [LIVE_AUTHORIZATION.model!]: { inputTokens: 1, outputTokens: 1 } } };
   const own = { hooks: { authorization: LIVE_AUTHORIZATION } };
-  for (let used = 0; used < 3; used++) {
+  for (let used = 0; used < 13; used++) {
     const b = appOn(w, own); // a new start with a new, empty database: only the attempt journal remembers
     await b.live.claude.check();
     assert.equal(b.live.claude.view().callsUsed, used);
@@ -190,11 +190,11 @@ test('LV-41 the repository\'s own budget: three launches over all time, across r
   }
   const last = appOn(w, own);
   await last.live.claude.check();
-  assert.match(last.live.claude.view().reason!, /All 3 authorized call\(s\) are used/);
+  assert.match(last.live.claude.view().reason!, /All 13 authorized call\(s\) are used/);
   const refused = startLive(last);
   assert.equal(refused.ok === false && refused.code, 'live_not_ready');
   await last.close();
-  assert.equal(w.launches().length, 3);
+  assert.equal(w.launches().length, 13);
   for (const l of w.launches()) assert.equal(l.args[l.args.indexOf('--model') + 1], 'claude-sonnet-4-6');
 });
 

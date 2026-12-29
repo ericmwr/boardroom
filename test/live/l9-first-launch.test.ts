@@ -187,7 +187,10 @@ test('LV-97 Stop wins over a folder change; the change is still recorded once th
 
 for (const [scenario, primary, more] of [
   ['first-use-hang', 'timeout-without-any-output', { findings: [], terminalEventSeen: false, errorSigns: [] }],
-  ['partial-hang', 'timeout-during-the-answer', { events: { system: 1 }, terminalEventSeen: false }],
+  ['partial-hang', 'timeout-after-start-lines-only', { events: { system: 1 }, terminalEventSeen: false, answerText: 'none' }],
+  ['reasoning-hang', 'timeout-before-any-answer-text', { events: { system: 1, assistant: 1 }, answerText: 'none' }],
+  ['cut-off-hang', 'timeout-during-the-answer', { events: { system: 1, 'not-json': 1 }, answerText: 'started' }],
+  ['answer-hang', 'timeout-after-the-answer-text', { events: { system: 1, assistant: 1 }, terminalEventSeen: false, answerText: 'printed' }],
   ['final-hang', 'timeout-after-the-final-line', { events: { system: 1, assistant: 1, result: 1 }, terminalEventSeen: true }],
   ['asks-hang', 'timeout-asking-for-input', { outputBytes: 0, errorSigns: ['asks-for-input'] }],
 ] as const) {
@@ -251,8 +254,8 @@ test('LV-101 processes that cannot be accounted for are a finding beside the tim
 });
 
 test('LV-102 output is described by fixed codes only', () => {
-  assert.deepEqual(outputShape('{"type":"system"}\n{"type":"SECRET"}\nplain SECRET\n{"type":"result","x":"SECRET"}\n'), { events: { system: 1, other: 1, 'not-json': 1, result: 1 }, terminalEventSeen: true });
-  assert.deepEqual(outputShape(''), { events: {}, terminalEventSeen: false });
+  assert.deepEqual(outputShape('{"type":"system"}\n{"type":"SECRET"}\nplain SECRET\n{"type":"result","x":"SECRET"}\n'), { events: { system: 1, other: 1, 'not-json': 1, result: 1 }, terminalEventSeen: true, answerText: 'none' });
+  assert.deepEqual(outputShape(''), { events: {}, terminalEventSeen: false, answerText: 'none' });
   assert.deepEqual(errorSigns('SECRET http/2 stream reset; retrying in 3s'), ['stream', 'retry']);
   assert.deepEqual(errorSigns('Not signed in'), ['asks-for-sign-in']);
   assert.deepEqual(errorSigns('hello'), []);

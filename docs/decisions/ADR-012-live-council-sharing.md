@@ -57,6 +57,15 @@ one is missing, the browser, the start command, every turn and the adapter refus
 
 The launch budget is decided separately ([record, section 5](../milestones/014A-live-council-record.md)).
 
+## State after Assignment 014B (2026-12-29)
+
+- Still **Proposed**. All six values are `null`; nothing about terms or sharing has been accepted.
+- Decided separately: the Architect accepts the approval of every single turn, and Eric authorized 13 launches over all time for each provider.
+  Neither replaces one of the six decisions.
+- `integration` waits for a Grok answer through the browser and the Architect's acceptance. The first Grok answer came from a diagnostic
+  outside the browser ([evidence](../reviews/M0B-prep/014B-grok-diagnostic-evidence-record.md)).
+- The questions in plain words: [014B record, section 9](../milestones/014B-grok-closeout-and-council-preparation-record.md#9-what-eric-still-has-to-decide-adr-012).
+
 ## Consequences
 
 - A Council always needs six approvals by the owner. There is no approval for future turns.

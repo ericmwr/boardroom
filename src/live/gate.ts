@@ -29,7 +29,7 @@ import type { LockProvider } from '../workroot/writer-lock.ts';
 import { AttemptJournal } from './attempt-journal.ts';
 import { COUNCIL_AUTHORIZATION, type CouncilAuthorization } from './council-policy.ts';
 import { homeConfigProblem, type HomeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
-import type { LiveAuthorization, LivePolicy } from './policy.ts';
+import { type LiveAuthorization, type LivePolicies, type LivePolicy, PROVIDER_TIMEOUT_MS } from './policy.ts';
 import { type LiveProfile, PROFILES } from './profile.ts';
 import { type PartsProblem, programPartsProblem, programPartsText, type ReviewedParts } from './program-parts.ts';
 
@@ -76,7 +76,7 @@ export interface LiveGateInputs {
   env: Readonly<Record<string, string | undefined>>;
   homeDir: string;
   repoRoot: string;
-  policy: LivePolicy;
+  policies: LivePolicies;
   /** Live launches the conversation database remembers; guards against a journal that was removed. */
   recordedLaunches: (provider: LiveProvider) => number;
   now?: () => Date;
@@ -176,7 +176,8 @@ export class LiveGate {
     this.profile = PROFILES[provider];
     this.#i = i;
     this.hooks = hooks;
-    this.policy = i.policy;
+    this.policy = i.policies[provider];
+    if (!(this.policy.providerTimeoutMs <= PROVIDER_TIMEOUT_MS[provider])) throw new Error(`the time limit for ${provider} is longer than the approved one`);
     this.env = i.env;
     this.platform = i.platform;
     this.#auth = { claude: hooks.authorization, codex: hooks.codexAuthorization, grok: hooks.grokAuthorization }[provider] ?? this.profile.authorization;

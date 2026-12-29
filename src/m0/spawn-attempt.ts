@@ -253,7 +253,7 @@ function emptyDiagnostics(spec: LaunchSpec): RedactedDiagnostics {
     containment: null,
     reasons: [],
     parseNote: null,
-    activity: { processStartedAt: null, inputClosedAt: null, firstOutputAt: null, lastOutputAt: null, events: {}, terminalEventSeen: false, errorSigns: [] },
+    activity: { processStartedAt: null, inputClosedAt: null, firstOutputAt: null, lastOutputAt: null, events: {}, terminalEventSeen: false, answerText: 'none', errorSigns: [] },
   };
 }
 

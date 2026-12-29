@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 014B: Grok closeout and Council preparation (from `ea5fae0`)
+
+- Grok may run for 300 s; Claude and Codex keep 120 s. `livePolicies()` replaces the shared limit; `--live-timeout-ms` only shortens.
+  A Council's working time is the sum of its turns (42 minutes).
+- Corrected (A-063-01): start-up lines and reasoning are no longer called the beginning of an answer. New stages and "Answer text" in the
+  technical details; the stored record of the second Grok question is shown correctly and not rewritten.
+- 13 launches over all time for each provider (was 3). Used launches stay used.
+- Grok: `todo_write` and `TodoWrite` are switched off, as in the successful diagnostic.
+- A second start names the running Boardroom (address, start time, process number) and says how to close it.
+- Evidence of the first Grok answer, Windows procedure for one browser question, findings about the 195 s. The live Council stays switched off.
+- LV-115 to LV-122, LC-25 to LC-27, M3-32, E2E-L15.
+
 ### Assignment 014A: live Council, built and switched off (from `9d3d98d`)
 
 - The six turns of a Council run through the live path: fixed order and context, one launch per turn, no retry, no

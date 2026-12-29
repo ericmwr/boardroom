@@ -7,6 +7,7 @@
  * here is a number or a fixed code; nothing the provider wrote, no path and no
  * name from a folder can get in.
  */
+import { startLinesOnly } from '../app/evidence.ts';
 import type { AdapterOutcome, AttemptEvidence, AttemptFinding } from '../app/providers/contract.ts';
 import type { AttemptResult } from '../m0/types.ts';
 import type { ChangeCode } from './gate.ts';
@@ -48,7 +49,10 @@ function classify(r: AttemptResult, outcome: AdapterOutcome, code: string | null
     case 'timed_out':
       if (a.inputClosedAt === null) return 'timeout-at-start';
       if (a.firstOutputAt === null) return a.errorSigns.includes('asks-for-input') ? 'timeout-asking-for-input' : 'timeout-without-any-output';
-      return a.terminalEventSeen ? 'timeout-after-the-final-line' : 'timeout-during-the-answer';
+      if (a.terminalEventSeen) return 'timeout-after-the-final-line';
+      if (a.answerText === 'printed') return 'timeout-after-the-answer-text';
+      if (a.answerText === 'started') return 'timeout-during-the-answer';
+      return startLinesOnly(a.events) ? 'timeout-after-start-lines-only' : 'timeout-before-any-answer-text';
     case 'login_required':
       return 'sign-in-refused';
     case 'quota_reached':
@@ -92,6 +96,7 @@ export function attemptEvidence(r: AttemptResult, outcome: AdapterOutcome, findi
     errorBytes: d.stderrBytes,
     events: { ...a.events },
     terminalEventSeen: a.terminalEventSeen,
+    answerText: a.answerText,
     errorSigns: [...a.errorSigns],
     requestedTransport,
     processesAtEnd: c?.activeAtProviderExit ?? c?.jobMembersTotal ?? null,

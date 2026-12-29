@@ -13,24 +13,24 @@
  *   --delay-ms <n>          simulated thinking time per turn (default 1200)
  *   --turn-deadline-ms <n>  simulated turn deadline (default 120000, the application default)
  *   --work-root <path>      the runtime work root; needed for live mode, no default
- *   --live-timeout-ms <n>   shorter time limit for the provider program itself (5000 to 120000, default 120000)
+ *   --live-timeout-ms <n>   shorter time limit for the provider program itself (5000 to 300000; never lengthens a provider's own limit: Claude and Codex 120000, Grok 300000)
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Coordinator, DEFAULT_TURN_DEADLINE_MS } from '../app/coordinator.ts';
 import { openDatabase } from '../app/db.ts';
-import { acquireInstanceLease, InstanceActiveError, LeaseLostError, type InstanceLease } from '../app/instance-lease.ts';
+import { acquireInstanceLease, InstanceActiveError, instanceLabel, runningInstanceText, LeaseLostError, type InstanceLease } from '../app/instance-lease.ts';
 import { PROVIDERS, PROVIDER_LABELS } from '../app/providers/contract.ts';
 import { newSimulationControl, simulatedAdapters } from '../app/providers/simulated.ts';
 import { store } from '../app/store.ts';
-import { tightenedPolicy } from '../live/policy.ts';
+import { livePolicies } from '../live/policy.ts';
 import { createLiveService, hostInputs, type LiveService, recordedLaunches } from '../live/service.ts';
 import type { ApiProvider } from './api-types.ts';
 import { createAppServer } from './server.ts';
 import { LocalSession, loadOrCreateSessionKey } from './session.ts';
 
-export const APP_VERSION = '0.6.0-014A';
+export const APP_VERSION = '0.7.0-014B';
 export const DEFAULT_PORT = 4800;
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -56,7 +56,7 @@ async function main(): Promise<number> {
   const turnDeadlineMs = intOption(args, '--turn-deadline-ms', DEFAULT_TURN_DEADLINE_MS, 1000, 600_000);
   const workRoot = option(args, '--work-root');
   if (args.includes('--work-root') && (workRoot === undefined || workRoot === '')) throw new Error('--work-root needs the full path of the work root');
-  const livePolicy = tightenedPolicy(option(args, '--live-timeout-ms') === undefined ? null : Number(option(args, '--live-timeout-ms')));
+  const policies = livePolicies(option(args, '--live-timeout-ms') === undefined ? null : Number(option(args, '--live-timeout-ms')));
   const dbPath = path.resolve(option(args, '--db') ?? path.join(REPO, 'data', 'boardroom.sqlite'));
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
@@ -67,13 +67,11 @@ async function main(): Promise<number> {
   // A-039-02: own the database before restart recovery can mark anything interrupted.
   let lease: InstanceLease;
   try {
-    lease = acquireInstanceLease(db, { label: `browser application, port ${port}` });
+    lease = acquireInstanceLease(db, { label: instanceLabel(port, process.pid) });
   } catch (e) {
     if (e instanceof InstanceActiveError) {
       out('');
-      out('Boardroom is already running with this database (another window or terminal).');
-      out('Use the browser tab of that instance, or close it first. Nothing was changed.');
-      out(`If that instance was closed abruptly, wait until ${new Date(e.expiresAt).toLocaleTimeString()} and start again.`);
+      for (const line of runningInstanceText(e)) out(line);
       db.close();
       return 2;
     }
@@ -81,7 +79,7 @@ async function main(): Promise<number> {
   }
 
   const live: LiveService | null =
-    workRoot === undefined ? null : createLiveService({ ...hostInputs(), workRoot, repoRoot: REPO, policy: livePolicy, recordedLaunches: (provider) => recordedLaunches(db, provider) });
+    workRoot === undefined ? null : createLiveService({ ...hostInputs(), workRoot, repoRoot: REPO, policies, recordedLaunches: (provider) => recordedLaunches(db, provider) });
   const control = newSimulationControl({ delayMs, lateMs: 3000 });
   const coordinator = new Coordinator({ db, adapters: simulatedAdapters(control), turnDeadlineMs, instanceGuard: () => lease.assertHeld(),
     ...(live !== null ? { live: live.options, liveCouncil: live.council } : {}),

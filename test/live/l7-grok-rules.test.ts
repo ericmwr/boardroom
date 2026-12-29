@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { GROK_DENIED, GROK_TOOLS_OFF, grokArguments, grokModelProblem } from '../../src/live/grok-arguments.ts';
 import { classifyHomeEntry, GROK_SIGN_IN_PAGE, homeConfigProblem, homeConfigText } from '../../src/live/home-config.ts';
-import { CODEX_LIVE_AUTHORIZATION, GROK_LIVE_AUTHORIZATION, GROK_MODEL_NAME, LIVE_AUTHORIZATION, LIVE_POLICY } from '../../src/live/policy.ts';
+import { CODEX_LIVE_AUTHORIZATION, GROK_LIVE_AUTHORIZATION, GROK_MODEL_NAME, LIVE_AUTHORIZATION, livePolicies } from '../../src/live/policy.ts';
 import { programPartsProblem, programPartsText, REVIEWED_PROGRAM_PARTS, type ReviewedParts } from '../../src/live/program-parts.ts';
 import { checkBillingGuard } from '../../src/m0/billing-guard.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
@@ -17,15 +17,15 @@ import { buildHomes, REPO_ROOT, tempDir } from '../readiness/helpers.ts';
 import { checkGrokParts } from '../../tools/grok-parts/run.ts';
 import { GROK_MODEL, PARTS_ARCHIVE, PARTS_HOST, partsRoot, recordParts, unpackParts } from './support.ts';
 
-test('LV-66 the repository authorizes for Grok exactly what Eric approved in 013B: three calls, one model, low effort, one executable with its reviewed programs; Claude and Codex are unchanged', () => {
-  assert.deepEqual({ ...GROK_LIVE_AUTHORIZATION }, { callBudget: 3, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'grok-4.7' });
+test('LV-66 the repository authorizes for Grok exactly what Eric approved in 013B and 014B: 13 calls, one model, low effort, one executable with its reviewed programs; Claude and Codex are unchanged', () => {
+  assert.deepEqual({ ...GROK_LIVE_AUTHORIZATION }, { callBudget: 13, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'grok-4.7' });
   assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'codex', 'grok']);
   const sha256 = 'A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3'.toLowerCase();
   assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES[2], { provider: 'grok', sha256, publisher: 'X Corp.', version: '2.0.25', approvedIn: '013B' });
   const a = grokArguments(GROK_LIVE_AUTHORIZATION.model!);
   assert.deepEqual([a[a.indexOf('--model') + 1], a[a.indexOf('--effort') + 1]], ['grok-4.7', 'low']);
-  assert.deepEqual([LIVE_AUTHORIZATION.callBudget, LIVE_AUTHORIZATION.signInConfirmed, CODEX_LIVE_AUTHORIZATION.callBudget, CODEX_LIVE_AUTHORIZATION.signInConfirmed], [3, true, 3, true]);
-  assert.deepEqual([LIVE_POLICY.providerTimeoutMs, LIVE_POLICY.overallTimeoutMs, LIVE_POLICY.sharedHistoryAllowed], [120_000, 360_000, false]);
+  assert.deepEqual([LIVE_AUTHORIZATION.callBudget, LIVE_AUTHORIZATION.signInConfirmed, CODEX_LIVE_AUTHORIZATION.callBudget, CODEX_LIVE_AUTHORIZATION.signInConfirmed], [13, true, 13, true]);
+  assert.equal(livePolicies().grok.providerTimeoutMs, 300_000);
   assert.deepEqual(REVIEWED_PROGRAM_PARTS, { [sha256]: { archive: 'a559578bd459b3b9c26e9126eeabe055512abef32f1bb035c0284c4dfa1b5401', checksums: '0bbbb6b6693fcdaa8cfdc160b9edc2b9bbeea97af08c6b06da482de00541c117' } }, 'the archive and checksum list of exactly the approved program');
 });
 
@@ -36,7 +36,7 @@ test('LV-67 Grok arguments: fixed, one turn, low effort, every acting tool off a
   assert.deepEqual(['--output-format', '--model', '--effort', '--max-turns', '--permission-mode', '--tools'].map(after), ['streaming-messages-json', GROK_MODEL, 'low', '1', 'dontAsk', 'todo_write']);
   for (const f of ['--no-auto-update', '--disable-web-search', '--no-subagents', '--no-plan', '--no-memory', '--verbatim']) assert.ok(a.includes(f), f);
   assert.equal(after('--disallowed-tools'), GROK_TOOLS_OFF.join(','));
-  for (const t of ['run_terminal_cmd', 'read_file', 'search_replace', 'web_search', 'x_search', 'task', 'use_tool', 'Shell', 'Agent']) assert.ok(GROK_TOOLS_OFF.includes(t), t);
+  for (const t of ['run_terminal_cmd', 'read_file', 'search_replace', 'web_search', 'x_search', 'task', 'use_tool', 'Shell', 'Agent', 'todo_write', 'TodoWrite']) assert.ok(GROK_TOOLS_OFF.includes(t), t);
   assert.deepEqual(a.filter((_, i) => a[i - 1] === '--deny'), [...GROK_DENIED]);
   assert.doesNotMatch(a.join('\n'), /system-prompt|--rules|You are Grok/, 'the instructions are part of the question text (013D)');
   assert.doesNotMatch(a.join('\n'), /yolo|always-approve|bypass|--allow|--trust|--add-dir|--resume|--continue|--session|--fork|--plugin|--agent|api[-_]key|-fast/i);

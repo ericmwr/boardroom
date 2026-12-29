@@ -192,6 +192,9 @@ export interface RedactedDiagnostics {
   activity: AttemptActivity;
 }
 
+/** 'none': only other lines; 'started': an unfinished line or piece of it; 'printed': at least one complete line with answer text. */
+export type AnswerText = 'none' | 'started' | 'printed';
+
 /** Null or empty: not observed. Never holds anything the program wrote. */
 export interface AttemptActivity {
   processStartedAt: string | null;
@@ -202,6 +205,8 @@ export interface AttemptActivity {
   /** Lines per recognized type (output-signs.ts). */
   events: Record<string, number>;
   terminalEventSeen: boolean;
+  /** Text of the answer itself, as far as it was printed (014B). */
+  answerText: AnswerText;
   /** Fixed codes for what standard error is about. */
   errorSigns: string[];
 }

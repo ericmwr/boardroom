@@ -10,7 +10,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Coordinator } from '../../src/app/coordinator.ts';
 import { openDatabase } from '../../src/app/db.ts';
-import { acquireInstanceLease, InstanceActiveError, LeaseLostError } from '../../src/app/instance-lease.ts';
+import { acquireInstanceLease, InstanceActiveError, LeaseLostError, instanceLabel, runningInstanceText } from '../../src/app/instance-lease.ts';
 import { newSimulationControl, simulatedAdapters } from '../../src/app/providers/simulated.ts';
 import { store } from '../../src/app/store.ts';
 import { REPO, channel, cmd, rid, startApp, tempDir, until } from './helpers.ts';
@@ -107,5 +107,34 @@ test('M3-20 both entry points own the database before constructing the coordinat
     const coord = text.indexOf('new Coordinator(');
     assert.ok(lease > 0 && coord > lease, `${f}: lease before coordinator`);
     assert.match(text.slice(coord, coord + 300), /instanceGuard: \(\) => lease\.assertHeld\(\)/, f);
+  }
+});
+
+test('M3-32 a second start names the Boardroom that holds the database and how to close exactly that one (014B)', () => {
+  const t = tempDir();
+  try {
+    const db = openDatabase(t.file);
+    const refused = (label: string): string => {
+      const l = acquireInstanceLease(db, { label });
+      try {
+        acquireInstanceLease(db, { label: 'second' });
+      } catch (e) {
+        assert.ok(e instanceof InstanceActiveError);
+        l.release();
+        return runningInstanceText(e).join('\n');
+      }
+      throw new Error('the second start was not refused');
+    };
+    const text = refused(instanceLabel(4800, 4321));
+    assert.match(text, /http:\/\/127\.0\.0\.1:4800\//);
+    assert.match(text, /Get-Process -Id 4321\n.*Only if it says "node": {2}Stop-Process -Id 4321 /s);
+    const older = refused('browser application, port 4801');
+    assert.match(older, /127\.0\.0\.1:4801/);
+    assert.doesNotMatch(older, /Stop-Process|Process number/, 'an older version does not say its number, and none is guessed');
+    const foreign = refused('browser application, port 1; Remove-Item x');
+    assert.doesNotMatch(foreign, /Stop-Process|http:/);
+    db.close();
+  } finally {
+    t.cleanup();
   }
 });
