@@ -31,14 +31,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTestVariantHelperLauncher } from '../../src/workroot/helper-native.ts';
-import { BODIES } from '../../test/native-attempts/cases.ts';
+import { BODIES, type CaseBody } from '../../test/native-attempts/cases.ts';
 import { AREAS, CASES, type CaseDef } from '../../test/native-attempts/inventory.ts';
 import { AttemptBase } from '../../test/native-attempts/support/base.ts';
 import { Claims } from '../../test/native-attempts/support/claims.ts';
 import { confirmation, evaluateGate, OUTPUT_ROOT, runCommand } from '../../test/native-attempts/support/gate.ts';
 import { openNative } from '../../test/native-attempts/support/native-platform.ts';
 import type { EvidenceKind, OpenPlatform } from '../../test/native-attempts/support/platform.ts';
-import { ASSIGNMENT, renderMarkdown, type SuiteReport, TOOL, TOOL_VERSION } from '../../test/native-attempts/support/report.ts';
+import { ASSIGNMENT, ATTEMPT_TEXT, renderMarkdown, type ReportText, type SuiteReport, TOOL, TOOL_VERSION } from '../../test/native-attempts/support/report.ts';
 import type { TimingReport } from '../../test/native-attempts/support/timing.ts';
 import { binaryFacts } from '../../test/native-s3/cases/stage-a.ts';
 import { describeBlocking, localFixtureInventory } from '../../test/native-s3/cases/stage-e.ts';
@@ -85,6 +85,17 @@ export function windowsParts(): SuiteParts {
   };
 }
 
+/** What a session runs. Session, fixtures, cleanup and report are the same for every suite (016C). */
+export interface SuiteDef {
+  tool: string;
+  toolVersion: string;
+  assignment: string;
+  text: ReportText;
+  cases: readonly CaseDef[];
+  bodies: Readonly<Record<string, CaseBody>>;
+}
+export const ATTEMPT_SUITE: SuiteDef = { tool: TOOL, toolVersion: TOOL_VERSION, assignment: ASSIGNMENT, text: ATTEMPT_TEXT, cases: CASES, bodies: BODIES };
+
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const inventoryText = (i: InventoryResult): string => (i.status === 'collected' ? `${i.names.length} blocking` : i.status === 'unavailable' ? `unavailable: ${i.reason}` : 'not collected');
 
@@ -95,13 +106,13 @@ export interface SuiteOptions {
   only?: readonly string[];
 }
 
-export async function runSuite(parts: SuiteParts, o: SuiteOptions): Promise<SuiteReport> {
+export async function runSuite(parts: SuiteParts, o: SuiteOptions, suite: SuiteDef = ATTEMPT_SUITE): Promise<SuiteReport> {
   const started = new Date();
   fs.mkdirSync(parts.outputRoot, { recursive: true });
   const runDir = path.join(parts.outputRoot, started.toISOString().replace(/[-:]/g, '').replace('.', '-'));
   fs.mkdirSync(runDir);
   const token = randomBytes(24).toString('hex');
-  fs.writeFileSync(path.join(runDir, 'gate.json'), `${JSON.stringify({ suite: TOOL, fingerprint: o.fingerprint, token, at: started.toISOString() })}\n`, { flag: 'wx' });
+  fs.writeFileSync(path.join(runDir, 'gate.json'), `${JSON.stringify({ suite: suite.tool, fingerprint: o.fingerprint, token, at: started.toISOString() })}\n`, { flag: 'wx' });
   const ledger = new FileLedger(path.join(runDir, 'ledger.jsonl'));
 
   const before = await localFixtureInventory(parts.inventory);
@@ -153,7 +164,7 @@ export async function runSuite(parts: SuiteParts, o: SuiteOptions): Promise<Suit
     }
   }
 
-  for (const def of CASES.filter((c) => o.only === undefined || o.only.includes(c.id))) {
+  for (const def of suite.cases.filter((c) => o.only === undefined || o.only.includes(c.id))) {
     const rec: CaseRecord = { id: def.id, title: def.title, evidence: parts.kind, expected: `${def.claims.length} claims`, outcome: 'SKIP', detail: [], bodyError: null, cleanupError: null, fixtures: emptyAccounting(), processes: [], settlement: [], cleanupSkipped: null, excluded: [], assertions: [], durationMs: 0 };
     cases.push(rec);
     if (stop !== null) {
@@ -219,7 +230,7 @@ export async function runSuite(parts: SuiteParts, o: SuiteOptions): Promise<Suit
     const body = async (_b: FixtureBase): Promise<{ outcome: CaseRecord['outcome']; timing: TimingReport | null }> => {
       if (!made.ok) return { outcome: 'HARNESS_ERROR', timing: null };
       try {
-        const t = await BODIES[def.id]!({ base, claims, open: parts.open, runDir, token, id: def.id });
+        const t = await suite.bodies[def.id]!({ base, claims, open: parts.open, runDir, token, id: def.id });
         claims.settle();
         return { outcome: 'PASS', timing: t };
       } catch (e) {
@@ -269,9 +280,9 @@ export async function runSuite(parts: SuiteParts, o: SuiteOptions): Promise<Suit
   const bin = binaryFacts();
   const report: SuiteReport = {
     schema: 1,
-    tool: TOOL,
-    toolVersion: TOOL_VERSION,
-    assignment: ASSIGNMENT,
+    tool: suite.tool,
+    toolVersion: suite.toolVersion,
+    assignment: suite.assignment,
     evidence: parts.kind,
     startedAt: started.toISOString(),
     endedAt: new Date().toISOString(),
@@ -291,7 +302,7 @@ export async function runSuite(parts: SuiteParts, o: SuiteOptions): Promise<Suit
   const ctx = sanitizeContext(process.env, REPO_ROOT, process.platform === 'win32');
   const shared = sanitizeValue(report, ctx);
   const json = `${JSON.stringify(shared, null, 2)}\n`;
-  const md = renderMarkdown(shared);
+  const md = renderMarkdown(shared, suite.text, suite.cases);
   report.sanitization = sanitizationFindings([json, md], ctx);
   if (report.sanitization.length > 0) {
     report.exitCode = 1;
@@ -313,18 +324,17 @@ function where(e: unknown): string {
   return /((?:src|test|tools)[\\/][\w\\/.-]+:\d+)/.exec(l ?? '')?.[1]?.replaceAll('\\', '/') ?? 'unknown';
 }
 
-export function listText(): string {
-  return `${CASES.map((c) => `${c.id}  ${c.title}\n${c.claims.map((k) => `    [${k.area === 0 ? '-' : k.area}] ${k.id}: ${k.text}${k.optional === true ? ' (optional: depends on Windows)' : ''}${k.safety === true ? ' (safety: a failure stops the session)' : ''}`).join('\n')}`).join('\n')}\n\nAreas: ${Object.entries(AREAS).map(([n, a]) => `[${n === '0' ? '-' : n}] ${a}`).join('; ')}\n`;
+export function listText(cases: readonly CaseDef[] = CASES, areas: Readonly<Record<number, string>> = AREAS): string {
+  return `${cases.map((c) => `${c.id}  ${c.title}\n${c.claims.map((k) => `    [${k.area === 0 ? '-' : k.area}] ${k.id}: ${k.text}${k.optional === true ? ' (optional: depends on Windows)' : ''}${k.safety === true ? ' (safety: a failure stops the session)' : ''}`).join('\n')}`).join('\n')}\n\nAreas: ${Object.entries(areas).map(([n, a]) => `[${n === '0' ? '-' : n}] ${a}`).join('; ')}\n`;
 }
 
 /** Read-only: what the session would find, and the command it needs. */
-async function preview(fingerprint: string, helper: string, log: (s: string) => void): Promise<number> {
-  const parts = windowsParts();
+export async function preview(fingerprint: string, helper: string, log: (s: string) => void, parts: SuiteParts = windowsParts(), command: (confirm: string) => string = runCommand): Promise<number> {
   const inv = await localFixtureInventory(parts.inventory);
   const local = await verifyLocalParent(parts.container);
   const ready = inv.status === 'collected' && inv.names.length === 0 && local.ok;
   log(`Source fingerprint: ${fingerprint}\nFixture helper:     ${helper}\nNode ${process.versions.node}, PowerShell ${(await parts.powershell()) ?? 'not read'}\nEarlier fixtures:   ${inventoryText(inv)}\nLocal folder:       ${local.ok ? 'verified' : `refused (${local.reason})`}\nNothing was created or changed.\n\n`);
-  log(ready ? `Ready. The session's command, only with the owner's authorization for these two values:\n  ${runCommand(confirmation(fingerprint, helper))}\n` : 'NOT READY. Stop and send these lines.\n');
+  log(ready ? `Ready. The session's command, only with the owner's authorization for these two values:\n  ${command(confirmation(fingerprint, helper))}\n` : 'NOT READY. Stop and send these lines.\n');
   return ready ? 0 : 4;
 }
 
