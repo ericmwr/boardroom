@@ -8,13 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016C.1: corrections after Review 071 (same pull request)
+
+- A protected folder such as `.git` or `.ssh`, or a folder inside one, can no longer be chosen as a project folder.
+- Windows is asked again directly before every file is opened and every folder is entered, so an entry that became a link or online-only after the listing is not used. A short remaining gap is documented.
+- Folders count towards the limit of entries, and listings are bounded. PJ-50 to PJ-53, five more X0 claims.
+
 ### Assignment 016C: local project snapshots (from `e477f3c`)
 
 - New in the browser: projects. Connect a local folder by its path, review what a snapshot would contain, confirm, browse and search it, refresh, compare and delete. The folder is only read, nothing leaves
   the PC, and no AI takes part. Investigation and memory are shown as not available yet.
 - `src/projects/`: fixed exclusions, secret screening, link and change checks, private storage for each project. Limits: 20,000 files, 300 MB of text, 1 MB for each file.
 - Database migration 8 (project names, folder paths, permissions). Before every update of the database a complete copy is saved and checked; without it nothing is updated.
-- `npm run native:projects`: offline Windows check X0, prepared and **not run**. `npm run test:projects`: 49 new tests; three new browser tests.
+- `npm run native:projects`: offline Windows check X0, prepared and **not run**. `npm run test:projects`: 49 new tests (53 after 016C.1); three new browser tests.
 - Governance: Claude merges after Architect review and Eric's confirmation (ADR-019, amends ADR-001). ADR-009 and ADR-018 Accepted. Specification 0.4 recorded as the approved baseline.
 - Readiness tool 0.7.6 (knows the two new names in the private folder). No new dependency, no change of budgets, provider programs or native binaries. Zero provider calls.
 

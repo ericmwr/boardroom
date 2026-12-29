@@ -23,17 +23,17 @@ This avoids the two causes of the historical S3 cleanup problem: no folder is ma
 
 | Case | Subject | Claims |
 |---|---|---:|
-| XP-01 | An ordinary invented project: names, accents, paths over 260 characters, a locked file, a planted secret, the same number twice, source unchanged | 8 |
-| XP-02 | Junction, second name, symbolic link, file marked as online-only | 5 |
-| XP-03 | A file that changes or disappears, a folder exchanged for a junction, a change between preview and creation | 4 |
+| XP-01 | An ordinary invented project: names, accents, paths over 260 characters, a locked file, a planted secret, one-by-one answers and bounded listing of the helper, the same number twice, source unchanged | 10 |
+| XP-02 | Junction, second name, symbolic link, file marked as online-only, protected folder as the source | 6 |
+| XP-03 | A file that changes or disappears, a folder exchanged for a junction, a change between preview and creation, a file or folder that becomes special after the listing | 6 |
 | XP-04 | Private storage and its permissions, snapshot, restart, refresh, two projects, a foreign entry, deletion | 8 |
 | XP-05 | **1,000 and 20,000 files**: complete, searchable, deleted; one file above the limit is refused; times for each step | 3 |
 | XP-06 | An invented database in the form of version 014C (6): checked copy, update to form 8, way back | 2 |
 
-`npm.cmd run --silent native:projects -- --list` prints every claim. Two claims are optional: Windows usually allows symbolic links only with a special setting, and the online-only
-mark may be refused. They then say "not observed", never "passed".
+`npm.cmd run --silent native:projects -- --list` prints every claim. Three claims are optional: Windows usually allows symbolic links only with a special setting, and the online-only
+mark (two claims) may be refused. They then say "not observed", never "passed".
 
-**Safety claims stop the run at once:** a secret in taken text, something behind a junction, a changed source file, storage that is not private, mixed projects or a removed foreign entry.
+**Safety claims stop the run at once:** a secret in taken text, something behind a junction or in a protected folder, a changed source file, storage that is not private, mixed projects or a removed foreign entry.
 
 ## 3. The session
 
@@ -80,6 +80,7 @@ The two invented database files of XP-06 (`invented.sqlite` and `invented.sqlite
 - Another drive type, file system, virus scanner or a PC with other settings.
 - That deleted text cannot be recovered from the drive with special tools.
 - Anything about a provider, a real project or the real private folder.
+- That no download can start in the short gap between the last question and the opening ([016C.1](016C.1-review-071-corrections.md)).
 
 ## 5. Authorization needed from Eric
 

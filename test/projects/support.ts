@@ -64,13 +64,15 @@ export interface AttributeWorld {
   /** Paths whose question is not answered. */
   silent: Set<string>;
   asked: string[];
+  /** Entries asked again directly before their use. */
+  fresh: string[];
   opened: number;
   closed: number;
 }
 
 /** Answers like the Windows helper, from the real (temporary) files. */
 export function attributeWorld(): AttributeWorld {
-  const w: AttributeWorld = { extra: new Map(), silent: new Set(), asked: [], opened: 0, closed: 0, source: undefined as unknown as AttributeSource };
+  const w: AttributeWorld = { extra: new Map(), silent: new Set(), asked: [], fresh: [], opened: 0, closed: 0, source: undefined as unknown as AttributeSource };
   const of = (p: string): number | null => {
     if (w.silent.has(p)) return null;
     const st = fs.lstatSync(p, { throwIfNoEntry: false });
@@ -79,12 +81,16 @@ export function attributeWorld(): AttributeWorld {
   };
   w.source = {
     volume: async () => ({ type: 'Fixed', format: 'NTFS' }),
-    attributes: async (p) => (w.asked.push(p), of(p)),
-    list: async (p) => {
+    // Like Windows: "recall on open" is shown by a listing only.
+    attributes: async (p) => (w.asked.push(p), ((a) => (a === null ? null : a & ~0x40000))(of(p))),
+    entry: async (p) => (w.fresh.push(p), of(p)),
+    list: async (p, max) => {
       w.asked.push(p);
       const a = of(p);
       if (a === null || (a & 0x410) !== 0x10) return null;
-      return fs.readdirSync(p).map((name) => ({ name, attributes: of(path.join(p, name)) ?? 0x20 }));
+      const names = fs.readdirSync(p);
+      if (names.length > max) return 'too-many';
+      return names.map((name) => ({ name, attributes: of(path.join(p, name)) ?? 0x20 }));
     },
     close: () => void w.closed++,
   };
@@ -100,7 +106,7 @@ export function watchedFs(o: { onOpen?: (p: string) => void; onRead?: (p: string
     ...NODE_SOURCE_FS,
     openedPaths,
     listed,
-    readdir: (p) => (listed.push(p), NODE_SOURCE_FS.readdir(p)),
+    readdir: (p, max) => (listed.push(p), NODE_SOURCE_FS.readdir(p, max)),
     opened: {
       ...NODE_SOURCE_FS.opened,
       openRead: (p) => {

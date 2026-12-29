@@ -17,6 +17,8 @@ export const CASES: readonly CaseDef[] = [
     claims: [
       { id: 'drive-answer', area: 1, text: 'Windows names the drive a fixed drive' },
       { id: 'names-agree', area: 1, text: 'the names and folder marks from Windows equal those of Node, also with accents and unusual characters' },
+      { id: 'single-answers', area: 1, text: 'asked one by one, every unusual name and a long path get the same marks as in the listing' },
+      { id: 'listing-bounded', area: 1, text: 'a folder with more names than allowed is refused by the helper, not cut' },
       { id: 'expected-contents', area: 1, text: 'the inspection takes exactly the expected files and gives every other entry its reason' },
       { id: 'secret-withheld', area: 1, text: 'the planted secret appears in no text that was taken', safety: true },
       { id: 'reproducible', area: 1, text: 'a second inspection gives the same number' },
@@ -30,6 +32,7 @@ export const CASES: readonly CaseDef[] = [
     title: 'links, second names and online-only files',
     claims: [
       { id: 'junction-left-out', area: 2, text: 'a junction is left out and nothing behind it is listed or opened', safety: true },
+      { id: 'protected-place', area: 2, text: 'a protected folder, and an ordinary folder inside it, are refused as the source without being listed or opened', safety: true },
       { id: 'junction-as-source', area: 2, text: 'a source reached through a junction is refused' },
       { id: 'hard-link-left-out', area: 2, text: 'a file with a second name is left out and never opened' },
       { id: 'symlink-left-out', area: 2, text: 'a symbolic link is left out and never opened', optional: true },
@@ -43,6 +46,8 @@ export const CASES: readonly CaseDef[] = [
       { id: 'file-changing', area: 3, text: 'a file that changes during every read is left out as changed' },
       { id: 'file-vanishing', area: 3, text: 'a file that disappears after the listing is left out as changed' },
       { id: 'folder-exchanged', area: 3, text: 'a folder exchanged for a junction stops the work, and nothing from the other place is taken', safety: true },
+      { id: 'folder-linked-late', area: 3, text: 'a folder that becomes a junction after its parent was listed is left out and not entered', safety: true },
+      { id: 'marked-late', area: 3, text: 'a file marked as not on this PC after its folder was listed is left out and never opened', optional: true },
       { id: 'change-between', area: 3, text: 'a change between preview and creation stops the creation; no snapshot is made' },
     ],
   },

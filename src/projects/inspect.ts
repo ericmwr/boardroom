@@ -120,6 +120,8 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
   const leftOut: LeftOut[] = [];
   const visited: FolderFacts[] = [];
   let listed = 0;
+  /** Every entry met so far, folders that are entered included. Bounds the walk, the stack and each listing (A-071-03). */
+  let met = 0;
   let textBytes = 0;
   let counted = 0;
   let over: LimitName | null = null;
@@ -132,6 +134,12 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
   };
   const limit = (name: LimitName): void => {
     over ??= name;
+  };
+
+  /** Beyond this even counting ends; the result says so. */
+  const tooMany = (): Inspection => {
+    limit('entries');
+    return { files: [], leftOut: [], listed, folders: visited.length, textBytes: 0, over, largest: largest(), identity: null, digest: null };
   };
 
   /** By name only: nothing has been opened yet. */
@@ -153,11 +161,12 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
     const at = stack.pop()!;
     await step();
     // Everything above must still be the checked folders before this one is listed.
-    const got = o.io.unchanged(at.above) ? await o.io.list(at.abs) : null;
-    if (got === null) {
+    const got = o.io.unchanged(at.above) ? await o.io.list(at.abs, Math.max(0, limits.entries - met)) : { refused: 'changed' as const };
+    if ('refused' in got) {
+      if (got.refused === 'too-many') return tooMany();
       if (at.rel.length === 0) throw new InspectionStopped('source-changed');
       listed++;
-      leftOut.push({ path: at.rel.join('/'), kind: 'dir', reason: o.io.unchanged(at.above) ? 'unreadable' : 'changed' });
+      leftOut.push({ path: at.rel.join('/'), kind: 'dir', reason: o.io.unchanged(at.above) ? got.refused : 'changed' });
       continue;
     }
     if (at.rel.length === 0 && JSON.stringify(got.folder.identity) !== JSON.stringify(root.identity)) throw new InspectionStopped('source-changed');
@@ -169,7 +178,7 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
     let ignore = at.ignore;
     const gi = entries.find((e) => e.name.toLowerCase() === '.gitignore' && e.kind === 'file' && e.problem === null);
     if (gi !== undefined && !include.has('ignored')) {
-      const r = o.io.read(o.io.join(at.abs, gi.name), 256 * 1024);
+      const r = await o.io.read(o.io.join(at.abs, gi.name), 256 * 1024);
       const t = 'bytes' in r ? decodeText(r.bytes) : null;
       if (t !== null && 'text' in t) ignore = [...ignore, parseIgnoreFile(t.text, at.rel.length)];
     }
@@ -193,6 +202,7 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
 
     for (const e of entries) {
       await step();
+      if (++met > limits.entries) return tooMany();
       const rel = [...at.rel, e.name];
       const abs = o.io.join(at.abs, e.name);
       const reason = byName(rel, abs, e, ignore);
@@ -203,11 +213,7 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
           continue;
         }
       }
-      if (++listed > limits.entries) {
-        limit('entries');
-        // Beyond this even counting ends; the result says so.
-        return { files: [], leftOut: [], listed, folders: visited.length, textBytes: 0, over: 'entries', largest: largest(), identity: null, digest: null };
-      }
+      listed++;
       if (reason !== null) {
         // A name that cannot be shown is described, not repeated.
         leftOut.push({ path: reason === 'special-name' ? [...at.rel, printable(e.name)].join('/') : rel.join('/'), kind: e.kind, reason });
@@ -218,7 +224,7 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
       const top = rel.length > 1 ? rel[0]! : '';
       perFolder.set(top, (perFolder.get(top) ?? 0) + 1);
       if (over !== null) continue;
-      const r = o.io.read(abs, limits.fileBytes);
+      const r = await o.io.read(abs, limits.fileBytes);
       if (!('bytes' in r)) {
         counted--;
         leftOut.push({ path, kind: 'file', reason: r.reason });
@@ -243,10 +249,11 @@ export async function inspect(o: InspectOptions): Promise<Inspection> {
     stack.push(...folders.reverse());
   }
 
-  // A folder exchanged after its turn makes the whole result doubtful.
-  for (let i = 0; i < visited.length; i += 200) {
+  // A folder exchanged, or no longer completely on this PC, after its turn makes the whole result doubtful. This includes the folders above the source.
+  const all = [...o.chain.slice(0, -1), ...visited];
+  for (let i = 0; i < all.length; i += 50) {
     await step();
-    if (!o.io.unchanged(visited.slice(i, i + 200))) throw new InspectionStopped('source-changed');
+    if (!(await o.io.still(all.slice(i, i + 50)))) throw new InspectionStopped('source-changed');
   }
   byPath(files);
   byPath(leftOut);

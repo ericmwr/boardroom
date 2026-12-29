@@ -28,7 +28,7 @@ export function watch(w: World, on: { open?: (p: string) => void; read?: (p: str
     ...inner,
     openedPaths,
     listed,
-    readdir: (p) => (listed.push(p), inner.readdir(p)),
+    readdir: (p, max) => (listed.push(p), inner.readdir(p, max)),
     opened: {
       ...inner.opened,
       openRead: (p) => {

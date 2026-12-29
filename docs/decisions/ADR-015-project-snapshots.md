@@ -47,3 +47,5 @@ Answers can be checked later and compared fairly. Cost: disk space, a copy of pr
   process with a fixed script open while a folder is looked at. It lists names and attributes, opens no file and changes nothing.
 - `projects\` and `projects.jsonl` are the new entries of the private folder. The second one records what Boardroom created there, like the record of the provider homes.
 - `memory.sqlite` does not exist yet. It comes with memory 1.
+- 016C.1 (Review 071): the attributes are asked again directly before each use. A short gap before the opening stays, because Node cannot open a file without following or downloading. Closing it needs a
+  native reader, which is a separate decision ([016C.1, section 2](../milestones/016C.1-review-071-corrections.md#what-remains-open-a-short-gap)).

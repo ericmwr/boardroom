@@ -42,5 +42,5 @@ test('PJ-49 the suite has no recursive removal, permission or ownership call, na
     assert.doesNotMatch(s, /src\/live/, f);
   }
   // Only the storage claims of privacy and confinement stop the session.
-  assert.deepEqual(CASES.flatMap((c) => c.claims.filter((k) => k.safety === true).map((k) => k.id)), ['secret-withheld', 'source-unchanged', 'junction-left-out', 'folder-exchanged', 'storage-private', 'separate-projects', 'foreign-entry', 'source-kept']);
+  assert.deepEqual(CASES.flatMap((c) => c.claims.filter((k) => k.safety === true).map((k) => k.id)), ['secret-withheld', 'source-unchanged', 'junction-left-out', 'protected-place', 'folder-exchanged', 'folder-linked-late', 'storage-private', 'separate-projects', 'foreign-entry', 'source-kept']);
 });

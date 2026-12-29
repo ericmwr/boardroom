@@ -187,8 +187,8 @@ Review 040 and merged (PR #28, `2b831a8`). See
 
 ## Projects and memory (extends M2 and M3)
 
-**Status:** specification 0.4 is the baseline, and Eric accepted this order (D-4, 2026-12-29): his own memory entries come after 016D, suggestions by an AI after 016F. **016C is built and awaits
-review; its Windows check X0 has not run.** Nothing after 016C is built or authorized. Full plan with tests, dependencies, migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
+**Status:** specification 0.4 is the baseline, and Eric accepted this order (D-4, 2026-12-29): his own memory entries come after 016D, suggestions by an AI after 016F. **016C is built, corrected after Review 071 and awaits
+the re-check; its Windows check X0 has not run.** Nothing after 016C is built or authorized. Full plan with tests, dependencies, migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
 
 | Order | Phase | Result | Real launches for tests |
 |---|---|---|---|

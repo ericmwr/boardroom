@@ -8,6 +8,13 @@
  * folder that is not plain by both is never entered. Each file is read through
  * the shared opened-file check: the opened file must be the listed one, with
  * one name, and unchanged after reading.
+ *
+ * A listing is old the moment it is made. So the Windows attributes of an entry
+ * are asked again directly before it is used: a folder before it is listed, a
+ * file before every try to open it (A-071-02). What remains: Windows can change
+ * an entry between that answer and the opening. Node cannot open a file with
+ * "do not follow, do not download", so this gap is short but not closed. A file
+ * that changed in it is not taken; a download started by it is not prevented.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +23,7 @@ import { ATTRIBUTE_DIRECTORY, ATTRIBUTE_REPARSE_POINT } from '../readiness/metad
 import { fileIdentityFromStats } from '../workroot/file-identity.ts';
 import { type FileIdentity, identityEquals } from '../workroot/journal-schema.ts';
 import { type OpenedFileOps, readOpenedFile } from '../workroot/opened-file.ts';
-import type { Reason } from './rules.ts';
+import { protectedName, type Reason } from './rules.ts';
 import { ATTRIBUTE_ONLINE_ONLY, type AttributeSource } from './windows-lister.ts';
 
 export const PLACE_PROBLEMS = {
@@ -26,8 +33,10 @@ export const PLACE_PROBLEMS = {
   profile: 'Your user folder, or a folder above it, is not accepted. Choose the project folder itself.',
   system: 'Windows and program folders are not accepted.',
   'boardroom-place': "This folder is, or contains, one of Boardroom's own private folders or a provider's folder.",
+  protected: 'This folder is, or lies inside, a protected folder: version-control data such as .git, or a known folder for passwords and keys. It is never read. Choose the project folder itself.',
   missing: 'There is no folder with this path.',
   'not-plain': 'This folder, or one above it, is a link, junction or other special entry. Boardroom does not follow one.',
+  'online-only': 'This folder, or one above it, is not completely on this PC. Looking into it could download it. Choose a folder that is stored on this PC.',
   'not-final': 'This path is a short or substitute name of another folder. Use the full path.',
   unverified: 'Windows did not answer the check of this folder, so it is not used.',
   replaced: 'There is a different folder at this path now. Disconnect it and connect it again if this is intended.',
@@ -53,6 +62,9 @@ const inside = (child: string, parent: string, api: typeof path.posix): boolean 
   return r === '' || (!r.startsWith('..') && !api.isAbsolute(r));
 };
 
+/** Protected folder names count for the chosen folder and everything above it, not only for what is found inside (A-071-01). By text only. */
+const underProtected = (p: string, api: typeof path.posix): boolean => p.slice(api.parse(p).root.length).split(api.sep).some((n) => protectedName(n, 'dir') !== null);
+
 /** The path in its plain form, or why this place is not accepted. By text only; nothing is touched. */
 export function acceptPlace(input: string, c: PlaceContext): { path: string } | { problem: PlaceProblem } {
   const api = apiOf(c.platform);
@@ -71,6 +83,7 @@ export function acceptPlace(input: string, c: PlaceContext): { path: string } | 
   if (inside(c.profile, p, api)) return { problem: 'profile' };
   if (c.system.some((s) => inside(p, s, api) || inside(s, p, api))) return { problem: 'system' };
   if (c.own.some((o) => inside(p, o, api) || inside(o, p, api)) || c.data.some((d) => inside(p, d, api))) return { problem: 'boardroom-place' };
+  if (underProtected(p, api)) return { problem: 'protected' };
   return { path: p };
 }
 
@@ -86,14 +99,19 @@ export interface FolderFacts {
   identity: FileIdentity;
 }
 
+/** Why a folder was not listed. */
+export type ListRefusal = 'link' | 'online-only' | 'unreadable' | 'changed' | 'unverified' | 'too-many';
+
 export interface SourceIo {
   /** Checks every folder from the drive down to the source. */
   establish(root: string): Promise<{ chain: FolderFacts[] } | { problem: PlaceProblem }>;
-  /** Entries of a folder that is still the given one; null when it cannot be listed or is not plain. */
-  list(dir: string): Promise<{ folder: FolderFacts; entries: SourceEntry[] } | null>;
-  /** All folders are still plain folders with the same identity. */
+  /** Entries of a folder that is plain now, at most `max`. */
+  list(dir: string, max: number): Promise<{ folder: FolderFacts; entries: SourceEntry[] } | { refused: ListRefusal }>;
+  /** All folders are still plain folders with the same identity, by Node's check alone. */
   unchanged(chain: readonly FolderFacts[]): boolean;
-  read(file: string, max: number): { bytes: Uint8Array } | { reason: Reason };
+  /** The same, and Windows is asked again. */
+  still(chain: readonly FolderFacts[]): Promise<boolean>;
+  read(file: string, max: number): Promise<{ bytes: Uint8Array } | { reason: Reason }>;
   join(dir: string, name: string): string;
   close(): void;
 }
@@ -101,13 +119,26 @@ export interface SourceIo {
 /** Read-only file-system calls. Replaced only by tests. */
 export interface SourceFs {
   lstat(p: string): fs.BigIntStats;
-  readdir(p: string): string[];
+  /** Null: more than `max` names. No more than that are ever held. */
+  readdir(p: string, max: number): string[] | null;
   realpath(p: string): string;
   opened: OpenedFileOps;
 }
 export const NODE_SOURCE_FS: SourceFs = {
   lstat: (p) => fs.lstatSync(p, { bigint: true }),
-  readdir: (p) => fs.readdirSync(p),
+  readdir: (p, max) => {
+    const d = fs.opendirSync(p, { bufferSize: 256 });
+    try {
+      const names: string[] = [];
+      for (let e = d.readSync(); e !== null; e = d.readSync()) {
+        if (names.length === max) return null;
+        names.push(e.name);
+      }
+      return names;
+    } finally {
+      d.closeSync();
+    }
+  },
   realpath: (p) => fs.realpathSync.native(p),
   opened: NATIVE_OPENED_FILE_OPS,
 };
@@ -147,10 +178,64 @@ export function openSource(o: SourceOptions): SourceIo {
     for (let d = api.dirname(p); d !== out[0]; d = api.dirname(d)) out.unshift(d);
     return out;
   };
-  const plainFolder = (a: number): boolean => (a & ATTRIBUTE_DIRECTORY) !== 0 && (a & ATTRIBUTE_REPARSE_POINT) === 0;
+  type Special = 'online-only' | 'link';
+  const special = (a: number): Special | null => ((a & ATTRIBUTE_ONLINE_ONLY) !== 0 ? 'online-only' : (a & ATTRIBUTE_REPARSE_POINT) !== 0 ? 'link' : null);
+  /** What Windows says about a folder now. Null: a plain folder. */
+  const folderNow = async (p: string): Promise<Special | 'not-a-folder' | 'silent' | null> => {
+    if (attributes === null) return null;
+    const a = api.dirname(p) === p ? await attributes.attributes(p) : await attributes.entry(p);
+    if (a === null) return 'silent';
+    return special(a) ?? ((a & ATTRIBUTE_DIRECTORY) === 0 ? 'not-a-folder' : null);
+  };
+  const unchanged = (chain: readonly FolderFacts[]): boolean =>
+    chain.every((c) => {
+      const f = folder(c.path);
+      return f !== null && identityEquals(f.identity, c.identity);
+    });
+
+  /** One try: what Windows says now, then the shared opened-file check, bound to the state the answer was about. */
+  const readOnce = async (file: string, max: number): Promise<{ bytes: Uint8Array } | { reason: Reason }> => {
+    let before: fs.BigIntStats | null = null;
+    if (attributes !== null) {
+      try {
+        before = io.lstat(file);
+      } catch {
+        return { reason: missing(file) ? 'changed' : 'unreadable' };
+      }
+      const a = await attributes.entry(file);
+      if (a === null) return { reason: missing(file) ? 'changed' : 'unverified' };
+      const s = special(a);
+      if (s !== null) return { reason: s };
+      if ((a & ATTRIBUTE_DIRECTORY) !== 0) return { reason: 'changed' };
+    }
+    const r = readOpenedFile(io.opened, file, { max, singleLink: true });
+    if (r.ok) {
+      // The change time also moves when only an attribute changes.
+      const same = before === null || (before.dev === r.stats.dev && before.ino === r.stats.ino && before.birthtimeNs === r.stats.birthtimeNs && before.ctimeNs === r.stats.ctimeNs);
+      return same ? { bytes: r.bytes } : { reason: 'changed' };
+    }
+    switch (r.reason) {
+      case 'over-bound':
+        return { reason: 'too-large' };
+      case 'hard-linked':
+        return { reason: 'hard-link' };
+      case 'not-regular':
+        return { reason: 'link' };
+      case 'open-failed':
+      case 'identity-unavailable':
+      case 'link-count-unavailable':
+        return { reason: 'unreadable' };
+      case 'absent':
+      case 'changed-before-open':
+      case 'changed-during-read':
+      case 'short-read':
+        return { reason: 'changed' };
+    }
+  };
 
   return {
     async establish(root) {
+      if (underProtected(root, api)) return { problem: 'protected' };
       const parts = chainOf(root);
       if (attributes !== null) {
         const v = await attributes.volume(parts[0]!);
@@ -159,11 +244,9 @@ export function openSource(o: SourceOptions): SourceIo {
       }
       const chain: FolderFacts[] = [];
       for (const p of parts) {
-        if (attributes !== null) {
-          const a = await attributes.attributes(p);
-          if (a === null) return { problem: missing(p) ? 'missing' : 'unverified' };
-          if (!plainFolder(a)) return { problem: 'not-plain' };
-        }
+        const now = await folderNow(p);
+        if (now === 'silent') return { problem: missing(p) ? 'missing' : 'unverified' };
+        if (now !== null) return { problem: now === 'online-only' ? 'online-only' : 'not-plain' };
         const f = folder(p);
         if (f === null) return { problem: missing(p) ? 'missing' : 'not-plain' };
         chain.push(f);
@@ -179,27 +262,33 @@ export function openSource(o: SourceOptions): SourceIo {
       return { chain };
     },
 
-    async list(dir) {
+    async list(dir, max) {
+      const now = await folderNow(dir);
+      if (now === 'silent') return { refused: missing(dir) ? 'changed' : 'unverified' };
+      if (now !== null) return { refused: now === 'not-a-folder' ? 'changed' : now };
       const before = folder(dir);
-      if (before === null) return null;
-      const listed = attributes === null ? null : await attributes.list(dir);
-      if (attributes !== null && listed === null) return null;
-      let names: string[];
+      if (before === null) return { refused: 'changed' };
+      const listed = attributes === null ? null : await attributes.list(dir, max);
+      if (listed === 'too-many') return { refused: 'too-many' };
+      if (attributes !== null && listed === null) return { refused: 'unreadable' };
+      let read: string[] | null;
       try {
-        names = io.readdir(dir);
+        read = io.readdir(dir, max);
       } catch {
-        return null;
+        return { refused: 'unreadable' };
       }
+      if (read === null) return { refused: 'too-many' };
       const after = folder(dir);
-      if (after === null || !identityEquals(before.identity, after.identity)) return null;
+      if (after === null || !identityEquals(before.identity, after.identity)) return { refused: 'changed' };
 
+      const names = new Set(read);
       const flags = listed === null ? null : new Map(listed.map((e) => [e.name, e.attributes]));
       const all = new Set([...names, ...(flags?.keys() ?? [])]);
       const entries = [...all].map((name): SourceEntry => {
         const a = flags?.get(name);
         // Attributes first: what they call special is not touched any further.
-        if (a !== undefined && (a & ATTRIBUTE_ONLINE_ONLY) !== 0) return { name, kind: (a & ATTRIBUTE_DIRECTORY) !== 0 ? 'dir' : 'file', problem: 'online-only' };
-        if (a !== undefined && (a & ATTRIBUTE_REPARSE_POINT) !== 0) return { name, kind: (a & ATTRIBUTE_DIRECTORY) !== 0 ? 'dir' : 'file', problem: 'link' };
+        const s = a === undefined ? null : special(a);
+        if (a !== undefined && s !== null) return { name, kind: (a & ATTRIBUTE_DIRECTORY) !== 0 ? 'dir' : 'file', problem: s };
         let st: fs.BigIntStats;
         try {
           st = io.lstat(api.join(dir, name));
@@ -209,43 +298,23 @@ export function openSource(o: SourceOptions): SourceIo {
         const isDir = st.isDirectory();
         const kind = isDir ? 'dir' : 'file';
         if (st.isSymbolicLink() || (!isDir && !st.isFile())) return { name, kind, problem: 'link' };
-        if (flags !== null && (a === undefined || !names.includes(name) || ((a & ATTRIBUTE_DIRECTORY) !== 0) !== isDir)) return { name, kind, problem: 'unverified' };
+        if (flags !== null && (a === undefined || !names.has(name) || ((a & ATTRIBUTE_DIRECTORY) !== 0) !== isDir)) return { name, kind, problem: 'unverified' };
         if (!isDir && st.nlink !== 1n) return { name, kind, problem: 'hard-link' };
         return { name, kind, problem: null };
       });
       return { folder: after, entries };
     },
 
-    unchanged(chain) {
-      return chain.every((c) => {
-        const f = folder(c.path);
-        return f !== null && identityEquals(f.identity, c.identity);
-      });
+    unchanged,
+    async still(chain) {
+      for (const c of chain) if ((await folderNow(c.path)) !== null) return false;
+      return unchanged(chain);
     },
 
-    read(file, max) {
-      // One more try for a file that changed in this moment, for example while an editor saves it.
-      for (let i = 0; ; i++) {
-        const r = readOpenedFile(io.opened, file, { max, singleLink: true });
-        if (r.ok) return { bytes: r.bytes };
-        switch (r.reason) {
-          case 'over-bound':
-            return { reason: 'too-large' };
-          case 'hard-linked':
-            return { reason: 'hard-link' };
-          case 'not-regular':
-            return { reason: 'link' };
-          case 'open-failed':
-          case 'identity-unavailable':
-          case 'link-count-unavailable':
-            return { reason: 'unreadable' };
-          case 'absent':
-          case 'changed-before-open':
-          case 'changed-during-read':
-          case 'short-read':
-            if (i === 1) return { reason: 'changed' };
-        }
-      }
+    async read(file, max) {
+      // One more try, with every check again, for a file that changed in this moment, for example while an editor saves it.
+      const first = await readOnce(file, max);
+      return 'reason' in first && first.reason === 'changed' ? readOnce(file, max) : first;
     },
     join: (d, n) => api.join(d, n),
     close: () => attributes?.close(),

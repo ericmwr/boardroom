@@ -1,8 +1,8 @@
 # 016C: Local project snapshots, implementation record
 
-**Date:** 2026-12-29. **Base:** `e477f3c` (no drift from the revision named in the assignment). **Source fingerprint:** `9bea0f36c01c13c5` (397 files). **Specification:**
+**Date:** 2026-12-29. **Base:** `e477f3c` (no drift from the revision named in the assignment). **Source fingerprint:** `d243dd90c3a38fe1` (397 files; first delivery `9bea0f36c01c13c5`). **Specification:**
 [0.4](../../Boardroom-v0.4.md). **State:** built and tested in the cloud with invented files and simulated Windows parts. **Nothing was run on Windows, no real project was
-opened, and no provider was called.** Awaiting Architect review.
+opened, and no provider was called.** Corrected after Review 071 ([016C.1](016C.1-review-071-corrections.md)); awaiting the re-check.
 
 ## 1. Summary
 
@@ -32,7 +32,7 @@ folder (only read) → places and links checked → names and Windows marks list
 **Identity.** A snapshot's number (`S-1`, `S-2`, ...) is for people. Its identity is a SHA-256 over the rules version, settings, every taken file with the hash of its text, and every left-out
 entry with its reason. The same content gives the same identity. Finished snapshots cannot be changed in the database, and each stored text is checked against its hash whenever it is read.
 
-**Limits (provisional, Eric).** 20,000 files, 300 MB of text, 1 MB for each file. Technical limits added: 200,000 listed entries and 64 folder levels. Above a limit the preview says so and
+**Limits (provisional, Eric).** 20,000 files, 300 MB of text, 1 MB for each file. Technical limits added: 200,000 entries, folders included, and 64 folder levels. Above a limit the preview says so and
 no snapshot can be made. Nothing is cut.
 
 **Left out, always with a reason:**
@@ -97,7 +97,7 @@ older version. Discussions held after the update are then only in the renamed fi
 
 **Important limit of going back (fact, from the older code).** Until the first project is created, the way back is complete. Creating one adds `projects\` and `projects.jsonl` to
 Boardroom's private folder. Older versions do not know these names, so they **switch live questions and the live Council off** until the two are gone. Simulated use continues. Deleting all projects in 016C
-does not remove the two empty remains, and no code removes them. Recommendation: upgrade first, check the live functions, and only then create a project.
+does not remove the two empty remains, and no code removes them. Architect (Review 071): the limit is accepted, and the automatic Council is verified first, before the first project is created.
 
 ## 5. Requirements
 
@@ -106,11 +106,11 @@ does not remove the two empty remains, and no code removes them. Recommendation:
 | Requirement | Cloud evidence | Open |
 |---|---|---|
 | PRJ-1, PRJ-2, PRJ-7 | PJ-24, PJ-35, PJ-44, E2E-P1 | One folder for each project in this version |
-| PRJ-3, PRJ-6 | PJ-07, PJ-12, PJ-16 | X0; GitHub in 016F |
+| PRJ-3, PRJ-6 | PJ-07, PJ-12, PJ-16, PJ-50 | X0; GitHub in 016F |
 | PRJ-5 | PJ-41, PJ-45, PJ-48 (no path in log or report) | X0 report |
 | SNP-1, SNP-12 | PJ-09, PJ-31 | X0 |
 | SNP-2, SEC-5 | PJ-08, PJ-16; source identical in every test | X0; see section 7 on the helper |
-| SNP-3 | PJ-11, PJ-12, PJ-14 | **X0 decides** |
+| SNP-3 | PJ-11, PJ-12, PJ-14, PJ-51, PJ-52 | **X0 decides** |
 | SNP-4, SEC-1 | PJ-01, PJ-02, PJ-06, PJ-08, PJ-10, PJ-25 | X0; the second screening is the viewer, the Reader follows in 016D |
 | SNP-5, SNP-6 | PJ-08, PJ-15, PJ-24, PJ-27 | X0 |
 | SNP-7, SEC-10 | PJ-18 to PJ-20, PJ-32 | X0 (permissions). Conversation database: 016D-2 |
@@ -118,7 +118,7 @@ does not remove the two empty remains, and no code removes them. Recommendation:
 | SNP-9, SEC-11 | PJ-19 to PJ-23, PJ-30, PJ-31, PJ-34 | X0 has no forced end; see section 7 |
 | SNP-11 | PJ-33, PJ-34 | X0 |
 | SNP-13 | PJ-13, PJ-27 | X0 |
-| SEC-4 | PJ-04, PJ-15, PJ-36 | X0 (speed) |
+| SEC-4 | PJ-04, PJ-15, PJ-36, PJ-53 | X0 (speed) |
 | SEC-8 | PJ-41, PJ-45 | X0 report |
 | HIS-7 | PJ-01, PJ-08 | X0 |
 | PRM-1, PRM-6 | PJ-24, PJ-28 | – |
@@ -128,20 +128,9 @@ does not remove the two empty remains, and no code removes them. Recommendation:
 
 Linux, Node.js 24, simulated programs only.
 
-| Suite | Passed | Failed | Skipped |
-|---|---:|---:|---:|
-| `npm run typecheck` | clean | | |
-| Browser build (`web/`) | clean | | |
-| `npm run test:all` (196, 438, 1,058, 14, 132 tests) | 1,828 | 0 | 10 (Windows only) |
-| `npm run test:projects` (new) | 49 | 0 | 0 |
-| `npm run test:app` | 37 | 0 | 0 |
-| `npm run test:live` | 219 | 0 | 0 |
-| `npm run test:web` | 32 | 0 | 0 |
-| `npm run test:e2e` (3 new) | 32 | 0 | 0 |
+The results on the present code are in [016C.1, section 7](016C.1-review-071-corrections.md#7-tests).
 
-The suites were run file by file in parallel groups instead of through the npm commands; the test files are the same.
-
-The table is one complete run on the final code. An earlier complete run failed in four places, all settled before it:
+The first complete run of 016C failed in four places, all settled before its delivery:
 
 | Test | Cause | Correction |
 |---|---|---|
@@ -165,7 +154,8 @@ and speed on Windows.
 | 7 | If Boardroom is ended exactly between creating the shared `projects` folder and noting it, projects stay unavailable and the folder needs a look by hand. It is never adopted |
 | 8 | A forced end can leave SQLite's own journal beside a snapshot file. SQLite completes it at the next opening, and deleting the project removes it. Tested only with simulated ends (PJ-30, PJ-34); X0 forces none |
 | 9 | The conversation database is still outside the private folder and holds the folder path (C-Q4) |
-| 10 | X0 cannot show a real cloud file ([procedure, section 4](016C-X0-windows-snapshot-check.md)) |
+| 10 | **A short gap stays between the last question to Windows and the opening of a file.** Text from an exchanged file is not taken; a download from a cloud service in exactly that moment is not prevented ([016C.1, section 2](016C.1-review-071-corrections.md#what-remains-open-a-short-gap)) |
+| 11 | X0 cannot show a real cloud file ([procedure, section 4](016C-X0-windows-snapshot-check.md)) |
 
 **Risk:** if X0 finds that a protection does not work on Windows, projects must not be used there until it is corrected. Everything else in Boardroom is independent of it.
 

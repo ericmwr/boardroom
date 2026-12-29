@@ -17,8 +17,13 @@
  *
  *   V path   ->  V type format      drive type and file system
  *   A path   ->  A attributes       of the entry itself
- *   L path   ->  E attributes name  (each entry), then "."
+ *   N path   ->  E attributes name  (this one entry, as its folder lists it now), then "."
+ *   L path n ->  E attributes name  (each entry), then "."; more than n: ! too-many
  *   anything refused or failed  ->  ! code
+ *
+ * N exists because Windows shows the mark "recall on open" only when a folder is
+ * listed, never when one path is asked (File Attribute Constants, Microsoft).
+ * It is the question that is asked again directly before an entry is used.
  *
  * Windows behaviour is unproven until X0 has been run (docs/milestones/016C).
  */
@@ -27,6 +32,8 @@ import { ATTRIBUTE_DIRECTORY, ATTRIBUTE_REPARSE_POINT, buildProbeInvocation, PRO
 
 /** FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN and _RECALL_ON_DATA_ACCESS (winnt.h): the content is not on this PC. */
 export const ATTRIBUTE_ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000;
+
+const SPECIAL_FOLDER = ATTRIBUTE_REPARSE_POINT | ATTRIBUTE_ONLINE_ONLY;
 
 export interface ListedName {
   name: string;
@@ -37,7 +44,10 @@ export interface ListedName {
 export interface AttributeSource {
   volume(root: string): Promise<{ type: string; format: string } | null>;
   attributes(p: string): Promise<number | null>;
-  list(p: string): Promise<ListedName[] | null>;
+  /** The attributes of one entry now, with those that only a listing shows. Not for the top of a drive. */
+  entry(p: string): Promise<number | null>;
+  /** At most `max` entries; a folder with more gives 'too-many' and no names. */
+  list(p: string, max: number): Promise<ListedName[] | 'too-many' | null>;
   close(): void;
 }
 
@@ -51,19 +61,31 @@ export const LISTER_SCRIPT = [
   "$out.WriteLine('READY'); $out.Flush()",
   'while ($null -ne ($q = $in.ReadLine())) {',
   '  try {',
-  '    $p = Full $q.Substring(2)',
+  "    $w = $q.Split(' ')",
+  '    $p = Full $w[1]',
   '    switch ($q[0]) {',
   "      'V' { $d = New-Object System.IO.DriveInfo($p); $out.WriteLine('V ' + $d.DriveType + ' ' + $d.DriveFormat) }",
   "      'A' { $out.WriteLine('A ' + [int][System.IO.File]::GetAttributes($p)) }",
+  "      'N' {",
+  "        $i = $p.LastIndexOf('\\'); $n = $p.Substring($i + 1)",
+  '        $s = New-Object System.Text.StringBuilder',
+  '        foreach ($e in (New-Object System.IO.DirectoryInfo($p.Substring(0, $i + 1))).EnumerateFileSystemInfos($n)) {',
+  '          if ([string]::Equals($e.Name, $n, [StringComparison]::OrdinalIgnoreCase)) {',
+  "            [void]$s.Append('E ').Append(([int]$e.Attributes -bor [int][System.IO.File]::GetAttributes($p))).Append(' ').Append([Convert]::ToBase64String($u.GetBytes($e.Name))).Append(\"`n\")",
+  '          }',
+  '        }',
+  "        $out.Write($s.ToString()); $out.WriteLine('.')",
+  '      }',
   "      'L' {",
   '        $a = [int][System.IO.File]::GetAttributes($p)',
-  `        if (($a -band ${ATTRIBUTE_DIRECTORY}) -eq 0 -or ($a -band ${ATTRIBUTE_REPARSE_POINT}) -ne 0) { $out.WriteLine('! not-plain') }`,
+  `        if (($a -band ${ATTRIBUTE_DIRECTORY}) -eq 0 -or ($a -band ${SPECIAL_FOLDER}) -ne 0) { $out.WriteLine('! not-plain') }`,
   '        else {',
-  '          $s = New-Object System.Text.StringBuilder',
+  '          $s = New-Object System.Text.StringBuilder; $m = [int]$w[2]; $k = 0',
   '          foreach ($e in (New-Object System.IO.DirectoryInfo($p)).EnumerateFileSystemInfos()) {',
+  '            $k++; if ($k -gt $m) { break }',
   "            [void]$s.Append('E ').Append([int]$e.Attributes).Append(' ').Append([Convert]::ToBase64String($u.GetBytes($e.Name))).Append(\"`n\")",
   '          }',
-  "          $out.Write($s.ToString()); $out.WriteLine('.')",
+  "          if ($k -gt $m) { $out.WriteLine('! too-many') } else { $out.Write($s.ToString()); $out.WriteLine('.') }",
   '        }',
   '      }',
   "      default { $out.WriteLine('! unknown') }",
@@ -145,6 +167,21 @@ export function openWindowsLister(o: ListerOptions): AttributeSource {
     return r;
   };
   const one = (l: string[]): boolean => l.length > 0;
+  const entries = async (q: string): Promise<ListedName[] | 'too-many' | null> => {
+    const l = await ask(q, (x) => x.at(-1) === '.' || x.at(-1)?.startsWith('!') === true);
+    if (l?.length === 1 && l[0] === '! too-many') return 'too-many';
+    if (l === null || l.at(-1) !== '.') return null;
+    const out: ListedName[] = [];
+    for (const x of l.slice(0, -1)) {
+      const m = /^E (-?\d{1,10}) ([A-Za-z0-9+/=]+)$/.exec(x);
+      if (m === null) {
+        end();
+        return null;
+      }
+      out.push({ name: decodeName(m[2]!), attributes: Number(m[1]) >>> 0 });
+    }
+    return out;
+  };
 
   return {
     volume: async (root) => {
@@ -155,20 +192,15 @@ export function openWindowsLister(o: ListerOptions): AttributeSource {
       const m = /^A (-?\d{1,10})$/.exec((await ask(`A ${encodePath(p)}`, one))?.[0] ?? '');
       return m === null ? null : Number(m[1]) >>> 0;
     },
-    list: async (p) => {
-      const l = await ask(`L ${encodePath(p)}`, (x) => x.at(-1) === '.' || x.at(-1)?.startsWith('!') === true);
-      if (l === null || l.at(-1) !== '.') return null;
-      const out: ListedName[] = [];
-      for (const x of l.slice(0, -1)) {
-        const m = /^E (-?\d{1,10}) ([A-Za-z0-9+/=]+)$/.exec(x);
-        if (m === null) {
-          end();
-          return null;
-        }
-        out.push({ name: decodeName(m[2]!), attributes: Number(m[1]) >>> 0 });
-      }
-      return out;
+    entry: async (p) => {
+      const l = await entries(`N ${encodePath(p)}`);
+      if (l === null || l === 'too-many') return null;
+      const name = p.slice(Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')) + 1);
+      const same = l.filter((e) => e.name === name);
+      const one = same.length > 0 ? same : l;
+      return one.length === 1 ? one[0]!.attributes : null;
     },
+    list: (p, max) => entries(`L ${encodePath(p)} ${max}`),
     close: () => {
       child.stdin.end();
       end();

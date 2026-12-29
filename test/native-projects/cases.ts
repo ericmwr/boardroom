@@ -69,12 +69,18 @@ export function bodies(open: OpenWorld): Readonly<Record<string, CaseBody>> {
 
       const a = w.attributes();
       const drive = await a.volume(path.parse(t!.root).root);
-      const said = await a.list(t!.at('names'));
-      const top = await a.list(t!.root);
+      const said = await a.list(t!.at('names'), 1000);
+      const top = await a.list(t!.root, 1000);
+      const single = await Promise.all(UNUSUAL.map((n) => a.entry(t!.at(`names/${n}`))));
+      const deepNow = await a.entry(t!.at(`${LONG}/deep.txt`));
+      const bounded = [await a.list(t!.at('names'), UNUSUAL.length - 1), await a.list(t!.at('names'), UNUSUAL.length)];
       a.close();
       claims.ok('drive-answer', drive?.type === 'Fixed', `type ${drive?.type ?? 'no answer'}, file system ${drive?.format ?? 'no answer'}`);
       const folders = new Set(fs.readdirSync(t!.root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name));
-      claims.ok('names-agree', said !== null && list(said.map((e) => e.name)) === list(UNUSUAL) && list(fs.readdirSync(t!.at('names'))) === list(UNUSUAL) && top !== null && list(top.map((e) => e.name)) === list(fs.readdirSync(t!.root)) && top.every((e) => ((e.attributes & 0x10) !== 0) === folders.has(e.name)), `${said?.length ?? 0} of ${UNUSUAL.length} unusual names, ${top?.length ?? 0} names in the project folder`);
+      claims.ok('names-agree', Array.isArray(said) && list(said.map((e) => e.name)) === list(UNUSUAL) && list(fs.readdirSync(t!.at('names'))) === list(UNUSUAL) && Array.isArray(top) && list(top.map((e) => e.name)) === list(fs.readdirSync(t!.root)) && top.every((e) => ((e.attributes & 0x10) !== 0) === folders.has(e.name)), `${said?.length ?? 0} of ${UNUSUAL.length} unusual names, ${top?.length ?? 0} names in the project folder`);
+
+      claims.ok('single-answers', Array.isArray(said) && UNUSUAL.every((n, i) => single[i] !== null && single[i] === said.find((e) => e.name === n)?.attributes) && deepNow !== null && (deepNow & 0x10) === 0, `${single.filter((x) => x !== null).length} of ${UNUSUAL.length} unusual names answered one by one; long path ${deepNow === null ? 'not answered' : 'answered'}`);
+      claims.ok('listing-bounded', bounded[0] === 'too-many' && bounded[1]?.length === UNUSUAL.length, 'a folder above the allowed number gives no names');
 
       const r = await look(w, t!.root);
       const want = ['README.md', 'package.json', 'src/orders.ts', 'src/oven/plan.ts', 'src/config.ts', ...UNUSUAL.map((n) => `names/${n}`), `${LONG}/deep.txt`];
@@ -134,6 +140,13 @@ export function bodies(open: OpenWorld): Readonly<Record<string, CaseBody>> {
       if (symlink) claims.ok('symlink-left-out', r.reason('pointer.txt') === 'link' && never('pointer.txt'), `reason ${r.reason('pointer.txt') ?? 'none'}`);
       if (marked) claims.ok('online-only-left-out', r.reason('cloud.txt') === 'online-only' && never('cloud.txt'), `reason ${r.reason('cloud.txt') ?? 'none'}; a mark on a local file, not a real cloud file`);
 
+      t!.file('.git/hooks/note.md', 'never read\n');
+      const seen = watch(w);
+      const inner = source(w, seen);
+      const direct = [await inner.establish(t!.at('.git')), await inner.establish(t!.at('.git/hooks'))];
+      inner.close();
+      claims.ok('protected-place', direct.every((x) => 'problem' in x && x.problem === 'protected') && seen.listed.length + seen.openedPaths.length === 0, direct.map((x) => ('problem' in x ? x.problem : 'accepted')).join(', '));
+
       other!.folderLink('way', 'real');
       const io = source(w);
       const place = await io.establish(other!.at('way'));
@@ -144,7 +157,7 @@ export function bodies(open: OpenWorld): Readonly<Record<string, CaseBody>> {
 
   const changes: CaseBody = async ({ base, claims }) => {
     const w = await open(base);
-    return withTrees(claims, w, ['p', 'q', 's'], async (t, q, s) => {
+    return withTrees(claims, w, ['p', 'q', 's', 'r'], async (t, q, s, late) => {
       t!.file('a.txt', 'a\n');
       t!.file('busy.txt', 'start\n');
       t!.file('gone.txt', 'soon gone\n');
@@ -182,6 +195,32 @@ export function bodies(open: OpenWorld): Readonly<Record<string, CaseBody>> {
         how = e.code;
       }
       claims.ok('folder-exchanged', swapped && how === 'source-changed' && ![...taken.values()].some((x) => x.includes('other place')), how);
+
+      // Ordinary when their folder is listed, special before their own turn.
+      late!.file('a.txt', 'a\n');
+      late!.file('later.txt', 'on this PC at first\n');
+      late!.file('other/two.txt', 'behind the link\n');
+      late!.file('zone/one.txt', 'one\n');
+      let turned = false;
+      let marked = false;
+      const files2 = watch(w, {
+        open: (p) => {
+          if (turned || p !== late!.at('a.txt')) return;
+          turned = true;
+          marked = w.markOnlineOnly(late!.at('later.txt'));
+          late!.remove('zone');
+          late!.folderLink('zone', 'other');
+        },
+      });
+      const l = await look(w, late!.root, files2);
+      claims.ok('folder-linked-late', turned && l.reason('zone') === 'link' && !files2.listed.includes(late!.at('zone')), l.reason('zone') ?? 'entered');
+      if (marked) {
+        const a = w.attributes();
+        marked = (((await a.entry(late!.at('later.txt'))) ?? 0) & ATTRIBUTE_ONLINE_ONLY) !== 0;
+        a.close();
+      }
+      if (marked) claims.ok('marked-late', l.reason('later.txt') === 'online-only' && !files2.openedPaths.includes(late!.at('later.txt')), `reason ${l.reason('later.txt') ?? 'taken'}; a mark on a local file, not a real cloud file`);
+      else claims.unseen('marked-late', 'Windows did not keep the mark on this file');
 
       s!.file('a.txt', 'before\n');
       const b = new Bench(w);
