@@ -129,6 +129,7 @@ export interface TextHits {
   hits: TextHit[];
   /** There are more hits than shown. */
   more: boolean;
+  /** Files that were searched. */
   files: number;
 }
 export interface NameHits {

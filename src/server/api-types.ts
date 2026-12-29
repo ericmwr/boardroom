@@ -20,6 +20,8 @@ export interface ApiSession {
   version: string;
   providers: ApiProvider[];
   limits: { maxTextChars: number; maxContextMessages: number };
+  /** The project functions are part of this Boardroom (016C). Whether they can be used on this PC is in ProjectsView. */
+  projects: boolean;
 }
 
 export interface ApiProvider {

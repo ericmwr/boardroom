@@ -174,7 +174,7 @@ export function createAppServer(opts: AppServerOptions): AppServer {
       if (p === '/api/session') {
         const body: ApiSession = {
           csrf: opts.session.csrf, instanceId: opts.instanceId, userName: opts.userName, simulated: true, version: opts.version,
-          providers: opts.providers, limits: { maxTextChars: MAX_TEXT_CHARS, maxContextMessages: MAX_CONTEXT_MESSAGES },
+          providers: opts.providers, limits: { maxTextChars: MAX_TEXT_CHARS, maxContextMessages: MAX_CONTEXT_MESSAGES }, projects: opts.projects !== undefined,
         };
         return json(res, 200, body);
       }

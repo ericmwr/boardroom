@@ -1,7 +1,9 @@
 /** Left navigation: brand, new discussion, channels, recent discussions, local user (Assignment 007A). */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { ProjectsView } from '../../src/projects/api-types.ts';
 import type { ApiAppState } from '../../src/server/api-types.ts';
-import { ChevronsLeft, Hash, Logo, More, Plus } from './icons.tsx';
+import { ChevronsLeft, Folder, Hash, Logo, More, Plus } from './icons.tsx';
+import { type ProjectPage, PROJECT_PAGES, type ProjectPlace } from './Projects.tsx';
 import { STATUS_LABEL, initials } from './format.ts';
 
 interface Props {
@@ -17,6 +19,11 @@ interface Props {
   onCreate: (name: string) => Promise<string | null>;
   onRename: (id: string, name: string) => Promise<string | null>;
   onDelete: (id: string) => void;
+  /** 016C. Null while they are not part of this Boardroom. */
+  projects: ProjectsView | null;
+  place: ProjectPlace | null;
+  onProject: (id: string, page: ProjectPage) => void;
+  onNewProject: () => void;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,62}$/;
@@ -55,6 +62,11 @@ export function Sidebar(p: Props) {
     return () => window.removeEventListener('click', close);
   }, [menu]);
 
+  const projectOf = (channelId: string): string | undefined => {
+    const id = p.projects?.channels.find((c) => c.channelId === channelId)?.projectId;
+    return p.projects?.projects.find((x) => x.id === id)?.name;
+  };
+
   return (
     <nav className={`sidebar ${p.collapsed ? 'is-collapsed' : ''}`} aria-label="Channels and discussions">
       <div className="brand">
@@ -73,13 +85,17 @@ export function Sidebar(p: Props) {
         </div>
         <ul className="nav-list">
           {p.state.channels.map((c) => (
-            <li key={c.id} className={`nav-item ${c.id === p.channelId ? 'is-on' : ''}`}>
+            <li key={c.id} className={`nav-item ${c.id === p.channelId && p.place === null ? 'is-on' : ''}`}>
               {renaming === c.id ? (
                 <NameInput initial={c.name} placeholder="Channel name" onCancel={() => setRenaming(null)} onSubmit={async (v) => { const r = await p.onRename(c.id, v); if (r === null) setRenaming(null); return r; }} />
               ) : (
                 <>
-                  <button type="button" className="nav-link" onClick={() => p.onSelectChannel(c.id)} aria-current={c.id === p.channelId ? 'page' : undefined}>
-                    <Hash className="nav-hash" /> <span className="nav-label">{c.name}</span>
+                  <button type="button" className="nav-link" onClick={() => p.onSelectChannel(c.id)} aria-current={c.id === p.channelId && p.place === null ? 'page' : undefined}>
+                    <Hash className="nav-hash" />
+                    <span className="nav-label">
+                      {c.name}
+                      {projectOf(c.id) !== undefined && <small className="nav-project">{projectOf(c.id)}</small>}
+                    </span>
                     {c.hasActiveRun && <span className="live-dot" title="Discussion in progress" />}
                   </button>
                   <button type="button" className="icon-btn icon-sm nav-more" aria-label={`Channel options for ${c.name}`} aria-haspopup="menu" aria-expanded={menu === c.id} onClick={(e) => { e.stopPropagation(); setMenu(menu === c.id ? null : c.id); }}><More /></button>
@@ -105,12 +121,50 @@ export function Sidebar(p: Props) {
           )}
         </ul>
 
+        {p.projects !== null && (
+          <>
+            <div className="nav-head nav-head-recent">
+              <span>Projects</span>
+              <button type="button" className="icon-btn icon-sm" onClick={p.onNewProject} disabled={!p.projects.available} aria-label="Connect a project" title="Connect a project"><Plus size={15} /></button>
+            </div>
+            <ul className="nav-list">
+              {p.projects.projects.map((x) => (
+                <li key={x.id}>
+                  <div className={`nav-item ${x.id === p.place?.projectId && p.place.page === 'overview' ? 'is-on' : ''}`}>
+                    <button type="button" className="nav-link" onClick={() => p.onProject(x.id, 'overview')} aria-current={x.id === p.place?.projectId && p.place.page === 'overview' ? 'page' : undefined}>
+                      <Folder size={16} className="nav-hash" /> <span className="nav-label">{x.name}</span>
+                      {p.projects?.work?.projectId === x.id && <span className="live-dot" title="Boardroom is working on this project" />}
+                    </button>
+                  </div>
+                  {x.id === p.place?.projectId && (
+                    <ul className="nav-list nav-sub" aria-label={`Pages of ${x.name}`}>
+                      {PROJECT_PAGES.map((g) => (
+                        <li key={g.id} className={`nav-item ${p.place?.page === g.id ? 'is-on' : ''}`}>
+                          <button type="button" className="nav-link" onClick={() => p.onProject(x.id, g.id)} aria-current={p.place?.page === g.id ? 'page' : undefined}>
+                            <span className="nav-label">{g.label}</span>
+                            {g.later && <small className="nav-later">Not yet</small>}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+              {p.projects.projects.length === 0 && (
+                <li className="nav-empty">
+                  {p.projects.available ? <button type="button" className="link-button" onClick={p.onNewProject}>Connect a project</button> : <span className="muted small">{p.projects.reason?.message ?? 'Checking the private storage…'}</span>}
+                </li>
+              )}
+            </ul>
+          </>
+        )}
+
         {p.state.recentRuns.length > 0 && (
           <>
             <div className="nav-head nav-head-recent"><span>Recent</span></div>
             <ul className="nav-list">
               {p.state.recentRuns.map((r) => (
-                <li key={r.id} className={`nav-item ${r.id === p.focusRunId ? 'is-on' : ''}`}>
+                <li key={r.id} className={`nav-item ${r.id === p.focusRunId && p.place === null ? 'is-on' : ''}`}>
                   <button type="button" className="nav-link nav-recent" onClick={() => p.onSelectRun(r.channelId, r.id)} title={`${r.title} · #${r.channelName} · ${STATUS_LABEL[r.status]}`}>
                     <span className="nav-label">{r.title}</span>
                     <span className={`recent-status st-${r.status}`}>{r.status === 'completed' ? '' : STATUS_LABEL[r.status]}</span>
