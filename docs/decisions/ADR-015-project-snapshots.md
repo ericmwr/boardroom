@@ -1,18 +1,41 @@
 # ADR-015: Investigations use unchangeable project snapshots
 
-- **Status:** Proposed (016A). Not approved; authorizes no access to any project
+- **Status:** **Accepted as design direction** (Architect Review 069; Eric P-7, P-8; recorded in 016B, takes effect with its merge). Proposed in 016A.
+  Authorizes no access to any project
 - **Date:** 2026-12-29
-- **Related:** [architecture, sections 4 and 5](../architecture/project-investigation.md#4-snapshots)
+- **Related:** [architecture, sections 4 and 5](../architecture/project-investigation.md#4-snapshots), ADR-005, ADR-008
 
-## Proposed decision
+## Decision
 
-1. An investigation reads one snapshot, identified by the SHA-256 of its content list, capture rules and origin. A discussion never changes its snapshot; all its providers use the same one.
-2. Snapshots are stored in their own database below Boardroom's private folder, never as a folder of files.
+1. An investigation reads one snapshot, identified by the SHA-256 of its content list, capture rules and origin. A discussion never changes its snapshot; all its
+   providers use the same one.
+2. Snapshots are stored in dedicated private storage below Boardroom's private folder, in databases, never as a folder of files.
 3. Capture only reads. It starts no program, follows no link of any kind, leaves out hard links and cloud-only files, and checks each opened file.
-4. Fixed exclusions for credentials cannot be switched off. Repository content can only make the scope smaller.
+4. Fixed exclusions cannot be switched off: credentials, `.git`, databases, Boardroom's own data. Repository content can only make the scope smaller.
 5. Everything left out is counted and shown to Eric and to the provider.
-6. Eric refreshes and deletes. Deletion removes local content; it cannot recall what was sent.
+6. Eric refreshes and deletes. Snapshots stay until he deletes them; after 30 days without use he is reminded (P-8). Deletion removes local content; it cannot recall
+   what was sent.
 7. A branch or tag is resolved to a full commit number before anything is fetched.
+
+**Made more precise in 016B** (for the Architect to confirm with the review of 016B):
+
+- **One folder for each project** with two database files: `projects\<project number>\snapshots.sqlite` and `memory.sqlite`. The Reader opens only the files of its own
+  project, so another project cannot be reached by a mistake in a query. Deleting a project removes files instead of rows. Memory survives the deletion of
+  snapshots.
+- **Databases are always left out**, not only by default as in 016A. Boardroom's own folder contains conversations in `data\`, and Boardroom is the second test project.
+- `projects` becomes a known entry of the private folder (`APP_ENTRIES`). This must be merged before the folder is created, because the present
+  provider-home check refuses unknown entries.
+
+## Accepted, and still to be proved
+
+| Accepted as design | Needs proof | By |
+|---|---|---|
+| No link is ever followed | Behaviour with links, junctions, hard links, cloud-only, locked and changing files on Windows | X0 |
+| Private storage | The new folder inherits the verified permissions; checked on the PC | X0 |
+| Fast enough | Time for 1,000 and 20,000 files on the PC | X0 |
+| Content is gone after deletion | File removed. Traces on the drive and in backups remain possible and are stated | X0, stated limit |
+
+A program of the same Windows user could exchange a file between check and reading. The check of the opened file reduces this; it is not a complete protection.
 
 ## Consequences
 

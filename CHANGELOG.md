@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016B: specification 0.4 (from `3d44803`)
+
+- Documents only. [Boardroom-v0.4.md](Boardroom-v0.4.md), pending baseline review: project-connected channels, snapshots, investigation, evidence, six
+  separate permissions and project memory, with a list of every amended requirement of 0.3. 0.3 is unchanged.
+- Eric's decisions P-1 to P-9 recorded. ADR-014 to ADR-017 accepted as design direction with their open proofs; ADR-018 (project memory) Proposed.
+- Authority and security model, acceptance matrix, roadmap with the recommended scope of 016C, eight concept screens.
+- Status documents corrected: 016A was merged with PR #52. No code, budget, setting or dependency changed. Zero provider calls.
+
 ### Assignment 016A: autonomous project context, architecture and feasibility (from `afe0a5d`)
 
 - Documents only: assessment, provider capabilities, architecture with threat model, six concept screens, ADR-014 to ADR-017 (all Proposed).

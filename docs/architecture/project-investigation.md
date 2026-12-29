@@ -1,6 +1,9 @@
 # Project investigation: proposed architecture
 
-**Status: proposed** in [016A](../milestones/016A-autonomous-project-context.md); nothing is implemented. Decisions: [ADR-014](../decisions/ADR-014-managed-read-only-investigation.md) to [ADR-017](../decisions/ADR-017-github-access-and-credentials.md). Numbers marked (H) are starting values to be set by experiment.
+**Status: accepted as design direction** (Architect Review 069, recorded in [016B](../milestones/016B-specification-v0.4-record.md); proposed in
+[016A](../milestones/016A-autonomous-project-context.md)); nothing is implemented. Where this text and [specification 0.4](../../Boardroom-v0.4.md) or
+the [authority and security model](project-authority-and-security.md) differ, those two are valid. Changed in 016B: six permissions instead of three, one storage folder
+for each project, databases always left out, ledger entry before each release, evidence states, project memory. Decisions: [ADR-014](../decisions/ADR-014-managed-read-only-investigation.md) to [ADR-018](../decisions/ADR-018-project-memory.md). Numbers marked (H) are starting values to be set by experiment.
 
 ## 1. Overview
 
@@ -83,7 +86,7 @@ A document labelled "current" may still be wrong. The instructions therefore ask
 ### 3.3 References and answer rules
 
 - Form: `[bakery-planner:src/pricing/discount.ts#L40-L58]`, `[commit 3f2a91c]`, `[PR 42]`.
-- Boardroom checks: does it exist in this snapshot, and was it given to **this** provider in **this** run? Shown as *found and read*, *found, not read* or *not found*. A source known only from another provider's answer is shown as *taken over from …*.
+- Boardroom checks: does it exist in this snapshot, and was it given to **this** provider in **this** run? Shown as three separate facts: exists, supplied, quotation exact ([evidence model](project-authority-and-security.md#3-evidence-model)). A source known only from another provider's answer is shown as *taken over from …*.
 - An answer with wrong references is shown with a clear warning, not repaired and not repeated automatically.
 - The answer is kept only if: it is complete; the approved model rule holds as today; only the Reader's tools were offered and used; the calls that the provider reports match the ledger; containment and cleanup succeeded. These are **new rules for each provider**. The present ones for normal questions stay as they are and keep rejecting any tool use.
 
@@ -116,14 +119,14 @@ The files are read one after another, so a folder that is being edited can give 
 
 **Several repositories.** A project has one or more sources, each with a short name. A project snapshot is the ordered list of its source snapshots, for example `web` and `api`.
 
-**Storage and deletion.** Own database file, separate from conversations, with file contents, lists and index. Nothing runs or opens from it. It is protected by the private Boardroom folder but not separately encrypted. Delete works for a snapshot or a whole project, removes contents no other snapshot uses, and lists answers that keep quoted lines, with the choice to delete those too. A snapshot in use cannot be deleted. The space is really released only after the database is compacted; copies already sent to a company are not affected by deletion.
+**Storage and deletion.** Own folder for each project with own database files, separate from conversations and other projects, with file contents, lists and index. Nothing runs or opens from it. It is protected by the private Boardroom folder but not separately encrypted. Delete works for a snapshot or a whole project, removes contents no other snapshot uses, and lists answers that keep quoted lines, with the choice to delete those too. A snapshot in use cannot be deleted. The space is really released only after the database is compacted; copies already sent to a company are not affected by deletion.
 
 ## 5. What is left out
 
 | Rule | Examples | Can Eric include it? |
 |---|---|---|
-| Always out | `.git`, key and certificate files, `.env` and variants (`.env.example` allowed), known credential files | No |
-| Out by default | `node_modules`, build output, caches, lock files, databases, archives, pictures, other binary files, files above 1 MB, names in `.gitignore` | Yes, with preview |
+| Always out | `.git`, key and certificate files, `.env` and variants (`.env.example` allowed), known credential files, databases, Boardroom's own data | No |
+| Out by default | `node_modules`, build output, caches, lock files, archives, pictures, other binary files, files above 1 MB, names in `.gitignore` | Yes, with preview |
 | Suspicious content | Private keys, known token forms, password-like assignments, long random values | The line is replaced by "[line withheld: possible secret]" and listed. Eric can only leave the whole file out |
 
 The same content check runs again when the Reader releases text, and also on commits, issues and comments. **No filter finds every secret.** The preview, a project without real credentials, and the limits reduce the risk; they do not remove it.
@@ -194,21 +197,16 @@ If a provider needs older history it reports a gap. Eric can extend the extent a
 
 A read-only copy alone is **not** confinement: it stops changes, but neither reading elsewhere nor sending. The design rests on three things together: no tool except the Reader, a Reader that can only answer from one snapshot, and a separate permission for sending.
 
-### Three separate permissions
+### Permissions
 
-| Permission | Meaning | Given | Withdrawn |
-|---|---|---|---|
-| **Connect** | Boardroom may read and copy this source on this PC | Once for each source | Disconnect and delete |
-| **Share** | Parts of this project may be sent to this company | For each project and company, off by default | At any time, for the future only |
-| **Investigate** | This question, this snapshot, these companies, these limits | Each run (a Council: once, as ADR-013) | Stop |
-
-Connecting never implies sharing, and sharing never starts a run.
+016A had three. Specification 0.4 has six: connect, snapshot, investigate, send, share findings, retain. None implies another. Rules, checks and what happens
+when one changes during a run: [authority and security](project-authority-and-security.md).
 
 ## 8. Effect on existing decisions
 
 | Existing | Reused unchanged | Must be changed openly or verified |
 |---|---|---|
-| Specification v0.3 | Isolation, billing and human control | "MCP server" and "shared files" are excluded for now; default turn time. **New version v0.4** |
+| Specification v0.3 | Isolation, billing and human control | "MCP server" and "shared files" are excluded for now; default turn time. **New version [v0.4](../../Boardroom-v0.4.md)**, pending |
 | ADR-005 homes | Separate homes, exact file names, no credentials read | New folder `projects\` needs an `APP_ENTRIES` change. New files of the programs need review. Grok's server entry changes its template: the existing home refuses, so a migration is needed |
 | ADR-006 launcher | Fully | The Job Object controls processes, **not** file or network access; never describe it as such |
 | ADR-007 empty attempt folder | Fully. This is the main reason for approach B | – |
