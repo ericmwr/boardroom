@@ -13,8 +13,8 @@
 | [ADR-009](ADR-009-live-provider-gate.md) | Live provider gate and attempt journal | Proposed (011A) | 2026-12-26 |
 | [ADR-010](ADR-010-codex-subscription-use.md) | Personal use of Codex through a ChatGPT subscription (D8 for Codex) | Accepted (012B; proposed in 012A) | 2026-12-27 |
 | [ADR-011](ADR-011-grok-subscription-use.md) | Personal use of Grok Build through a subscription (D8 for Grok) | Accepted (013B; proposed in 013A) | 2026-12-28 |
-| [ADR-012](ADR-012-live-council-sharing.md) | Giving answers of one provider to another in a live Council | Accepted (014C); its approval of every turn amended by ADR-013 for the automatic mode, once accepted | 2026-12-28 |
-| [ADR-013](ADR-013-one-approval-for-a-live-council.md) | One approval for a whole live Council | Proposed (015A) | 2026-12-29 |
+| [ADR-012](ADR-012-live-council-sharing.md) | Giving answers of one provider to another in a live Council | Accepted (014C); its approval of every turn amended by ADR-013 for the automatic mode | 2026-12-28 |
+| [ADR-013](ADR-013-one-approval-for-a-live-council.md) | One approval for a whole live Council | Accepted (015A.1; proposed in 015A) | 2026-12-29 |
 
 "Accepted" means the Product Owner and Architect made the decision
 (Assignment 000.3). The records themselves enter the repository when

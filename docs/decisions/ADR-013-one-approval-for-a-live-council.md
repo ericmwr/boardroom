@@ -1,6 +1,6 @@
 # ADR-013: One approval for a whole live Council
 
-- **Status:** **Proposed** (Assignment 015A). Eric endorsed the direction; the decision in section 6 is not recorded yet
+- **Status:** **Accepted** by Eric on 2026-12-29 (015A.1). Proposed in Assignment 015A
 - **Date:** 2026-12-29
 - **Amends:** [ADR-012](ADR-012-live-council-sharing.md), only its rule "a Council always needs six approvals by the owner", and only for the
   automatic mode. Everything else in ADR-012 stays, its six decisions and the way to withdraw them included
@@ -49,7 +49,13 @@ A change always leads to more approvals, never to fewer. A discussion that began
   and personal. This assumption is weaker for the automatic mode. The provider pages were not read again in 015A.
 - **Launches go faster.** A Council still costs at most two of each provider, and Stop ends the turn that is running.
 
-## 6. Decision needed from the owner before live use
+## 6. The decision of the owner
+
+**Given by Eric on 2026-12-29**, after 015A was built: yes to the question "Allow one approval to cover a whole live Council, answers shared before
+you read them?", recorded in its own change (015A.1). The card named the higher account risk and that this is not a provider's permission. The value in
+`src/live/council-policy.ts` holds the wording below. Eric raised no objection to points 3 to 5 and has not confirmed them one by one.
+
+The text of 015A that asked for it follows unchanged (historical):
 
 Eric's decision on `execution` in 014C reads "retaining explicit individual approval of every turn". It therefore does not cover the
 automatic mode, and Claude has not replaced it by reading the endorsement as a decision. One value, `automatic` in

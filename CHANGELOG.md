@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 015A.1: automatic live Council enabled (from `2d0bcea`)
+
+- Eric's decision on one approval for a whole live Council is recorded in `src/live/council-policy.ts`; ADR-013 is Accepted. Automatic is now the
+  default for a live Council, Manual stays available. No other production code, budget, limit, dependency or database change.
+- LC-01, LC-28 and E2E-C1 check the recorded decision and that Automatic stays refused without it. Zero provider calls.
+
 ### Assignment 015A: one approval for a live Council (from `30fb70f`)
 
 - Two modes: Automatic (default once decided; one approval for all six turns) and Manual (every turn, as before). `start-run` takes

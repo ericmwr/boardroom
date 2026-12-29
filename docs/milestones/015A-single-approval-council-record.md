@@ -3,7 +3,8 @@
 - **Base:** `main` at `30fb70f8e53e0fcc4a87eadba5669e424d72e48f` (014C merged), fingerprint `deca36ab6c345a69`.
   **Branch:** `claude/project-thread-5jvthz`. **Source fingerprint:** `92cb22cff8745d0a` (365 files; it does not cover `web/`)
 - **No provider was started or contacted.** Simulated programs only. No access to Eric's PC. No budget changed.
-- **The automatic mode is built and switched off.** One decision by Eric is missing ([ADR-013, section 6](../decisions/ADR-013-one-approval-for-a-live-council.md)).
+- **As delivered by 015A the automatic mode was built and switched off.** Eric gave the missing decision afterwards; it is recorded in
+  [015A.1](015A.1-enable-automatic-council-record.md). The text below describes the state of 015A.
 - Related: [first live Council](../reviews/M0B-prep/015A-first-live-council-evidence-record.md), [015B assessment](015B-parallel-answers-assessment.md)
 
 ## 1. Result in short

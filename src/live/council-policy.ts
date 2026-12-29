@@ -16,7 +16,7 @@
  * decisions were given for a Council in which he approves every turn, so they do
  * not cover answers that go on to another company before he has read them
  * (ADR-013). While `automatic` is null, the Council with single approvals works
- * and the automatic one is refused.
+ * and the automatic one is refused. Eric gave it on 2026-12-29 (015A.1).
  */
 import type { Problem } from '../app/coordinator.ts';
 
@@ -40,7 +40,7 @@ export const AUTOMATIC_DECISION = {
 
 /**
  * Approved by Eric in Assignment 014C (2026-12-29). Accepting a risk is not a permission by a provider: if a provider's
- * terms or a message from it say otherwise, the value goes back to null (ADR-012). In that Council every turn needs Eric's own approval.
+ * terms or a message from it say otherwise, the value goes back to null (ADR-012). They were given for a Council in which every turn needs Eric's own approval; `automatic` is his later decision.
  */
 export const COUNCIL_AUTHORIZATION: CouncilAuthorization = Object.freeze({
   execution: 'Eric, Assignment 014C, 2026-12-29: live Councils may be enabled, retaining explicit individual approval of every turn.',
@@ -49,8 +49,8 @@ export const COUNCIL_AUTHORIZATION: CouncilAuthorization = Object.freeze({
   shareWithGrok: 'Eric, Assignment 014C, 2026-12-29: xAI may receive Codex and Claude answers.',
   shareWithClaude: "Eric, Assignment 014C, 2026-12-29: Anthropic may receive Grok's critique, including quoted material from Codex.",
   shareWithCodex: 'Eric, Assignment 014C, 2026-12-29: OpenAI may receive all preceding Claude and Grok answers.',
-  // Not decided yet (015A). Eric endorsed the direction and asked for the open decisions to be named before live use: ADR-013, section 6.
-  automatic: null,
+  // Replaces the approval of every turn in `execution` for the automatic Council only (ADR-013).
+  automatic: 'Eric, decision on Assignment 015A, 2026-12-29: one approval may cover a whole live Council; answers of each provider may go to the others as planned before Eric has read them.',
 });
 
 export interface CouncilDecisionState { id: CouncilDecision | 'automatic'; label: string; question: string; recorded: boolean }
