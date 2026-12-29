@@ -27,7 +27,7 @@ import { askLive, AUTHORIZED, CODEX_AUTHORIZED, liveWorld, outcome, SKIP, startL
 
 const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
 
-test('LC-01 as delivered, exactly Eric\'s six decisions of 014C are recorded and starting still sends nothing; without them a live Council is refused at the preview, at the start and by the adapter', { skip: SKIP }, async () => {
+test('LC-01 as delivered, exactly Eric\'s six decisions of 014C and the one on the automatic Council are recorded and starting still sends nothing; without them a live Council is refused at the preview, at the start and by the adapter', { skip: SKIP }, async () => {
   assert.deepEqual(COUNCIL_AUTHORIZATION, {
     execution: 'Eric, Assignment 014C, 2026-12-29: live Councils may be enabled, retaining explicit individual approval of every turn.',
     integration: 'Eric, Assignment 014C, 2026-12-29: the combined live integration is accepted following successful Windows verification.',
@@ -35,7 +35,7 @@ test('LC-01 as delivered, exactly Eric\'s six decisions of 014C are recorded and
     shareWithGrok: 'Eric, Assignment 014C, 2026-12-29: xAI may receive Codex and Claude answers.',
     shareWithClaude: "Eric, Assignment 014C, 2026-12-29: Anthropic may receive Grok's critique, including quoted material from Codex.",
     shareWithCodex: 'Eric, Assignment 014C, 2026-12-29: OpenAI may receive all preceding Claude and Grok answers.',
-    automatic: null,
+    automatic: 'Eric, decision on Assignment 015A, 2026-12-29: one approval may cover a whole live Council; answers of each provider may go to the others as planned before Eric has read them.',
   });
   assert.ok(Object.isFrozen(COUNCIL_AUTHORIZATION));
   const on = await councilBench('delivered', { hooks: { councilAuthorization: COUNCIL_AUTHORIZATION } });

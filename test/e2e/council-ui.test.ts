@@ -15,7 +15,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { COUNCIL_EXAMPLE, councilExampleReply } from '../../src/app/providers/council-example.ts';
 import { store } from '../../src/app/store.ts';
-import { ALLOWED, EXACT, type Faults, UNDECIDED } from '../live/council-support.ts';
+import { ALLOWED, EXACT, type Faults, DECIDED, UNDECIDED } from '../live/council-support.ts';
 import { AUTHORIZED, type LiveWorld, liveWorld, service, SKIP } from '../live/support.ts';
 import { type App, REPO, startApp } from '../web/helpers.ts';
 
@@ -128,22 +128,37 @@ test('E2E-C1 without Eric\'s decisions the live Council is switched off and says
     await page.getByRole('radio', { name: 'Simulated', exact: true }).click();
     assert.equal(await council.isDisabled(), false, 'the simulated Council stays available');
   });
-  const { councilAuthorization: _, ...delivered } = ALLOWED;
-  await stage('delivered', { hooks: delivered }, async ({ page, w }) => {
+  await stage('manual-only', { hooks: { ...ALLOWED, councilAuthorization: { ...DECIDED, automatic: null } } }, async ({ page, w }) => {
     const panel = page.locator('.council-section');
     assert.match(await panel.innerText(), /Not ready/);
     assert.match(await panel.innerText(), /6 of 6 decisions recorded/);
     await checkAll(page);
     await page.getByRole('radio', { name: 'Live', exact: true }).click();
     assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), false);
-    // 015A: until Eric's decision on it is recorded, Automatic can be seen but not chosen, and Manual is what starts.
+    // 015A: without Eric's decision on it, Automatic can be seen but not chosen, and Manual is what starts.
     assert.equal(await page.getByRole('radio', { name: 'Automatic', exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole('radio', { name: 'Manual', exact: true }).getAttribute('aria-checked'), 'true');
     assert.match(await page.locator('.composer-foot').innerText(), /Automatic is switched off: your decision on it is not recorded yet/);
     await page.getByLabel('Your question or message').fill(COUNCIL_EXAMPLE.question);
-    await shot(page, '015A-9-as-delivered-automatic-off');
+    await shot(page, '015A-9-automatic-undecided');
     await page.keyboard.press('Control+Enter');
     await page.getByRole('dialog', { name: 'Start a live Council?' }).waitFor();
+    assert.equal(w.launches().length, 0);
+  });
+  // 015A.1: the repository's own decisions. Automatic is the choice that is already made, and it still only opens the confirmation.
+  const { councilAuthorization: _, ...delivered } = ALLOWED;
+  await stage('delivered', { hooks: delivered }, async ({ page, w }) => {
+    assert.match(await page.locator('.council-section').innerText(), /6 of 6 decisions recorded/);
+    await checkAll(page);
+    await page.getByRole('radio', { name: 'Live', exact: true }).click();
+    assert.equal(await page.getByRole('radio', { name: 'Automatic', exact: true }).getAttribute('aria-checked'), 'true');
+    assert.equal(await page.getByRole('radio', { name: 'Manual', exact: true }).isDisabled(), false);
+    await page.getByLabel('Your question or message').fill(COUNCIL_EXAMPLE.question);
+    await page.keyboard.press('Control+Enter');
+    const dialog = page.getByRole('dialog', { name: 'Start an automatic Council?' });
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Start Council' }).isDisabled(), true, 'the box is not ticked yet');
+    await shot(page, '015A.1-1-as-delivered-automatic');
     assert.equal(w.launches().length, 0);
   });
 });

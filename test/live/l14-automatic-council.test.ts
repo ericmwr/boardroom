@@ -1,8 +1,8 @@
 /**
  * Live suite, part 14 (Assignment 015A): the live Council under one approval. LC-28 to LC-42.
  * Real coordinator, database, gate, adapter and harness; simulated Codex, Claude Code and
- * Grok Build. No provider is contacted. The decision for the automatic Council is synthetic
- * here; as delivered it is not recorded (LC-28).
+ * Grok Build. No provider is contacted. Most tests use a synthetic decision for the
+ * automatic Council; LC-28 checks the recorded one and its absence.
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -33,8 +33,18 @@ const at = (b: CouncilBench, type: string, turn: number, act: () => void): (() =
   if (e.type === type && e.data.turn === turn) act();
 });
 
-test('LC-28 as delivered the automatic Council is refused at the preview, at the start and by the adapter, and the manual one still works; its own decision never replaces the other six', { skip: SKIP }, async () => {
-  const b = await councilBench('auto-delivered', { hooks: { councilAuthorization: COUNCIL_AUTHORIZATION } });
+test('LC-28 as delivered the automatic Council needs only the checks; without its own decision it is refused at the preview, at the start and by the adapter, and the manual one still works; its own decision never replaces the other six', { skip: SKIP }, async () => {
+  const b = await councilBench('auto-undecided', { hooks: { councilAuthorization: { ...COUNCIL_AUTHORIZATION, automatic: null } } });
+  const delivered = councilOn(b.w, { hooks: { councilAuthorization: COUNCIL_AUTHORIZATION } });
+  assert.equal(delivered.live.council.automaticDecision().recorded, true);
+  const unchecked = delivered.coord.previewStart(automatic(delivered, 'q'));
+  assert.ok(unchecked.ok && unchecked.blockers.length > 0, 'the recorded decision replaces no check');
+  await checkAll(delivered);
+  const ready = delivered.coord.previewStart(automatic(delivered, 'q'));
+  assert.ok(ready.ok);
+  assert.deepEqual(ready.blockers, []);
+  assert.equal(b.w.launches().length, 0, 'the recorded decision starts nothing');
+  await delivered.close();
   await checkAll(b);
   assert.equal(b.live.council.automaticDecision().recorded, false);
   const p = b.coord.previewStart(automatic(b, 'q'));

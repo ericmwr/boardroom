@@ -20,7 +20,7 @@ hold the M3 local browser application (Assignment 007A); `src/live/` holds
 the live Ask: Claude (011A, enabled by 011B), Codex (012A, 012B) and Grok (013A,
 013B), each for at most 13 launches of its own over all time (014B; three before), by
 Eric only, and the live Council (014A), enabled by 014C with Eric's approval of every single turn; the automatic mode with one
-approval (015A) is built and waits for Eric's decision. The repository also contains the
+approval for a whole Council (015A) is enabled by 015A.1. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -761,9 +761,9 @@ a launch only if its program was started. The live Council shares no history, fi
 about disagreement (`synthesis.ts`) and never judges it. Examples, tests and screenshots name
 only the fictional company of `council-example.ts`, never Eric's company or another project (Review 060).
 
-Automatic live Council rules (015A; ADR-013, Proposed): the per-turn approval above governs Manual. Automatic has one approval for one Council, given only with
-its start, and needs the seventh value `automatic` in `council-policy.ts`, which changes only when Eric decides exactly that (ADR-013, section 6);
-never read the 014C decisions as covering it. Everything the approval covers is in its stored text (`councilScope`) and compared before every turn, before
+Automatic live Council rules (015A, 015A.1; ADR-013, Accepted): the per-turn approval above governs Manual. Automatic has one approval for one Council, given only with
+its start, and needs the seventh value `automatic` in `council-policy.ts`, given by Eric on 2026-12-29 (ADR-013, section 6): it covers this
+form only (one Council, six turns one after the other) and goes back to `null` like the others; never read the 014C decisions as covering it. Everything the approval covers is in its stored text (`councilScope`) and compared before every turn, before
 and after the readiness check: a new fact that a turn depends on goes into that text. A difference, the end of its time or a restart ends it for
 good and leads to single approvals, never the other way; Manual never becomes Automatic. No answer may influence the plan, the recipients or the approval.
 Migration 7 is released once merged: never edit it. Parallel turns are not built ([015B assessment](docs/milestones/015B-parallel-answers-assessment.md)).
