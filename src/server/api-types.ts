@@ -295,4 +295,6 @@ export type ApiStartPreview =
 export type ApiStreamEvent =
   | { type: 'hello'; instanceId: string }
   | { type: 'run'; runId: string; channelId: string | null; event: string; seq: number }
-  | { type: 'change'; scope: 'channels' | 'channel'; channelId: string | null };
+  | { type: 'change'; scope: 'channels' | 'channel'; channelId: string | null }
+  /** Projects (016C); null: the list of projects. */
+  | { type: 'change'; scope: 'projects'; projectId: string | null };

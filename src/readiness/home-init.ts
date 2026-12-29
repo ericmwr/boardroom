@@ -106,8 +106,8 @@ export class HomeInitRefusal extends Error {
 
 const APP = 'Boardroom folder';
 const RECORD = 'creation record';
-/** Everything Boardroom ever puts directly into its folder ('state' holds the work-root journal). */
-const APP_ENTRIES: readonly string[] = ['state', PROVIDERS_OBJECT, HOME_RECORD_FILE];
+/** Everything Boardroom ever puts directly into its folder ('state' holds the work-root journal; projects: src/projects/storage.ts, 016C). */
+const APP_ENTRIES: readonly string[] = ['state', PROVIDERS_OBJECT, HOME_RECORD_FILE, 'projects', 'projects.jsonl'];
 
 /** The only writes. Each returns facts of the object it created or wrote, from its own descriptor where there is one. */
 export interface HomeWriteIo {

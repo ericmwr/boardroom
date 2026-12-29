@@ -16,6 +16,7 @@ import { MAX_CONTEXT_MESSAGES, MAX_TEXT_CHARS } from '../app/commands.ts';
 import type { Coordinator, RunEvent } from '../app/coordinator.ts';
 import type { Db } from '../app/db.ts';
 import { store } from '../app/store.ts';
+import type { ProjectService } from '../projects/service.ts';
 import type { ApiAppState, ApiCommandResult, ApiCouncil, ApiLiveProvider, ApiProvider, ApiSession, ApiStreamEvent } from './api-types.ts';
 import { CSRF_HEADER, type LocalSession } from './session.ts';
 import { appState, channelView, runView } from './views.ts';
@@ -51,6 +52,8 @@ export interface AppServerOptions {
   staticDir: string | null;
   /** Live Ask (011A, 012A); absent when Boardroom was started without a work root. */
   live?: { view(): ApiAppState['live']; check(provider: ApiLiveProvider): Promise<void>; council?: { decisions(): ApiCouncil['decisions']; automaticDecision(): ApiCouncil['automatic'] } };
+  /** Local projects and snapshots (016C). */
+  projects?: ProjectService;
   log?: (line: string) => void;
 }
 
@@ -116,6 +119,7 @@ export function createAppServer(opts: AppServerOptions): AppServer {
   const unsubscribe = opts.coordinator.onEvent((e: RunEvent) => {
     broadcast({ type: 'run', runId: e.runId, channelId: store.run(opts.db, e.runId)?.channel_id ?? null, event: e.type, seq: e.seq });
   });
+  opts.projects?.onChange((projectId) => broadcast({ type: 'change', scope: 'projects', projectId }));
   const keepAlive = setInterval(() => {
     // An event, not a comment: the browser must be able to notice that a stream fell silent (A-056-04).
     for (const s of streams) s.write('event: beat\ndata: {}\n\n');
@@ -134,6 +138,29 @@ export function createAppServer(opts: AppServerOptions): AppServer {
     req.on('end', () => resolve(over ? null : Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+
+  /** Reads of projects. A path or word in the address names something in a snapshot's own list, never a file on the disk. */
+  const projectRead = async (req: http.IncomingMessage, res: http.ServerResponse, p: string, q: URLSearchParams): Promise<void> => {
+    const projects = opts.projects;
+    if (projects === undefined) return refuse(req, res, 404, 'projects_unavailable', 'projects are not set up in this Boardroom');
+    if (p === '/api/projects') return json(res, 200, projects.overview());
+    const m = /^\/api\/projects\/([^/]+)(?:\/(preview)|\/snapshots\/(\d{1,9})\/(folder|file|left-out|names|text))?$/.exec(p);
+    if (m === null || !ID.test(m[1]!)) return refuse(req, res, 400, 'invalid_id', 'invalid project address');
+    const [, id, preview, number, what] = m as unknown as [string, string, string | undefined, string | undefined, string | undefined];
+    const word = (name: string, max: number): string => (q.get(name) ?? '').slice(0, max);
+    const n = Number(number);
+    const words = word('q', 200);
+    if ((what === 'names' || what === 'text') && words.trim().length < 2) return refuse(req, res, 400, 'too_short', 'type at least two characters');
+    const r =
+      preview !== undefined ? projects.previewFolder(id, word('folder', 8000))
+      : what === undefined ? await projects.project(id)
+      : what === 'folder' ? await projects.folder(id, n, word('folder', 8000))
+      : what === 'file' ? await projects.file(id, n, word('path', 8000))
+      : what === 'left-out' ? await projects.leftOut(id, n)
+      : what === 'names' ? await projects.searchNames(id, n, words)
+      : await projects.searchText(id, n, words, q.get('case') === '1');
+    return r === null ? refuse(req, res, 404, 'not_available', 'this is not available') : json(res, 200, r);
+  };
 
   const handleApi = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> => {
     const site = req.headers['sec-fetch-site'];
@@ -164,6 +191,7 @@ export function createAppServer(opts: AppServerOptions): AppServer {
         const run = store.run(opts.db, rn[1]!);
         return run === undefined ? refuse(req, res, 404, 'unknown_run', 'unknown run') : json(res, 200, runView(opts.db, run));
       }
+      if (p === '/api/projects' || p.startsWith('/api/projects/')) return projectRead(req, res, p, url.searchParams);
       if (p === '/api/events') {
         if (streams.size >= MAX_STREAMS) return refuse(req, res, 503, 'too_many_streams', 'too many open Boardroom tabs');
         res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -207,6 +235,12 @@ export function createAppServer(opts: AppServerOptions): AppServer {
       });
       changed();
       return json(res, 200, { ok: true });
+    }
+    if (p === '/api/projects/commands') {
+      if (opts.projects === undefined) return json(res, 409, { ok: false, code: 'projects_unavailable', message: 'projects are not set up in this Boardroom' });
+      const r = opts.projects.execute(body);
+      if (!r.ok) log(`project command refused: ${r.code}`);
+      return json(res, r.ok ? 200 : r.code === 'invalid_command' || r.code === 'forged_actor' ? 400 : 409, r);
     }
     if (p === '/api/commands') {
       const r = opts.coordinator.execute(body) as ApiCommandResult;

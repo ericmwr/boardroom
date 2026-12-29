@@ -18,6 +18,7 @@ import { acquireInstanceLease, type InstanceLease } from '../../src/app/instance
 import { PROVIDERS, PROVIDER_LABELS, type ProviderAdapter, type ProviderId } from '../../src/app/providers/contract.ts';
 import { newSimulationControl, simulatedAdapters, type SimBehavior, type SimulationControl } from '../../src/app/providers/simulated.ts';
 import type { LiveService } from '../../src/live/service.ts';
+import type { ProjectService } from '../../src/projects/service.ts';
 import { createAppServer, type AppServer } from '../../src/server/server.ts';
 import { LocalSession } from '../../src/server/session.ts';
 import type { ApiStreamEvent } from '../../src/server/api-types.ts';
@@ -49,6 +50,8 @@ export async function startApp(opts: {
   leaseTtlMs?: number;
   /** 011A: the live service, built on this database (test/live supplies one with simulated parts). */
   live?: (db: Db) => LiveService;
+  /** 016C: the project service, built on this database (test/projects supplies one with invented projects). */
+  projects?: (db: Db) => Promise<ProjectService>;
 } = {}): Promise<App> {
   const db = openDatabase(opts.dbFile ?? ':memory:');
   const lease = acquireInstanceLease(db, { label: 'test', ...(opts.leaseTtlMs !== undefined ? { ttlMs: opts.leaseTtlMs } : {}) });
@@ -58,12 +61,13 @@ export async function startApp(opts: {
   const backgroundErrors: unknown[] = [];
   const live = opts.live?.(db);
   const coord = new Coordinator({ db, adapters, ...(live !== undefined ? { live: live.options, liveCouncil: live.council } : {}), turnDeadlineMs: opts.turnDeadlineMs ?? 2000, instanceGuard: () => lease.assertHeld(), onBackgroundError: (e) => void backgroundErrors.push(e) });
+  const projects = await opts.projects?.(db);
   const session = new LocalSession(TEST_KEY, 'test-launch-token-0123456789');
   const server = createAppServer({
     db, coordinator: coord, session, instanceId: lease.holder, userName: 'Eric', version: 'test',
     providers: PROVIDERS.map((id) => ({ id, label: PROVIDER_LABELS[id], available: true, simulated: true, reason: null })),
     staticDir: opts.staticDir === undefined ? null : opts.staticDir,
-    ...(live !== undefined ? { live } : {}),
+    ...(live !== undefined ? { live } : {}), ...(projects !== undefined ? { projects } : {}),
   });
   const port = await server.listen(0);
   return {
@@ -72,6 +76,7 @@ export async function startApp(opts: {
       await server.close();
       await coord.quiesce();
       await live?.close();
+      await projects?.close();
       try {
         lease.release();
       } catch {
