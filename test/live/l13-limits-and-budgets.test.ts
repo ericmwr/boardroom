@@ -23,8 +23,8 @@ import { outputShape } from '../../src/m0/output-signs.ts';
 import type { ApiAttemptEvidence } from '../../src/server/api-types.ts';
 import { readEvidence, runView } from '../../src/server/views.ts';
 import { tempDir } from '../readiness/helpers.ts';
-import { answer, approval, approveThrough, checkAll, councilBench, councilOn, DECIDED, open, start, startCouncil, status } from './council-support.ts';
-import { appOn, askLive, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, liveWorld, MODEL, outcome, service, SKIP, startLive } from './support.ts';
+import { answer, approval, approveThrough, checkAll, councilBench, councilOn, open, requestId, start, startCouncil, status } from './council-support.ts';
+import { appOn, askLive, AUTHORIZED, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, liveWorld, MODEL, outcome, service, SKIP, startLive } from './support.ts';
 
 const ALL = { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_AUTHORIZED } };
 const THREE = { codex: 'home', grok: 'parts' } as const;
@@ -240,11 +240,31 @@ test('LC-26 a shorter limit chosen at the start applies to every turn; a Council
   await b.close();
 });
 
-test('LC-27 with the repository\'s own values and enough launches a live Council stays switched off, and no value longer than the approved one is accepted', { skip: SKIP }, async () => {
-  const b = await councilBench('still-off', { hooks: { councilAuthorization: COUNCIL_AUTHORIZATION, codexAuthorization: { ...CODEX_AUTHORIZED, callBudget: 13 }, grokAuthorization: { ...GROK_AUTHORIZED, callBudget: 13 } } });
-  await checkAll(b);
-  assert.deepEqual(b.coord.liveCouncilProblems().map((p) => p.code), ['live_council_not_authorized']);
-  assert.ok(Object.keys(DECIDED).every((k) => COUNCIL_AUTHORIZATION[k as keyof typeof COUNCIL_AUTHORIZATION] === null));
+test('LC-27 with the repository\'s own decisions and 13 launches each a live Council is available; any missing decision, check or launch still refuses it, and no value longer than the approved one is accepted', { skip: SKIP }, async () => {
+  const w = await liveWorld('lc-delivered', THREE);
+  const full = { authorization: { ...AUTHORIZED, callBudget: 13 }, codexAuthorization: { ...CODEX_AUTHORIZED, callBudget: 13 }, grokAuthorization: { ...GROK_AUTHORIZED, callBudget: 13 }, councilAuthorization: COUNCIL_AUTHORIZATION };
+  const key = { claude: 'authorization', codex: 'codexAuthorization', grok: 'grokAuthorization' } as const;
+  const problems = async (hooks: Partial<typeof full>, checked: readonly (typeof LIVE_PROVIDERS)[number][]): Promise<string[]> => {
+    const c = councilOn(w, { hooks: { ...full, ...hooks } });
+    for (const p of checked) await c.live[p].check();
+    const pv = c.coord.previewStart(start(c, 'q'));
+    assert.ok(pv.ok);
+    const codes = pv.blockers.map((x) => x.code);
+    const r = c.coord.execute({ kind: 'start-run', actor: 'human', requestId: requestId(), ...start(c, 'q'), confirmedInputSha256: pv.inputSha256 });
+    assert.equal(r.ok, codes.length === 0);
+    if (r.ok) c.coord.execute({ kind: 'stop-run', actor: 'human', runId: r.runId! });
+    await c.coord.quiesce();
+    await c.close();
+    return codes;
+  };
+  assert.deepEqual(await problems({}, LIVE_PROVIDERS), []);
+  for (const id of Object.keys(COUNCIL_AUTHORIZATION)) assert.deepEqual(await problems({ councilAuthorization: { ...COUNCIL_AUTHORIZATION, [id]: null } }, LIVE_PROVIDERS), ['live_council_not_authorized'], id);
+  for (const p of LIVE_PROVIDERS) {
+    assert.deepEqual(await problems({}, LIVE_PROVIDERS.filter((x) => x !== p)), ['live_not_ready'], `${p} not checked`);
+    assert.deepEqual(await problems({ [key[p]]: { ...full[key[p]], callBudget: 1 } }, LIVE_PROVIDERS), ['live_budget'], `${p} with one launch`);
+  }
+  assert.equal(w.launches().length, 0);
+  const b = councilOn(w, { hooks: full });
   for (const p of LIVE_PROVIDERS) assert.throws(() => service(b.w, b.db, { policies: { ...livePolicies(), [p]: { ...livePolicies()[p], providerTimeoutMs: livePolicies()[p].providerTimeoutMs + 1 } } }), /longer than the approved one/);
   assert.equal(b.w.launches().length, 0);
   await b.close();

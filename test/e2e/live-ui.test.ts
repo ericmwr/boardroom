@@ -58,6 +58,11 @@ async function withApp(w: LiveWorld, opts: Parameters<typeof service>[2], body: 
   }
 }
 const liveRadio = (page: any) => page.getByRole('radio', { name: 'Live', exact: true });
+/** Since 014C a live Council can be chosen, so Live keeps the chosen mode. A single question needs Ask. */
+async function liveAsk(page: any): Promise<void> {
+  await liveRadio(page).click();
+  await page.getByRole('radio', { name: 'Ask', exact: true }).click();
+}
 async function checkReady(page: any): Promise<void> {
   await page.getByRole('button', { name: 'Check readiness' }).click();
   await page.getByText('Ready for one question').waitFor();
@@ -101,8 +106,8 @@ test('E2E-L2 a live question: exact text, approval required, running, answer, re
   w.plan.reply = 'SYNTHETIC ANSWER from the simulated Claude Code:\n\n1. Rent a sprayer for two jobs first.\n2. Hire when the booking backlog stays above eight weeks.';
   await withApp(w, {}, async (_app, page) => {
     await checkReady(page);
-    await liveRadio(page).click();
-    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
+    await liveAsk(page);
+    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), false, 'enabled since 014C');
     for (const p of ['Codex', 'Grok']) assert.equal(await page.getByRole('radio', { name: p, exact: true }).isDisabled(), false, `${p} can be looked at (012A, 013A)`);
     await page.getByLabel('Your question or message').fill('Should we hire a painter or buy a sprayer?');
     await page.keyboard.press('Control+Enter');
@@ -141,7 +146,7 @@ test('E2E-L3 stopped, usage limit, sign-in, timeout and refusal are named plainl
     w.plan.scenario = scenario === 'stop' ? 'hang' : scenario;
     await withApp(w, scenario === 'hang' ? { policy: { providerTimeoutMs: 500 } } : {}, async (_app, page) => {
       await checkReady(page);
-      await liveRadio(page).click();
+      await liveAsk(page);
       await confirm(page, 'A question');
       if (scenario === 'stop') await page.getByRole('button', { name: 'Stop the discussion' }).first().click();
       await page.locator('.run-end-bad').getByText(title).waitFor();
@@ -157,7 +162,7 @@ test('E2E-L4 narrow window: the switch, the confirmation and Stop stay reachable
   await withApp(w, {}, async (_app, page) => {
     await checkReady(page);
     await page.setViewportSize({ width: 420, height: 860 });
-    await liveRadio(page).click();
+    await liveAsk(page);
     await confirm(page, 'A question on a narrow window');
     await page.getByText(/Claude Code is running; waiting for its answer/).waitFor();
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true);
@@ -172,7 +177,7 @@ test('E2E-L5 a hostile live reply is shown as text and nothing in it runs; a cut
   w.plan.reply = '<script>window.pwned = 1</script><img src=x onerror="window.pwned = 2"> [click](javascript:window.pwned=3) <a href="https://example.invalid">a</a>';
   await withApp(w, {}, async (_app, page) => {
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await confirm(page, 'A question');
     await page.getByText('Discussion complete').waitFor();
     const reply = page.locator('.msg-agent').first();
@@ -185,7 +190,7 @@ test('E2E-L5 a hostile live reply is shown as text and nothing in it runs; a cut
   cut.plan.over = { stop_reason: 'max_tokens' };
   await withApp(cut, {}, async (_app, page) => {
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await confirm(page, 'A question');
     await page.locator('.run-end-bad').getByText('No usable answer.').waitFor();
     assert.equal(await page.locator('.msg-agent').count(), 0);
@@ -201,12 +206,12 @@ test('E2E-L6 live Codex: its own checklist, exact text, approval, running, answe
   Object.assign(w.plan, { provider: 'codex', scenario: 'slow-success', delayMs: 700, reply: 'SYNTHETIC ANSWER from the simulated Codex (no provider was contacted):\n\n1. Sharpen the old mower first.\n2. Replace it when repairs cost more than half of a new one.' });
   await withApp(w, BOTH, async (_app, page) => {
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     assert.equal(await page.getByRole('radio', { name: 'Claude', exact: true }).getAttribute('aria-checked'), 'true');
     await page.getByRole('radio', { name: 'Codex', exact: true }).click();
     assert.equal(await tab(page, 'Codex').getAttribute('aria-selected'), 'true', 'the checklist follows the chosen provider');
-    await page.getByText('Codex: Check readiness before sending a live question.').waitFor();
-    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
+    await page.locator('.composer').getByText('Codex: Check readiness before sending a live question.').waitFor();
+    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), false, 'enabled since 014C');
     await page.getByLabel('Your question or message').fill('Should I sharpen the old mower or replace it?');
     await shot(page, '012A-1-provider-selection');
     await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
@@ -253,7 +258,7 @@ test('E2E-L7 a blocked Codex is explained and cannot be sent; Claude stays avail
   w.x.w.env.OPENAI_API_KEY = 'SENTINEL-never-shown';
   await withApp(w, BOTH, async (_app, page) => {
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await page.getByRole('radio', { name: 'Codex', exact: true }).click();
     await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
     await page.getByText(/Environment names that could cause API billing: OPENAI_API_KEY/).first().waitFor();
@@ -279,7 +284,7 @@ test('E2E-L8 Codex failures are named plainly; a hostile Codex reply is shown as
       await tab(page, 'Codex').click();
       await checkReady(page);
       await page.setViewportSize({ width: 420, height: 860 });
-      await liveRadio(page).click();
+      await liveAsk(page);
       assert.equal(await page.getByRole('radio', { name: 'Codex', exact: true }).getAttribute('aria-checked'), 'true', 'Live starts with the provider that is ready');
       await confirm(page, 'A question', 'Codex');
       if (scenario === 'hostile') {
@@ -300,17 +305,17 @@ test('E2E-L8 Codex failures are named plainly; a hostile Codex reply is shown as
 const ALL = { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_AUTHORIZED } };
 const THREE = { codex: 'home', grok: 'parts' } as const;
 
-test('E2E-L9 live Grok: its own checklist, exact text, approval, running, answer, refresh; Council stays simulated', { skip }, async () => {
+test('E2E-L9 live Grok: its own checklist, exact text, approval, running, answer, refresh; a Council would need two launches', { skip }, async () => {
   const w = await liveWorld('e2e-grok', THREE);
   Object.assign(w.plan, { provider: 'grok', scenario: 'slow-success', delayMs: 700, reply: 'SYNTHETIC ANSWER from the simulated Grok Build (no provider was contacted):\n\n1. Rent a sprayer for the next two jobs.\n2. Buy one when you need it more than once a month.' });
   await withApp(w, ALL, async (_app, page) => {
     await tab(page, 'Codex').click();
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await page.getByRole('radio', { name: 'Grok', exact: true }).click();
     assert.equal(await tab(page, 'Grok').getAttribute('aria-selected'), 'true', 'the checklist follows the chosen provider');
-    await page.getByText('Grok: Check readiness before sending a live question.').waitFor();
-    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), true);
+    await page.locator('.composer').getByText('Grok: Check readiness before sending a live question.').waitFor();
+    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), false, 'enabled since 014C');
     await page.getByLabel('Your question or message').fill('Should I rent a sprayer or buy one?');
     await shot(page, '013A-1-provider-selection');
     await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
@@ -320,7 +325,7 @@ test('E2E-L9 live Grok: its own checklist, exact text, approval, running, answer
     const panel = await page.locator('.live-section').innerText();
     assert.match(panel, /Live Grok/);
     assert.match(panel, new RegExp(`${GROK_MODEL}, low reasoning effort`));
-    assert.match(panel, /Council stays simulated/);
+    assert.match(panel, /A Council needs two\./);
     assert.doesNotMatch(panel.replace(/^(Claude|Codex)$/gm, ''), /Claude|Codex/, 'nothing in it speaks of the others');
     await page.locator('.live-section').scrollIntoViewIfNeeded();
     await shot(page, '013A-2-grok-readiness');
@@ -358,7 +363,7 @@ test('E2E-L10 a Grok without any authorization is explained and cannot be sent; 
   const w = await liveWorld('e2e-grok-blocked', THREE);
   await withApp(w, { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: NOTHING_AUTHORIZED, approvedIdentities: w.hooks.approvedIdentities!.filter((a) => a.provider !== 'grok') } }, async (_app, page) => {
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await page.getByRole('radio', { name: 'Grok', exact: true }).click();
     await page.locator('.live-section').getByRole('button', { name: 'Check readiness' }).click();
     await page.getByText(/0 live calls left of 0\./).waitFor();
@@ -384,7 +389,7 @@ test('E2E-L11 Grok failures are named plainly; a hostile Grok reply is shown as 
       await tab(page, 'Grok').click();
       await checkReady(page);
       await page.setViewportSize({ width: 420, height: 860 });
-      await liveRadio(page).click();
+      await liveAsk(page);
       assert.equal(await page.getByRole('radio', { name: 'Grok', exact: true }).getAttribute('aria-checked'), 'true', 'Live starts with the provider that is ready');
       await confirm(page, 'A question', 'Grok');
       if (scenario === 'hostile') {
@@ -418,7 +423,7 @@ test('E2E-L12 a Grok timeout reaches the open page without a refresh, with every
     await withApp(w, { ...ALL, policy: { providerTimeoutMs: 6_000 } }, async (_app, page) => {
       await tab(page, 'Grok').click();
       await checkReady(page);
-      await liveRadio(page).click();
+      await liveAsk(page);
       if (prepare !== null) {
         await prepare(page);
         await page.reload(); // the page now lives with this trouble from its start
@@ -426,7 +431,7 @@ test('E2E-L12 a Grok timeout reaches the open page without a refresh, with every
         await page.getByRole('button', { name: 'General', exact: true }).click();
         await tab(page, 'Grok').click();
         await page.getByText('Ready for one question').waitFor();
-        await liveRadio(page).click();
+        await liveAsk(page);
       }
       await confirm(page, 'What is 23 x 31?', 'Grok');
       await page.evaluate('window.samePage = true');
@@ -457,7 +462,7 @@ test('E2E-L13 the read at the end fails twice: the page still reaches the final 
   await withApp(w, { ...ALL, policy: { providerTimeoutMs: 1_500 } }, async (_app, page) => {
     await tab(page, 'Grok').click();
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await confirm(page, 'A question', 'Grok');
     await page.getByText(/Grok Build is running/).waitFor();
     let failed = 0;
@@ -468,7 +473,7 @@ test('E2E-L13 the read at the end fails twice: the page still reaches the final 
   await withApp(w, ALL, async (_app, page) => {
     await tab(page, 'Grok').click();
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await confirm(page, 'A question', 'Grok');
     await page.getByText(/Grok Build is running/).waitFor();
     await page.route('**/api/state', (r: any) => r.abort());
@@ -487,7 +492,7 @@ test('E2E-L14 the text Eric approves for Grok holds the fixed instructions and t
     const question = 'Reply with exactly two lines.\nOn the second line write the number that results from multiplying 23 by 31.';
     await tab(page, 'Grok').click();
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await page.getByRole('radio', { name: 'Grok', exact: true }).click();
     await page.getByLabel('Your question or message').fill(question);
     await page.keyboard.press('Control+Enter');
@@ -512,7 +517,7 @@ test('E2E-L15 Grok shows its own 300 seconds before and during a question; start
   await withApp(w, ALL, async (_app, page) => {
     await tab(page, 'Grok').click();
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     const box = page.getByLabel('Your question or message');
     await box.fill('What is 23 x 31?');
     await page.keyboard.press('Control+Enter');
@@ -532,7 +537,7 @@ test('E2E-L15 Grok shows its own 300 seconds before and during a question; start
   await withApp(w, { ...ALL, policy: { providerTimeoutMs: 3_000 } }, async (_app, page) => {
     await tab(page, 'Grok').click();
     await checkReady(page);
-    await liveRadio(page).click();
+    await liveAsk(page);
     await confirm(page, 'What is 23 x 31?', 'Grok');
     await page.locator('.run-end-bad').getByText('Timed out.').waitFor();
     const failed = await page.locator('.attempt-failed').innerText();

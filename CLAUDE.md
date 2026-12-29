@@ -19,7 +19,7 @@ provider adapters, coordinator, terminal demo); `src/server/` and `web/`
 hold the M3 local browser application (Assignment 007A); `src/live/` holds
 the live Ask: Claude (011A, enabled by 011B), Codex (012A, 012B) and Grok (013A,
 013B), each for at most 13 launches of its own over all time (014B; three before), by
-Eric only. The repository also contains the
+Eric only, and the live Council (014A), enabled by 014C with Eric's approval of every single turn. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -138,7 +138,7 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Ask for Claude, Codex and Grok, each off until every check of its own passes (011A, 011B, 012A, 013A); `--live-timeout-ms` only shortens the limits |
 | `npm run grok:parts` | Read-only check of every program Grok unpacked, for use before the first sign-in (013A.1): the launch rule `programPartsProblem`, no options, one RESULT line without a path; starts, writes and authorizes nothing |
 | `npm run grok:evidence` | Read-only report on the last live Grok attempt (013C): record, launch rules, new folder entries, log lines through a fixed word list (`tools/grok-evidence/masking.ts`); no options; starts, writes and authorizes nothing; never opens sign-ins, conversations, settings or databases |
-| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, 013C, 013D, 014B, LV-01 to LV-122; live Council 014A, 014B, LC-01 to LC-27): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
+| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, 013C, 013D, 014B, LV-01 to LV-122; live Council 014A, 014B, 014C, LC-01 to LC-27): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-32 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard; 013C M3-26 to M3-31 browser synchronization; 014B M3-32 message about a running Boardroom); not in `test:all` |
 | `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L15, E2E-C1 to E2E-C4 (live mode and live Council, simulated Claude, Codex and Grok; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
@@ -742,7 +742,7 @@ Limits and launches (014B): each provider has its own time limit in `PROVIDER_TI
 turns, stored at its start. Launches used are counted from the attempt record and the database (the larger number): never write a balance
 into the code, never invent an attempt for a launch that only the record holds, never reset the record. Only text inside an answer line is an answer
 (`outputShape`, `answerText`, A-063-01): never call start lines, reasoning or tool lines one. An old stored record is corrected when read (`readEvidence`), never rewritten.
-The first Grok answer came from a diagnostic outside the browser: never call the browser path or a Council verified because of it.
+The browser path of all three single questions is verified (014C). No live Council has run yet: never call one verified because of them.
 
 Grok connection and text rules (013D): Grok's process gets exactly `PROVIDER_FIXED_VARIABLES` (`billing-guard.ts`), no other
 provider does, and never the Grok template or Eric's permanent settings instead. The requested HTTP version is never reported as the used
@@ -750,8 +750,9 @@ one; only `transportSeen` reads that from the log. A replaced system prompt has 
 instructions belong to the text (`grok-prompt.ts`) and are never called a protection. `LiveOption.outbound` is applied once, in the
 coordinator's `exactInput`, before the text is shown, hashed and sent; the adapter never changes a text.
 
-Live Council rules (014A; ADR-012, Proposed): `COUNCIL_AUTHORIZATION` (`src/live/council-policy.ts`) stays empty; a value changes
-only under an assignment in which Eric decides exactly that, and approval of single questions never counts for it. Every turn needs Eric's own
+Live Council rules (014A, 014C; ADR-012, Accepted): `COUNCIL_AUTHORIZATION` (`src/live/council-policy.ts`) holds Eric's six decisions of 014C; a value changes
+only under an assignment in which Eric decides exactly that. They accept a risk and are never called a provider's permission; if a provider's terms or
+a message from it say otherwise, the value goes back to `null`. Approval of single questions never counts for it. Every turn needs Eric's own
 approval of its exact stored text (`live_approvals`), used up in the transaction that records the attempt: never approve
 in advance, for several turns, or by a timer. No launch starts unless every remaining turn can be paid for; never a
 retry, a replaced provider, a skipped turn or a partial continuation. Earlier answers are quoted, never shortened, and never decide anything. Count

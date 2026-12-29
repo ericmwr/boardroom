@@ -14,6 +14,7 @@ import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts'
 import { ATTEMPTS } from '../attempts/support.ts';
 import { probeResult, snapshotTree, tempDir } from '../readiness/helpers.ts';
 import { channel, cmd, get, post, rid, startApp } from '../web/helpers.ts';
+import { UNDECIDED } from './council-support.ts';
 import { appOn, askLive, AUTHORIZED, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, GROK_MODEL, liveWorld, type LiveWorld, MODEL, outcome, PARTS_HOST, partsRoot, recordParts, service, SKIP, startLive } from './support.ts';
 
 const ALL = { hooks: { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_AUTHORIZED } };
@@ -410,9 +411,9 @@ test('LV-91 with the repository\'s own approvals any other Grok executable is bl
   await b.close();
 });
 
-test('LV-92 with all three providers approved a live Council is still refused before anything is recorded or started (013B)', { skip: SKIP }, async () => {
+test('LV-92 with all three providers approved a live Council without Eric\'s own decisions on it is refused before anything is recorded or started (013B)', { skip: SKIP }, async () => {
   const w = await liveWorld('gk-no-council', THREE);
-  const b = appOn(w, ALL);
+  const b = appOn(w, { hooks: { ...ALL.hooks, councilAuthorization: UNDECIDED } });
   for (const p of LIVE_PROVIDERS) await b.live[p].check();
   for (const over of [{}, { provider: null }, { provider: 'grok' }]) {
     const start = { channelId: b.channelId, mode: 'council', ...over, question: 'q', contextMessageIds: [], execution: 'live' };

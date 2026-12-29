@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ApiAppState, ApiChannelView, ApiRun } from '../../src/server/api-types.ts';
 import { type App, channel, cmd, get, post, rid, startApp, until } from '../web/helpers.ts';
-import { ALLOWED, answer } from './council-support.ts';
+import { ALLOWED, answer, UNDECIDED } from './council-support.ts';
 import { liveWorld, service, SKIP } from './support.ts';
 
 const state = async (app: App): Promise<ApiAppState> => (await get(app, '/api/state')).json();
@@ -19,9 +19,9 @@ async function untilRun(app: App, ch: string, pred: (r: ApiRun) => boolean): Pro
 }
 const approve = (r: ApiRun, over: Record<string, unknown> = {}) => ({ kind: 'approve-turn', runId: r.id, approvalId: r.approval!.id, turn: r.approval!.turn, provider: r.approval!.speaker, confirmedInputSha256: r.approval!.sha256, ...over });
 
-test('LC-23 as delivered the browser is told why there is no live Council, and a start is refused', { skip: SKIP }, async () => {
+test('LC-23 without Eric\'s decisions the browser is told why there is no live Council, and a start is refused; as delivered all six are recorded, but unchecked providers still refuse it', { skip: SKIP }, async () => {
   const w = await liveWorld('lc-http-off', { codex: 'home', grok: 'parts' });
-  const app = await startApp({ live: (db) => service(w, db) });
+  const app = await startApp({ live: (db) => service(w, db, { hooks: { councilAuthorization: UNDECIDED } }) });
   const ch = await channel(app);
   const c = (await state(app)).council;
   assert.equal(c.available, false);
@@ -31,6 +31,15 @@ test('LC-23 as delivered the browser is told why there is no live Council, and a
   assert.deepEqual([r.ok, r.code], [false, 'live_council_not_authorized']);
   assert.equal(w.launches().length, 0);
   await app.close();
+
+  const { councilAuthorization: _, ...delivered } = ALLOWED;
+  const now = await startApp({ live: (db) => service(w, db, { hooks: delivered }) });
+  const d = (await state(now)).council;
+  assert.deepEqual([d.available, d.decisions.map((x) => x.recorded)], [false, [true, true, true, true, true, true]]);
+  const refused = await cmd(now, { kind: 'start-run', requestId: rid(), channelId: await channel(now), mode: 'council', question: 'q', contextMessageIds: [], execution: 'live', confirmedInputSha256: 'a'.repeat(64) });
+  assert.deepEqual([refused.ok, refused.code], [false, 'live_not_ready']);
+  assert.equal(w.launches().length, 0);
+  await now.close();
 });
 
 test('LC-24 two tabs approve the same turn at the same moment: one launch; both tabs then see the next text', { skip: SKIP }, async () => {
