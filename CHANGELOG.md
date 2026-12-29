@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016A: autonomous project context, architecture and feasibility (from `afe0a5d`)
+
+- Documents only: assessment, provider capabilities, architecture with threat model, six concept screens, ADR-014 to ADR-017 (all Proposed).
+- Recommends that providers investigate through a read-only Reader of Boardroom on unchangeable project snapshots, not in the project folder.
+- Status documents corrected: 015A.1 was merged with PR #51. No code, budget, setting or dependency changed. Zero provider calls.
+
 ### Assignment 015A.1: automatic live Council enabled (from `2d0bcea`)
 
 - Eric's decision on one approval for a whole live Council is recorded in `src/live/council-policy.ts`; ADR-013 is Accepted. Automatic is now the
