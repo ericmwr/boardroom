@@ -258,7 +258,7 @@ test('LC-27 with the repository\'s own decisions and 13 launches each a live Cou
     return codes;
   };
   assert.deepEqual(await problems({}, LIVE_PROVIDERS), []);
-  for (const id of Object.keys(COUNCIL_AUTHORIZATION)) assert.deepEqual(await problems({ councilAuthorization: { ...COUNCIL_AUTHORIZATION, [id]: null } }, LIVE_PROVIDERS), ['live_council_not_authorized'], id);
+  for (const id of Object.keys(COUNCIL_AUTHORIZATION).filter((x) => x !== 'automatic')) assert.deepEqual(await problems({ councilAuthorization: { ...COUNCIL_AUTHORIZATION, [id]: null } }, LIVE_PROVIDERS), ['live_council_not_authorized'], id);
   for (const p of LIVE_PROVIDERS) {
     assert.deepEqual(await problems({}, LIVE_PROVIDERS.filter((x) => x !== p)), ['live_not_ready'], `${p} not checked`);
     assert.deepEqual(await problems({ [key[p]]: { ...full[key[p]], callBudget: 1 } }, LIVE_PROVIDERS), ['live_budget'], `${p} with one launch`);

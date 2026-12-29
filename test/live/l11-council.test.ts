@@ -35,6 +35,7 @@ test('LC-01 as delivered, exactly Eric\'s six decisions of 014C are recorded and
     shareWithGrok: 'Eric, Assignment 014C, 2026-12-29: xAI may receive Codex and Claude answers.',
     shareWithClaude: "Eric, Assignment 014C, 2026-12-29: Anthropic may receive Grok's critique, including quoted material from Codex.",
     shareWithCodex: 'Eric, Assignment 014C, 2026-12-29: OpenAI may receive all preceding Claude and Grok answers.',
+    automatic: null,
   });
   assert.ok(Object.isFrozen(COUNCIL_AUTHORIZATION));
   const on = await councilBench('delivered', { hooks: { councilAuthorization: COUNCIL_AUTHORIZATION } });
@@ -61,7 +62,7 @@ test('LC-01 as delivered, exactly Eric\'s six decisions of 014C are recorded and
 
 test('LC-02 every single missing or empty decision is enough to refuse; approvals of single questions never count', { skip: SKIP }, async () => {
   const w = await liveWorld('lc-each', { codex: 'home', grok: 'parts' });
-  for (const id of Object.keys(DECIDED) as CouncilDecision[]) for (const missing of [null, ' ']) {
+  for (const id of Object.keys(DECIDED).filter((x) => x !== 'automatic') as CouncilDecision[]) for (const missing of [null, ' ']) {
     const b = councilOn(w, { hooks: { councilAuthorization: { ...DECIDED, [id]: missing } } });
     const p = b.coord.previewStart(start(b, 'q'));
     assert.ok(p.ok && p.blockers[0]!.code === 'live_council_not_authorized', id);
@@ -503,7 +504,7 @@ test('LC-20 the version before (013C) upgrades without changing a row, twice in 
   for (let i = 0; i < 2; i++) {
     const up = openDatabase(file);
     assert.deepEqual(rows(up), before);
-    assert.deepEqual(up.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(up.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7]);
     assert.deepEqual(up.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(up.prepare('PRAGMA integrity_check').get()!.integrity_check, 'ok');
     assert.equal(recordedLaunches(up, 'grok'), 1);

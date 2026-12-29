@@ -1,15 +1,18 @@
 /**
  * The live Council in the browser (Assignment 014A): why it is available or
- * not, the review before it starts, and Eric's decision on every single turn.
+ * not, the review before it starts, Eric's decision on every single turn or on
+ * the whole Council (015A), and how far it is.
  * Nothing here decides anything: the server checks every approval again.
  */
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { ApiAppState, ApiCouncil, ApiLiveProvider, ApiProviderId, ApiRun, ApiStartPreview, ApiSynthesis } from '../../src/server/api-types.ts';
 import { Modal } from './Dialogs.tsx';
 import { LIVE_PROVIDERS, RECIPIENT } from './Live.tsx';
 import { Alert, Check } from './icons.tsx';
 import { clock, plural, PROVIDER_FULL, PROVIDER_NAME, ROLE_LONG, time } from './format.ts';
 
+/** Minutes and seconds in words, for limits. */
+const minutes = (ms: number): string => (ms % 60_000 === 0 ? plural(ms / 60_000, 'minute') : `${Math.round(ms / 1000)} seconds`);
 export const councilAuthorized = (c: ApiCouncil): boolean => c.decisions.length > 0 && c.decisions.every((d) => d.recorded);
 const turnsText = (sees: readonly number[]): string => (sees.length === 1 ? `the answer of turn ${sees[0]}` : `the answers of turns ${sees.slice(0, -1).join(', ')} and ${sees.at(-1)}`);
 /** What a planned turn receives, in words. */
@@ -47,7 +50,7 @@ export function CouncilPanel({ council, live, run, busy, runActive, onCheckAll }
     <div className="insp-section council-section" aria-label="Live Council">
       <h3 className="insp-h">Live Council</h3>
       <div className={`live-state ${council.available || active ? 'is-ready' : ''}`} role="status">
-        {checking ? 'Checking…' : active ? 'Running, one approved turn at a time' : runActive ? 'A discussion is running' : council.available ? 'Ready for one Council' : on ? 'Not ready' : 'Switched off'}
+        {checking ? 'Checking…' : active ? (run.wholeApproval?.active === true ? 'Running under one approval' : 'Running, one approved turn at a time') : runActive ? 'A discussion is running' : council.available ? 'Ready for one Council' : on ? 'Not ready' : 'Switched off'}
       </div>
       {!runActive && !checking && !council.available && council.reasons[0] !== undefined && <p className="muted small">{council.reasons[0]}</p>}
       {council.configured && <Launches council={council} />}
@@ -65,6 +68,7 @@ export function CouncilPanel({ council, live, run, busy, runActive, onCheckAll }
           </ul>
         </details>
       )}
+      {on && council.automatic !== null && <p className="muted small">{council.automatic.recorded ? 'Automatic (one approval) and Manual (every turn) are both available.' : 'Only Manual is available: your decision on one approval for all six turns is not recorded yet.'}</p>}
       {council.configured && !runActive && (
         <button type="button" className="btn btn-small" disabled={busy || checking} onClick={onCheckAll} title="Runs only local checks, one provider after the other. No provider is started or contacted.">{checking ? 'Checking…' : 'Check all three'}</button>
       )}
@@ -80,7 +84,86 @@ const SHARING: { to: ApiProviderId; text: string }[] = [
   { to: 'codex', text: 'turn 6 receives every answer of Claude and Grok.' },
 ];
 
-export function CouncilStartDialog({ preview, council, busy, onCancel, onConfirm }: { preview: Extract<ApiStartPreview, { ok: true }>; council: ApiCouncil; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+type Preview = Extract<ApiStartPreview, { ok: true }>;
+
+function Companies() {
+  return (
+    <>
+      <h3 className="pv-h">What the companies may keep</h3>
+      <ul className="small muted council-sharing">
+        {LIVE_PROVIDERS.map((p) => <li key={p}>{PROVIDER_FULL[p]} sends each text to {RECIPIENT[p].company} under your {RECIPIENT[p].plan}. {RECIPIENT[p].terms}</li>)}
+      </ul>
+    </>
+  );
+}
+
+/** The one decision of an automatic Council (015A). Everything the approval covers is on this page; the server compares it before every turn. */
+function AutomaticStartDialog({ preview, council, busy, onCancel, onConfirm }: { preview: Preview; council: ApiCouncil; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const [approved, setApproved] = useState(false);
+  const blocked = preview.blockers.length > 0;
+  const terms = preview.council!;
+  const model = (p: ApiProviderId): ReactNode => {
+    const r = terms.requested.find((x) => x.provider === p)!;
+    return <>{r.model ?? 'no model approved'}{r.reasoning !== null && `, ${r.reasoning} reasoning`} · up to {minutes(r.answerTimeMs)} per answer</>;
+  };
+  return (
+    <Modal title="Start an automatic Council?" onClose={onCancel} wide>
+      <div className="live-notice" role="note" tabIndex={-1} data-autofocus>
+        <Alert size={16} />
+        <span><strong>One approval sends all six turns.</strong> Answers that do not exist yet will be passed on to the other companies automatically, before you have read them.</span>
+      </div>
+      {blocked && <div className="blockers" role="alert">{preview.blockers.map((b, i) => <div key={i}><Alert size={14} /> {b.message}</div>)}</div>}
+      <h3 className="pv-h">Your question</h3>
+      <div className="pv-box pv-question">{preview.question}</div>
+      <p className="small muted">Selected history: none. A live Council shares no earlier messages, files or other channels.</p>
+      <div className="pv-grid">
+        <div>
+          <h3 className="pv-h">Six turns, in this order</h3>
+          <ol className="pv-plan council-plan">
+            {preview.plan.map((t) => (
+              <li key={t.turn}><span className={`name-${t.speaker}`}>{PROVIDER_NAME[t.speaker]}</span> · {ROLE_LONG[t.role as keyof typeof ROLE_LONG]}<br /><span className="muted small">Receives {receives(t.sees)}.</span>
+                <details className="turn-task"><summary>Task</summary><div className="small muted">{t.instruction}</div></details></li>
+            ))}
+          </ol>
+        </div>
+        <div>
+          <h3 className="pv-h">Who takes part</h3>
+          <ul className="small council-sharing">
+            {terms.requested.map((r) => <li key={r.provider}><span className={`name-${r.provider}`}>{PROVIDER_FULL[r.provider]}</span> ({RECIPIENT[r.provider].company}), requested model: {model(r.provider)}</li>)}
+          </ul>
+          <h3 className="pv-h">Shared automatically between companies</h3>
+          <ul className="small council-sharing">
+            {SHARING.map((s) => <li key={s.to}><span className={`name-${s.to}`}>{RECIPIENT[s.to].company}</span>: {s.text}</li>)}
+          </ul>
+          <h3 className="pv-h">Limits</h3>
+          <Launches council={council} />
+          <p className="small">At most {terms.maxLaunches} launches and {minutes(terms.workingLimitMs)} of processing time. Nothing is repeated. If a turn fails, the Council ends as incomplete and no later turn is sent.</p>
+        </div>
+      </div>
+      <h3 className="pv-h">You stay in control</h3>
+      <p className="small"><strong>Stop</strong> ends the Council at once, also in the middle of a turn. <strong>Pause</strong> lets the current turn finish and sends no further one until you press Resume. Both stay visible the whole time. A new message from you in this channel also pauses it. What was already sent cannot be taken back.</p>
+      <Companies />
+      <details className="shared-answer">
+        <summary>Exact text of turn 1 ({preview.firstTurnInput.length.toLocaleString()} characters)</summary>
+        <pre className="pv-input">{preview.firstTurnInput}</pre>
+      </details>
+      <label className="live-approve">
+        <input type="checkbox" checked={approved} disabled={blocked || busy} onChange={(e) => setApproved(e.target.checked)} />
+        <span>I approve all six turns of this one discussion, including passing on answers I have not read yet. This covers no other discussion and ends with this one, after {minutes(terms.approvalValidMs)}, or when Boardroom restarts.</span>
+      </label>
+      <div className="modal-actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>Back to editing</button>
+        <button type="button" className="btn btn-live" disabled={!approved || blocked || busy} onClick={onConfirm}>{busy ? 'Starting…' : 'Start Council'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+export function CouncilStartDialog(p: { preview: Preview; council: ApiCouncil; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  return p.preview.council?.approval === 'automatic' ? <AutomaticStartDialog {...p} /> : <ManualStartDialog {...p} />;
+}
+
+function ManualStartDialog({ preview, council, busy, onCancel, onConfirm }: { preview: Preview; council: ApiCouncil; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   const [approved, setApproved] = useState(false);
   const blocked = preview.blockers.length > 0;
   return (
@@ -111,10 +194,7 @@ export function CouncilStartDialog({ preview, council, busy, onCancel, onConfirm
           </ul>
         </div>
       </div>
-      <h3 className="pv-h">What the companies may keep</h3>
-      <ul className="small muted council-sharing">
-        {LIVE_PROVIDERS.map((p) => <li key={p}>{PROVIDER_FULL[p]} sends each text to {RECIPIENT[p].company} under your {RECIPIENT[p].plan}. {RECIPIENT[p].terms}</li>)}
-      </ul>
+      <Companies />
       <p className="small muted">No earlier messages, files or other channels are shared.</p>
       <label className="live-approve">
         <input type="checkbox" checked={approved} disabled={blocked || busy} data-autofocus onChange={(e) => setApproved(e.target.checked)} />
@@ -148,6 +228,7 @@ export function ApprovalCard({ run, live, a }: { run: ApiRun; live: ApiAppState[
   return (
     <section className={`approval by-${provider}`} id={`approval-${p.id}`} aria-label={`Your approval for turn ${p.turn}`}>
       <h3><span className={`name-${provider}`}>Turn {p.turn} · {name} · {ROLE_LONG[p.role]}</span></h3>
+      {run.wholeApproval !== null && <p className="small muted">You approved this Council as a whole at its start. That approval has ended ({run.wholeApproval.endReason ?? 'its time is over'}), so every remaining turn waits for your decision.</p>}
       <p><strong>Send this to {to.company}?</strong> Nothing has been sent for this turn yet. {sources.length > 0 && <>It would give {to.company} answers written by {sources.join(' and ')} programs.</>}</p>
       <h4 className="pv-h">Earlier answers inside this text ({p.shares.length})</h4>
       {p.shares.length === 0 ? <div className="muted small">None. {name} receives only your question.</div> : p.shares.map((x) => (
@@ -168,6 +249,36 @@ export function ApprovalCard({ run, live, a }: { run: ApiRun; live: ApiAppState[
         <button type="button" className={`btn btn-live by-${provider}`} disabled={!approved || a.busy} onClick={() => a.onApprove(run)}>Send turn {p.turn} to {name}</button>
         <button type="button" className="btn" disabled={a.busy} onClick={() => a.onPause(run.id)} title="Sends nothing and pauses the discussion">Cancel this turn</button>
         <button type="button" className="btn btn-stop" onClick={() => a.onStop(run.id)}>Stop the Council</button>
+      </div>
+    </section>
+  );
+}
+
+/** Always in view while a live Council is active, wherever Eric is reading (015A). */
+export function CouncilProgress({ run, a }: { run: ApiRun; a: Pick<ApprovalActions, 'busy' | 'onPause' | 'onStop'> & { onResume: (runId: string) => void } }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const done = run.plan.filter((t) => t.state === 'completed').length;
+  const next = run.plan[Math.min(run.nextTurn, run.totalTurns) - 1]!;
+  const doing = run.status === 'paused' ? 'paused' : run.status === 'stopping' ? 'stopping' : run.pauseRequested ? 'pausing after this turn' : run.phase === 'approval' ? 'waiting for you' : run.phase === 'checking' ? 'checking readiness' : 'answering';
+  return (
+    <section className="council-progress" aria-label="Council progress">
+      <div className="cp-text">
+        <strong>Turn {next.turn} of {run.totalTurns}</strong>
+        <span><span className={`name-${next.speaker}`}>{PROVIDER_NAME[next.speaker]}</span> · {ROLE_LONG[next.role]} · <span role="status">{doing}</span></span>
+        <span className="muted">{plural(done, 'answer')} received · {plural(run.totalTurns - done, 'turn')} left · <span aria-hidden="true">{clock(Math.max(0, now - Date.parse(run.createdAt)) / 1000)} elapsed</span></span>
+      </div>
+      <div className="cp-actions">
+        {run.status === 'paused'
+          ? <button type="button" className="btn btn-small" disabled={a.busy} onClick={() => a.onResume(run.id)}>Resume</button>
+          : <button type="button" className="btn btn-small" disabled={a.busy || run.status !== 'running' || run.pauseRequested} onClick={() => a.onPause(run.id)}>{run.pauseRequested ? 'Pausing…' : 'Pause'}</button>}
+        <button type="button" className="btn btn-small btn-stop" disabled={run.status === 'stopping'} onClick={() => a.onStop(run.id)}>{run.status === 'stopping' ? 'Stopping…' : 'Stop Council'}</button>
+      </div>
+      <div className="cp-bar" role="progressbar" aria-label="Turns completed" aria-valuemin={0} aria-valuemax={run.totalTurns} aria-valuenow={done}>
+        {run.plan.map((t) => <span key={t.turn} className={`cp-seg cp-${t.state}`} />)}
       </div>
     </section>
   );

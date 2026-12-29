@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 015A: one approval for a live Council (from `30fb70f`)
+
+- Two modes: Automatic (default once decided; one approval for all six turns) and Manual (every turn, as before). `start-run` takes
+  `councilApproval`; without it a live Council is Manual. Simulated discussions and single questions are unchanged.
+- The approval is stored with everything it covers and compared before every turn. A difference, 72 minutes or a restart ends it for good; Resume
+  then asks for every text. Migration 7 adds `council_approvals` and `live_approvals.automatic` with rules in the database.
+- **Switched off as delivered:** the seventh decision `automatic` in `council-policy.ts` is empty (ADR-013, Proposed). Manual works.
+- Browser: mode selection, one confirmation with everything that is covered, progress bar with elapsed time, Stop always in view; a new answer
+  no longer moves the page while Eric reads.
+- When Boardroom closes, a live Council sends no further turn.
+- First live Council recorded as functionally successful; its technical verification is outstanding. 015B (parallel answers) assessed only.
+- LC-28 to LC-42, E2E-C5 to E2E-C7. Zero provider calls; budgets, time limits, models, dependencies and native code unchanged.
+
 ### Assignment 014C: live Council enabled (from `9bf51fb`)
 
 - Eric's six decisions are recorded in `src/live/council-policy.ts`; ADR-012 is Accepted. No other production code, budget, time limit, model,

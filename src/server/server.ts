@@ -50,7 +50,7 @@ export interface AppServerOptions {
   /** Built client (web/dist). Null or missing: a page explains how to build it. */
   staticDir: string | null;
   /** Live Ask (011A, 012A); absent when Boardroom was started without a work root. */
-  live?: { view(): ApiAppState['live']; check(provider: ApiLiveProvider): Promise<void>; council?: { decisions(): ApiCouncil['decisions'] } };
+  live?: { view(): ApiAppState['live']; check(provider: ApiLiveProvider): Promise<void>; council?: { decisions(): ApiCouncil['decisions']; automaticDecision(): ApiCouncil['automatic'] } };
   log?: (line: string) => void;
 }
 
@@ -151,7 +151,7 @@ export function createAppServer(opts: AppServerOptions): AppServer {
         };
         return json(res, 200, body);
       }
-      if (p === '/api/state') return json(res, 200, appState(opts.db, opts.coordinator, opts.instanceId, opts.live?.view(), opts.live?.council?.decisions()));
+      if (p === '/api/state') return json(res, 200, appState(opts.db, opts.coordinator, opts.instanceId, opts.live?.view(), opts.live?.council?.decisions(), opts.live?.council?.automaticDecision()));
       const ch = /^\/api\/channels\/([^/]+)$/.exec(p);
       if (ch !== null) {
         if (!ID.test(ch[1]!)) return refuse(req, res, 400, 'invalid_id', 'invalid channel ID');

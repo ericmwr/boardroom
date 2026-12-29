@@ -11,11 +11,17 @@
  *
  * Launches are not decided here: they stay with each provider's own lifetime
  * budget (policy.ts). A Council needs two launches of each provider.
+ *
+ * 015A adds one decision that only the automatic Council needs. Eric's six
+ * decisions were given for a Council in which he approves every turn, so they do
+ * not cover answers that go on to another company before he has read them
+ * (ADR-013). While `automatic` is null, the Council with single approvals works
+ * and the automatic one is refused.
  */
 import type { Problem } from '../app/coordinator.ts';
 
 export type CouncilDecision = 'execution' | 'integration' | 'terms' | 'shareWithGrok' | 'shareWithClaude' | 'shareWithCodex';
-export type CouncilAuthorization = Readonly<Record<CouncilDecision, string | null>>;
+export type CouncilAuthorization = Readonly<Record<CouncilDecision | 'automatic', string | null>>;
 
 /** In the order Eric sees them. */
 export const COUNCIL_DECISIONS: Readonly<Record<CouncilDecision, { label: string; question: string }>> = {
@@ -27,9 +33,14 @@ export const COUNCIL_DECISIONS: Readonly<Record<CouncilDecision, { label: string
   shareWithCodex: { label: 'Answers to OpenAI (Codex)', question: 'Turn 6 gives all answers of Claude and Grok to Codex.' },
 };
 
+export const AUTOMATIC_DECISION = {
+  id: 'automatic', label: 'One approval for all six turns',
+  question: 'Whether one approval may cover a whole Council, so that answers of one company go to another one before Eric has read them.',
+} as const;
+
 /**
  * Approved by Eric in Assignment 014C (2026-12-29). Accepting a risk is not a permission by a provider: if a provider's
- * terms or a message from it say otherwise, the value goes back to null (ADR-012). Every turn still needs Eric's own approval.
+ * terms or a message from it say otherwise, the value goes back to null (ADR-012). In that Council every turn needs Eric's own approval.
  */
 export const COUNCIL_AUTHORIZATION: CouncilAuthorization = Object.freeze({
   execution: 'Eric, Assignment 014C, 2026-12-29: live Councils may be enabled, retaining explicit individual approval of every turn.',
@@ -38,17 +49,31 @@ export const COUNCIL_AUTHORIZATION: CouncilAuthorization = Object.freeze({
   shareWithGrok: 'Eric, Assignment 014C, 2026-12-29: xAI may receive Codex and Claude answers.',
   shareWithClaude: "Eric, Assignment 014C, 2026-12-29: Anthropic may receive Grok's critique, including quoted material from Codex.",
   shareWithCodex: 'Eric, Assignment 014C, 2026-12-29: OpenAI may receive all preceding Claude and Grok answers.',
+  // Not decided yet (015A). Eric endorsed the direction and asked for the open decisions to be named before live use: ADR-013, section 6.
+  automatic: null,
 });
 
-export interface CouncilDecisionState { id: CouncilDecision; label: string; question: string; recorded: boolean }
+export interface CouncilDecisionState { id: CouncilDecision | 'automatic'; label: string; question: string; recorded: boolean }
 
-/** A value of the wrong kind counts as not decided. */
+const isRecorded = (v: string | null): boolean => typeof v === 'string' && v.trim() !== '';
+
+/** The six decisions every live Council needs. A value of the wrong kind counts as not decided. */
 export function councilDecisions(a: CouncilAuthorization): CouncilDecisionState[] {
-  return (Object.keys(COUNCIL_DECISIONS) as CouncilDecision[]).map((id) => ({ id, ...COUNCIL_DECISIONS[id], recorded: typeof a[id] === 'string' && a[id].trim() !== '' }));
+  return (Object.keys(COUNCIL_DECISIONS) as CouncilDecision[]).map((id) => ({ id, ...COUNCIL_DECISIONS[id], recorded: isRecorded(a[id]) }));
+}
+
+/** The one more that an automatic Council needs. */
+export function automaticDecision(a: CouncilAuthorization): CouncilDecisionState {
+  return { ...AUTOMATIC_DECISION, recorded: isRecorded(a.automatic) };
 }
 
 export function councilProblem(a: CouncilAuthorization): Problem | null {
   const open = councilDecisions(a).filter((d) => !d.recorded);
   if (open.length === 0) return null;
   return { code: 'live_council_not_authorized', message: `Live Council is switched off. ${open.length} of ${Object.keys(COUNCIL_DECISIONS).length} decisions by Eric are not recorded: ${open.map((d) => d.label).join(', ')}.` };
+}
+
+/** Also asks for the six: an automatic Council is a live Council first. */
+export function automaticProblem(a: CouncilAuthorization): Problem | null {
+  return councilProblem(a) ?? (automaticDecision(a).recorded ? null : { code: 'live_automatic_not_authorized', message: 'The automatic live Council is switched off until Eric\'s decision on it is recorded. A Council with your approval of every turn is available.' });
 }

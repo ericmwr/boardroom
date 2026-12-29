@@ -30,7 +30,7 @@ import type { ApiProvider } from './api-types.ts';
 import { createAppServer } from './server.ts';
 import { LocalSession, loadOrCreateSessionKey } from './session.ts';
 
-export const APP_VERSION = '0.7.0-014B';
+export const APP_VERSION = '0.8.0-015A';
 export const DEFAULT_PORT = 4800;
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -100,6 +100,8 @@ async function main(): Promise<number> {
 
   /** Ends a live attempt and gives its verification a bounded time; closing the launcher ends its processes in any case. */
   const stopLiveWork = async (mayWrite: boolean): Promise<void> => {
+    // First of all, so that an automatic Council sends no further turn while Boardroom closes (015A).
+    coordinator.stopLiveProgress();
     const active = store.activeRun(db);
     // A live Council between two turns has nothing on its way: it is kept, and the next start shows it as paused (014A).
     const between = active?.execution === 'live' && active.mode === 'council' && coordinator.unsettledAttemptIds().length === 0;

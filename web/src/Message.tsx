@@ -100,7 +100,7 @@ function useElapsed(from: string): number {
   return Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
 }
 
-function LiveProgress({ attempt, timeoutMs }: { attempt: ApiAttempt; timeoutMs: number }) {
+function LiveProgress({ attempt, timeoutMs, automatic }: { attempt: ApiAttempt; timeoutMs: number; automatic: boolean }) {
   const current = attempt.stages.at(-1) ?? null;
   const total = useElapsed(attempt.dispatchedAt);
   const inStage = useElapsed(current?.at ?? attempt.dispatchedAt);
@@ -118,12 +118,12 @@ function LiveProgress({ attempt, timeoutMs }: { attempt: ApiAttempt; timeoutMs: 
           );
         })}
       </ol>
-      <div className="muted small"><span aria-hidden="true">{clock(total)} since you sent it. </span>You can stop at any time.</div>
+      <div className="muted small"><span aria-hidden="true">{clock(total)} since {automatic ? 'this turn began' : 'you sent it'}. </span>You can stop at any time.</div>
     </div>
   );
 }
 
-export function Thinking({ attempt, paused, live, timeoutMs }: { attempt: ApiAttempt; paused: boolean; live: boolean; timeoutMs: number }) {
+export function Thinking({ attempt, paused, live, automatic, timeoutMs }: { attempt: ApiAttempt; paused: boolean; live: boolean; automatic: boolean; timeoutMs: number }) {
   const { speaker, turn, role } = attempt;
   return (
     <div className={`msg msg-agent msg-${speaker} msg-thinking`} aria-live="polite">
@@ -134,7 +134,7 @@ export function Thinking({ attempt, paused, live, timeoutMs }: { attempt: ApiAtt
           <span className="msg-turn">Turn {turn}</span>
           {role !== 'independent' && role !== 'ask' && <span className="msg-role">{ROLE_LABEL[role]}</span>}
         </header>
-        {live ? <LiveProgress attempt={attempt} timeoutMs={timeoutMs} /> : <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : 'responding (simulated)'}</em></div>}
+        {live ? <LiveProgress attempt={attempt} timeoutMs={timeoutMs} automatic={automatic} /> : <div className="typing"><span /><span /><span /> <em>{paused ? 'finishing this turn, then pausing' : 'responding (simulated)'}</em></div>}
       </div>
     </div>
   );
@@ -156,11 +156,11 @@ export function RunStatusBanner({ run, onReview }: { run: ApiRun; onReview: (id:
   }
   switch (run.status) {
     case 'completed':
-      return <div className="run-end run-end-ok">Discussion complete · {used}</div>;
+      return <div className="run-end run-end-ok">Discussion complete · {used}{council && run.endedAt !== null && ` · ${clock((Date.parse(run.endedAt) - Date.parse(run.createdAt)) / 1000)} from start to end`}</div>;
     case 'paused':
       return (
         <div className="run-end run-end-paused" role="status">
-          <strong>Paused before turn {run.nextTurn}.</strong> {run.statusReason === null ? '' : `${run.statusReason.replace(/\.$/, '')}.`} {council ? `Nothing is on its way. Resume checks ${PROVIDER_FULL[run.plan[run.nextTurn - 1]!.speaker]} again and shows you the text of turn ${run.nextTurn}; or Stop.` : `Resume to continue (${plural(run.attemptsRemaining, 'attempt')} left), or Stop.`}
+          <strong>Paused before turn {run.nextTurn}.</strong> {run.statusReason === null ? '' : `${run.statusReason.replace(/\.$/, '')}.`} {council ? `Nothing is on its way. Resume checks ${PROVIDER_FULL[run.plan[run.nextTurn - 1]!.speaker]} again and ${run.wholeApproval?.active === true ? `continues with the remaining turns under your approval, which is valid until ${time(run.wholeApproval.expiresAt)}` : `shows you the text of turn ${run.nextTurn}`}; or Stop.` : `Resume to continue (${plural(run.attemptsRemaining, 'attempt')} left), or Stop.`}
         </div>
       );
     case 'incomplete': {

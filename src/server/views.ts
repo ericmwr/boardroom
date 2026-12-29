@@ -24,14 +24,14 @@ export const LIVE_NOT_CONFIGURED: ApiLive = {
   callBudget: 0, callsUsed: null, model: null, reasoning: null, instructions: '', providerTimeoutMs: 0, overallTimeoutMs: 0, sharedHistoryAllowed: false,
 };
 
-function councilView(db: Db, coord: Coordinator, live: ApiAppState['live'], decisions: ApiCouncil['decisions']): ApiCouncil {
+function councilView(db: Db, coord: Coordinator, live: ApiAppState['live'], decisions: ApiCouncil['decisions'], automatic: ApiCouncil['automatic']): ApiCouncil {
   const active = store.activeRun(db);
   const council = active?.execution === 'live' && active.mode === 'council' ? active : undefined;
   const sending = council !== undefined && store.attempts(db, council.id).some((a) => a.status === 'dispatched');
   const next = council === undefined ? 7 : council.next_turn + (sending ? 1 : 0);
   const problems = coord.liveCouncilProblems();
   return {
-    configured: PROVIDERS.every((p) => live[p].configured), available: problems.length === 0, reasons: problems.map((p) => p.message), decisions,
+    configured: PROVIDERS.every((p) => live[p].configured), available: problems.length === 0, reasons: problems.map((p) => p.message), decisions, automatic,
     providers: PROVIDERS.map((p) => {
       const { callBudget, callsUsed, ready } = live[p];
       return { provider: p, authorized: callBudget, used: callsUsed, remaining: callsUsed === null ? null : Math.max(0, callBudget - callsUsed), needed: turnsLeft(p, 1), reserved: turnsLeft(p, next), ready };
@@ -39,7 +39,7 @@ function councilView(db: Db, coord: Coordinator, live: ApiAppState['live'], deci
   };
 }
 
-export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiAppState['live'] = { claude: LIVE_NOT_CONFIGURED, codex: LIVE_NOT_CONFIGURED, grok: LIVE_NOT_CONFIGURED }, decisions: ApiCouncil['decisions'] = []): ApiAppState {
+export function appState(db: Db, coord: Coordinator, instanceId: string, live: ApiAppState['live'] = { claude: LIVE_NOT_CONFIGURED, codex: LIVE_NOT_CONFIGURED, grok: LIVE_NOT_CONFIGURED }, decisions: ApiCouncil['decisions'] = [], automatic: ApiCouncil['automatic'] = null): ApiAppState {
   const channels: ApiChannelSummary[] = (db.prepare(
     `SELECT c.id, c.name, c.created_at,
        (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id) AS message_count,
@@ -59,7 +59,7 @@ export function appState(db: Db, coord: Coordinator, instanceId: string, live: A
   const active = store.activeRun(db);
   return {
     live,
-    council: councilView(db, coord, live, decisions),
+    council: councilView(db, coord, live, decisions, automatic),
     instanceId,
     channels,
     recentRuns,
@@ -103,8 +103,9 @@ function attemptView(a: AttemptRow, messageByAttempt: Map<string, string>, detai
 }
 
 /** What only a live Council has: where it stands between Eric and the providers. */
-function councilState(db: Db, run: RunRow, attempts: readonly AttemptRow[]): Pick<ApiRun, 'phase' | 'approval' | 'working'> {
-  if (run.execution !== 'live' || run.mode !== 'council') return { phase: null, approval: null, working: null };
+function councilState(db: Db, run: RunRow, attempts: readonly AttemptRow[]): Pick<ApiRun, 'phase' | 'approval' | 'working' | 'councilApproval' | 'wholeApproval'> {
+  if (run.execution !== 'live' || run.mode !== 'council') return { phase: null, approval: null, working: null, councilApproval: null, wholeApproval: null };
+  const c = store.councilApproval(db, run.id);
   const a = store.openApproval(db, run.id);
   const planned = a === undefined ? undefined : planFor('council', null)[a.turn - 1]!;
   return {
@@ -114,6 +115,8 @@ function councilState(db: Db, run: RunRow, attempts: readonly AttemptRow[]): Pic
       shares: attempts.filter((x) => x.eligible === 1 && planned!.sees.includes(x.turn)).map((x) => ({ turn: x.turn, speaker: x.speaker, role: x.role, text: x.reply_text! })),
     },
     working: { usedMs: activeUsedMs(attempts, Date.now()), limitMs: activeLimitMs(db, run) },
+    councilApproval: c === undefined ? 'manual' : 'automatic',
+    wholeApproval: c === undefined ? null : { active: c.ended_at === null && Date.now() < Date.parse(c.expires_at), approvedAt: c.created_at, expiresAt: c.expires_at, endReason: c.end_reason },
   };
 }
 

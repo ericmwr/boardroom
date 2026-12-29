@@ -19,7 +19,8 @@ provider adapters, coordinator, terminal demo); `src/server/` and `web/`
 hold the M3 local browser application (Assignment 007A); `src/live/` holds
 the live Ask: Claude (011A, enabled by 011B), Codex (012A, 012B) and Grok (013A,
 013B), each for at most 13 launches of its own over all time (014B; three before), by
-Eric only, and the live Council (014A), enabled by 014C with Eric's approval of every single turn. The repository also contains the
+Eric only, and the live Council (014A), enabled by 014C with Eric's approval of every single turn; the automatic mode with one
+approval (015A) is built and waits for Eric's decision. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -138,9 +139,9 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run boardroom` | M3 local browser application on `127.0.0.1:4800` (`--port`, `--db`, default `data/boardroom.sqlite`); simulated providers by default; prints a one-time launch link. `--work-root <path>` also sets up the live Ask for Claude, Codex and Grok, each off until every check of its own passes (011A, 011B, 012A, 013A); `--live-timeout-ms` only shortens the limits |
 | `npm run grok:parts` | Read-only check of every program Grok unpacked, for use before the first sign-in (013A.1): the launch rule `programPartsProblem`, no options, one RESULT line without a path; starts, writes and authorizes nothing |
 | `npm run grok:evidence` | Read-only report on the last live Grok attempt (013C): record, launch rules, new folder entries, log lines through a fixed word list (`tools/grok-evidence/masking.ts`); no options; starts, writes and authorizes nothing; never opens sign-ins, conversations, settings or databases |
-| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, 013C, 013D, 014B, LV-01 to LV-122; live Council 014A, 014B, 014C, LC-01 to LC-27): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
+| `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, 013C, 013D, 014B, LV-01 to LV-122; live Council 014A, 014B, 014C, 015A, LC-01 to LC-42): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-32 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard; 013C M3-26 to M3-31 browser synchronization; 014B M3-32 message about a running Boardroom); not in `test:all` |
-| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L15, E2E-C1 to E2E-C4 (live mode and live Council, simulated Claude, Codex and Grok; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
+| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L15, E2E-C1 to E2E-C7 (live mode and live Council, simulated Claude, Codex and Grok; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
@@ -742,7 +743,7 @@ Limits and launches (014B): each provider has its own time limit in `PROVIDER_TI
 turns, stored at its start. Launches used are counted from the attempt record and the database (the larger number): never write a balance
 into the code, never invent an attempt for a launch that only the record holds, never reset the record. Only text inside an answer line is an answer
 (`outputShape`, `answerText`, A-063-01): never call start lines, reasoning or tool lines one. An old stored record is corrected when read (`readEvidence`), never rewritten.
-The browser path of all three single questions is verified (014C). No live Council has run yet: never call one verified because of them.
+The browser path of all three single questions is verified (014C). The first live Council completed all six turns (015A record); its technical verification is outstanding: never call that verified without the evidence.
 
 Grok connection and text rules (013D): Grok's process gets exactly `PROVIDER_FIXED_VARIABLES` (`billing-guard.ts`), no other
 provider does, and never the Grok template or Eric's permanent settings instead. The requested HTTP version is never reported as the used
@@ -759,6 +760,13 @@ retry, a replaced provider, a skipped turn or a partial continuation. Earlier an
 a launch only if its program was started. The live Council shares no history, files or folders. The browser repeats what the synthesis says
 about disagreement (`synthesis.ts`) and never judges it. Examples, tests and screenshots name
 only the fictional company of `council-example.ts`, never Eric's company or another project (Review 060).
+
+Automatic live Council rules (015A; ADR-013, Proposed): the per-turn approval above governs Manual. Automatic has one approval for one Council, given only with
+its start, and needs the seventh value `automatic` in `council-policy.ts`, which changes only when Eric decides exactly that (ADR-013, section 6);
+never read the 014C decisions as covering it. Everything the approval covers is in its stored text (`councilScope`) and compared before every turn, before
+and after the readiness check: a new fact that a turn depends on goes into that text. A difference, the end of its time or a restart ends it for
+good and leads to single approvals, never the other way; Manual never becomes Automatic. No answer may influence the plan, the recipients or the approval.
+Migration 7 is released once merged: never edit it. Parallel turns are not built ([015B assessment](docs/milestones/015B-parallel-answers-assessment.md)).
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted

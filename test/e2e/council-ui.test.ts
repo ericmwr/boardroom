@@ -83,12 +83,14 @@ async function checkAll(page: any): Promise<void> {
   await page.getByRole('button', { name: 'Check all three' }).first().click();
   await page.getByText('Ready for one Council').waitFor();
 }
-async function review(page: any): Promise<any> {
+async function review(page: any, approval: 'Automatic' | 'Manual' = 'Manual'): Promise<any> {
   await page.getByRole('radio', { name: 'Live', exact: true }).click();
   await page.getByRole('radio', { name: 'Council', exact: true }).click();
+  if (approval === 'Manual') await page.getByRole('radio', { name: 'Manual', exact: true }).click();
+  else assert.equal(await page.getByRole('radio', { name: 'Automatic', exact: true }).getAttribute('aria-checked'), 'true', 'Automatic is chosen from the start');
   await page.getByLabel('Your question or message').fill(COUNCIL_EXAMPLE.question);
   await page.keyboard.press('Control+Enter');
-  const dlg = page.getByRole('dialog', { name: 'Start a live Council?' });
+  const dlg = page.getByRole('dialog', { name: approval === 'Manual' ? 'Start a live Council?' : 'Start an automatic Council?' });
   await dlg.waitFor();
   return dlg;
 }
@@ -98,6 +100,14 @@ async function begin(page: any): Promise<void> {
   await dlg.getByRole('button', { name: 'Start live Council' }).click();
   await dlg.waitFor({ state: 'detached' });
 }
+async function beginAutomatic(page: any): Promise<void> {
+  const dlg = await review(page, 'Automatic');
+  await dlg.getByRole('checkbox').check();
+  await dlg.getByRole('button', { name: 'Start Council', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+}
+const progress = (page: any) => page.getByRole('region', { name: 'Council progress' });
+const inView = (locator: any): Promise<boolean> => locator.evaluate((e: any) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= e.ownerDocument.defaultView.innerHeight && r.height > 0; });
 const noSidewaysScroll = async (page: any): Promise<void> => assert.equal(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
 
 test('E2E-C1 without Eric\'s decisions the live Council is switched off and says exactly what is missing; as delivered it needs only the checks', { skip }, async () => {
@@ -126,6 +136,14 @@ test('E2E-C1 without Eric\'s decisions the live Council is switched off and says
     await checkAll(page);
     await page.getByRole('radio', { name: 'Live', exact: true }).click();
     assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), false);
+    // 015A: until Eric's decision on it is recorded, Automatic can be seen but not chosen, and Manual is what starts.
+    assert.equal(await page.getByRole('radio', { name: 'Automatic', exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole('radio', { name: 'Manual', exact: true }).getAttribute('aria-checked'), 'true');
+    assert.match(await page.locator('.composer-foot').innerText(), /Automatic is switched off: your decision on it is not recorded yet/);
+    await page.getByLabel('Your question or message').fill(COUNCIL_EXAMPLE.question);
+    await shot(page, '015A-9-as-delivered-automatic-off');
+    await page.keyboard.press('Control+Enter');
+    await page.getByRole('dialog', { name: 'Start a live Council?' }).waitFor();
     assert.equal(w.launches().length, 0);
   });
 });
@@ -163,6 +181,7 @@ test('E2E-C2 a complete Council: consent, budget, six approvals with the shared 
     assert.equal(await page.getByRole('button', { name: 'Stop the discussion' }).first().isEnabled(), true);
     await page.waitForTimeout(1100);
     await shot(page, '014A-4-active-turn');
+    assert.match(await progress(page).innerText(), /Turn 4 of 6[\s\S]*3 answers received · 3 turns left/);
     await approve(page, 5);
     await approve(page, 6);
     await page.getByText('Discussion complete').waitFor();
@@ -231,6 +250,106 @@ test('E2E-C4 on a narrow screen the approval, Stop and the synthesis stay usable
     await noSidewaysScroll(page);
     await page.locator('.msg-summary').evaluate((e: any) => e.scrollIntoView({ block: 'start' }));
     await shot(page, '014A-8b-narrow-synthesis');
+    assert.equal(w.launches().length, 6);
+  }, { width: 420, height: 880 });
+});
+
+test('E2E-C5 automatic: one clear approval, then all six turns run; progress and Stop stay in view and earlier answers can be read meanwhile', { skip }, async () => {
+  await stage('auto', { hooks: EXACT }, async ({ page, w, delay }) => {
+    await checkAll(page);
+    const dlg = await review(page, 'Automatic');
+    await shot(page, '015A-1-automatic-approval-top');
+    const text = await dlg.innerText();
+    for (const p of [/One approval sends all six turns/, /before you have read them/, /Selected history: none/, /requested model: \S+/, /OpenAI/, /Anthropic/, /xAI/, /Receives your question and the answers of turns 1, 2 and 3/, /turn 4 receives the answers of Codex/, /At most 6 launches and 42 minutes/, /Stop ends the Council at once/, /This covers no other discussion/]) assert.match(text, p);
+    assert.ok(text.includes(COUNCIL_EXAMPLE.question));
+    assert.equal(await dlg.locator('.launches tbody tr').count(), 3);
+    const go = dlg.getByRole('button', { name: 'Start Council', exact: true });
+    assert.equal(await go.isDisabled(), true, 'not without the checkbox');
+    await page.keyboard.press('Control+Enter');
+    assert.equal(await dlg.count(), 1, 'the keyboard does not skip the checkbox');
+    await dlg.getByRole('checkbox').check();
+    await go.scrollIntoViewIfNeeded();
+    await shot(page, '015A-2-automatic-approval-checkbox');
+    assert.equal(w.launches().length, 0);
+    Object.assign(delay, { 1: 300, 2: 1200, 3: 300, 4: 3500, 5: 1500 });
+    await go.click();
+    await progress(page).getByText('Turn 4 of 6').waitFor();
+    await page.locator('[aria-current=\"step\"]').getByText(/Grok Build is running; waiting for its answer/).waitFor();
+    assert.equal(await page.locator('.approval').count(), 0, 'no turn asks for anything');
+    assert.match(await progress(page).innerText(), /Turn 4 of 6[\s\S]*Grok · Critique[\s\S]*3 answers received · 3 turns left · \d+:\d\d elapsed/);
+    const stop = progress(page).getByRole('button', { name: 'Stop Council' });
+    assert.equal(await inView(stop), true);
+    await page.locator('.transcript').evaluate((e: any) => e.scrollTo({ top: e.scrollHeight }));
+    await shot(page, '015A-3-automatic-running');
+    // Eric goes back to the first answer; the next turns do not move the page.
+    await page.locator('.msg-agent').first().evaluate((e: any) => e.scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(100);
+    const top = await page.locator('.transcript').evaluate((e: any) => e.scrollTop);
+    await progress(page).getByText('Turn 5 of 6').waitFor();
+    await page.getByRole('button', { name: 'New activity' }).waitFor();
+    assert.equal(await page.locator('.transcript').evaluate((e: any) => e.scrollTop), top);
+    assert.equal(await inView(stop), true, 'Stop stays in view while an earlier answer is read');
+    await shot(page, '015A-4-reading-while-running');
+    await page.getByText('Discussion complete').waitFor();
+    assert.equal(w.launches().length, 6);
+    assert.equal(await progress(page).count(), 0);
+    assert.match(await page.locator('.run-end-ok').innerText(), /6 of 6 attempts used · \d+:\d\d from start to end/);
+    assert.match(await page.locator('.run-kicker').innerText(), /one approval at the start/i);
+    await page.locator('.msg-summary').evaluate((e: any) => e.scrollIntoView({ block: 'start' }));
+    await shot(page, '015A-5-automatic-complete');
+  });
+});
+
+test('E2E-C6 automatic: Pause, reload and Resume keep the approval; Stop ends the turn that is on its way; a changed choice starts the manual one', { skip }, async () => {
+  await stage('auto-control', { hooks: ALLOWED }, async ({ page, w, delay }) => {
+    await checkAll(page);
+    delay[2] = 1500;
+    await beginAutomatic(page);
+    await progress(page).getByText('Turn 2 of 6').waitFor();
+    await page.locator('[aria-current=\"step\"]').getByText(/Claude Code is running; waiting for its answer/).waitFor();
+    await progress(page).getByRole('button', { name: 'Pause' }).click();
+    await page.locator('.run-end-paused').getByText(/Paused before turn 3/).waitFor();
+    assert.match(await page.locator('.run-end-paused').innerText(), /continues with the remaining turns under your approval, which is valid until/);
+    assert.equal(w.launches().length, 2);
+    await shot(page, '015A-6-automatic-paused');
+    await page.reload();
+    await progress(page).getByText('paused').waitFor();
+    assert.equal(w.launches().length, 2, 'reading and reloading start nothing');
+    delay[3] = 5000;
+    await progress(page).getByRole('button', { name: 'Resume' }).click();
+    await page.locator('[aria-current=\"step\"]').getByText(/Grok Build is running; waiting for its answer/).waitFor();
+    await progress(page).getByRole('button', { name: 'Stop Council' }).click();
+    await page.locator('.run-end-bad').getByText('Stopped.').waitFor();
+    assert.equal(w.launches().length, 3);
+    assert.equal(await page.locator('.msg-agent:not(.msg-thinking)').count(), 2, 'the earlier answers stay');
+    await page.locator('.composer-note').getByText(/still confirming/).waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Check all three' }).first().click();
+    await page.getByText('Ready for one Council').waitFor();
+    const dlg = await review(page, 'Manual');
+    await shot(page, '015A-7-manual-start');
+    await dlg.getByRole('checkbox').check();
+    await dlg.getByRole('button', { name: 'Start live Council' }).click();
+    await card(page, 1).waitFor();
+    await card(page, 1).evaluate((e: any) => e.scrollIntoView({ block: 'start' }));
+    await shot(page, '015A-8-manual-turn-approval');
+    assert.equal(w.launches().length, 3, 'manual sends nothing before the approval of the turn');
+  });
+});
+
+test('E2E-C7 on a narrow screen the automatic approval, the progress and Stop stay usable', { skip }, async () => {
+  await stage('auto-narrow', { hooks: ALLOWED }, async ({ page, w, delay }) => {
+    await page.evaluate("fetch('/api/session').then((r) => r.json()).then((s) => Promise.all(['codex', 'claude', 'grok'].map((provider) => fetch('/api/live/check', { method: 'POST', headers: { 'content-type': 'application/json', 'x-boardroom-csrf': s.csrf }, body: JSON.stringify({ provider }) }))))");
+    await page.waitForFunction("fetch('/api/state').then((r) => r.json()).then((s) => s.council.available)");
+    await page.reload();
+    delay[2] = 1500;
+    await beginAutomatic(page);
+    await noSidewaysScroll(page);
+    await progress(page).getByText('Turn 2 of 6').waitFor();
+    await page.locator('[aria-current=\"step\"]').getByText(/Claude Code is running; waiting for its answer/).waitFor();
+    assert.equal(await inView(progress(page).getByRole('button', { name: 'Stop Council' })), true);
+    await noSidewaysScroll(page);
+    await shot(page, '015A-10-narrow-running');
+    await page.getByText('Discussion complete').waitFor();
     assert.equal(w.launches().length, 6);
   }, { width: 420, height: 880 });
 });

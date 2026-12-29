@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiAppState, ApiChannelView, ApiCommandResult, ApiLiveProvider, ApiRun, ApiSession, ApiStartPreview, ApiStreamEvent } from '../../src/server/api-types.ts';
 import { api, ApiError, loadSession, newRequestId } from './api.ts';
 import { Composer, type ComposerDraft } from './Composer.tsx';
-import { councilAuthorized, CouncilStartDialog } from './Council.tsx';
+import { councilAuthorized, CouncilProgress, CouncilStartDialog } from './Council.tsx';
 import { DeleteDialog, LiveConfirmDialog, PreviewDialog } from './Dialogs.tsx';
 import { Inspector, StopButton } from './Inspector.tsx';
 import { isLiveProvider, LIVE_PROVIDERS } from './Live.tsx';
@@ -63,7 +63,7 @@ export function App() {
   const [newMode, setNewMode] = useState(false);
   const [scrollToRun, setScrollToRun] = useState<{ runId: string; nonce: number } | null>(null);
   const [selection, setSelection] = useState<Set<string>>(new Set());
-  const [draft, setDraft] = useState<ComposerDraft>({ text: '', mode: 'council', provider: 'claude', execution: 'simulated' });
+  const [draft, setDraft] = useState<ComposerDraft>({ text: '', mode: 'council', provider: 'claude', execution: 'simulated', councilApproval: 'automatic' });
   const [liveView, setLiveView] = useState<ApiLiveProvider>('claude');
   const [focusNonce, setFocusNonce] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -215,6 +215,9 @@ export function App() {
   const review = state?.reviewRequired[0];
 
   const councilOn = state !== null && councilAuthorized(state.council);
+  const automaticOn = councilOn && state.council.automatic?.recorded === true;
+  /** What Eric sees as chosen is what is previewed: Automatic counts only once his decision on it is recorded (015A). */
+  const councilApproval = automaticOn ? draft.councilApproval : 'manual';
 
   // One provider's readiness is shown at a time: the one a live question would go to, otherwise the one last looked at.
   const liveProvider: ApiLiveProvider = draft.execution === 'live' && isLiveProvider(draft.provider) ? draft.provider : liveView;
@@ -299,6 +302,7 @@ export function App() {
       const start = {
         channelId: view.channel.id, mode: draft.mode, ...(draft.mode === 'ask' ? { provider: draft.provider } : {}),
         question: draft.text, contextMessageIds: [...selection], ...(draft.execution === 'live' ? { execution: 'live' as const } : {}),
+        ...(draft.execution === 'live' && draft.mode === 'council' ? { councilApproval } : {}),
       };
       const p = await api.preview(start);
       if (!p.ok) toast(p.message);
@@ -364,7 +368,9 @@ export function App() {
   const title = newMode || focusRun === null ? (view === null ? 'Boardroom' : newMode ? 'New discussion' : view.channel.name) : focusRun.question;
   const shownLive = !newMode && focusRun !== null ? focusRun.execution === 'live' : draft.execution === 'live';
   const showInspector = narrow ? inspectorOpen : true;
-  const headerStop = activeInfo !== null && (narrow || !inspectorOpen || activeInfo.id !== focusRun?.id);
+  /** The live Council on screen, with its own Stop. */
+  const council = !newMode && focusRun !== null && isActive(focusRun.status) && focusRun.execution === 'live' && focusRun.mode === 'council' ? focusRun : null;
+  const headerStop = activeInfo !== null && council === null && (narrow || !inspectorOpen || activeInfo.id !== focusRun?.id);
 
   return (
     <div className={`app ${sidebarCollapsed && !narrow ? 'sb-collapsed' : ''} ${narrow ? 'is-narrow' : ''} ${medium ? 'is-medium' : ''} ${inspectorOpen ? 'in-open' : 'in-closed'}`}>
@@ -419,6 +425,8 @@ export function App() {
           </div>
         </header>
 
+        {council !== null && <CouncilProgress run={council} a={{ busy, onPause: (id) => runCommand('pause-run', id), onResume: (id) => runCommand('resume-run', id), onStop: (id) => runCommand('stop-run', id) }} />}
+
         {view === null ? (
           <div className="transcript-wrap">
             <div className="empty empty-center">
@@ -436,7 +444,7 @@ export function App() {
         )}
 
         <Composer
-          draft={draft} onDraft={changeDraft} onLive={goLive} live={state.live} councilOn={councilOn} providers={session.providers} maxChars={session.limits.maxTextChars}
+          draft={{ ...draft, councilApproval }} automaticOn={automaticOn} onDraft={changeDraft} onLive={goLive} live={state.live} councilOn={councilOn} providers={session.providers} maxChars={session.limits.maxTextChars}
           selectedCount={selection.size} onClearSelection={() => setSelection(new Set())}
           startBlocked={startBlocked} noteBlocked={view === null ? 'Select a channel first' : null} noteWarning={noteWarning}
           busy={busy} onStart={() => void openPreview()} onPostNote={() => void postNote()} focusNonce={focusNonce}

@@ -125,7 +125,7 @@ export function Inspector(p: Props) {
             {isActive(r.status) && (
               <div className="controls">
                 {r.status === 'paused' ? (
-                  <button type="button" className="btn" disabled={p.busy || p.unresolvedWork} onClick={() => p.onCommand('resume-run', r.id)} title={p.unresolvedWork ? 'Earlier simulated work has not settled yet' : r.execution === 'live' ? 'Checks the next provider again; nothing is sent without your approval' : 'Resume with the remaining budget'}>
+                  <button type="button" className="btn" disabled={p.busy || p.unresolvedWork} onClick={() => p.onCommand('resume-run', r.id)} title={p.unresolvedWork ? 'Earlier simulated work has not settled yet' : r.execution === 'live' ? (r.wholeApproval?.active === true ? 'Checks the next provider again, then continues with the remaining turns under your approval' : 'Checks the next provider again; nothing is sent without your approval') : 'Resume with the remaining budget'}>
                     <Play /> Resume
                   </button>
                 ) : (

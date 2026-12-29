@@ -348,4 +348,57 @@ WHEN (SELECT execution = 'live' AND mode = 'council' FROM runs WHERE id = NEW.ru
 BEGIN SELECT RAISE(ABORT, 'a live Council shares no earlier messages'); END;
 `,
   },
+  {
+    version: 7,
+    name: 'automatic-live-council',
+    sql: `
+-- Eric's one approval of a whole live Council (015A). Only an automatic Council has this row; every other one is approved turn by turn.
+CREATE TABLE council_approvals (
+  run_id        TEXT PRIMARY KEY REFERENCES runs(id),
+  scope_text    TEXT NOT NULL,
+  scope_sha256  TEXT NOT NULL CHECK (length(scope_sha256) = 64),
+  created_at    TEXT NOT NULL,
+  expires_at    TEXT NOT NULL,
+  ended_at      TEXT,
+  end_reason    TEXT,
+  CHECK ((ended_at IS NULL) = (end_reason IS NULL))
+);
+
+-- Given with the start or never: a discussion that began with single approvals can not become automatic.
+CREATE TRIGGER council_approvals_shape BEFORE INSERT ON council_approvals
+WHEN NEW.ended_at IS NOT NULL OR EXISTS (SELECT 1 FROM run_events e WHERE e.run_id = NEW.run_id)
+  OR NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = NEW.run_id AND r.execution = 'live' AND r.mode = 'council' AND r.status = 'running' AND r.next_turn = 1 AND r.attempts_used = 0)
+BEGIN SELECT RAISE(ABORT, 'a whole live Council is approved only at its start'); END;
+
+CREATE TRIGGER council_approvals_immutable
+BEFORE UPDATE OF run_id, scope_text, scope_sha256, created_at, expires_at ON council_approvals
+BEGIN SELECT RAISE(ABORT, 'what an approval covers is immutable'); END;
+
+CREATE TRIGGER council_approvals_final BEFORE UPDATE ON council_approvals
+WHEN OLD.ended_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'an ended approval is final'); END;
+
+CREATE TRIGGER council_approvals_delete_guard BEFORE DELETE ON council_approvals
+WHEN NOT EXISTS (SELECT 1 FROM channel_deletions d JOIN runs r ON r.channel_id = d.channel_id WHERE r.id = OLD.run_id)
+BEGIN SELECT RAISE(ABORT, 'approvals are removed only with their channel'); END;
+
+CREATE TRIGGER council_approvals_end_with_run AFTER UPDATE OF status ON runs
+WHEN NEW.status NOT IN ('running', 'paused')
+BEGIN UPDATE council_approvals SET ended_at = COALESCE(NEW.ended_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), end_reason = 'the discussion ended' WHERE run_id = NEW.id AND ended_at IS NULL; END;
+
+-- 1: the exact text was released by the approval of the whole Council; Eric did not decide about this text alone.
+ALTER TABLE live_approvals ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1));
+
+CREATE TRIGGER live_approvals_automatic_insert BEFORE INSERT ON live_approvals
+WHEN NEW.automatic = 1 AND NOT EXISTS (SELECT 1 FROM council_approvals c WHERE c.run_id = NEW.run_id AND c.ended_at IS NULL AND NEW.created_at < c.expires_at AND NEW.expires_at <= c.expires_at)
+BEGIN SELECT RAISE(ABORT, 'no valid approval of the whole Council'); END;
+
+CREATE TRIGGER live_approvals_automatic_use BEFORE UPDATE OF state ON live_approvals
+WHEN OLD.automatic = 1 AND NEW.state = 'used' AND NOT EXISTS (SELECT 1 FROM council_approvals c WHERE c.run_id = OLD.run_id AND c.ended_at IS NULL AND NEW.decided_at < c.expires_at)
+BEGIN SELECT RAISE(ABORT, 'no valid approval of the whole Council'); END;
+
+CREATE TRIGGER live_approvals_automatic_immutable BEFORE UPDATE OF automatic ON live_approvals
+BEGIN SELECT RAISE(ABORT, 'what an approval covers is immutable'); END;
+`,
+  },
 ];

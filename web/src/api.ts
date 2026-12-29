@@ -49,7 +49,7 @@ export const api = {
   channel: (id: string) => read<ApiChannelView>(`/api/channels/${encodeURIComponent(id)}`),
   run: (id: string) => read<ApiRun>(`/api/runs/${encodeURIComponent(id)}`),
   command: (cmd: Record<string, unknown>) => write<ApiCommandResult>('/api/commands', { ...cmd, actor: 'human' }),
-  preview: (p: { channelId: string; mode: 'ask' | 'council'; provider?: string; question: string; contextMessageIds: string[]; execution?: 'live' }) => write<ApiStartPreview>('/api/preview', p),
+  preview: (p: { channelId: string; mode: 'ask' | 'council'; provider?: string; question: string; contextMessageIds: string[]; execution?: 'live'; councilApproval?: 'automatic' | 'manual' }) => write<ApiStartPreview>('/api/preview', p),
   checkLive: (provider: 'claude' | 'codex' | 'grok') => write<{ ok: true } | { ok: false; code: string; message: string }>('/api/live/check', { provider }),
 };
 

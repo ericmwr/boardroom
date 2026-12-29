@@ -22,6 +22,15 @@
  * reason and uses nothing; a turn that was sent and failed ends it as
  * incomplete. Pausing, stopping, expiry and a restart withdraw an open approval.
  *
+ * Automatic live Council (015A): Eric approves the whole plan once, with its start.
+ * The same checks run before every turn; then the exact text is stored and
+ * released under that one approval instead of waiting. The approval names the
+ * question, the six turns, who receives what, the requested models, the limits and
+ * the first three texts; what is stored is compared with it before every turn. It
+ * ends with the discussion, after its time, when anything in it changed and at a
+ * restart, and is never renewed: from then on every turn waits for Eric again.
+ * Nothing a provider answers is read as a decision.
+ *
  * Attempt accounting: the attempt row and the budget charge are committed in
  * one transaction BEFORE the adapter is invoked. Every dispatched attempt
  * counts, including failures. No attempt is ever retried automatically. A
@@ -31,17 +40,17 @@
  */
 import { createHash } from 'node:crypto';
 import { type Db, transaction } from './db.ts';
-import { parseCommand, CommandError, type Command } from './commands.ts';
+import { parseCommand, CommandError, type Command, type CouncilApprovalMode } from './commands.ts';
 import { buildTurnInput, DEFAULT_MAX_INPUT_CHARS, InputTooLargeError, LIVE_COUNCIL_MAX_INPUT_CHARS, type BuiltInput } from './context.ts';
 import { decideEligibility, evidenceProblems, type IntegrityPolicy } from './integrity.ts';
 import { planFor, ASK_ATTEMPT_LIMIT, COUNCIL_ATTEMPT_LIMIT, COUNCIL_PLAN, type PlannedTurn } from './plan.ts';
 import { ATTEMPT_STAGES, type AttemptStageName, isProviderId, type OutboundTurn, PROVIDERS, PROVIDER_LABELS, type InvokeResult, type ProviderAdapter, type ProviderId } from './providers/contract.ts';
-import { store, newId, type ApprovalRow, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
+import { store, newId, type ApprovalRow, type CouncilApprovalRow, type EventRow, type MessageRow, type RunExecution, type RunRow, type RunStatus } from './store.ts';
 
 /** Spec v0.3 rule 6 defaults. */
 export const DEFAULT_TURN_DEADLINE_MS = 120_000;
 export const DEFAULT_RUN_DEADLINE_MS = 600_000;
-/** How long one shown text of a live Council turn can be approved (014A). */
+/** How long one shown text of a live Council turn can be approved (014A). The approval of a whole Council lasts its working time plus this (015A). */
 export const APPROVAL_VALID_MS = 30 * 60_000;
 /**
  * A live Council has no wall-clock deadline: Eric's reading time must not end it.
@@ -77,14 +86,26 @@ export interface LiveOption {
   blocker: () => Problem | null;
   /** Authorized launches of this provider that are left; null while the attempt record has not been read. */
   remaining: () => number | null;
+  /** What a launch asks this provider for. Part of what Eric approves for an automatic Council (015A). */
+  requested: () => RequestedProvider;
   /** A fresh, complete readiness check that starts no provider; what is wrong, or null. */
   recheck: () => Promise<Problem | null>;
+}
+
+export interface RequestedProvider {
+  model: string | null;
+  reasoning: string | null;
+  /** Fixed instructions sent next to the text; empty when they are part of it. */
+  instructions: string;
+  answerTimeMs: number;
 }
 
 /** The live Council as a whole (014A): Eric's recorded decisions. Absent: refused. */
 export interface LiveCouncilOption {
   /** Synchronous and passive: which recorded decision is missing, or null. */
   blocker: () => Problem | null;
+  /** The same for a Council under one approval (015A). */
+  automaticBlocker: () => Problem | null;
 }
 
 /** Only these providers can ever be live. */
@@ -137,8 +158,20 @@ export type StartPreview =
       maxInputChars: number;
       omittedHistory: number;
       tooLarge: string | null;
+      /** Live Council only (015A): how it is approved and what that covers. */
+      council: CouncilTerms | null;
     }
   | { ok: false; code: string; message: string };
+
+export interface CouncilTerms {
+  approval: CouncilApprovalMode;
+  requested: { provider: ProviderId; model: string | null; reasoning: string | null; answerTimeMs: number }[];
+  maxLaunches: number;
+  /** All six turns together, Boardroom's own checks included. */
+  workingLimitMs: number;
+  /** How long an approval of the whole Council stays valid. */
+  approvalValidMs: number;
+}
 
 export type CommandResult =
   | { ok: true; channelId?: string; messageId?: string; runId?: string; note?: string }
@@ -162,7 +195,7 @@ interface ActiveAttempt {
 type Settlement = { kind: 'result'; result: InvokeResult } | { kind: 'error'; message: string } | { kind: 'aborted' };
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
-/** What Eric approves when a live Council starts. The text of each turn is approved on its own later. */
+/** What Eric approves when a live Council with single approvals starts. The text of each turn is approved on its own later. */
 const councilStartSha256 = (question: string): string => sha256(JSON.stringify({ question, plan: COUNCIL_PLAN }));
 
 /** The working-time bound of a live Council, fixed at its start, and what its attempts have used of it. Waiting for Eric does not count. */
@@ -192,6 +225,8 @@ export class Coordinator {
   private readonly liveCouncil: LiveCouncilOption | undefined;
   private readonly approvalValidMs: number;
   private approvalTimer: NodeJS.Timeout | undefined;
+  /** Boardroom is closing: no further live Council turn begins. */
+  private closing = false;
   private readonly instanceGuard: (() => void) | undefined;
   private readonly onBackgroundError: ((e: unknown) => void) | undefined;
   private readonly listeners = new Set<(e: RunEvent) => void>();
@@ -238,6 +273,11 @@ export class Coordinator {
   /** Resolves when every adapter call this coordinator started has settled (including late ones). */
   async quiesce(): Promise<void> {
     while (this.unsettled.size > 0 || this.drives.size > 0) await Promise.allSettled([...this.unsettled.values(), ...this.drives.values()]);
+  }
+
+  /** Before Boardroom closes: a live Council pauses at its next turn boundary instead of sending on (015A). */
+  stopLiveProgress(): void {
+    this.closing = true;
   }
 
   hasUnresolvedWork(): boolean {
@@ -333,6 +373,7 @@ export class Coordinator {
       const inChannel = 'SELECT id FROM runs WHERE channel_id = ?';
       this.db.prepare(`DELETE FROM run_events WHERE run_id IN (${inChannel})`).run(channelId);
       this.db.prepare(`DELETE FROM run_context WHERE run_id IN (${inChannel})`).run(channelId);
+      this.db.prepare(`DELETE FROM council_approvals WHERE run_id IN (${inChannel})`).run(channelId);
       this.db.prepare(`DELETE FROM live_approvals WHERE run_id IN (${inChannel})`).run(channelId);
       this.db.prepare(`DELETE FROM attempts WHERE run_id IN (${inChannel})`).run(channelId);
       this.db.prepare('DELETE FROM messages WHERE channel_id = ?').run(channelId);
@@ -351,7 +392,7 @@ export class Coordinator {
     let cmd: Command;
     try {
       const o = (typeof input === 'object' && input !== null && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
-      const allowed = ['channelId', 'mode', 'provider', 'question', 'contextMessageIds', 'execution'];
+      const allowed = ['channelId', 'mode', 'provider', 'question', 'contextMessageIds', 'execution', 'councilApproval'];
       for (const k of Object.keys(o)) if (!allowed.includes(k)) throw new CommandError('invalid_command', `unexpected field "${k}"`);
       cmd = parseCommand({ ...o, kind: 'start-run', actor: 'human', requestId: 'preview-only', ...(o.execution === 'live' ? { confirmedInputSha256: '0'.repeat(64) } : {}) });
     } catch (e) {
@@ -374,7 +415,8 @@ export class Coordinator {
     }
     context.sort((a, b) => a.seq - b.seq);
     const liveCouncil = isLiveCouncil(cmd);
-    if (liveCouncil) blockers.push(...this.councilProblems(1, context.length, 'start'));
+    const automatic = cmd.councilApproval === 'automatic';
+    if (liveCouncil) blockers.push(...this.councilProblems(1, context.length, 'start', automatic));
     else if (cmd.execution === 'live') {
       const refused = this.liveProblem(cmd.provider, context.length);
       if (refused !== null) blockers.push(refused);
@@ -395,13 +437,24 @@ export class Coordinator {
       tooLarge = e.message;
       blockers.push({ code: 'input_too_large', message: e.message });
     }
+    let inputSha256 = liveCouncil ? councilStartSha256(cmd.question) : sha256(firstTurnInput);
+    if (automatic && tooLarge === null && PROVIDERS.every((p) => this.live[p] !== undefined)) {
+      try {
+        inputSha256 = sha256(this.councilScope(cmd.question));
+      } catch (e) {
+        if (!(e instanceof InputTooLargeError)) throw e;
+        tooLarge = e.message;
+        blockers.push({ code: 'input_too_large', message: e.message });
+      }
+    }
     return {
-      ok: true, mode: cmd.mode, execution: cmd.execution, inputSha256: liveCouncil ? councilStartSha256(cmd.question) : sha256(firstTurnInput), provider: cmd.mode === 'ask' ? cmd.provider! : null,
+      ok: true, mode: cmd.mode, execution: cmd.execution, inputSha256, provider: cmd.mode === 'ask' ? cmd.provider! : null,
       attemptLimit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT, blockers,
       context: context.map((m) => ({ messageId: m.id, seq: m.seq, author: m.author_kind === 'human' ? ('human' as const) : m.provider!, text: m.text })),
       question: cmd.question,
       plan: plan.map((p) => ({ turn: p.turn, speaker: p.speaker, role: p.role, sees: [...p.sees], instruction: p.instruction })),
       firstTurnInput, sharedChars, maxInputChars, omittedHistory, tooLarge,
+      council: liveCouncil && PROVIDERS.every((p) => this.live[p] !== undefined) ? this.councilTerms(automatic ? 'automatic' : 'manual') : null,
     };
   }
 
@@ -435,6 +488,61 @@ export class Coordinator {
     return this.councilProblems(1, 0, 'start');
   }
 
+  private councilWorkingLimitMs(): number {
+    return COUNCIL_PLAN.reduce((n, p) => n + this.live[p.speaker]!.deadlineMs, 0);
+  }
+
+  private councilTerms(approval: CouncilApprovalMode): CouncilTerms {
+    const workingLimitMs = this.councilWorkingLimitMs();
+    return {
+      approval, maxLaunches: COUNCIL_ATTEMPT_LIMIT, workingLimitMs, approvalValidMs: workingLimitMs + this.approvalValidMs,
+      requested: PROVIDERS.map((provider) => {
+        const { model, reasoning, answerTimeMs } = this.live[provider]!.requested();
+        return { provider, model, reasoning, answerTimeMs };
+      }),
+    };
+  }
+
+  /**
+   * Everything one approval of a whole Council covers (015A), as one text: a change of any part is another text and
+   * another hash. The exact texts of the independent turns are already known and named by their hash; later texts
+   * contain answers that do not exist yet, so the approval names whose answers they receive.
+   */
+  private councilScope(question: string): string {
+    const texts = COUNCIL_PLAN.filter((p) => p.sees.length === 0).map((planned) => ({ turn: planned.turn, sha256: sha256(this.exactInput('live', planned, {
+      runId: 'preview', mode: 'council', planned, totalTurns: COUNCIL_PLAN.length, frozen: [], question: { messageId: 'preview-question', text: question }, eligible: [],
+      maxChars: this.inputBound({ execution: 'live', mode: 'council' }),
+    }).prompt) }));
+    return JSON.stringify({
+      approval: 'automatic', question, history: [], plan: COUNCIL_PLAN, texts,
+      providers: PROVIDERS.map((provider) => ({ provider, ...this.live[provider]!.requested(), turnLimitMs: this.live[provider]!.deadlineMs })),
+      terms: this.councilTerms('automatic'),
+    });
+  }
+
+  /** Why the approval of the whole Council does not cover the next turn, or null (015A). */
+  private scopeProblem(run: RunRow, c: CouncilApprovalRow): string | null {
+    if (this.now().getTime() >= Date.parse(c.expires_at)) return 'your approval of the whole Council has expired';
+    let scope: string;
+    try {
+      scope = this.councilScope(run.question);
+    } catch (e) {
+      if (!(e instanceof InputTooLargeError)) throw e;
+      scope = '';
+    }
+    return scope !== c.scope_text || sha256(scope) !== c.scope_sha256 ? 'what you approved at the start has changed' : null;
+  }
+
+  private openCouncilApproval(runId: string): CouncilApprovalRow | undefined {
+    const c = store.councilApproval(this.db, runId);
+    return c?.ended_at === null ? c : undefined;
+  }
+
+  /** Inside a transaction: from now on every turn of this Council waits for Eric. It can not be undone. */
+  private endCouncilApproval(runId: string, reason: string): void {
+    if (store.endCouncilApproval(this.db, runId, reason, this.iso())) this.event(runId, 'council_approval_ended', { reason });
+  }
+
   private inputBound(run: Pick<RunRow, 'execution' | 'mode'>): number {
     return this.maxInputChars ?? (isLiveCouncil(run) ? LIVE_COUNCIL_MAX_INPUT_CHARS : DEFAULT_MAX_INPUT_CHARS);
   }
@@ -444,10 +552,10 @@ export class Coordinator {
    * 'early' overlooks launches that are not known yet, because the check that reads them follows; 'start' also asks
    * for the last readiness answer of every provider.
    */
-  private councilProblems(from: number, sharedMessages: number, stage: 'early' | 'known' | 'start'): Problem[] {
+  private councilProblems(from: number, sharedMessages: number, stage: 'early' | 'known' | 'start', automatic = false): Problem[] {
     if (this.liveCouncil === undefined || PROVIDERS.some((p) => this.live[p] === undefined)) return [{ code: 'live_unavailable', message: 'live mode is not configured for this start of Boardroom' }];
     const out: Problem[] = [];
-    const decision = this.liveCouncil.blocker();
+    const decision = automatic ? this.liveCouncil.automaticBlocker() : this.liveCouncil.blocker();
     if (decision !== null) out.push(decision);
     if (sharedMessages > 0) out.push({ code: 'live_no_history', message: 'a live Council shares no earlier messages; remove the shared context' });
     for (const p of PROVIDERS) {
@@ -518,17 +626,20 @@ export class Coordinator {
 
     const isLive = cmd.execution === 'live';
     const liveCouncil = isLiveCouncil(cmd);
+    const automatic = liveCouncil && cmd.councilApproval === 'automatic';
+    let scope: string | null = null;
     if (isLive) {
-      const refused = liveCouncil ? (this.councilProblems(1, context.length, 'start')[0] ?? null) : this.liveProblem(cmd.provider, context.length);
+      const refused = liveCouncil ? (this.councilProblems(1, context.length, 'start', automatic)[0] ?? null) : this.liveProblem(cmd.provider, context.length);
       if (refused !== null) return { ok: false, ...refused };
       let prompt: string;
       try {
         prompt = this.firstInput(cmd, context).prompt;
+        if (automatic) scope = this.councilScope(cmd.question);
       } catch (e) {
         if (e instanceof InputTooLargeError) return { ok: false, code: 'input_too_large', message: e.message };
         throw e;
       }
-      if ((liveCouncil ? councilStartSha256(cmd.question) : sha256(prompt)) !== cmd.confirmedInputSha256) return { ok: false, code: 'confirmation_mismatch', message: 'the text to send is not the text you approved; review the preview again' };
+      if ((scope !== null ? sha256(scope) : liveCouncil ? councilStartSha256(cmd.question) : sha256(prompt)) !== cmd.confirmedInputSha256) return { ok: false, code: 'confirmation_mismatch', message: `${automatic ? 'what would run' : 'the text to send'} is not what you approved; review the preview again` };
     }
     const turnDeadlineMs = liveCouncil ? Math.max(...PROVIDERS.map((p) => this.live[p]!.deadlineMs)) : isLive ? this.liveOf(cmd.provider)!.deadlineMs : this.turnDeadlineMs;
     const runDeadlineMs = isLive ? turnDeadlineMs : this.runDeadlineMs;
@@ -544,10 +655,11 @@ export class Coordinator {
         created_at: now.toISOString(), ended_at: null, reviewed_at: null, execution: cmd.execution,
       });
       context.forEach((m, i) => store.insertContext(this.db, { run_id: runId, position: i + 1, message_id: m.id, author_kind: m.author_kind, provider: m.provider, text: m.text }));
+      if (scope !== null) store.insertCouncilApproval(this.db, { run_id: runId, scope_text: scope, scope_sha256: sha256(scope), created_at: now.toISOString(), expires_at: new Date(now.getTime() + this.councilTerms('automatic').approvalValidMs).toISOString() });
       this.event(runId, 'run_started', {
         mode: cmd.mode, execution: cmd.execution, provider: cmd.mode === 'ask' ? cmd.provider : null, questionMessageId: q.id,
         ...(isLive ? { confirmedInputSha256: cmd.confirmedInputSha256 } : {}),
-        ...(liveCouncil ? { workingLimitMs: COUNCIL_PLAN.reduce((n, p) => n + this.live[p.speaker]!.deadlineMs, 0) } : {}),
+        ...(liveCouncil ? { workingLimitMs: this.councilWorkingLimitMs(), councilApproval: automatic ? 'automatic' : 'manual' } : {}),
         contextMessageIds: context.map((m) => m.id), attemptLimit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT,
       });
     });
@@ -588,13 +700,17 @@ export class Coordinator {
       this.hold(runId, 'the text no longer matches what is stored');
       return no('approval_stale', 'the text no longer matches what is stored; nothing was sent. Resume to see the new text.');
     }
-    const deadlineMs = Math.min(run.turn_deadline_ms, this.live[a.speaker]!.deadlineMs, Math.max(1, activeLimitMs(this.db, run) - activeUsedMs(store.attempts(this.db, runId), this.now().getTime())));
+    const deadlineMs = this.councilTurnDeadlineMs(run, a.speaker);
     const attemptId = this.reserveAttempt(run, planned, input, deadlineMs, a);
     if (attemptId === null) return no('not_waiting', 'the discussion changed in the meantime; nothing was sent');
     clearTimeout(this.approvalTimer);
     // The dispatch begins before this call returns, so a Stop that follows always finds the attempt.
     this.track(runId, this.dispatch(run, planned, attemptId, input, deadlineMs).then(() => this.drive(runId)));
     return { ok: true, runId };
+  }
+
+  private councilTurnDeadlineMs(run: RunRow, speaker: ProviderId): number {
+    return Math.min(run.turn_deadline_ms, this.live[speaker]!.deadlineMs, Math.max(1, activeLimitMs(this.db, run) - activeUsedMs(store.attempts(this.db, run.id), this.now().getTime())));
   }
 
   /** Pauses a live Council before its next turn. Nothing is sent and no launch is used; Resume checks everything again. */
@@ -665,6 +781,10 @@ export class Coordinator {
     if (run.status !== 'paused') return { ok: false, code: 'not_paused', message: `run is ${run.status}`, runId };
     if (this.unsettled.size > 0) return { ok: false, code: 'blocked_unresolved_work', message: 'earlier provider work has not settled', runId };
     this.tx(() => {
+      // An approval of the whole Council that no longer holds ends here, so that this Resume shows the next text to Eric.
+      const c = this.openCouncilApproval(runId);
+      const over = c === undefined ? null : this.scopeProblem(run, c);
+      if (over !== null) this.endCouncilApproval(runId, over);
       store.setRunStatus(this.db, runId, ['paused'], 'running', null, this.iso());
       this.event(runId, 'run_resumed', { by: 'eric' });
     });
@@ -723,6 +843,7 @@ export class Coordinator {
       const remainingBudget = run.attempt_limit - run.attempts_used;
       if (remainingBudget < remainingTurns) return this.endIncomplete(runId, `attempt budget (${remainingBudget} left) cannot cover the ${remainingTurns} remaining required turn(s)`);
       if (isLiveCouncil(run)) {
+        if (this.closing) return this.hold(runId, 'Boardroom was closed');
         if ((await this.propose(run, plan[run.next_turn - 1]!)) === 'again') continue;
         return;
       }
@@ -748,6 +869,8 @@ export class Coordinator {
   /**
    * The next live Council turn, up to the point where Eric decides (014A): decisions and launches for every turn that
    * is left, a fresh readiness check of the next speaker, then the exact text as an open approval. Sends nothing.
+   * Under a valid approval of the whole Council (015A) the same checks lead to the dispatch of that exact text instead;
+   * 'again' then follows its result.
    */
   private async propose(run: RunRow, planned: PlannedTurn): Promise<'waiting' | 'again'> {
     const held = (problem: Problem): 'waiting' => {
@@ -758,15 +881,25 @@ export class Coordinator {
       this.endIncomplete(run.id, 'the working time of this Council is used up');
       return 'waiting';
     }
-    const before = this.councilProblems(planned.turn, 0, 'early')[0];
+    /** Undefined for a Council approved turn by turn. Otherwise the turn needs this approval, or nothing is sent. */
+    const whole = this.openCouncilApproval(run.id);
+    const uncovered = (): 'waiting' | null => {
+      const why = whole === undefined ? null : this.scopeProblem(run, whole);
+      if (why === null) return null;
+      this.tx(() => this.endCouncilApproval(run.id, why));
+      return held({ code: 'council_approval_ended', message: `${why}. Resume shows you the text of every remaining turn before it is sent` });
+    };
+    const before = this.councilProblems(planned.turn, 0, 'early', whole !== undefined)[0];
     if (before !== undefined) return held(before);
+    if (uncovered() !== null) return 'waiting';
     this.tx(() => this.event(run.id, 'turn_checking', { turn: planned.turn, speaker: planned.speaker }));
     const notReady = await this.live[planned.speaker]!.recheck();
     const now = store.run(this.db, run.id);
-    if (now === undefined || now.status !== 'running' || now.pause_requested === 1) return 'again'; // Stop or Pause came first
+    if (now === undefined || now.status !== 'running' || now.pause_requested === 1 || this.closing) return 'again'; // Stop, Pause or closing came first
     if (notReady !== null) return held({ code: notReady.code, message: `${PROVIDER_LABELS[planned.speaker]}: ${notReady.message}` });
-    const after = this.councilProblems(planned.turn, 0, 'known')[0];
+    const after = this.councilProblems(planned.turn, 0, 'known', whole !== undefined)[0];
     if (after !== undefined) return held(after);
+    if (uncovered() !== null) return 'waiting';
     let input: BuiltInput;
     try {
       input = this.buildInput(now, planned, COUNCIL_PLAN.length);
@@ -775,11 +908,19 @@ export class Coordinator {
       this.endIncomplete(run.id, `turn ${planned.turn} was not sent: ${e.message}, and no earlier answer is shortened or left out`);
       return 'waiting';
     }
+    if (whole !== undefined) {
+      if (this.unsettled.size > 0) return held({ code: 'blocked_unresolved_work', message: 'earlier provider work has not settled' });
+      const deadlineMs = this.councilTurnDeadlineMs(now, planned.speaker);
+      // Nothing is awaited between these checks and the dispatch, so a Stop comes before them or finds the attempt.
+      const attemptId = this.reserveAttempt(now, planned, input, deadlineMs, whole);
+      if (attemptId !== null) await this.dispatch(now, planned, attemptId, input, deadlineMs, true);
+      return 'again';
+    }
     const at = this.now();
     const id = newId('apr');
     const expiresAt = new Date(at.getTime() + this.approvalValidMs).toISOString();
     this.tx(() => {
-      store.insertApproval(this.db, { id, run_id: run.id, turn: planned.turn, speaker: planned.speaker, role: planned.role, input_text: input.prompt, input_sha256: sha256(input.prompt), created_at: at.toISOString(), expires_at: expiresAt });
+      store.insertApproval(this.db, { id, run_id: run.id, turn: planned.turn, speaker: planned.speaker, role: planned.role, input_text: input.prompt, input_sha256: sha256(input.prompt), created_at: at.toISOString(), expires_at: expiresAt, automatic: 0 });
       this.event(run.id, 'approval_requested', { approvalId: id, turn: planned.turn, speaker: planned.speaker, role: planned.role, inputSha256: sha256(input.prompt), expiresAt });
     });
     clearTimeout(this.approvalTimer);
@@ -804,19 +945,27 @@ export class Coordinator {
     });
   }
 
-  /** Commits the attempt and charges the budget before anything is dispatched; for a live Council turn together with its approval. */
-  private reserveAttempt(run: RunRow, planned: PlannedTurn, input: BuiltInput, deadlineMs: number, approval?: ApprovalRow): string | null {
+  /**
+   * Commits the attempt and charges the budget before anything is dispatched; for a live Council turn together with its
+   * approval: Eric's decision on this text, or the text released by his approval of the whole Council (015A).
+   */
+  private reserveAttempt(run: RunRow, planned: PlannedTurn, input: BuiltInput, deadlineMs: number, basis?: ApprovalRow | CouncilApprovalRow): string | null {
     const id = newId('att');
     const now = this.now();
     return this.tx(() => {
       const r = this.db.prepare("UPDATE runs SET attempts_used = attempts_used + 1 WHERE id = ? AND status = 'running' AND pause_requested = 0 AND attempts_used = ? AND next_turn = ?").run(run.id, run.attempts_used, planned.turn);
       if (Number(r.changes) !== 1) return null;
+      let approval: Pick<ApprovalRow, 'id' | 'input_sha256'> | undefined;
+      if (basis !== undefined && 'scope_sha256' in basis) {
+        approval = { id: newId('apr'), input_sha256: sha256(input.prompt) };
+        store.insertApproval(this.db, { ...approval, run_id: run.id, turn: planned.turn, speaker: planned.speaker, role: planned.role, input_text: input.prompt, created_at: now.toISOString(), expires_at: basis.expires_at, automatic: 1 });
+      } else approval = basis;
       if (approval !== undefined) {
         const used = this.db.prepare("UPDATE live_approvals SET state = 'used', decided_at = ?, attempt_id = ? WHERE id = ? AND state = 'open'").run(now.toISOString(), id, approval.id);
         if (Number(used.changes) !== 1) throw new Error('the approval was decided in the meantime');
-        this.event(run.id, 'turn_approved', { approvalId: approval.id, turn: planned.turn, speaker: planned.speaker, inputSha256: approval.input_sha256 });
+        this.event(run.id, 'turn_approved', { approvalId: approval.id, turn: planned.turn, speaker: planned.speaker, inputSha256: approval.input_sha256, automatic: basis !== undefined && 'scope_sha256' in basis });
       }
-      // A live Council turn records the hash of the exact text Eric approved; the database compares both.
+      // A live Council turn records the hash of the exact approved text; the database compares both.
       const inputSha256 = approval?.input_sha256 ?? input.contentSha256;
       this.db.prepare(
         `INSERT INTO attempts (id, run_id, attempt_no, turn, speaker, role, status, input_sha256, input_sources, input_chars, dispatched_at, deadline_at)
@@ -831,7 +980,7 @@ export class Coordinator {
     });
   }
 
-  private async dispatch(run: RunRow, planned: PlannedTurn, attemptId: string, input: BuiltInput, deadlineMs: number): Promise<void> {
+  private async dispatch(run: RunRow, planned: PlannedTurn, attemptId: string, input: BuiltInput, deadlineMs: number, automatic = false): Promise<void> {
     const controller = new AbortController();
     const active: ActiveAttempt = { runId: run.id, attemptId, controller, abortReason: null };
     this.active = active;
@@ -846,6 +995,7 @@ export class Coordinator {
     const call: Promise<Settlement> = (async () => adapter.invoke({
       attemptId, runId: run.id, mode: run.mode, turn: planned.turn, role: planned.role, prompt: input.prompt, items: input.items, deadlineMs, signal: controller.signal,
       ...(run.execution === 'live' ? { onStage: (stage: AttemptStageName) => this.recordStage(run.id, attemptId, stage) } : {}),
+      ...(automatic ? { automatic: true } : {}),
     }))().then((result): Settlement => ({ kind: 'result', result }), (e: unknown): Settlement => ({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
     const tracked = this.background(call.then((s) => {
       this.unsettled.delete(attemptId);
@@ -1005,7 +1155,9 @@ export class Coordinator {
   private recoverAfterRestart(): void {
     const stale = this.db.prepare("SELECT * FROM runs WHERE status IN ('running', 'stopping')").all() as unknown as RunRow[];
     const orphan = store.dispatchedAttempts(this.db);
-    if (stale.length === 0 && orphan.length === 0) return;
+    // 015A: no approval of a whole Council survives a restart, a paused one included.
+    const approvals = store.openCouncilApprovals(this.db);
+    if (stale.length === 0 && orphan.length === 0 && approvals.length === 0) return;
     const orphanRuns = new Set(orphan.map((a) => a.run_id));
     this.tx(() => {
       const now = this.iso();
@@ -1014,6 +1166,7 @@ export class Coordinator {
           .run('the application stopped while this attempt was dispatched; its result is unknown', now, a.id);
         this.event(a.run_id, 'attempt_interrupted', { attemptId: a.id, turn: a.turn, speaker: a.speaker });
       }
+      for (const c of approvals) this.endCouncilApproval(c.run_id, 'Boardroom was restarted');
       const runIds = new Set([...stale.map((r) => r.id), ...orphanRuns]);
       for (const id of runIds) {
         this.withdrawApproval(id, 'Boardroom was restarted');
