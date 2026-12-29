@@ -106,7 +106,9 @@ export function stageText(stage: ApiAttemptStage, provider: ApiProviderId): stri
 
 const PRIMARY: Record<string, string> = {
   'timeout-at-start': 'It did not get far enough to receive the question.', 'timeout-asking-for-input': 'It seems to have waited for an input that nobody can give here.',
-  'timeout-without-any-output': 'It received the question but printed nothing at all.', 'timeout-during-the-answer': 'It had begun to print its answer but did not finish.',
+  'timeout-without-any-output': 'It received the question but printed nothing at all.', 'timeout-after-start-lines-only': 'It started and reported that it was ready, but no part of an answer arrived.',
+  'timeout-before-any-answer-text': 'It printed technical lines, but no part of an answer arrived.', 'timeout-during-the-answer': 'It had begun to print its answer but did not finish.',
+  'timeout-after-the-answer-text': 'It had printed answer text, but never reported that the answer was complete.',
   'timeout-after-the-final-line': 'It printed its final line but did not end.', 'ended-without-output': 'It ended without printing anything.', 'launch-failed': 'It could not be started safely.', 'not-launched': 'It was not started, so no live call was used.',
 };
 const seconds = (ms: number | null): string => (ms === null ? 'not seen' : `${(ms / 1000).toFixed(1)} s`);
@@ -120,6 +122,7 @@ export function AttemptDetails({ evidence: e }: { evidence: ApiAttemptEvidence }
     ['Ended', e.launched ? `${seconds(e.endedMs)}, ${e.endedByItself ? `by itself${e.exitCode === null ? '' : ` (code ${e.exitCode})`}` : 'stopped by Boardroom'}` : 'never started'],
     ['Output', `${e.outputBytes.toLocaleString()} bytes; error output ${e.errorBytes.toLocaleString()} bytes`],
     ['Recognized lines', Object.entries(e.events).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'], ['Final line seen', e.terminalEventSeen ? 'yes' : 'no'],
+    ...(e.answerText === undefined ? [] : [['Answer text', { none: 'none', started: 'begun, not complete', printed: 'printed' }[e.answerText]] as [string, string]]),
     ...(e.requestedTransport == null ? [] : [['Requested connection', `${e.requestedTransport} (what was used is not reported)`] as [string, string]]),
     ['Error output is about', e.errorSigns.join(', ') || 'nothing recognized'],
     ['Processes at the end', e.processesAtEnd === null ? 'not seen' : String(e.processesAtEnd)], ['All processes ended', e.processesSettled ? 'yes' : 'not confirmed'],

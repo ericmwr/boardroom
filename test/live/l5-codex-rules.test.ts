@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { CODEX_FEATURES_OFF, CODEX_INSTRUCTIONS, codexArguments } from '../../src/live/codex-arguments.ts';
 import { classifyHomeEntry, homeConfigProblem } from '../../src/live/home-config.ts';
-import { CODEX_LIVE_AUTHORIZATION, CODEX_MODEL_NAME, LIVE_AUTHORIZATION, LIVE_POLICY } from '../../src/live/policy.ts';
+import { CODEX_LIVE_AUTHORIZATION, CODEX_MODEL_NAME, LIVE_AUTHORIZATION, livePolicies } from '../../src/live/policy.ts';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { checkBillingGuard } from '../../src/m0/billing-guard.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
@@ -15,14 +15,14 @@ import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts'
 import { buildHomes, tempDir } from '../readiness/helpers.ts';
 import { CODEX_MODEL } from './support.ts';
 
-test('LV-43 the repository authorizes for Codex exactly what Eric approved in 012B: three calls, one model, low effort, one executable', () => {
-  assert.deepEqual({ ...CODEX_LIVE_AUTHORIZATION }, { callBudget: 3, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'gpt-6.2-sol' });
+test('LV-43 the repository authorizes for Codex exactly what Eric approved in 012B and 014B: 13 calls, one model, low effort, one executable', () => {
+  assert.deepEqual({ ...CODEX_LIVE_AUTHORIZATION }, { callBudget: 13, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'gpt-6.2-sol' });
   assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider === 'codex'), [{ provider: 'codex', sha256: '1CED3037C27AB68BD7E53E7EF5801293FEA743EC7474B6318D2788C8D0BBF9A2'.toLowerCase(), publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: '012B' }]);
   assert.notEqual(CODEX_LIVE_AUTHORIZATION, LIVE_AUTHORIZATION, 'Claude and Codex are authorized separately');
   const a = codexArguments(CODEX_LIVE_AUTHORIZATION.model!);
   assert.equal(a[a.indexOf('--model') + 1], 'gpt-6.2-sol');
   assert.ok(a.includes('model_reasoning_effort="low"'));
-  assert.deepEqual([LIVE_POLICY.providerTimeoutMs, LIVE_POLICY.overallTimeoutMs, LIVE_POLICY.sharedHistoryAllowed], [120_000, 360_000, false]);
+  assert.equal(livePolicies().codex.providerTimeoutMs, 120_000);
 });
 
 test('LV-44 Codex arguments: fixed, strict, read-only, every acting feature off, no question text, no bypass, no other billing route', () => {

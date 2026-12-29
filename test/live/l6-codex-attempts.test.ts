@@ -320,12 +320,12 @@ test('LV-61 server: the check names one provider; one confirmed Codex question, 
   }
 });
 
-test('LV-63 the repository\'s own Codex values: three launches over all time, across restarts and databases, then refused; Claude\'s count is untouched (012B)', { skip: SKIP }, async () => {
+test('LV-63 the repository\'s own Codex values: 13 launches over all time, across restarts and databases, then refused; Claude\'s count is untouched (012B, 014B)', { skip: SKIP }, async () => {
   const w = await liveWorld('cx-repository-budget', { codex: 'home' });
   for (const f of ['auth.json', 'auth.json.lock', 'auth.lock']) fs.writeFileSync(path.join(w.codexHome, f), 'synthetic');
   for (const d of ['log', 'tmp']) fs.mkdirSync(path.join(w.codexHome, d));
   const own = { hooks: { authorization: LIVE_AUTHORIZATION, codexAuthorization: CODEX_LIVE_AUTHORIZATION } };
-  for (let used = 0; used < 3; used++) {
+  for (let used = 0; used < 13; used++) {
     const b = appOn(w, own); // a new start with a new, empty database: only the attempt journal remembers
     await b.live.codex.check();
     assert.equal(b.live.codex.view().callsUsed, used);
@@ -335,11 +335,11 @@ test('LV-63 the repository\'s own Codex values: three launches over all time, ac
     await b.close();
   }
   const last = appOn(w, own);
-  await blocksUsed(last, 3);
+  await blocksUsed(last, 13);
   await last.live.claude.check();
-  assert.deepEqual([last.live.claude.view().callsUsed, last.live.claude.view().callBudget, last.live.claude.view().ready], [0, 3, true]);
+  assert.deepEqual([last.live.claude.view().callsUsed, last.live.claude.view().callBudget, last.live.claude.view().ready], [0, 13, true]);
   await last.close();
-  assert.equal(w.launches().length, 3);
+  assert.equal(w.launches().length, 13);
   for (const l of w.launches()) assert.deepEqual(l.args, [...codexArguments('gpt-6.2-sol')]);
 });
 

@@ -9,7 +9,7 @@ import { store } from '../../src/app/store.ts';
 import { grokArguments } from '../../src/live/grok-arguments.ts';
 import { composeGrokPrompt, GROK_INSTRUCTIONS, grokPromptProblem } from '../../src/live/grok-prompt.ts';
 import { PROFILES } from '../../src/live/profile.ts';
-import { LIVE_POLICY } from '../../src/live/policy.ts';
+import { livePolicies } from '../../src/live/policy.ts';
 import { checkBillingGuard, PROVIDER_FIXED_VARIABLES } from '../../src/m0/billing-guard.ts';
 import { buildChildEnv, classifyChildEnvName } from '../../src/m0/child-env.ts';
 import { errorSigns } from '../../src/m0/output-signs.ts';
@@ -147,7 +147,7 @@ test('LV-112 the size limit counts the complete text with the instructions; the 
   assert.equal(preview(s, 'grok', 'x'.repeat(10)).tooLarge, null);
   assert.match(preview(s, 'grok', '€'.repeat(5)).tooLarge!, /bytes/);
   await s.close();
-  assert.equal(LIVE_POLICY.maxPromptBytes, 256 * 1024);
+  assert.equal(livePolicies().grok.maxPromptBytes, 256 * 1024);
 });
 
 test('LV-113 a stall, a connector listing and an HTTP fallback are named by fixed codes; the attempt still ends once, without text and without a retry', { skip: SKIP }, async () => {

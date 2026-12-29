@@ -159,7 +159,7 @@ export function ApprovalCard({ run, live, a }: { run: ApiRun; live: ApiAppState[
       <h4 className="pv-h">Exact text to send ({p.text.length.toLocaleString()} characters)</h4>
       <pre className="pv-input" tabIndex={0} aria-label="Exact text to send">{p.text}</pre>
       {s.instructions !== '' && <><h4 className="pv-h">Fixed instructions sent with it</h4><pre className="pv-input pv-instructions">{s.instructions}</pre></>}
-      <p className="small muted">Model: {s.model ?? 'none approved'}. One launch, no tools, no files, no retry. {to.terms} You can approve this text until {time(p.expiresAt)}.</p>
+      <p className="small muted">Model: {s.model ?? 'none approved'}. {PROVIDER_FULL[provider]} gets up to {Math.round(s.providerTimeoutMs / 1000)} seconds. One launch, no tools, no files, no retry. {to.terms} You can approve this text until {time(p.expiresAt)}.</p>
       <label className={`live-approve by-${provider}`}>
         <input type="checkbox" checked={approved} disabled={a.busy} onChange={(e) => setApproved(e.target.checked)} />
         <span>I have read this text and approve sending it to {to.company} once, for turn {p.turn}.</span>

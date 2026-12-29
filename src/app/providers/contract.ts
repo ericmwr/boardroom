@@ -68,6 +68,8 @@ export interface AttemptEvidence {
   errorBytes: number;
   events: Record<string, number>;
   terminalEventSeen: boolean;
+  /** Answer text that was printed, whatever became of it; absent before 014B. */
+  answerText?: 'none' | 'started' | 'printed';
   errorSigns: string[];
   /** Connection setting Boardroom asked the program for, never proof of what was used (013D). Null: none; absent before 013D. */
   requestedTransport?: string | null;

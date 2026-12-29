@@ -1,5 +1,7 @@
 # Second live Grok question on Eric's PC
 
+**Superseded by the [014B procedure](014B-grok-browser-verification-procedure.md).** Kept as history; do not use it.
+
 **Not authorized by 013D.** Use this only after the merge and Eric's separate authorization of one question.
 
 Not repeated: Grok folder, unpacking, sign-ins, work root, native tests. Do not start or update Grok before. At anything

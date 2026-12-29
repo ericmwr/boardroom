@@ -19,7 +19,7 @@ import { newSimulationControl, simulatedAdapters } from '../../src/app/providers
 import { MIGRATIONS } from '../../src/app/schema.ts';
 import { store } from '../../src/app/store.ts';
 import { COUNCIL_AUTHORIZATION, type CouncilDecision } from '../../src/live/council-policy.ts';
-import { LIVE_POLICY } from '../../src/live/policy.ts';
+import { livePolicies } from '../../src/live/policy.ts';
 import { recordedLaunches } from '../../src/live/service.ts';
 import { tempDir } from '../readiness/helpers.ts';
 import { agentTexts, ALLOWED, answer, approval, approveThrough, checkAll, code, councilBench, councilOn, DECIDED, EXACT, open, reason, requestId, start, startCouncil, status, used } from './council-support.ts';
@@ -457,7 +457,7 @@ test('LC-19 answers that do not fit are never shortened: the Council ends clearl
   // The longest accepted question and five replies at the reply bound fit the real bounds.
   const eligible = COUNCIL_PLAN.slice(0, 5).map((p) => ({ turn: p.turn, attemptId: 'a', speaker: p.speaker, role: p.role, text: 'x'.repeat(DEFAULT_MAX_REPLY_CHARS) }));
   const full = buildTurnInput({ runId: 'r', mode: 'council', planned: COUNCIL_PLAN[5]!, totalTurns: 6, frozen: [], question: { messageId: 'm', text: 'q'.repeat(MAX_TEXT_CHARS) }, eligible, maxChars: LIVE_COUNCIL_MAX_INPUT_CHARS });
-  assert.ok(full.prompt.length < LIVE_COUNCIL_MAX_INPUT_CHARS && Buffer.byteLength(full.prompt) < LIVE_POLICY.maxPromptBytes);
+  assert.ok(full.prompt.length < LIVE_COUNCIL_MAX_INPUT_CHARS && Buffer.byteLength(full.prompt) < livePolicies().codex.maxPromptBytes);
 });
 
 test('LC-20 the version before (013C) upgrades without changing a row, twice in a row too; a failing upgrade leaves the old database as it was', { skip: SKIP }, async () => {

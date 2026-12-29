@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { claudeArguments, isPinnedModel, LIVE_SYSTEM_PROMPT, modelProblem } from '../../src/live/arguments.ts';
 import { classifyHomeEntry, homeConfigProblem } from '../../src/live/home-config.ts';
-import { LIVE_AUTHORIZATION, LIVE_POLICY, tightenedPolicy } from '../../src/live/policy.ts';
+import { LIVE_AUTHORIZATION, livePolicies } from '../../src/live/policy.ts';
 import { AttemptRegistry } from '../../src/m0/attempt-registry.ts';
 import { classifyOutcome, parseClaude, parseClaudeLive, parseOutput } from '../../src/m0/output-parse.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
@@ -16,21 +16,23 @@ import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts'
 import { fakeSpec } from '../m0a/helpers.ts';
 import { buildHomes, REPO_ROOT, tempDir } from '../readiness/helpers.ts';
 
-test('LV-01 the repository authorizes exactly what Eric approved in 011B: three calls, one model, one Claude executable, an existing evidence record', () => {
-  assert.deepEqual({ ...LIVE_AUTHORIZATION }, { callBudget: 3, nativeIsolationRecord: 'docs/reviews/M0B-prep/011B-windows-evidence-record.md, run 20261227T004030-649Z', signInConfirmed: true, model: 'claude-sonnet-4-6' });
+test('LV-01 the repository authorizes exactly what Eric approved in 011B and 014B: 13 calls, one model, one Claude executable, an existing evidence record', () => {
+  assert.deepEqual({ ...LIVE_AUTHORIZATION }, { callBudget: 13, nativeIsolationRecord: 'docs/reviews/M0B-prep/011B-windows-evidence-record.md, run 20261227T004030-649Z', signInConfirmed: true, model: 'claude-sonnet-4-6' });
   assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider === 'claude'), [{ provider: 'claude', sha256: '345996B4BDBAE21D817F750FAE2F34CBF8D81224A5444C78136091D121BEB298'.toLowerCase(), publisher: 'Anthropic, PBC', version: '2.1.322.0', approvedIn: '011B' }]);
   const [record, run] = LIVE_AUTHORIZATION.nativeIsolationRecord!.split(', run ');
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, record!), 'utf8').includes(run!), 'the named record contains the named run');
   assert.equal(claudeArguments(LIVE_AUTHORIZATION.model!)[claudeArguments(LIVE_AUTHORIZATION.model!).indexOf('--model') + 1], 'claude-sonnet-4-6');
 });
 
-test('LV-02 the policy is 120 seconds for Claude Code, bounded overall, without history; options can only shorten it', () => {
-  assert.equal(LIVE_POLICY.providerTimeoutMs, 120_000);
-  assert.equal(LIVE_POLICY.overallTimeoutMs, 360_000);
-  assert.equal(LIVE_POLICY.sharedHistoryAllowed, false);
-  assert.equal(tightenedPolicy(30_000).providerTimeoutMs, 30_000);
-  assert.equal(tightenedPolicy(30_000).overallTimeoutMs, 270_000);
-  for (const bad of [120_001, 4_999, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) assert.throws(() => tightenedPolicy(bad), /live provider timeout/);
+test('LV-02 each provider has its own time limit, bounded overall, without history; an option can only shorten it (014B)', () => {
+  const limits = (requested?: number) => Object.values(livePolicies(requested)).map((p) => [p.providerTimeoutMs, p.overallTimeoutMs]);
+  assert.deepEqual(Object.keys(livePolicies()), ['claude', 'codex', 'grok']);
+  assert.deepEqual(limits(), [[120_000, 360_000], [120_000, 360_000], [300_000, 540_000]]);
+  assert.ok(Object.values(livePolicies()).every((p) => !p.sharedHistoryAllowed));
+  assert.deepEqual(limits(30_000), [[30_000, 270_000], [30_000, 270_000], [30_000, 270_000]]);
+  assert.deepEqual(limits(200_000), [[120_000, 360_000], [120_000, 360_000], [200_000, 440_000]], 'a longer value never lengthens Claude or Codex');
+  assert.deepEqual(limits(300_000), limits());
+  for (const bad of [300_001, 4_999, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) assert.throws(() => livePolicies(bad), /live provider timeout/);
 });
 
 test('LV-03 the arguments are fixed, carry no question text and survive Windows quoting unchanged', () => {

@@ -505,3 +505,41 @@ test('E2E-L14 the text Eric approves for Grok holds the fixed instructions and t
     assert.deepEqual(w.launches().map((l) => l.stdin), [shown]);
   });
 });
+
+test('E2E-L15 Grok shows its own 300 seconds before and during a question; start-up lines are never called an answer (014B)', { skip }, async () => {
+  const w = await liveWorld('e2e-limits', { codex: 'home', grok: 'parts' });
+  Object.assign(w.plan, { provider: 'grok', scenario: 'partial-hang' });
+  await withApp(w, ALL, async (_app, page) => {
+    await tab(page, 'Grok').click();
+    await checkReady(page);
+    await liveRadio(page).click();
+    const box = page.getByLabel('Your question or message');
+    await box.fill('What is 23 x 31?');
+    await page.keyboard.press('Control+Enter');
+    const dlg = page.getByRole('dialog', { name: 'Send this to Grok?' });
+    await dlg.waitFor();
+    const said = await dlg.innerText();
+    assert.match(said, /gets up to 300 seconds; with the safety checks the whole step ends within 9 minutes/);
+    assert.match(said, /You are Grok, taking part in Boardroom[\s\S]*What is 23 x 31\?/, 'the complete composed text');
+    await shot(page, '014B-1-grok-dialog');
+    await dlg.getByRole('checkbox', { name: /approve sending/ }).check();
+    await dlg.getByRole('button', { name: 'Send to Grok' }).click();
+    await page.locator('.live-progress').getByText(/0:0\d of at most 5:00/).waitFor();
+    await shot(page, '014B-2-grok-running');
+    await page.getByRole('button', { name: 'Stop the discussion' }).first().click();
+    await page.locator('.run-end-bad').getByText('Stopped.').waitFor();
+  });
+  await withApp(w, { ...ALL, policy: { providerTimeoutMs: 3_000 } }, async (_app, page) => {
+    await tab(page, 'Grok').click();
+    await checkReady(page);
+    await liveRadio(page).click();
+    await confirm(page, 'What is 23 x 31?', 'Grok');
+    await page.locator('.run-end-bad').getByText('Timed out.').waitFor();
+    const failed = await page.locator('.attempt-failed').innerText();
+    assert.match(failed, /It started and reported that it was ready, but no part of an answer arrived\./);
+    assert.doesNotMatch(failed, /begun to print/);
+    await page.locator('.attempt-details summary').click();
+    assert.match(await page.locator('.attempt-details').innerText(), /timeout-after-start-lines-only[\s\S]*system 1[\s\S]*Answer text\s+none/);
+    await shot(page, '014B-3-start-lines-only');
+  });
+});

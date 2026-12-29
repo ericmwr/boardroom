@@ -45,7 +45,7 @@ export const DEFAULT_RUN_DEADLINE_MS = 600_000;
 export const APPROVAL_VALID_MS = 30 * 60_000;
 /**
  * A live Council has no wall-clock deadline: Eric's reading time must not end it.
- * Its working time is bounded instead, by the turn deadline times its six turns (activeLimitMs).
+ * Its working time is bounded instead: every turn by its own provider's deadline, all together by their sum (activeLimitMs, 014B).
  */
 export const NO_RUN_DEADLINE = '9999-12-31T23:59:59.999Z';
 
@@ -165,9 +165,11 @@ const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8
 /** What Eric approves when a live Council starts. The text of each turn is approved on its own later. */
 const councilStartSha256 = (question: string): string => sha256(JSON.stringify({ question, plan: COUNCIL_PLAN }));
 
-/** The working-time bound of a live Council and what its attempts have used of it. Waiting for Eric does not count. */
-export function activeLimitMs(run: Pick<RunRow, 'turn_deadline_ms' | 'attempt_limit'>): number {
-  return run.turn_deadline_ms * run.attempt_limit;
+/** The working-time bound of a live Council, fixed at its start, and what its attempts have used of it. Waiting for Eric does not count. */
+export function activeLimitMs(db: Db, run: Pick<RunRow, 'id' | 'turn_deadline_ms' | 'attempt_limit'>): number {
+  const started = store.events(db, run.id).find((e) => e.type === 'run_started');
+  const limit = started === undefined ? undefined : (JSON.parse(started.data) as { workingLimitMs?: unknown }).workingLimitMs;
+  return typeof limit === 'number' ? limit : run.turn_deadline_ms * run.attempt_limit;
 }
 export function activeUsedMs(attempts: readonly { dispatched_at: string; settled_at: string | null }[], nowMs: number): number {
   return attempts.reduce((n, a) => n + Math.max(0, (a.settled_at === null ? nowMs : Date.parse(a.settled_at)) - Date.parse(a.dispatched_at)), 0);
@@ -545,6 +547,7 @@ export class Coordinator {
       this.event(runId, 'run_started', {
         mode: cmd.mode, execution: cmd.execution, provider: cmd.mode === 'ask' ? cmd.provider : null, questionMessageId: q.id,
         ...(isLive ? { confirmedInputSha256: cmd.confirmedInputSha256 } : {}),
+        ...(liveCouncil ? { workingLimitMs: COUNCIL_PLAN.reduce((n, p) => n + this.live[p.speaker]!.deadlineMs, 0) } : {}),
         contextMessageIds: context.map((m) => m.id), attemptLimit: cmd.mode === 'ask' ? ASK_ATTEMPT_LIMIT : COUNCIL_ATTEMPT_LIMIT,
       });
     });
@@ -585,7 +588,7 @@ export class Coordinator {
       this.hold(runId, 'the text no longer matches what is stored');
       return no('approval_stale', 'the text no longer matches what is stored; nothing was sent. Resume to see the new text.');
     }
-    const deadlineMs = Math.min(run.turn_deadline_ms, Math.max(1, activeLimitMs(run) - activeUsedMs(store.attempts(this.db, runId), this.now().getTime())));
+    const deadlineMs = Math.min(run.turn_deadline_ms, this.live[a.speaker]!.deadlineMs, Math.max(1, activeLimitMs(this.db, run) - activeUsedMs(store.attempts(this.db, runId), this.now().getTime())));
     const attemptId = this.reserveAttempt(run, planned, input, deadlineMs, a);
     if (attemptId === null) return no('not_waiting', 'the discussion changed in the meantime; nothing was sent');
     clearTimeout(this.approvalTimer);
@@ -751,7 +754,7 @@ export class Coordinator {
       this.hold(run.id, problem.message);
       return 'waiting';
     };
-    if (activeUsedMs(store.attempts(this.db, run.id), this.now().getTime()) >= activeLimitMs(run)) {
+    if (activeUsedMs(store.attempts(this.db, run.id), this.now().getTime()) >= activeLimitMs(this.db, run)) {
       this.endIncomplete(run.id, 'the working time of this Council is used up');
       return 'waiting';
     }

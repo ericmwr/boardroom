@@ -154,6 +154,8 @@ export interface ApiAttemptEvidence {
   errorBytes: number;
   events: Record<string, number>;
   terminalEventSeen: boolean;
+  /** Absent for attempts from before 014B. */
+  answerText?: 'none' | 'started' | 'printed';
   errorSigns: string[];
   requestedTransport?: string | null;
   processesAtEnd: number | null;

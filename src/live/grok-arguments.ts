@@ -6,9 +6,10 @@
  * the status of every argument: docs/milestones/013A-live-grok-ask-record.md,
  * section 5.
  *
- * Tools are held back four times: only one harmless tool is allowed, every
- * other known one is removed by name, every kind of action is denied, and
- * nothing may be approved while nobody is asked. parseGrokLive refuses an
+ * Tools are held back four times: the list of allowed tools names only one
+ * harmless tool, every known one is removed by name, that one included (014B,
+ * as in the verified launch), every kind of action is denied, and nothing may
+ * be approved while nobody is asked. parseGrokLive refuses an
  * answer if any tool that could act was offered or used all the same.
  *
  * Boardroom's instructions are part of the question text (grok-prompt.ts, 013D):
@@ -33,6 +34,7 @@ export const GROK_TOOLS_OFF: readonly string[] = [
   'image_gen', 'image_edit', 'image_to_video', 'reference_to_video', 'GenerateImage', 'GenerateVideo',
   'scheduler_create', 'scheduler_delete', 'scheduler_list', 'CreateGoal', 'UpdateGoal', 'update_goal',
   'enter_plan_mode', 'exit_plan_mode', 'CreatePlan', 'SwitchMode', 'ask_user_question', 'AskQuestion', 'send_feedback', 'SendFeedback',
+  'todo_write', 'TodoWrite',
 ];
 
 /** Every kind of rule the program knows; a rule without a pattern matches everything of its kind. */

@@ -7,7 +7,7 @@ import { PROVIDERS, type ProviderId } from '../../src/app/providers/contract.ts'
 import { type ApprovalRow, store } from '../../src/app/store.ts';
 import type { CouncilAuthorization } from '../../src/live/council-policy.ts';
 import type { LiveHooks } from '../../src/live/gate.ts';
-import type { LivePolicy } from '../../src/live/policy.ts';
+import type { LivePolicies, LivePolicy } from '../../src/live/policy.ts';
 import { appOn, AUTHORIZED, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, liveWorld, type LiveWorld } from './support.ts';
 
 const YES = 'synthetic decision, test only';
@@ -22,7 +22,7 @@ export interface CouncilBench extends Bench { w: LiveWorld; faults: Faults }
 export const answer = (turn: number): string => `SYNTHETIC ANSWER OF TURN ${turn}`;
 
 /** The simulated launcher gets each turn's speaker and answer the moment the turn is dispatched. */
-export function councilOn(w: LiveWorld, o: { hooks?: Partial<LiveHooks>; policy?: Partial<LivePolicy>; dbFile?: string; channelId?: string; replies?: Record<number, string> } = {}): CouncilBench {
+export function councilOn(w: LiveWorld, o: { policies?: LivePolicies; hooks?: Partial<LiveHooks>; policy?: Partial<LivePolicy>; dbFile?: string; channelId?: string; replies?: Record<number, string> } = {}): CouncilBench {
   const { replies, ...rest } = o;
   const b = appOn(w, { ...rest, hooks: { ...ALLOWED, ...o.hooks } });
   const faults: Faults = {};

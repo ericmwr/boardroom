@@ -18,7 +18,7 @@ import { store } from '../../src/app/store.ts';
 import { NATIVE_ATTEMPT_FS } from '../../src/attempts/root.ts';
 import type { LiveGateInputs, LiveHooks } from '../../src/live/gate.ts';
 import type { LiveProvider } from '../../src/live/home-config.ts';
-import { type LiveAuthorization, type LivePolicy, tightenedPolicy } from '../../src/live/policy.ts';
+import { type LiveAuthorization, type LivePolicies, livePolicies, type LivePolicy } from '../../src/live/policy.ts';
 import type { ReviewedParts } from '../../src/live/program-parts.ts';
 import { createLiveService, type LiveService, recordedLaunches } from '../../src/live/service.ts';
 import { createEnvView } from '../../src/readiness/env-access.ts';
@@ -73,7 +73,7 @@ export interface LiveWorld {
   /** What the simulated provider does next, and which one the simulated launcher runs (askLive sets it). */
   plan: { provider?: LiveProvider; scenario: string; reply?: string; delayMs?: number; over?: Record<string, unknown>; without?: string[]; lines?: unknown[] };
   attemptLocks: FakeLockRegistry;
-  inputs: Omit<LiveGateInputs, 'recordedLaunches' | 'policy'>;
+  inputs: Omit<LiveGateInputs, 'recordedLaunches' | 'policies'>;
   hooks: LiveHooks;
   /** Every start of a simulated provider, in order. */
   launches: () => Launch[];
@@ -182,8 +182,10 @@ export function unpackParts(home: string): ReviewedParts {
 }
 
 /** The live service as the application builds it, with the simulated parts supplied. */
-export function service(w: LiveWorld, db: Db, o: { hooks?: Partial<LiveHooks>; policy?: Partial<LivePolicy>; now?: () => Date } = {}): LiveService {
-  return createLiveService({ ...w.inputs, policy: { ...tightenedPolicy(null), ...o.policy }, recordedLaunches: (provider) => recordedLaunches(db, provider), ...(o.now !== undefined ? { now: o.now } : {}) }, { ...w.hooks, ...o.hooks });
+export function service(w: LiveWorld, db: Db, o: { policies?: LivePolicies; hooks?: Partial<LiveHooks>; policy?: Partial<LivePolicy>; now?: () => Date } = {}): LiveService {
+  const own = o.policies ?? livePolicies();
+  const policies = { claude: { ...own.claude, ...o.policy }, codex: { ...own.codex, ...o.policy }, grok: { ...own.grok, ...o.policy } };
+  return createLiveService({ ...w.inputs, policies, recordedLaunches: (provider) => recordedLaunches(db, provider), ...(o.now !== undefined ? { now: o.now } : {}) }, { ...w.hooks, ...o.hooks });
 }
 
 export interface Bench {
