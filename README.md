@@ -2,8 +2,8 @@
 A multi-provider AI collaboration platform enabling structured conversations, independent analysis, debate and coordinated problem-solving between AI agents under human supervision.
 
 > **Status: early development.** A local browser application runs with
-> **simulated** providers. One live question at a time to Claude Code or Codex
-> works on the owner's PC, for at most three launches each; Grok is approved for three and not used yet.
+> **simulated** providers. Live questions to Claude Code, Codex and Grok Build and a live
+> Council work on the owner's PC, within a fixed number of launches approved by the owner.
 > There is no installer yet. See
 > [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
@@ -58,13 +58,13 @@ first release (M5, post-MVP).
 |---|---|
 | Phase | M1 and M3 merged; live questions and the live Council in use (M2) |
 | Current state | See [PROJECT_STATUS.md](PROJECT_STATUS.md), the authoritative status |
-| Master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline until Eric merges [Boardroom-v0.4.md](Boardroom-v0.4.md) (projects, investigation, memory; pending); [Boardroom-v0.2.md](Boardroom-v0.2.md) kept as history |
+| Master specification | [Boardroom-v0.4.md](Boardroom-v0.4.md), approved baseline; [0.3](Boardroom-v0.3.md) and [0.2](Boardroom-v0.2.md) kept as history |
 | Application | Local browser application; simulated providers by default, live ones only with `--work-root` and Eric's approval |
-| Projects and memory | Specified only, not built |
+| Projects | Local snapshots of a folder: built in 016C, in review, not yet checked on Windows. Investigation, GitHub and memory: specified only |
 
 ## Architecture
 
-From the master specification. All of these exist; the parts for projects and memory are only specified.
+From the master specification. All of these exist. Of the project functions only local snapshots exist (016C, in review).
 
 | Component | Responsibility |
 |---|---|
@@ -85,8 +85,8 @@ time.
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | Single authoritative project status |
 | [ROADMAP.md](ROADMAP.md) | Milestones M0A–M5 with objectives and acceptance criteria |
 | [CHANGELOG.md](CHANGELOG.md) | Record of repository changes |
-| [Boardroom-v0.3.md](Boardroom-v0.3.md) | Master specification, revision 0.3 (approved baseline) |
-| [Boardroom-v0.4.md](Boardroom-v0.4.md) | Master specification, revision 0.4 (pending baseline review) |
+| [Boardroom-v0.3.md](Boardroom-v0.3.md) | Master specification, revision 0.3 (historical, unchanged) |
+| [Boardroom-v0.4.md](Boardroom-v0.4.md) | Master specification, revision 0.4 (approved baseline) |
 | [docs/architecture/](docs/architecture/project-investigation.md) | Project investigation, authority and security (design) |
 | [docs/milestones/](docs/milestones/M0-plan.md) | Milestone plans (M0 plan, M0A Windows verification guide) |
 | [docs/reviews/M0/](docs/reviews/M0/README.md) | M0 review outcomes and evidence |
@@ -116,8 +116,10 @@ npm run verify:windows  # all of the above in one run, with a consolidated sanit
   review, Eric's approval, implementation, testing, review,
   corrections and acceptance.
 - **GitHub.** This repository is the source of truth. Claude works on
-  assignment branches and opens pull requests; Eric reviews and
-  merges. See [ADR-001](docs/decisions/ADR-001-github-workflow-and-merge-authority.md).
+  assignment branches and opens pull requests; the Architect
+  reviews them, and Claude merges the reviewed revision only after Eric's
+  confirmation. See [ADR-001](docs/decisions/ADR-001-github-workflow-and-merge-authority.md)
+  and [ADR-019](docs/decisions/ADR-019-merge-on-confirmation.md).
 - **Environments.** Development and platform-independent tests happen
   in Claude cloud projects. Checks of installed provider clients,
   subscriptions, Windows processes and isolation run on Eric's Windows

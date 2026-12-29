@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-18
 - **Source:** Decision 001, Assignment 000.3
+- **Amended by:** [ADR-019](ADR-019-merge-on-confirmation.md) (2026-12-29): Claude may carry out a merge after Eric's confirmation of the reviewed revision.
+  The text below is unchanged
 
 ## Context
 

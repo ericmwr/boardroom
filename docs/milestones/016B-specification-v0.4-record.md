@@ -82,6 +82,8 @@ reach a company through later context; storage for each project; gate of 11 poin
 
 ## 6. Open decisions and uncertainties
 
+**Later (016C, 2026-12-29):** Eric merged specification 0.4 and decided D-2, D-3, D-4 and D-6 as recommended. The table is the state of 016B.
+
 ### Decisions
 
 | # | Question | Who | When | Recommendation |

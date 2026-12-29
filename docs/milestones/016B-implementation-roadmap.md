@@ -1,6 +1,6 @@
 # 016B: Implementation roadmap for projects and memory
 
-**Plan only.** For [specification 0.4](../../Boardroom-v0.4.md). Each phase is its own assignment and needs its own approval, review and merge. Evidence points G-1 to G-11:
+**Plan.** Order accepted by Eric (D-4, 2026-12-29); 016C is built and in review ([record](016C-local-snapshots-record.md)), nothing later. For [specification 0.4](../../Boardroom-v0.4.md). Each phase is its own assignment and needs its own approval, review and merge. Evidence points G-1 to G-11:
 [authority and security, section 7](../architecture/project-authority-and-security.md#7-evidence-before-private-projects). Requirement by requirement:
 [acceptance matrix](016B-requirements-and-acceptance-matrix.md).
 

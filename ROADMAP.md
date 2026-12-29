@@ -1,7 +1,7 @@
 # Boardroom — Roadmap
 
-Status: Approved baseline, with [Boardroom-v0.3.md](Boardroom-v0.3.md)
-(PR #1 merged 2026-12-18)
+Status: Approved baseline, with [Boardroom-v0.4.md](Boardroom-v0.4.md)
+(PR #53 merged 2026-12-29; before that version 0.3, PR #1)
 
 Milestones follow the lifecycle in [CLAUDE.md](CLAUDE.md). No
 milestone advances without Eric's approval. Detailed milestone plans
@@ -13,7 +13,7 @@ are kept in `docs/milestones/`.
 | M0B | **Echo and cancel launches not authorized.** Offline preparation: S1 (`075abe3`), S2 read-only work-root validation (`5bf58d0`) and **S3 work-root creation on fixtures accepted**, S3 by Eric on 2026-12-24 after native run 008G ([record](docs/reviews/M0B-prep/008G-native-run-evidence-record.md)). **S4, the real work root:** S4-1 to S4-4 approved, created on the PC in 009C and **accepted by the Architect** ([record](docs/reviews/M0B-prep/009C-work-root-creation-evidence-record.md)). **Provider homes:** initialization merged with 010A (`b4bcb88`) ([record](docs/milestones/010A-provider-home-initialization-record.md)). ADR-005, ADR-007 and ADR-008 Accepted. History by assignment: [PROJECT_STATUS.md](PROJECT_STATUS.md) |
 | M1 | **Accepted and merged** (006A, 006A.1; PR #27, `2e30fe7`; [record](docs/milestones/006A-M1-implementation-record.md)). Simulated adapters only |
 | M2 | Claude Code Ask: merged (011A, 011B) and **first live Ask successful on the PC** ([evidence](docs/reviews/M0B-prep/012A-first-live-claude-ask-evidence-record.md)). Codex Ask: merged (012A), enabled in 012B ([record](docs/milestones/012B-enable-live-codex-ask.md)) and **first live Ask successful** ([evidence](docs/reviews/M0B-prep/013A-first-live-codex-ask-evidence-record.md)). Grok Ask: merged (013A, 013A.1, 013A.2); enabled in 013B for three launches ([record](docs/milestones/013B-enable-live-grok-ask.md)); first live question timed out, investigated in 013C ([record](docs/milestones/013C-grok-first-launch-record.md)), connection and instructions corrected in 013D ([record](docs/milestones/013D-grok-transport-and-instructions.md)). Live Council: built in 014A with simulated programs, enabled in 014C with Eric's six decisions, **first one successful** ([evidence](docs/reviews/M0B-prep/015A-first-live-council-evidence-record.md)); one approval for a whole Council built in 015A and enabled in 015A.1 with Eric's decision, not yet used with real providers ([record](docs/milestones/015A-single-approval-council-record.md)); parallel first answers assessed only ([015B](docs/milestones/015B-parallel-answers-assessment.md)) ([record](docs/milestones/014A-live-council-record.md), [014C](docs/milestones/014C-enable-live-council-record.md)). First Grok answer in a diagnostic, then through the browser; 300 s for Grok and 13 launches per provider since 014B ([record](docs/milestones/014B-grok-closeout-and-council-preparation-record.md)) |
-| M3 | **Implemented and merged** (007A, 007A.1; PR #28, `2b831a8`; [record](docs/milestones/007A-M3-browser-application-record.md)). Project Context (007B) and GitHub context stay planned; architecture from 016A accepted as direction; requirements in [Boardroom-v0.4.md](Boardroom-v0.4.md) (016B, pending baseline review); nothing built. See "Projects and memory" below |
+| M3 | **Implemented and merged** (007A, 007A.1; PR #28, `2b831a8`; [record](docs/milestones/007A-M3-browser-application-record.md)). Project Context (007B) is replaced by projects: local snapshots built in 016C, awaiting review; GitHub, investigation and memory specified only ([Boardroom-v0.4.md](Boardroom-v0.4.md)). See "Projects and memory" below |
 | M4, M5 | Not started |
 
 "Cloud" and "Windows" refer to the environments defined in
@@ -187,12 +187,12 @@ Review 040 and merged (PR #28, `2b831a8`). See
 
 ## Projects and memory (extends M2 and M3)
 
-**Status: planned, pending the acceptance of specification 0.4 (016B).** Nothing is built or authorized. Full plan with tests, dependencies,
-migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
+**Status:** specification 0.4 is the baseline, and Eric accepted this order (D-4, 2026-12-29): his own memory entries come after 016D, suggestions by an AI after 016F. **016C is built and awaits
+review; its Windows check X0 has not run.** Nothing after 016C is built or authorized. Full plan with tests, dependencies, migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
 
 | Order | Phase | Result | Real launches for tests |
 |---|---|---|---|
-| 1 | 016C | Local snapshots, offline, proved on Windows | 0 |
+| 1 | 016C | Local snapshots, offline ([record](docs/milestones/016C-local-snapshots-record.md)); proof on Windows open (X0) | 0 |
 | 2 | 016D-1, 016D-2 | Claude: connection test, then the first useful version | 1 or 2, then 3 |
 | 3 | Memory 1 | Eric's own approved entries | 0 |
 | 4 | 016E | Codex | 2 |
