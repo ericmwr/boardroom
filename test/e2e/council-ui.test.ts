@@ -15,7 +15,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { COUNCIL_EXAMPLE, councilExampleReply } from '../../src/app/providers/council-example.ts';
 import { store } from '../../src/app/store.ts';
-import { ALLOWED, EXACT, type Faults } from '../live/council-support.ts';
+import { ALLOWED, EXACT, type Faults, UNDECIDED } from '../live/council-support.ts';
 import { AUTHORIZED, type LiveWorld, liveWorld, service, SKIP } from '../live/support.ts';
 import { type App, REPO, startApp } from '../web/helpers.ts';
 
@@ -100,8 +100,8 @@ async function begin(page: any): Promise<void> {
 }
 const noSidewaysScroll = async (page: any): Promise<void> => assert.equal(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
 
-test('E2E-C1 as delivered the live Council is switched off and says exactly what is missing; a live Ask still works', { skip }, async () => {
-  await stage('off', { hooks: { ...ALLOWED, councilAuthorization: undefined } }, async ({ page, w }) => {
+test('E2E-C1 without Eric\'s decisions the live Council is switched off and says exactly what is missing; as delivered it needs only the checks', { skip }, async () => {
+  await stage('off', { hooks: { ...ALLOWED, councilAuthorization: UNDECIDED } }, async ({ page, w }) => {
     await page.getByRole('button', { name: 'Check all three' }).click();
     await page.getByRole('radio', { name: 'Live', exact: true, disabled: false }).waitFor();
     const panel = page.locator('.council-section');
@@ -117,6 +117,16 @@ test('E2E-C1 as delivered the live Council is switched off and says exactly what
     assert.equal(w.launches().length, 0);
     await page.getByRole('radio', { name: 'Simulated', exact: true }).click();
     assert.equal(await council.isDisabled(), false, 'the simulated Council stays available');
+  });
+  const { councilAuthorization: _, ...delivered } = ALLOWED;
+  await stage('delivered', { hooks: delivered }, async ({ page, w }) => {
+    const panel = page.locator('.council-section');
+    assert.match(await panel.innerText(), /Not ready/);
+    assert.match(await panel.innerText(), /6 of 6 decisions recorded/);
+    await checkAll(page);
+    await page.getByRole('radio', { name: 'Live', exact: true }).click();
+    assert.equal(await page.getByRole('radio', { name: 'Council', exact: true }).isDisabled(), false);
+    assert.equal(w.launches().length, 0);
   });
 });
 

@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 014C: live Council enabled (from `9bf51fb`)
+
+- Eric's six decisions are recorded in `src/live/council-policy.ts`; ADR-012 is Accepted. No other production code, budget, time limit, model,
+  native program, dependency or database change. Every turn still needs Eric's own approval of its exact text.
+- LC-01 and LC-27 check the recorded decisions and that a missing decision, check or launch still refuses a Council. LC-23, LV-30, LV-92 and
+  E2E-C1 now name their missing decisions themselves instead of relying on the delivered state; E2E-L2 to E2E-L15 choose Ask themselves.
+- Evidence of the first Grok answer through the browser; Windows procedure for the first live Council. Zero provider calls.
+
 ### Assignment 014B: Grok closeout and Council preparation (from `ea5fae0`)
 
 - Grok may run for 300 s; Claude and Codex keep 120 s. `livePolicies()` replaces the shared limit; `--live-timeout-ms` only shortens.

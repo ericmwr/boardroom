@@ -1,5 +1,7 @@
 # One Grok question in the browser on Eric's PC (014B)
 
+**Done by Eric on 2026-12-29, successful ([evidence](../reviews/M0B-prep/014C-grok-browser-evidence-record.md)).** Kept as history; do not repeat it.
+
 Replaces the [013D procedure](013D-second-live-grok-procedure.md). Eric runs it after the merge. It asks **one** question through the normal browser path.
 
 Not repeated: folders of the providers, unpacking, sign-ins, work root, native Windows tests. Do not start or update Grok before.

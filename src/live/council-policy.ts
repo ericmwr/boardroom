@@ -27,9 +27,17 @@ export const COUNCIL_DECISIONS: Readonly<Record<CouncilDecision, { label: string
   shareWithCodex: { label: 'Answers to OpenAI (Codex)', question: 'Turn 6 gives all answers of Claude and Grok to Codex.' },
 };
 
-/** Nothing is decided. Assignment 014A builds the live Council; it does not authorize it. */
+/**
+ * Approved by Eric in Assignment 014C (2026-12-29). Accepting a risk is not a permission by a provider: if a provider's
+ * terms or a message from it say otherwise, the value goes back to null (ADR-012). Every turn still needs Eric's own approval.
+ */
 export const COUNCIL_AUTHORIZATION: CouncilAuthorization = Object.freeze({
-  execution: null, integration: null, terms: null, shareWithGrok: null, shareWithClaude: null, shareWithCodex: null,
+  execution: 'Eric, Assignment 014C, 2026-12-29: live Councils may be enabled, retaining explicit individual approval of every turn.',
+  integration: 'Eric, Assignment 014C, 2026-12-29: the combined live integration is accepted following successful Windows verification.',
+  terms: 'Eric, Assignment 014C, 2026-12-29: accepts the unresolved cross-provider terms and account risk for private use.',
+  shareWithGrok: 'Eric, Assignment 014C, 2026-12-29: xAI may receive Codex and Claude answers.',
+  shareWithClaude: "Eric, Assignment 014C, 2026-12-29: Anthropic may receive Grok's critique, including quoted material from Codex.",
+  shareWithCodex: 'Eric, Assignment 014C, 2026-12-29: OpenAI may receive all preceding Claude and Grok answers.',
 });
 
 export interface CouncilDecisionState { id: CouncilDecision; label: string; question: string; recorded: boolean }

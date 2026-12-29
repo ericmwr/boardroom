@@ -22,15 +22,30 @@ import { COUNCIL_AUTHORIZATION, type CouncilDecision } from '../../src/live/coun
 import { livePolicies } from '../../src/live/policy.ts';
 import { recordedLaunches } from '../../src/live/service.ts';
 import { tempDir } from '../readiness/helpers.ts';
-import { agentTexts, ALLOWED, answer, approval, approveThrough, checkAll, code, councilBench, councilOn, DECIDED, EXACT, open, reason, requestId, start, startCouncil, status, used } from './council-support.ts';
+import { agentTexts, ALLOWED, answer, approval, approveThrough, checkAll, code, councilBench, councilOn, DECIDED, EXACT, open, reason, requestId, start, startCouncil, status, UNDECIDED, used } from './council-support.ts';
 import { askLive, AUTHORIZED, CODEX_AUTHORIZED, liveWorld, outcome, SKIP, startLive } from './support.ts';
 
 const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
 
-test('LC-01 as delivered, no decision is recorded: a live Council is refused at the preview, at the start, by the database\'s rules for turns and by the adapter', { skip: SKIP }, async () => {
-  assert.deepEqual(Object.values(COUNCIL_AUTHORIZATION), [null, null, null, null, null, null]);
+test('LC-01 as delivered, exactly Eric\'s six decisions of 014C are recorded and starting still sends nothing; without them a live Council is refused at the preview, at the start and by the adapter', { skip: SKIP }, async () => {
+  assert.deepEqual(COUNCIL_AUTHORIZATION, {
+    execution: 'Eric, Assignment 014C, 2026-12-29: live Councils may be enabled, retaining explicit individual approval of every turn.',
+    integration: 'Eric, Assignment 014C, 2026-12-29: the combined live integration is accepted following successful Windows verification.',
+    terms: 'Eric, Assignment 014C, 2026-12-29: accepts the unresolved cross-provider terms and account risk for private use.',
+    shareWithGrok: 'Eric, Assignment 014C, 2026-12-29: xAI may receive Codex and Claude answers.',
+    shareWithClaude: "Eric, Assignment 014C, 2026-12-29: Anthropic may receive Grok's critique, including quoted material from Codex.",
+    shareWithCodex: 'Eric, Assignment 014C, 2026-12-29: OpenAI may receive all preceding Claude and Grok answers.',
+  });
   assert.ok(Object.isFrozen(COUNCIL_AUTHORIZATION));
-  const b = await councilBench('off', { hooks: { councilAuthorization: COUNCIL_AUTHORIZATION } });
+  const on = await councilBench('delivered', { hooks: { councilAuthorization: COUNCIL_AUTHORIZATION } });
+  const run = await startCouncil(on);
+  assert.equal(open(on, run).turn, 1);
+  assert.equal(on.w.launches().length, 0, 'the recorded decisions approve no turn');
+  assert.ok(on.coord.execute({ kind: 'stop-run', actor: 'human', runId: run }).ok);
+  assert.equal(on.w.launches().length, 0);
+  await on.close();
+
+  const b = await councilBench('off', { hooks: { councilAuthorization: UNDECIDED } });
   await checkAll(b);
   for (const p of PROVIDERS) assert.equal(b.live[p].view().ready, true, 'the providers themselves are ready');
   const p = b.coord.previewStart(start(b, 'q'));

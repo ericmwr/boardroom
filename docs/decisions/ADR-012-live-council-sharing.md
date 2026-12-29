@@ -1,7 +1,7 @@
 # ADR-012: Giving answers of one provider to another in a live Council
 
-- **Status:** **Proposed** (Assignment 014A). Nothing below is approved. Until Eric decides, a live Council cannot start
-- **Date:** 2026-12-28
+- **Status:** **Accepted** by Eric on 2026-12-29 (Assignment 014C, all six decisions). Proposed in Assignment 014A
+- **Date:** 2026-12-28; accepted 2026-12-29
 - **Related:** [ADR-009](ADR-009-live-provider-gate.md), [ADR-010](ADR-010-codex-subscription-use.md),
   [ADR-011](ADR-011-grok-subscription-use.md), [014A record](../milestones/014A-live-council-record.md)
 
@@ -43,7 +43,7 @@ Depending on the owner's settings, OpenAI and xAI may use them to improve models
 
 ## The six decisions
 
-Each is a value in `src/live/council-policy.ts`: a sentence that names Eric's decision, or `null`. Today all are `null`. While
+Each is a value in `src/live/council-policy.ts`: a sentence that names Eric's decision, or `null`. All six are recorded since 014C. While
 one is missing, the browser, the start command, every turn and the adapter refuse. There is no option, variable or button.
 
 | Value | Decision for Eric | Recommendation |
@@ -57,7 +57,20 @@ one is missing, the browser, the start command, every turn and the adapter refus
 
 The launch budget is decided separately ([record, section 5](../milestones/014A-live-council-record.md)).
 
-## State after Assignment 014B (2026-12-29)
+## The decisions (Eric, Assignment 014C, 2026-12-29)
+
+| Value | Decision |
+|---|---|
+| `terms` | Eric accepts the unresolved cross-provider terms and account risk for private use |
+| `shareWithGrok` | xAI may receive Codex and Claude answers |
+| `shareWithClaude` | Anthropic may receive Grok's critique, including quoted material from Codex |
+| `shareWithCodex` | OpenAI may receive all preceding Claude and Grok answers |
+| `integration` | The combined live integration is accepted following successful Windows verification ([evidence](../reviews/M0B-prep/014C-grok-browser-evidence-record.md)) |
+| `execution` | Live Councils may be enabled, retaining explicit individual approval of every turn |
+
+**This is the owner's acceptance of a risk, not a permission by a provider.** The ambiguities above stay open, and the provider pages were not read again in 014C.
+
+## State after Assignment 014B (2026-12-29, historical)
 
 - Still **Proposed**. All six values are `null`; nothing about terms or sharing has been accepted.
 - Decided separately: the Architect accepts the approval of every single turn, and Eric authorized 13 launches over all time for each provider.
@@ -69,4 +82,4 @@ The launch budget is decided separately ([record, section 5](../milestones/014A-
 ## Consequences
 
 - A Council always needs six approvals by the owner. There is no approval for future turns.
-- If a provider's terms or a message from it say otherwise, set the value back to `null`.
+- If a provider's terms or a message from it say otherwise, set the value back to `null`. No further Council is started until then.

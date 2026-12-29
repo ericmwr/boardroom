@@ -1,6 +1,6 @@
 /**
  * Helpers for the live Council tests (Assignment 014A). Simulated programs only.
- * Eric's decisions are synthetic here; the repository's own values stay null (LC-01).
+ * Eric's decisions are synthetic here; the repository's own values are checked in LC-01, LC-23 and LC-27.
  */
 import assert from 'node:assert/strict';
 import { PROVIDERS, type ProviderId } from '../../src/app/providers/contract.ts';
@@ -12,6 +12,8 @@ import { appOn, AUTHORIZED, type Bench, CODEX_AUTHORIZED, GROK_AUTHORIZED, liveW
 
 const YES = 'synthetic decision, test only';
 export const DECIDED: CouncilAuthorization = { execution: YES, integration: YES, terms: YES, shareWithGrok: YES, shareWithClaude: YES, shareWithCodex: YES };
+/** The state before Assignment 014C: nothing decided, the live Council is switched off. */
+export const UNDECIDED: CouncilAuthorization = { execution: null, integration: null, terms: null, shareWithGrok: null, shareWithClaude: null, shareWithCodex: null };
 export const ALLOWED: Partial<LiveHooks> = { codexAuthorization: CODEX_AUTHORIZED, grokAuthorization: GROK_AUTHORIZED, councilAuthorization: DECIDED };
 /** Exactly one Council. */
 export const EXACT: Partial<LiveHooks> = { ...ALLOWED, authorization: { ...AUTHORIZED, callBudget: 2 }, codexAuthorization: { ...CODEX_AUTHORIZED, callBudget: 2 }, grokAuthorization: { ...GROK_AUTHORIZED, callBudget: 2 } };

@@ -6,11 +6,12 @@ import { newSimulationControl, simulatedAdapters } from '../../src/app/providers
 import { store } from '../../src/app/store.ts';
 import type { ApiAppState, ApiChannelView } from '../../src/server/api-types.ts';
 import { channel, cmd, get, post, raw, rid, startApp, stream } from '../web/helpers.ts';
+import { UNDECIDED } from './council-support.ts';
 import { appOn, askLive, liveWorld, service, SKIP, startLive } from './support.ts';
 
 test('LV-30 live is one Ask to one provider, never an unapproved Council, an unknown provider or shared history', { skip: SKIP }, async () => {
   const w = await liveWorld('shape');
-  const b = appOn(w);
+  const b = appOn(w, { hooks: { councilAuthorization: UNDECIDED } });
   await b.live.claude.check();
   const code = (r: ReturnType<typeof startLive>): string | undefined => (r.ok ? 'ok' : r.code);
   const council = b.coord.execute({ kind: 'start-run', actor: 'human', requestId: rid(), channelId: b.channelId, mode: 'council', question: 'q', contextMessageIds: [], execution: 'live', confirmedInputSha256: '0'.repeat(64) });
