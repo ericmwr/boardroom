@@ -768,6 +768,10 @@ and after the readiness check: a new fact that a turn depends on goes into that 
 good and leads to single approvals, never the other way; Manual never becomes Automatic. No answer may influence the plan, the recipients or the approval.
 Migration 7 is released once merged: never edit it. Parallel turns are not built ([015B assessment](docs/milestones/015B-parallel-answers-assessment.md)).
 
+Project investigation (016A) is **proposed only** ([assessment](docs/milestones/016A-autonomous-project-context.md), ADR-014 to ADR-017): build
+nothing from it, connect no project and add no tool server or GitHub access without an assignment that authorizes it. Until then the rules above
+(no tools, empty folder, exact text approved) apply unchanged.
+
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted
 only through the launch link) on every API call and, on every command,

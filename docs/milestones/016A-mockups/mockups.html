@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>016A concept mockups</title><style>
+:root{--bg:#141210;--side:#191714;--raise:#201d19;--input:#1c1a17;--line:#2f2a24;--text:#f2ede4;--t2:#cfc7ba;--muted:#968d80;--gold:#e3be6c;--codex:#7fd9b2;--claude:#e07b4c;--grok:#8fc4f2;--danger:#e5736a;--warn:#e7b25a;--ok:#8fcf9c}
+*{box-sizing:border-box}body{margin:0;background:#0c0b0a;color:var(--text);font:15px/1.5 'Segoe UI',Inter,system-ui,Arial,sans-serif}
+.screen{width:1360px;background:var(--bg);display:grid;grid-template-columns:230px 1fr 350px;margin:0 0 40px;border:1px solid var(--line)}
+.side{background:var(--side);border-right:1px solid var(--line);padding:18px 14px}.brand{font-size:21px;font-weight:650;margin-bottom:20px}.brand:before{content:'';display:inline-block;width:12px;height:12px;border:3px solid var(--gold);border-radius:50%;margin-right:10px}
+.nh{color:var(--muted);font-size:13px;margin:16px 6px 6px}.ni{padding:7px 10px;border-radius:8px;color:var(--t2)}.ni.on{background:#2b2620;color:var(--text);font-weight:600}.ni small{display:block;color:var(--gold);font-weight:400;font-size:13px}
+main{padding:20px 28px 26px}.right{border-left:1px solid var(--line);background:var(--side);padding:20px 18px}
+h1{font-size:21px;margin:0}h2{font-size:16px;margin:20px 0 8px}.right h2:first-child{margin-top:0}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.tag{border:1px dashed var(--muted);color:var(--muted);border-radius:6px;padding:2px 9px;font-size:13px;white-space:nowrap}
+.card{background:var(--raise);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}.card.sel{border-color:var(--gold)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}.m{color:var(--muted)}.s{font-size:13.5px}p{margin:6px 0}
+.in{background:var(--input);border:1px solid #453d33;border-radius:8px;padding:9px 12px;margin:5px 0 12px}
+.b{display:inline-block;border:1px solid #4a4339;border-radius:9px;padding:8px 16px;font-weight:600;margin-right:8px}.b.p{background:var(--gold);color:#1b160d;border-color:var(--gold)}.b.d{color:var(--danger);border-color:#6b3a35}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:500;font-size:13.5px}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.w{color:var(--warn)}.ok{color:var(--ok)}.bad{color:var(--danger)}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px}.codex{background:var(--codex)}.claude{background:var(--claude)}.grok{background:var(--grok)}
+.ck{display:inline-block;width:17px;height:17px;border:1px solid #6b6153;border-radius:4px;margin-right:9px;vertical-align:-3px;text-align:center;line-height:15px;font-size:13px}.ck.on{background:var(--gold);border-color:var(--gold);color:#1b160d;font-weight:700}
+code,pre{font-family:Consolas,Menlo,monospace;font-size:13.5px}pre{background:#0f0d0b;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;overflow:hidden}.ref{color:var(--gold);border-bottom:1px dotted var(--gold);font-size:13.5px}
+p.ref,td.ref{border-bottom-style:solid;border-bottom-width:0}td.ref{border-bottom:1px solid var(--line)}.bar{height:8px;background:#2f2a24;border-radius:5px;overflow:hidden;margin:6px 0 4px}.bar i{display:block;height:100%;background:var(--gold)}.lbl{border:1px solid #4a4339;border-radius:5px;padding:1px 7px;font-size:13px;color:var(--t2);white-space:nowrap}
+.note{border-left:3px solid var(--warn);padding:6px 12px;background:#231d14;margin:12px 0}
+</style><section class="screen" id="s1"><div class="side"><div class="brand">Boardroom</div><div class="nh">Channels</div>
+<div class="ni on"># bakery-planner<small>no project yet</small></div><div class="ni"># general</div><div class="nh">Projects</div><div class="ni">Bakery planner</div><div class="ni">+ Connect a project</div></div>
+<main><div class="top"><h1>Connect a project</h1><span class="tag">Concept 1 of 6, invented project</span></div>
+<div class="two"><div class="card sel"><b>Folder on this PC</b><p class="m s">Boardroom copies the files as they are now, uncommitted changes included.</p></div>
+<div class="card"><b>GitHub repository</b><p class="m s">Boardroom gets one exact commit. Needs access for private repositories.</p></div></div>
+<h2>Name</h2><div class="in">Bakery planner</div>
+<h2>Folder</h2><div class="in">D:\Projects\bakery-planner <span style="float:right" class="ref">Choose folder</span></div>
+<p class="ok s">Usable: normal folder on a local drive, no links in its path.</p>
+<div class="note">Changes that are not committed will be part of the copy. <br><span class="m s">For the committed state only, connect the GitHub repository instead.</span></div>
+<h2>More sources in this project</h2><div class="card s"><b>bakery-planner-api</b> <span class="m">GitHub, fictional/bakery-planner-api, branch main</span><span class="lbl" style="float:right">Added</span></div>
+<p style="margin-top:18px"><span class="b p">Check what would be copied</span><span class="b">Cancel</span></p></main><div class="right">
+<h2>What happens now</h2><p>Boardroom only <b>looks</b> at the folder and shows you a list. Nothing is copied yet.</p>
+<h2>What never happens</h2><p>Your files are not changed, no project program is started, and nothing is sent to an AI company in this step.</p>
+<h2>Good to know</h2><p class="m">Connecting a project does not permit sharing it. You decide that separately, for each company.</p></div></section>
+<section class="screen" id="s2"><div class="side"><div class="brand">Boardroom</div><div class="nh">Channels</div>
+<div class="ni on"># bakery-planner<small>not copied yet</small></div><div class="ni"># general</div><div class="nh">Projects</div><div class="ni">Bakery planner</div><div class="ni">+ Connect a project</div></div>
+<main><div class="top"><h1>Review the scope</h1><span class="tag">Concept 2 of 6, invented project</span></div>
+<table><tr><th>Source</th><th class="n">Files</th><th class="n">Text</th><th class="n">Left out</th></tr>
+<tr><td>bakery-planner <span class="m">folder</span></td><td class="n">412</td><td class="n">3.1 MB</td><td class="n">9,846</td></tr>
+<tr><td>bakery-planner-api <span class="m">commit 3f2a91c</span></td><td class="n">187</td><td class="n">1.4 MB</td><td class="n">23</td></tr></table>
+<h2>Left out</h2><table>
+<tr><td>Installed packages and build output</td><td class="n">9,790</td><td class="ref">Show</td></tr>
+<tr><td>Pictures, archives, other non-text files</td><td class="n">71</td><td class="ref">Show</td></tr>
+<tr><td>Keys, certificates, <code>.env</code> files <span class="m">(always left out)</span></td><td class="n">3</td><td class="ref">Show</td></tr>
+<tr><td>Links and files stored only online</td><td class="n">5</td><td class="ref">Show</td></tr></table>
+<div class="note"><b>2 lines look like a password or key</b><br><code>src/config/mail.ts</code> line 14, <code>scripts/seed.ts</code> line 3. They will be replaced by "line withheld".<br><span class="m s">Boardroom cannot find every secret. Leave a file out if you are unsure.</span></div>
+<h2>Your own exclusions</h2><div class="in">notes/private/**</div>
+<p><span class="b p">Create snapshot</span><span class="b">Change scope</span></p></main><div class="right">
+<h2>May be shared with</h2>
+<p><span class="ck on">✓</span><span class="dot claude"></span>Anthropic (Claude)</p><p><span class="ck"></span><span class="dot codex"></span>OpenAI (Codex)</p><p><span class="ck"></span><span class="dot grok"></span>xAI (Grok)</p>
+<p class="m s">A provider asks for the parts it needs. Those parts leave this PC and cannot be called back. Allow this only for material you have the right to share.</p>
+<h2>Council</h2><p class="m s">Needs all three, because answers quote the project.</p>
+<h2>Size</h2><p>4.5 MB of text, about 1.1 million tokens. <span class="m">Only a small part is read for each question.</span></p></div></section>
+<section class="screen" id="s3"><div class="side"><div class="brand">Boardroom</div><div class="nh">Channels</div>
+<div class="ni on"># bakery-planner<small>Bakery planner, S-12</small></div><div class="ni"># general</div><div class="nh">Projects</div><div class="ni">Bakery planner</div><div class="ni">+ Connect a project</div></div>
+<main><div class="top"><h1>Approve the investigation</h1><span class="tag">Concept 3 of 6, invented project</span></div>
+<div class="card"><span class="m s">Your question</span><p style="font-size:17px">How does the pricing engine combine the quantity discount and the regular-customer discount?</p></div>
+<table><tr><td class="m">Asked</td><td><span class="dot claude"></span>Claude, single question, one launch <span class="m">(8 left afterwards)</span></td></tr>
+<tr><td class="m">Project</td><td>Bakery planner, snapshot <b>S-12</b>, today 09:41, 599 files</td></tr>
+<tr><td class="m">Can do</td><td>List, search and read this snapshot</td></tr>
+<tr><td class="m">Cannot do</td><td>Change files, run anything, use the internet, see other channels</td></tr>
+<tr><td class="m">Limits</td><td>40 steps, 400 KB of project text, 10 minutes</td></tr>
+<tr><td class="m">Sent to</td><td>Anthropic: your question and every part Claude reads</td></tr></table>
+<div class="note">You do not see in advance which parts Claude will read. You see each one as it happens, and you can stop.</div>
+<p><span class="b p">Approve and start</span><span class="b">Show the full approval text</span><span class="b">Cancel</span></p></main><div class="right">
+<h2>Ready</h2><p class="ok">✓ Claude is ready</p><p class="ok">✓ Snapshot is complete</p><p class="ok">✓ Sharing with Anthropic allowed</p>
+<h2>Folder</h2><p class="w">2 files changed since S-12.</p><p class="m s">The investigation uses S-12. Refresh first if the changes matter.</p><p><span class="b">Refresh snapshot</span></p></div></section>
+<section class="screen" id="s4"><div class="side"><div class="brand">Boardroom</div><div class="nh">Channels</div>
+<div class="ni on"># bakery-planner<small>Bakery planner, S-12</small></div><div class="ni"># general</div><div class="nh">Projects</div><div class="ni">Bakery planner</div><div class="ni">+ Connect a project</div></div>
+<main><div class="top"><h1>Investigation running</h1><span class="tag">Concept 4 of 6, invented project</span></div>
+<div class="card"><span class="dot claude"></span><b>Claude is investigating</b> <span class="m" style="float:right">2:14 of at most 10:00</span><div class="bar"><i style="width:22%"></i></div>
+<table class="s"><tr><td>Steps</td><td class="n">11 of 40</td><td>Project text sent</td><td class="n">74 of 400 KB</td></tr></table></div>
+<h2>Steps</h2><table class="s">
+<tr><td class="m">1</td><td>Overview of the project</td><td class="n m">3 KB</td></tr>
+<tr><td class="m">2</td><td>Searched for "discount"</td><td class="n m">31 matches, 6 KB</td></tr>
+<tr><td class="m">3</td><td>Read <code>src/pricing/discount.ts</code>, lines 1 to 120</td><td class="n m">4 KB</td></tr>
+<tr><td class="m">4</td><td>Read <code>docs/decisions/0007-discounts.md</code></td><td class="n m">5 KB</td></tr>
+<tr><td class="m">…</td><td class="ref">6 more steps</td><td></td></tr>
+<tr><td class="m">11</td><td>Searched for "applyRegularCustomer"</td><td class="n m">4 matches, 1 KB</td></tr></table>
+<p style="margin-top:16px"><span class="b d">Stop</span></p></main><div class="right">
+<h2>Sent so far</h2><p>9 files, 74 KB, to Anthropic only.</p><p class="ref">Show every part</p>
+<h2>Missing, says Claude</h2><p>No test covers both discounts together.</p>
+<h2>Snapshot</h2><p>S-12. <span class="m">Changes in your folder have no effect on this run.</span></p></div></section>
+<section class="screen" id="s5"><div class="side"><div class="brand">Boardroom</div><div class="nh">Channels</div>
+<div class="ni on"># bakery-planner<small>Bakery planner, S-12</small></div><div class="ni"># general</div><div class="nh">Projects</div><div class="ni">Bakery planner</div><div class="ni">+ Connect a project</div></div>
+<main><div class="top"><h1>Answer with evidence</h1><span class="tag">Concept 5 of 6, invented project</span></div>
+<div class="card"><span class="dot claude"></span><b>Claude</b> <span class="m s">Snapshot S-12, 17 steps, 3:52</span>
+<p>The discounts are applied <b>one after the other</b>, not added. The quantity discount comes first, then the regular-customer discount on the reduced price. <span class="ref">discount.ts, 41–47</span></p>
+<p>10% and 5% therefore give 14.5%, not 15%.</p>
+<p><b>This contradicts the documented decision.</b> Decision 0007 says that discounts are added and limited to 20%. <span class="ref">0007-discounts.md, 12–19</span> I found no limit in the code.</p>
+<p><b>Uncertain:</b> whether the change was intended. The snapshot has no history, so I cannot say when it happened.</p></div>
+<div class="card s"><b>References</b><table><tr><td class="ok">Found and read</td><td><code>src/pricing/discount.ts</code> 41–47</td><td><span class="lbl">Current</span></td></tr>
+<tr><td class="ok">Found and read</td><td><code>docs/decisions/0007-discounts.md</code> 12–19</td><td><span class="lbl">Current</span></td></tr>
+<tr><td class="w">Found, not read</td><td><code>src/orders/total.ts</code> 88</td><td><span class="lbl">Current</span></td></tr></table>
+<p class="m">Boardroom checks that a source exists and was read. It does not check whether the conclusion is right.</p></div>
+<p><span class="b">Ask further</span><span class="b">Ask the Council</span></p></main><div class="right">
+<h2>src/pricing/discount.ts</h2><p class="m s">Lines 41 to 47 of snapshot S-12</p>
+<pre>41 const afterQty =
+42   base * (1 - qtyRate);
+43 // regular customers
+44 const total =
+45   afterQty *
+46   (1 - regularRate);
+47 return round(total);</pre><p class="ref">Show more lines</p>
+<h2>Everything Claude read</h2><p>14 files, 96 KB</p><h2>Project</h2><p class="w">3 files changed since S-12</p><p><span class="b">Refresh snapshot</span></p></div></section>
+<section class="screen" id="s6"><div class="side"><div class="brand">Boardroom</div><div class="nh">Channels</div>
+<div class="ni on"># bakery-planner<small>Bakery planner, S-13</small></div><div class="ni"># general</div><div class="nh">Projects</div><div class="ni">Bakery planner</div><div class="ni">+ Connect a project</div></div>
+<main><div class="top"><h1>Council: why was the order workflow changed?</h1><span class="tag">Concept 6 of 6, invented project</span></div>
+<div class="card"><b>Approved once for this Council</b> <span class="m s">S-13, all three companies, at most 6 launches and 80 minutes</span><div class="bar"><i style="width:50%"></i></div><span class="m s">Three of six turns finished, 21 minutes</span></div>
+<table><tr><th>Turn</th><th></th><th class="n">Steps</th><th class="n">Sent</th></tr>
+<tr><td><span class="dot codex"></span>1 Codex, own answer</td><td class="ok">Finished</td><td class="n">14</td><td class="n">88 KB</td></tr>
+<tr><td><span class="dot claude"></span>2 Claude, own answer</td><td class="ok">Finished</td><td class="n">19</td><td class="n">102 KB</td></tr>
+<tr><td><span class="dot grok"></span>3 Grok, own answer</td><td class="ok">Finished</td><td class="n">8</td><td class="n">61 KB</td></tr>
+<tr><td><span class="dot grok"></span>4 Grok, critique</td><td class="w">Checking sources</td><td class="n">2</td><td class="n">9 KB</td></tr>
+<tr><td class="m">5 Claude, reply</td><td class="m">Waiting</td><td></td><td></td></tr><tr><td class="m">6 Codex, synthesis</td><td class="m">Waiting</td><td></td><td></td></tr></table>
+<div class="card s"><b>Sources the answers name</b><table>
+<tr><td>Pull request 42, "Confirm orders before baking"</td><td><span class="lbl">Historical, merged</span></td><td>Codex, Claude, Grok</td></tr>
+<tr><td>Commit 9c1e7d0, <code>src/orders/confirm.ts</code></td><td><span class="lbl">Historical</span></td><td>Codex, Claude</td></tr>
+<tr><td>Decision 0004, order workflow</td><td><span class="lbl">Superseded</span></td><td>Claude</td></tr>
+<tr><td>Issue 57, "Late orders are lost"</td><td><span class="lbl">Unresolved</span></td><td>Grok</td></tr></table></div>
+<p><span class="b d">Stop</span></p></main><div class="right">
+<h2>Snapshot S-13</h2><p>bakery-planner at b70e412<br>bakery-planner-api at 3f2a91c</p><p class="m s">History: last 500 commits, 200 closed pull requests and issues, fetched today 10:20.</p>
+<h2>All providers use the same snapshot</h2><p class="m">They choose their sources separately and may reach different conclusions.</p>
+<h2>Different sources</h2><p>Only Claude read the superseded decision. Only Grok read issue 57.</p></div></section></html>

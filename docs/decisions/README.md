@@ -15,6 +15,10 @@
 | [ADR-011](ADR-011-grok-subscription-use.md) | Personal use of Grok Build through a subscription (D8 for Grok) | Accepted (013B; proposed in 013A) | 2026-12-28 |
 | [ADR-012](ADR-012-live-council-sharing.md) | Giving answers of one provider to another in a live Council | Accepted (014C); its approval of every turn amended by ADR-013 for the automatic mode | 2026-12-28 |
 | [ADR-013](ADR-013-one-approval-for-a-live-council.md) | One approval for a whole live Council | Accepted (015A.1; proposed in 015A) | 2026-12-29 |
+| [ADR-014](ADR-014-managed-read-only-investigation.md) | Providers investigate projects through Boardroom's read-only Reader | Proposed (016A) | 2026-12-29 |
+| [ADR-015](ADR-015-project-snapshots.md) | Unchangeable project snapshots | Proposed (016A) | 2026-12-29 |
+| [ADR-016](ADR-016-sending-project-content.md) | Sending project content is a separate permission | Proposed (016A); owner decisions open | 2026-12-29 |
+| [ADR-017](ADR-017-github-access-and-credentials.md) | Only Boardroom talks to GitHub, read-only | Proposed (016A) | 2026-12-29 |
 
 "Accepted" means the Product Owner and Architect made the decision
 (Assignment 000.3). The records themselves enter the repository when
