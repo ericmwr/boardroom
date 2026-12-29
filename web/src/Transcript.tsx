@@ -33,6 +33,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
       <div className="run-kicker">
         <span>{run.mode === 'council' ? 'Council · six turns' : `Ask · ${PROVIDER_FULL[run.askProvider!]}`}</span>
         {run.execution === 'live' && <span className="live-tag">live</span>}
+        {run.councilApproval !== null && <span className="muted">· {run.councilApproval === 'automatic' ? 'one approval at the start' : 'every turn approved'}</span>}
         {run.context.length > 0 && <span className="muted">· {run.context.length} context message{run.context.length === 1 ? '' : 's'} frozen</span>}
       </div>
       {question !== undefined && <MessageCard message={question} userName={p.userName} {...pick(question)} />}
@@ -47,7 +48,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
             {a.eligible && msg !== undefined ? (
               <MessageCard message={msg} attempt={a} summary={a.role === 'summary'} synthesis={a.role === 'summary' ? run.synthesis : null} sees={run.mode === 'council' ? run.plan[a.turn - 1]!.sees : undefined} userName={p.userName} {...pick(msg)} />
             ) : a.status === 'dispatched' ? (
-              activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking attempt={a} paused={run.pauseRequested} live={run.execution === 'live'} timeoutMs={p.live[a.speaker].providerTimeoutMs} /> : null
+              activeTurn !== null && (run.status === 'running' || run.status === 'stopping') ? <Thinking attempt={a} paused={run.pauseRequested} live={run.execution === 'live'} automatic={run.wholeApproval?.active === true} timeoutMs={p.live[a.speaker].providerTimeoutMs} /> : null
             ) : (
               <FailedAttempt attempt={a} />
             )}
@@ -56,7 +57,7 @@ function RunBlock({ run, byId, p }: { run: ApiRun; byId: Map<string, ApiMessage>
       })}
       {run.phase === 'approval' && run.approval !== null && <ApprovalCard key={run.approval.id} run={run} live={p.live} a={p.approval} />}
       {run.phase === 'checking' && !run.pauseRequested && run.nextTurn <= run.totalTurns && (
-        <div className="run-end muted" role="status">Checking {PROVIDER_FULL[run.plan[run.nextTurn - 1]!.speaker]} before turn {run.nextTurn} ({ROLE_LONG[run.plan[run.nextTurn - 1]!.role].toLowerCase()}). Nothing is sent before you approve it.</div>
+        <div className="run-end muted" role="status">Checking {PROVIDER_FULL[run.plan[run.nextTurn - 1]!.speaker]} before turn {run.nextTurn} ({ROLE_LONG[run.plan[run.nextTurn - 1]!.role].toLowerCase()}). {run.wholeApproval?.active === true ? 'It is sent under your approval as soon as everything is in order.' : 'Nothing is sent before you approve it.'}</div>
       )}
       {run.phase === null && run.status === 'running' && dispatched === undefined && !run.pauseRequested && run.nextTurn <= run.totalTurns && (
         <div className="run-end muted">Preparing turn {run.nextTurn}…</div>
@@ -94,16 +95,28 @@ export function Transcript(p: Props) {
   }, [p.view.channel.id]);
   const waiting = p.view.runs.find((r) => r.approval !== null)?.approval?.id ?? null;
   const before = useRef<string | null>(null);
+  // The newest answer of a Council that goes on by itself (015A).
+  const automatic = p.view.runs.find((r) => r.wholeApproval !== null && r.status !== 'paused');
+  const newest = automatic?.attempts.filter((a) => a.eligible).at(-1)?.messageId ?? null;
+  const read = useRef(newest);
   useEffect(() => {
     // Whoever has just decided about a text wants to see what happens next.
     if (before.current !== null && waiting === null) atBottom.current = true;
     before.current = waiting;
+    const arrived = newest !== null && newest !== read.current ? newest : null;
+    read.current = newest;
     if (!atBottom.current) return setShowJump(true);
+    // It is read from its beginning while the next turn runs below it; what follows does not move the page.
+    const answer = arrived === null ? null : document.getElementById(`m-${arrived}`);
+    if (answer !== null) {
+      answer.scrollIntoView({ block: 'start' }); // its value is not returned: newer browsers give a promise, which React would call
+      return;
+    }
     // A text that waits for approval is read from its beginning.
     const card = waiting === null ? null : document.getElementById(`approval-${waiting}`);
     if (card === null) toBottom(false);
     else card.scrollIntoView({ block: 'start' });
-  }, [signature, waiting]);
+  }, [signature, waiting, newest]);
   useEffect(() => {
     if (p.scrollToRun === null) return;
     const el = document.getElementById(`run-${p.scrollToRun.runId}`);

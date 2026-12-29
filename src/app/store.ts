@@ -33,6 +33,12 @@ export interface AttemptRow {
 export interface ApprovalRow {
   id: string; run_id: string; turn: number; speaker: ProviderId; role: TurnRole; input_text: string; input_sha256: string;
   state: 'open' | 'used' | 'void'; created_at: string; expires_at: string; decided_at: string | null; void_reason: string | null; attempt_id: string | null;
+  /** 1: released by Eric's approval of the whole Council, not by a decision about this text (015A). */
+  automatic: number;
+}
+/** Eric's one approval of a whole live Council, given with its start (015A). */
+export interface CouncilApprovalRow {
+  run_id: string; scope_text: string; scope_sha256: string; created_at: string; expires_at: string; ended_at: string | null; end_reason: string | null;
 }
 export interface ContextRow { run_id: string; position: number; message_id: string; author_kind: 'human' | 'agent'; provider: ProviderId | null; text: string }
 export interface EventRow { run_id: string; seq: number; at: string; type: string; data: string }
@@ -105,9 +111,19 @@ export const store = {
 
   approval: (db: Db, id: string) => one<ApprovalRow>(db, 'SELECT * FROM live_approvals WHERE id = ?', id),
   openApproval: (db: Db, runId: string) => one<ApprovalRow>(db, "SELECT * FROM live_approvals WHERE run_id = ? AND state = 'open'", runId),
-  insertApproval(db: Db, a: Pick<ApprovalRow, 'id' | 'run_id' | 'turn' | 'speaker' | 'role' | 'input_text' | 'input_sha256' | 'created_at' | 'expires_at'>): void {
-    db.prepare("INSERT INTO live_approvals (id, run_id, turn, speaker, role, input_text, input_sha256, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)")
-      .run(a.id, a.run_id, a.turn, a.speaker, a.role, a.input_text, a.input_sha256, a.created_at, a.expires_at);
+  insertApproval(db: Db, a: Pick<ApprovalRow, 'id' | 'run_id' | 'turn' | 'speaker' | 'role' | 'input_text' | 'input_sha256' | 'created_at' | 'expires_at' | 'automatic'>): void {
+    db.prepare("INSERT INTO live_approvals (id, run_id, turn, speaker, role, input_text, input_sha256, state, created_at, expires_at, automatic) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)")
+      .run(a.id, a.run_id, a.turn, a.speaker, a.role, a.input_text, a.input_sha256, a.created_at, a.expires_at, a.automatic);
+  },
+  /** Absent: this Council is approved turn by turn, and so is every Council from before 015A. */
+  councilApproval: (db: Db, runId: string) => one<CouncilApprovalRow>(db, 'SELECT * FROM council_approvals WHERE run_id = ?', runId),
+  openCouncilApprovals: (db: Db) => all<CouncilApprovalRow>(db, 'SELECT * FROM council_approvals WHERE ended_at IS NULL'),
+  insertCouncilApproval(db: Db, a: Omit<CouncilApprovalRow, 'ended_at' | 'end_reason'>): void {
+    db.prepare('INSERT INTO council_approvals (run_id, scope_text, scope_sha256, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').run(a.run_id, a.scope_text, a.scope_sha256, a.created_at, a.expires_at);
+  },
+  /** Ends it for good; true when it was still open. */
+  endCouncilApproval(db: Db, runId: string, reason: string, now: string): boolean {
+    return Number(db.prepare('UPDATE council_approvals SET ended_at = ?, end_reason = ? WHERE run_id = ? AND ended_at IS NULL').run(now, reason, runId).changes) === 1;
   },
   /** Withdraws the run's open approval, if any; it can never be used afterwards. Returns it. */
   voidApproval(db: Db, runId: string, reason: string, now: string): ApprovalRow | undefined {

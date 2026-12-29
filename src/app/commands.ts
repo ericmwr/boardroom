@@ -18,8 +18,15 @@
  * 014A adds the live Council. Its start is approved like an Ask's, but sends
  * nothing: every one of its six turns needs its own `approve-turn`, which names
  * the approval shown, its turn, its provider and the SHA-256 of its exact text.
+ *
+ * 015A: `councilApproval: 'automatic'` starts a live Council whose six turns
+ * run under this one approval. Left out, every turn is approved on its own. No
+ * other command can choose or change this.
  */
 import { isProviderId, type ProviderId } from './providers/contract.ts';
+
+/** 'automatic': one approval for all six turns. 'manual': every turn is approved on its own. */
+export type CouncilApprovalMode = 'automatic' | 'manual';
 
 export type Command =
   | { kind: 'create-channel'; actor: 'human'; name: string }
@@ -38,6 +45,8 @@ export type Command =
       execution: 'simulated' | 'live';
       /** Live only: SHA-256 of the previewed input text that the human approved; for a Council, of its question and plan. */
       confirmedInputSha256?: string;
+      /** Live Council only (015A). */
+      councilApproval?: CouncilApprovalMode;
     }
   | { kind: 'approve-turn'; actor: 'human'; runId: string; approvalId: string; turn: number; provider: ProviderId; confirmedInputSha256: string }
   | { kind: 'stop-run'; actor: 'human'; runId: string }
@@ -64,7 +73,7 @@ const SHAPES: Record<string, { required: string[]; optional: string[] }> = {
   'rename-channel': { required: ['kind', 'actor', 'channelId', 'name'], optional: [] },
   'delete-channel': { required: ['kind', 'actor', 'channelId', 'confirmName'], optional: [] },
   'post-message': { required: ['kind', 'actor', 'requestId', 'channelId', 'text'], optional: [] },
-  'start-run': { required: ['kind', 'actor', 'requestId', 'channelId', 'mode', 'question', 'contextMessageIds'], optional: ['provider', 'execution', 'confirmedInputSha256'] },
+  'start-run': { required: ['kind', 'actor', 'requestId', 'channelId', 'mode', 'question', 'contextMessageIds'], optional: ['provider', 'execution', 'confirmedInputSha256', 'councilApproval'] },
   'approve-turn': { required: ['kind', 'actor', 'runId', 'approvalId', 'turn', 'provider', 'confirmedInputSha256'], optional: [] },
   'stop-run': { required: ['kind', 'actor', 'runId'], optional: [] },
   'pause-run': { required: ['kind', 'actor', 'runId'], optional: [] },
@@ -125,12 +134,15 @@ export function parseCommand(input: unknown): Command {
       if (execution === 'live') {
         if (typeof confirmed !== 'string' || !SHA256.test(confirmed)) throw new CommandError('confirmation_missing', 'a live discussion needs your approval of exactly what the preview shows');
       } else if (Object.hasOwn(o, 'confirmedInputSha256')) fail('confirmedInputSha256 belongs to a live discussion');
+      const approval = Object.hasOwn(o, 'councilApproval') ? o.councilApproval : 'manual';
+      if (approval !== 'automatic' && approval !== 'manual') fail('councilApproval must be "automatic" or "manual"');
+      if (Object.hasOwn(o, 'councilApproval') && (execution !== 'live' || mode !== 'council')) fail('councilApproval belongs to a live Council');
       const ctx = o.contextMessageIds;
       if (!Array.isArray(ctx) || ctx.length > MAX_CONTEXT_MESSAGES) fail(`contextMessageIds must be a list of at most ${MAX_CONTEXT_MESSAGES} IDs`);
       const ids = ctx.map((x, i) => id(x, `contextMessageIds[${i}]`));
       if (new Set(ids).size !== ids.length) fail('contextMessageIds contains duplicates');
       const base = { kind, actor: 'human' as const, requestId: id(o.requestId, 'requestId'), channelId: id(o.channelId, 'channelId'), question: text(o.question, 'question'), contextMessageIds: ids, execution: execution as 'simulated' | 'live', ...(execution === 'live' ? { confirmedInputSha256: confirmed as string } : {}) };
-      return mode === 'ask' ? { ...base, mode, provider: o.provider as ProviderId } : { ...base, mode };
+      return mode === 'ask' ? { ...base, mode, provider: o.provider as ProviderId } : { ...base, mode, ...(execution === 'live' ? { councilApproval: approval } : {}) };
     }
     case 'approve-turn':
       if (!Number.isInteger(o.turn) || (o.turn as number) < 1 || (o.turn as number) > 6) fail('turn must be a whole number from 1 to 6');

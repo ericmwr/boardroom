@@ -1,6 +1,6 @@
 /** Message composer: Ask/Council, provider, history selection, budget, keyboard controls (Assignment 007A). */
 import { useEffect, useRef, type KeyboardEvent } from 'react';
-import type { ApiProvider, ApiProviderId } from '../../src/server/api-types.ts';
+import type { ApiCouncilApprovalMode, ApiProvider, ApiProviderId } from '../../src/server/api-types.ts';
 import { ExecutionSwitch, type Execution, isLiveProvider, type LiveStates } from './Live.tsx';
 import { Folder, Send } from './icons.tsx';
 import { PROVIDER_FULL, PROVIDER_NAME, plural } from './format.ts';
@@ -10,12 +10,16 @@ export interface ComposerDraft {
   mode: 'ask' | 'council';
   provider: ApiProviderId;
   execution: Execution;
+  /** Live Council only (015A). Automatic unless Eric chooses otherwise. */
+  councilApproval: ApiCouncilApprovalMode;
 }
 
 interface Props {
   live: LiveStates;
   /** Every decision for a live Council is recorded (014A). */
   councilOn: boolean;
+  /** The decision that only the automatic Council needs is recorded (015A). */
+  automaticOn: boolean;
   /** Switches to live mode with the provider that fits; the caller decides which. */
   onLive: () => void;
   draft: ComposerDraft;
@@ -65,7 +69,7 @@ export function Composer(p: Props) {
     }
   };
 
-  const budget = isLive && draft.mode === 'council' ? 'Live · Council · you approve each of 6 turns' : isLive ? `Live · Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt` : draft.mode === 'council' ? 'Council · 6 turns · at most 6 attempts' : `Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt`;
+  const budget = isLive && draft.mode === 'council' ? (draft.councilApproval === 'automatic' ? 'Live · Council · one approval for 6 turns' : 'Live · Council · you approve each of 6 turns') : isLive ? `Live · Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt` : draft.mode === 'council' ? 'Council · 6 turns · at most 6 attempts' : `Ask ${PROVIDER_NAME[draft.provider]} · 1 attempt`;
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); if (canStart) p.onStart(); }} aria-label="Message composer">
       {p.startBlocked !== null && (
@@ -94,6 +98,17 @@ export function Composer(p: Props) {
               </button>
             ))}
           </div>
+          {isLive && draft.mode === 'council' && (
+            <div className="seg" role="radiogroup" aria-label="Approval of the live Council">
+              {(['automatic', 'manual'] as const).map((m) => (
+                <button key={m} type="button" role="radio" aria-checked={draft.councilApproval === m} disabled={m === 'automatic' && !p.automaticOn} className={`seg-btn ${draft.councilApproval === m ? 'is-on' : ''}`} onClick={() => p.onDraft({ ...draft, councilApproval: m })}
+                  title={m === 'manual' ? 'You read and approve the exact text of every turn before it is sent.' : p.automaticOn ? 'You approve the whole discussion once. All six turns then run on their own; you can pause or stop at any time.' : 'Switched off until your decision on it is recorded.'}>
+                  <span className="radio-dot" aria-hidden="true" />
+                  {m === 'automatic' ? 'Automatic' : 'Manual'}
+                </button>
+              ))}
+            </div>
+          )}
           {draft.mode === 'ask' && (
             <div className="seg seg-providers" role="radiogroup" aria-label="Provider for Ask">
               {p.providers.map((x) => (
@@ -125,6 +140,7 @@ export function Composer(p: Props) {
         <span className={tooLong ? 'warn' : ''}>{tooLong ? `${(draft.text.length - p.maxChars).toLocaleString()} characters over the limit` : 'Ctrl+Enter to review and start · Ctrl+Shift+Enter to post a note'}</span>
         {p.noteWarning !== null && !empty && <span className="warn">{p.noteWarning}</span>}
         {isLive && !p.councilOn && <span>Live Council is switched off: your decisions on it are not recorded yet.</span>}
+        {isLive && draft.mode === 'council' && p.councilOn && <span>{draft.councilApproval === 'automatic' ? 'Automatic: you approve once, then all six turns run.' : p.automaticOn ? 'Manual: you approve every turn before it is sent.' : 'Manual: you approve every turn. Automatic is switched off: your decision on it is not recorded yet.'}</span>}
         {providerBlocked && <span className="warn">{provider?.label} is unavailable: {provider?.reason}</span>}
         <span className="reserved" title="Planned for Assignment 007B; not available in this version"><Folder size={14} /> Project context: not available yet</span>
       </div>

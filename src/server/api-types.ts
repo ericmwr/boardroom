@@ -94,6 +94,8 @@ export interface ApiCouncil {
   reasons: string[];
   /** Eric's recorded decisions. */
   decisions: { id: string; label: string; question: string; recorded: boolean }[];
+  /** The one more that a Council under one approval needs (015A); null when live mode is not configured. */
+  automatic: { id: string; label: string; question: string; recorded: boolean } | null;
   providers: {
     provider: ApiProviderId;
     authorized: number;
@@ -207,6 +209,8 @@ export interface ApiApproval {
   shares: { turn: number; speaker: ApiProviderId; role: ApiTurnRole; text: string }[];
 }
 
+export type ApiCouncilApprovalMode = 'automatic' | 'manual';
+
 /** What the final synthesis says about itself; Boardroom judges nothing (014A). */
 export interface ApiSynthesis {
   disagreement: 'yes' | 'none-reported' | 'not-stated';
@@ -240,6 +244,10 @@ export interface ApiRun {
   approval: ApiApproval | null;
   /** A live Council only: working time of its launches; waiting for Eric does not count. */
   working: { usedMs: number; limitMs: number } | null;
+  /** A live Council only: how it was started, and Eric's approval of the whole of it (015A). */
+  councilApproval: ApiCouncilApprovalMode | null;
+  /** Null for a Council approved turn by turn. Once ended, every remaining turn waits for Eric. */
+  wholeApproval: { active: boolean; approvedAt: string; expiresAt: string; endReason: string | null } | null;
   synthesis: ApiSynthesis | null;
   context: { position: number; messageId: string; authorKind: 'human' | 'agent'; provider: ApiProviderId | null; text: string }[];
   missingTurns: number[];
@@ -272,6 +280,14 @@ export type ApiStartPreview =
       maxInputChars: number;
       omittedHistory: number;
       tooLarge: string | null;
+      /** Live Council only (015A). */
+      council: {
+        approval: ApiCouncilApprovalMode;
+        requested: { provider: ApiProviderId; model: string | null; reasoning: string | null; answerTimeMs: number }[];
+        maxLaunches: number;
+        workingLimitMs: number;
+        approvalValidMs: number;
+      } | null;
     }
   | { ok: false; code: string; message: string };
 

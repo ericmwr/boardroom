@@ -4,6 +4,8 @@
 - **Date:** 2026-12-28; accepted 2026-12-29
 - **Related:** [ADR-009](ADR-009-live-provider-gate.md), [ADR-010](ADR-010-codex-subscription-use.md),
   [ADR-011](ADR-011-grok-subscription-use.md), [014A record](../milestones/014A-live-council-record.md)
+- **Amendment proposed:** [ADR-013](ADR-013-one-approval-for-a-live-council.md) (015A), one approval instead of six for the automatic mode only.
+  The text below is unchanged
 
 ## The use in question
 

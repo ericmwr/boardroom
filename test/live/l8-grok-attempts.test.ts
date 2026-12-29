@@ -339,7 +339,7 @@ test('LV-84 a database from before Grok keeps its live Claude and Codex history 
   const history = ['channels', 'runs', 'attempts', 'messages'].map((t) => all(old.db, t));
   await old.close();
   const back = openDatabase(file);
-  back.exec("DROP TRIGGER runs_live_shape; CREATE TRIGGER runs_live_shape BEFORE INSERT ON runs WHEN NEW.execution = 'live' AND NEW.ask_provider NOT IN ('claude', 'codex') BEGIN SELECT RAISE(ABORT, 'before 013A'); END; DROP TRIGGER attempts_live_council_approved; DROP TRIGGER run_context_not_for_live_council; DROP TABLE live_approvals; DELETE FROM schema_migrations WHERE version >= 5");
+  back.exec("DROP TRIGGER runs_live_shape; CREATE TRIGGER runs_live_shape BEFORE INSERT ON runs WHEN NEW.execution = 'live' AND NEW.ask_provider NOT IN ('claude', 'codex') BEGIN SELECT RAISE(ABORT, 'before 013A'); END; DROP TRIGGER attempts_live_council_approved; DROP TRIGGER run_context_not_for_live_council; DROP TRIGGER council_approvals_end_with_run; DROP TABLE council_approvals; DROP TABLE live_approvals; DELETE FROM schema_migrations WHERE version >= 5");
   back.close();
 
   const b = appOn(w, { ...ALL, dbFile: file, channelId });

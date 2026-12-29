@@ -420,3 +420,15 @@ code, pre { font-family: var(--mono); }
   .approval { margin-left: 0; padding: 12px 12px 14px; }
   .approval-actions .btn { flex: 1 1 100%; white-space: normal; }
 }
+
+/* ------------------------------------------------ Council progress (015A) */
+.council-progress { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; align-items: center; padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--bg-raise); font-size: 13.5px; }
+.cp-text { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; min-width: 0; }
+.cp-actions { display: flex; gap: 8px; }
+.cp-bar { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+.cp-seg { height: 5px; border-radius: 3px; background: var(--line); }
+.cp-completed { background: var(--codex); }
+.cp-active { background: var(--gold); }
+.cp-failed { background: var(--danger); }
+.turn-task summary { cursor: pointer; color: var(--gold); font-size: 12.5px; }
+.is-narrow .council-progress { padding: 8px 12px; }

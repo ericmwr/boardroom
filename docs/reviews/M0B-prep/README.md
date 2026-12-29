@@ -37,6 +37,7 @@ pull request #3).
 | [005B.2-windows-s2-verification-evidence.md](005B.2-windows-s2-verification-evidence.md) | Native Windows run 3 of step S2 (PR #8 at `eed153f`, fingerprint `9421aed0a523fcec`), Architect-supplied and accepted: readiness 282/277/0/5, RW-W01 to RW-W03, RW-W08, RW-W10, RW-W16; S2 technically verified; PR #8 merged by Eric (`5bf58d0`); run 1 and 2 history |
 | [005A proposal, section 15](../../milestones/005A-runtime-working-directory-proposal.md#15-review-record-and-correction-traceability-005a1) | Architect review and Grok Review 015 of the 005A runtime working-directory proposal (PR #5), dispositions and correction traceability (Assignment 005A.1) |
 | [014C-grok-browser-evidence-record.md](014C-grok-browser-evidence-record.md) | First Grok answer through the browser (Architect-supplied; not inspected by Claude): successful, about 200 s; all three single integrations accepted |
+| [015A-first-live-council-evidence-record.md](015A-first-live-council-evidence-record.md) | First live Council (Eric-supplied; not inspected by Claude): all six turns, about 22 minutes with approval time; technical verification after the run outstanding |
 | [PR-003-review-dispositions.md](PR-003-review-dispositions.md) | Assignment 004B.1 findings F-1 to F-9, the Architect and Grok Review 010 conditions C1 to C9 and F-008 to F-010, and their dispositions in Assignment 004B.2; Grok Reviews 011, 013 and 014 and F-011, F-012, F-B5-1; tracked action TA-1 |
 
 Reports are added only after Eric has reviewed them; they must never

@@ -11,7 +11,7 @@ import type { Db } from '../app/db.ts';
 import type { ApiLive } from '../server/api-types.ts';
 import { stopAllAttempts } from '../m0/spawn-attempt.ts';
 import { LiveAdapter } from './adapter.ts';
-import { COUNCIL_AUTHORIZATION, type CouncilDecisionState, councilDecisions, councilProblem } from './council-policy.ts';
+import { COUNCIL_AUTHORIZATION, automaticDecision, automaticProblem, type CouncilDecisionState, councilDecisions, councilProblem } from './council-policy.ts';
 import { LiveGate, type LiveGateInputs, type LiveHooks, SharedAttempts } from './gate.ts';
 import type { LiveProvider } from './home-config.ts';
 
@@ -45,7 +45,7 @@ export interface LiveService {
   readonly codex: LiveProviderService;
   readonly grok: LiveProviderService;
   readonly options: Readonly<Record<LiveProvider, LiveOption>>;
-  readonly council: LiveCouncilOption & { decisions(): CouncilDecisionState[] };
+  readonly council: LiveCouncilOption & { decisions(): CouncilDecisionState[]; automaticDecision(): CouncilDecisionState };
   view(): Record<LiveProvider, ApiLive>;
   check(provider: LiveProvider): Promise<void>;
   /** Closing Boardroom: ends a running attempt; its verification continues until the caller's time limit. */
@@ -65,6 +65,7 @@ function providerService(provider: LiveProvider, i: LiveGateInputs, shared: Shar
     gate,
     option: { adapter: new LiveAdapter(gate), program: profile.program, deadlineMs: policy.overallTimeoutMs, sharedHistoryAllowed: policy.sharedHistoryAllowed,
       outbound: profile.outbound, maxInputBytes: policy.maxPromptBytes, blocker: () => gate.blocker(), remaining: () => gate.remaining(),
+      requested: () => ({ model: gate.model, reasoning: profile.reasoning, instructions: profile.instructions, answerTimeMs: policy.providerTimeoutMs }),
       recheck: async () => {
         await gate.check();
         return gate.blocker();
@@ -88,7 +89,7 @@ export function createLiveService(i: LiveGateInputs, hooks: LiveHooks = {}): Liv
   return {
     ...all,
     options: { claude: claude.option, codex: codex.option, grok: grok.option },
-    council: { blocker: () => councilProblem(decided), decisions: () => councilDecisions(decided) },
+    council: { blocker: () => councilProblem(decided), automaticBlocker: () => automaticProblem(decided), decisions: () => councilDecisions(decided), automaticDecision: () => automaticDecision(decided) },
     view: () => ({ claude: claude.view(), codex: codex.view(), grok: grok.view() }),
     check: (provider) => all[provider].check(),
     stopAll: () => stopAllAttempts(),

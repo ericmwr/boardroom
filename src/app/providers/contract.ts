@@ -142,6 +142,8 @@ export interface InvokeRequest {
   signal: AbortSignal;
   /** Live adapters only: called when a step really begins, also after Stop while the attempt is being ended. */
   onStage?: (stage: AttemptStageName) => void;
+  /** A live Council turn that runs under the approval of the whole Council (015A). */
+  automatic?: boolean;
 }
 
 export interface InvokeResult {

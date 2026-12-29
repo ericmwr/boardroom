@@ -21,7 +21,7 @@ import { codexSaysNotSignedIn, grokSaysNotSignedIn } from '../m0/output-parse.ts
 import { runAttempt } from '../m0/spawn-attempt.ts';
 import type { AttemptResult, Outcome } from '../m0/types.ts';
 import { attemptEvidence, findingsOf } from './attempt-evidence.ts';
-import { councilProblem } from './council-policy.ts';
+import { automaticProblem, councilProblem } from './council-policy.ts';
 import type { ChangeCode, LiveGate } from './gate.ts';
 import type { LiveProvider } from './home-config.ts';
 import type { LiveProfile } from './profile.ts';
@@ -112,7 +112,7 @@ export class LiveAdapter implements ProviderAdapter {
     const say = (stage: AttemptStageName): void => q.onStage?.(stage);
     if (q.mode === 'council') {
       // Checked here once more: nothing above this line can make an undecided Council run.
-      const undecided = councilProblem(this.#gate.councilAuthorization);
+      const undecided = (q.automatic === true ? automaticProblem : councilProblem)(this.#gate.councilAuthorization);
       if (undecided !== null) return none('unsupported', undecided.message);
       if (!COUNCIL_PLAN.some((p) => p.turn === q.turn && p.role === q.role && p.speaker === this.id)) return none('unsupported', 'This turn is not in the fixed Council plan.');
     } else if (q.mode !== 'ask' || q.turn !== 1 || q.role !== 'ask') return none('unsupported', 'Live mode supports one Ask or the fixed Council only.');
