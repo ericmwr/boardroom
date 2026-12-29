@@ -4,6 +4,7 @@
 - **Date:** 2026-12-29
 - **Amends:** [ADR-012](ADR-012-live-council-sharing.md), only its rule "a Council always needs six approvals by the owner", and only for the
   automatic mode. Everything else in ADR-012 stays, its six decisions and the way to withdraw them included
+- **Amended by:** [ADR-016](ADR-016-sending-project-content.md) (016B), for a Council with project content only; that use needs its own decision
 - **Related:** [015A record](../milestones/015A-single-approval-council-record.md), [first live Council](../reviews/M0B-prep/015A-first-live-council-evidence-record.md)
 
 ## 1. Why

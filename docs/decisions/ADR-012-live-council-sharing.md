@@ -5,7 +5,7 @@
 - **Related:** [ADR-009](ADR-009-live-provider-gate.md), [ADR-010](ADR-010-codex-subscription-use.md),
   [ADR-011](ADR-011-grok-subscription-use.md), [014A record](../milestones/014A-live-council-record.md)
 - **Amended by:** [ADR-013](ADR-013-one-approval-for-a-live-council.md) (accepted 2026-12-29), one approval instead of six for the automatic mode only.
-  The text below is unchanged
+  The text below is unchanged. [ADR-016](ADR-016-sending-project-content.md) (016B) adds conditions for a Council with project content
 
 ## The use in question
 

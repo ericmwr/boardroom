@@ -2,6 +2,8 @@
 
 - **Status:** **Proposed** (Assignment 011A)
 - **Date:** 2026-12-26
+- **Amended by:** [ADR-014](ADR-014-managed-read-only-investigation.md) and [ADR-016](ADR-016-sending-project-content.md) (016B), for investigations only. The text
+  below is unchanged
 - **Source:** [011A record](../milestones/011A-live-claude-ask-record.md)
 - **Related:** [ADR-005](ADR-005-dedicated-provider-homes.md), [ADR-006](ADR-006-windows-job-object-containment.md), [ADR-007](ADR-007-runtime-work-root-and-attempt-isolation.md), [ADR-008](ADR-008-journal-trust-anchor-and-private-application-folder.md)
 

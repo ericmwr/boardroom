@@ -56,15 +56,15 @@ first release (M5, post-MVP).
 
 | Item | State |
 |---|---|
-| Phase | M3 user interface (in review); M1 engine accepted and merged |
-| Current milestone | M3 — local browser application, simulated providers only (Assignment 007A) |
-| Master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline; [Boardroom-v0.2.md](Boardroom-v0.2.md) kept as history |
-| Application | Local browser application with simulated providers |
-| Provider feasibility | Unverified for all three providers |
+| Phase | M1 and M3 merged; live questions and the live Council in use (M2) |
+| Current state | See [PROJECT_STATUS.md](PROJECT_STATUS.md), the authoritative status |
+| Master specification | [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline until Eric merges [Boardroom-v0.4.md](Boardroom-v0.4.md) (projects, investigation, memory; pending); [Boardroom-v0.2.md](Boardroom-v0.2.md) kept as history |
+| Application | Local browser application; simulated providers by default, live ones only with `--work-root` and Eric's approval |
+| Projects and memory | Specified only, not built |
 
-## Proposed architecture
+## Architecture
 
-Proposed in the master specification; nothing below exists yet.
+From the master specification. All of these exist; the parts for projects and memory are only specified.
 
 | Component | Responsibility |
 |---|---|
@@ -86,13 +86,13 @@ time.
 | [ROADMAP.md](ROADMAP.md) | Milestones M0A–M5 with objectives and acceptance criteria |
 | [CHANGELOG.md](CHANGELOG.md) | Record of repository changes |
 | [Boardroom-v0.3.md](Boardroom-v0.3.md) | Master specification, revision 0.3 (approved baseline) |
+| [Boardroom-v0.4.md](Boardroom-v0.4.md) | Master specification, revision 0.4 (pending baseline review) |
+| [docs/architecture/](docs/architecture/project-investigation.md) | Project investigation, authority and security (design) |
 | [docs/milestones/](docs/milestones/M0-plan.md) | Milestone plans (M0 plan, M0A Windows verification guide) |
 | [docs/reviews/M0/](docs/reviews/M0/README.md) | M0 review outcomes and evidence |
 | [Boardroom-v0.2.md](Boardroom-v0.2.md) | Master specification, revision 0.2 (historical, unchanged) |
 | [docs/decisions/](docs/decisions/README.md) | Architectural decision records |
 
-Planned folders, created when they first have content:
-`docs/architecture/`, `docs/research/`.
 
 ## M0A tools (feasibility only)
 

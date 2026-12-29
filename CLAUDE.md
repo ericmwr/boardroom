@@ -47,7 +47,8 @@ offer practical alternatives.
 4. The current approved master specification:
    [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline since PR #1
    was merged on 2026-12-18 ([Boardroom-v0.2.md](Boardroom-v0.2.md) is
-   historical). PROJECT_STATUS.md records which version is approved
+   historical; [Boardroom-v0.4.md](Boardroom-v0.4.md) replaces 0.3 once Eric
+   merges it, 016B). PROJECT_STATUS.md records which version is approved
 5. [ROADMAP.md](ROADMAP.md) and `docs/milestones/`
 6. Architectural decision records in [docs/decisions/](docs/decisions/)
 7. Review findings in `docs/reviews/`
@@ -768,9 +769,11 @@ and after the readiness check: a new fact that a turn depends on goes into that 
 good and leads to single approvals, never the other way; Manual never becomes Automatic. No answer may influence the plan, the recipients or the approval.
 Migration 7 is released once merged: never edit it. Parallel turns are not built ([015B assessment](docs/milestones/015B-parallel-answers-assessment.md)).
 
-Project investigation (016A) is **proposed only** ([assessment](docs/milestones/016A-autonomous-project-context.md), ADR-014 to ADR-017): build
-nothing from it, connect no project and add no tool server or GitHub access without an assignment that authorizes it. Until then the rules above
-(no tools, empty folder, exact text approved) apply unchanged.
+Project investigation and memory (016A, 016B) are **design only** ([specification 0.4](Boardroom-v0.4.md), pending until merged; ADR-014 to ADR-017
+accepted as direction, ADR-018 Proposed; [authority and security](docs/architecture/project-authority-and-security.md)): build nothing from them, connect no
+project and add no tool server, token or GitHub access without an assignment that authorizes it. Until then the rules above (no tools, empty folder, exact
+text approved) apply unchanged. A project that Eric connects later is data of the running product: never read it, name its content or use it in development,
+tests or documents (ADR-003, ADR-016). Never call the Reader design operating-system isolation, and never call a checked reference proof of a conclusion.
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted

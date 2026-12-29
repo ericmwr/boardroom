@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-18
 - **Source:** Decision 003, Assignment 000.3
+- **Clarified by:** [ADR-016](ADR-016-sending-project-content.md) (016B): a project that Eric connects to the running product is its data, never part of
+  Boardroom's development. The text below is unchanged
 
 ## Context
 
