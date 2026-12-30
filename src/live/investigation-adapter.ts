@@ -16,6 +16,7 @@ import { runAttempt } from '../m0/spawn-attempt.ts';
 import type { AttemptResult } from '../m0/types.ts';
 import { modelProblem } from './arguments.ts';
 import { attemptEvidence, findingsOf } from './attempt-evidence.ts';
+import { programTooOld } from './claude-program.ts';
 import type { ChangeCode, LaunchFacts, LiveGate } from './gate.ts';
 import { claudeInvestigationArguments } from './investigation-arguments.ts';
 import { INVESTIGATION_AUTHORIZATION, INVESTIGATION_RUN, type InvestigationAuthorizations, investigationProblem } from './investigation-policy.ts';
@@ -59,6 +60,7 @@ export class ClaudeInvestigationLauncher implements InvestigationLauncher {
       if (q.signal.aborted) return none('cancelled', 'stopped-before-start');
       if (!ready.ok) return none('failed', 'live-checks-not-passed');
       const f = ready.facts;
+      if (programTooOld(this.model, f.version)) return none('failed', 'program-too-old-for-model');
       if (this.#used(f) >= permitted) return none('failed', LAUNCHES_USED);
       const args = claudeInvestigationArguments(this.model, q.url);
       f.registry.createRun(q.investigationId, 1, 'claude');

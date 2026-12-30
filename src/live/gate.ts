@@ -27,6 +27,7 @@ import { createWindowsProbe, type MetadataProbe, NULL_PROBE } from '../readiness
 import type { ApprovedExecutableIdentity } from '../readiness/types.ts';
 import type { LockProvider } from '../workroot/writer-lock.ts';
 import { AttemptJournal } from './attempt-journal.ts';
+import { CLAUDE_CANDIDATE, programTooOld } from './claude-program.ts';
 import { COUNCIL_AUTHORIZATION, type CouncilAuthorization } from './council-policy.ts';
 import { homeConfigProblem, type HomeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
 import { type LiveAuthorization, type LivePolicies, type LivePolicy, PROVIDER_TIMEOUT_MS } from './policy.ts';
@@ -60,6 +61,8 @@ export interface LaunchFacts {
   provider: LiveProvider;
   executablePath: string;
   sha256: string;
+  /** Version of the approved identity that matched. */
+  version: string;
   home: string;
   model: string;
   registry: AttemptRegistry;
@@ -77,6 +80,8 @@ export interface LiveGateInputs {
   homeDir: string;
   repoRoot: string;
   policies: LivePolicies;
+  /** The one Claude program to look at instead of the installed one (016D-1A). Chooses, never approves. */
+  claudeProgram?: string;
   /** Live launches the conversation database remembers; guards against a journal that was removed. */
   recordedLaunches: (provider: LiveProvider) => number;
   now?: () => Date;
@@ -327,9 +332,11 @@ export class LiveGate {
     const { platform, env, homeDir, repoRoot, workRoot } = this.#i;
     const h = this.hooks;
     const P = this.profile;
+    const named = P.id === 'claude' ? this.#i.claudeProgram : undefined;
 
     const a = await assessReadiness({
       platform, env, homeDir, repoRoot, workRootOverride: workRoot, probe: this.#probe, approvedIdentities: this.#approved,
+      ...(named !== undefined ? { explicitExecutables: { claude: named } } : {}),
       ...(h.attempt?.workRootIo !== undefined ? { workRootIo: h.attempt.workRootIo } : {}),
       ...(h.attempt?.writerPresence !== undefined ? { journalWriterPresence: h.attempt.writerPresence } : {}),
     });
@@ -337,10 +344,13 @@ export class LiveGate {
     const e = a.environment;
 
     const id = c.executable.identity;
-    if (c.executable.status !== 'NATIVE_VERIFIED' || c.executable.selected === null || id?.sha256 === null || id === null) this.#set('executable', 'blocked', `No single, signed ${P.program} program could be verified.`);
+    const version = this.#approved.find((x) => x.sha256 === id?.sha256)?.version ?? '';
+    const which = named !== undefined ? 'The program named with --claude-program' : 'The installed program';
+    if (c.executable.status !== 'NATIVE_VERIFIED' || c.executable.selected === null || id?.sha256 === null || id === null) this.#set('executable', 'blocked', named !== undefined ? `${which} could not be verified. The installed one is not used in its place.` : `No single, signed ${P.program} program could be verified.`);
     else if (this.#approved.length === 0) this.#set('executable', 'ok', `Signed by the expected publisher (identity ${id.sha256Prefix ?? 'unknown'}). This does not approve it.`);
-    else if (c.executable.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') this.#set('executable', 'blocked', 'The installed program is not the approved version. It was not run.');
-    else this.#set('executable', 'ok', 'Signed by the expected publisher and identical to the approved version.');
+    else if (c.executable.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') this.#set('executable', 'blocked', `${which} is not the approved version${id.sha256 === CLAUDE_CANDIDATE.sha256 ? ` (it is the prepared version ${CLAUDE_CANDIDATE.version}, not approved yet)` : ''}. It was not run.`);
+    else if (P.id === 'claude' && programTooOld(this.#auth.model ?? '', version)) this.#set('executable', 'blocked', `Version ${version} is too old for the approved model.`);
+    else this.#set('executable', 'ok', `Signed by the expected publisher and identical to the approved version ${version}${named !== undefined ? ', named with --claude-program' : ''}.`);
 
     this.#set('billing', c.billing.status === 'CLEAR' ? 'ok' : 'blocked', c.billing.status === 'CLEAR' ? `No setting that could route ${P.name} to paid API use.` : `Environment names that could cause API billing: ${c.billing.blockingNames.join(', ') || 'unclear'}. Start Boardroom from a window without them.`);
 
@@ -392,7 +402,7 @@ export class LiveGate {
     const executablePath = c.executable.selected!;
     const sha256 = id!.sha256!;
     this.#facts = {
-      provider: P.id, executablePath, sha256, home, model: this.#auth.model!, registry: j.registry, isolation: folders,
+      provider: P.id, executablePath, sha256, version, home, model: this.#auth.model!, registry: j.registry, isolation: folders,
       revalidate: () => (this.#closed ? 'live-gate-closed' : !this.#journal.unchanged() ? 'attempt-journal-replaced' : (homeConfigProblem(home, P.id).problem ?? programPartsProblem(P.id, sha256, home, h.programParts) ?? this.#overBudget(j.registry))),
       changed: () => [verifyIdentityBeforeExecution(executablePath, sha256).ok ? null : ('program-changed' as const), homeConfigProblem(home, P.id).problem, programPartsProblem(P.id, sha256, home, h.programParts)].filter((c) => c !== null),
     };

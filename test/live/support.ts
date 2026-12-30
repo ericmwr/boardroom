@@ -70,6 +70,10 @@ export interface LiveWorld {
   codexAnswer: { value: FileProbeResult };
   grokAnswer: { value: FileProbeResult };
   answers: Map<string, Partial<SecurityPathResult>>;
+  /** File answers for further programs, by full path (016D-1A). */
+  moreFiles: Map<string, FileProbeResult>;
+  /** The program file the launcher was told to start, for every start. */
+  started: () => string[];
   /** What the simulated provider does next, and which one the simulated launcher runs (askLive sets it). */
   plan: { /** Another simulated program than the usual one (016D-1). */ program?: string; [more: string]: unknown; provider?: LiveProvider; scenario: string; reply?: string; delayMs?: number; over?: Record<string, unknown>; without?: string[]; lines?: unknown[] };
   attemptLocks: FakeLockRegistry;
@@ -102,7 +106,8 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
   const answers: LiveWorld['answers'] = new Map([[app, { sddl: SDDL_A }], [stateDir, { sddl: SDDL_B }]]);
   const fileAnswer = { value: ANTHROPIC_VALID };
   const base = securityFixture({ workRootPath: WORK_ROOT });
-  const probe = mockProbe((f) => (f === exe ? fileAnswer.value : f === codexExe ? codexAnswer.value : f === grokExe ? grokAnswer.value : null), null, (r, drive) => {
+  const moreFiles: LiveWorld['moreFiles'] = new Map();
+  const probe = mockProbe((f) => (f === exe ? fileAnswer.value : f === codexExe ? codexAnswer.value : f === grokExe ? grokAnswer.value : (moreFiles.get(f) ?? null)), null, (r, drive) => {
     const s = base(r, drive);
     s?.paths.forEach((p, k) => {
       const node = r.nodes[k]!.path;
@@ -121,15 +126,16 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
   const parts = o.grok === 'parts' ? unpackParts(grokHome) : { archive: PARTS_ARCHIVE, checksums: '0'.repeat(64) };
 
   const record = path.join(tempDir('live-record'), 'launches.jsonl');
+  const programs = path.join(path.dirname(record), 'programs.txt');
   const plan: LiveWorld['plan'] = { scenario: 'success' };
   const attemptLocks = new FakeLockRegistry();
   const host = (p: string): string => x.drive.hostOf(p);
   const fsOf = NATIVE_ATTEMPT_FS;
   const cfg = cloudContainment({ ...(o.launcherMode !== undefined ? { mode: o.launcherMode } : {}), terminateTimeoutMs: 1_500, readyTimeoutMs: 3_000 });
   const fixedArgs = cfg.extraArgs ?? [];
-  Object.defineProperty(cfg, 'extraArgs', { enumerable: true, get: () => [...fixedArgs, '--fake-target', plan.program ?? { claude: SIMULATED_CLAUDE, codex: SIMULATED_CODEX, grok: SIMULATED_GROK }[plan.provider ?? 'claude'], '--fake-target-arg', JSON.stringify({ ...plan, record })] });
+  Object.defineProperty(cfg, 'extraArgs', { enumerable: true, get: () => [...fixedArgs, '--fake-app-note', programs, '--fake-target', plan.program ?? { claude: SIMULATED_CLAUDE, codex: SIMULATED_CODEX, grok: SIMULATED_GROK }[plan.provider ?? 'claude'], '--fake-target-arg', JSON.stringify({ ...plan, record })] });
   return {
-    x, exe, exeSha256, home: path.join(app, 'providers', 'claude'), codexExe, codexSha256, codexHome: path.join(app, 'providers', 'codex'), grokExe, grokSha256, grokHome, stateDir, journal: path.join(stateDir, 'attempts.jsonl'), probe, fileAnswer, codexAnswer, grokAnswer, answers, plan, attemptLocks, host,
+    x, exe, exeSha256, home: path.join(app, 'providers', 'claude'), codexExe, codexSha256, codexHome: path.join(app, 'providers', 'codex'), grokExe, grokSha256, grokHome, stateDir, journal: path.join(stateDir, 'attempts.jsonl'), probe, fileAnswer, codexAnswer, grokAnswer, answers, moreFiles, plan, attemptLocks, host,
     inputs: { workRoot: WORK_ROOT, platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT },
     hooks: {
       authorization: AUTHORIZED,
@@ -145,6 +151,7 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
       attemptLock: () => attemptLocks.provider('attempts'),
       containment: cfg, terminateDeps: HOST_INSPECTION, verifyTimeoutMs: 1_500,
     },
+    started: () => (fs.existsSync(programs) ? fs.readFileSync(programs, 'utf8').trim().split('\n') : []),
     launches: () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Launch) : []),
   };
 }
@@ -182,10 +189,10 @@ export function unpackParts(home: string): ReviewedParts {
 }
 
 /** The live service as the application builds it, with the simulated parts supplied. */
-export function service(w: LiveWorld, db: Db, o: { policies?: LivePolicies; hooks?: Partial<LiveHooks>; policy?: Partial<LivePolicy>; now?: () => Date } = {}): LiveService {
+export function service(w: LiveWorld, db: Db, o: { policies?: LivePolicies; hooks?: Partial<LiveHooks>; policy?: Partial<LivePolicy>; now?: () => Date; claudeProgram?: string } = {}): LiveService {
   const own = o.policies ?? livePolicies();
   const policies = { claude: { ...own.claude, ...o.policy }, codex: { ...own.codex, ...o.policy }, grok: { ...own.grok, ...o.policy } };
-  return createLiveService({ ...w.inputs, policies, recordedLaunches: (provider) => recordedLaunches(db, provider), ...(o.now !== undefined ? { now: o.now } : {}) }, { ...w.hooks, ...o.hooks });
+  return createLiveService({ ...w.inputs, policies, recordedLaunches: (provider) => recordedLaunches(db, provider), ...(o.now !== undefined ? { now: o.now } : {}), ...(o.claudeProgram !== undefined ? { claudeProgram: o.claudeProgram } : {}) }, { ...w.hooks, ...o.hooks });
 }
 
 export interface Bench {

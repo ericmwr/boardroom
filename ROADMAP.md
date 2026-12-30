@@ -188,12 +188,12 @@ Review 040 and merged (PR #28, `2b831a8`). See
 ## Projects and memory (extends M2 and M3)
 
 **Status:** specification 0.4 is the baseline, and Eric accepted this order (D-4, 2026-12-29): his own memory entries come after 016D, suggestions by an AI after 016F. **016C is merged
-and its Windows check X0 accepted (2026-12-30). 016D-1 is built, switched off and in review; X1 is not authorized.** Nothing after it is built. Full plan with tests, dependencies, migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
+and its Windows check X0 accepted (2026-12-30). 016D-1 is merged, switched off, and its offline Windows check is accepted (2026-12-30). The newer Claude Code for X1 is prepared ([016D-1A](docs/milestones/016D-1A-claude-code-upgrade-record.md)); neither it nor X1 is authorized.** Nothing after it is built. Full plan with tests, dependencies, migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
 
 | Order | Phase | Result | Real launches for tests |
 |---|---|---|---|
 | 1 | 016C | Local snapshots, offline ([record](docs/milestones/016C-local-snapshots-record.md)); accepted on Windows ([evidence](docs/reviews/016D-1-windows-closeout-evidence-record.md)) | 0 |
-| 2 | 016D-1, 016D-2 | Claude: connection test ([built, off](docs/milestones/016D-1-claude-investigation-record.md)), then the first useful version | 1 (a second only with its own reason), then 3 |
+| 2 | 016D-1, 016D-2 | Claude: connection test ([built, off](docs/milestones/016D-1-claude-investigation-record.md)), then the first useful version | 1 for the newer program, 1 for X1 (a second only with its own reason), then 3 |
 | 3 | Memory 1 | Eric's own approved entries | 0 |
 | 4 | 016E | Codex | 2 |
 | 5 | 016F-1, 016F-2 | GitHub: public files; private repositories and history | 0; at most 2 |

@@ -9,9 +9,9 @@ How good the investigation was, is a second question with its own acceptance (se
 
 | # | Condition | Who |
 |---|---|---|
-| 1 | 016D-1 reviewed and merged | Architect, Eric |
-| 2 | [Offline Windows check](016D-1-windows-offline-check.md) passed | Eric |
-| 3 | Model decided by Eric: **`claude-sonnet-5-6`**. First the [update of Claude Code](../research/016D-1-claude-model-and-connection.md#proposed-order-needs-its-own-assignment): review of one exact version, approval of its file, one ordinary question with it. **Do not update Claude Code before that** | Claude, Architect, Eric |
+| 1 | ~~016D-1 reviewed and merged~~ done (`3720d63`) | Architect, Eric |
+| 2 | ~~[Offline Windows check](016D-1-windows-offline-check.md)~~ passed (Review 081) | Eric |
+| 3 | Model decided by Eric: **`claude-sonnet-5-6`**. First the [steps for Claude Code 2.1.358](016D-1A-claude-code-upgrade-record.md#8-proposed-execution-sequence): approval of its file and one ordinary question. **Never update the installed Claude Code** | Claude, Architect, Eric |
 | 4 | Eric authorizes in writing: **one** launch, the model, sending the invented project to Anthropic, and **one** marker search (G-6) | Eric |
 | 5 | A small reviewed change that enters exactly these values in `src/live/investigation-policy.ts`. It changes the fingerprint and the approval number | Claude, Architect, Eric |
 | 6 | At least one Claude launch left (now 7, one is needed for condition 3); extra usage off in the account | Eric |
@@ -41,8 +41,10 @@ program in its environment and is worthless after the run.
 4. Start once:
 
    ```
-   npm.cmd run --silent investigation:x1 -- --run --work-root C:\BoardroomRuntime --confirm=<fingerprint>:<approval>
+   npm.cmd run --silent investigation:x1 -- --run --work-root C:\BoardroomRuntime --claude-program "$env:LOCALAPPDATA\BoardroomPrograms\claude-2.1.358\claude.exe" --confirm=<fingerprint>:<approval>
    ```
+
+   Without `--claude-program` the installed 2.1.322 is used, which is too old for Sonnet 5.6: the run ends before a launch.
 
    It takes at most 10 minutes. Ctrl+C is Stop: the Reader closes first, then the program is ended. The launch counts also when it is stopped.
 5. The report is printed and saved as `data\investigation-x1-<number>.txt`. Its line `Investigation:` shows the eight characters that step 6 needs. It holds invented material, file names of the invented project, fixed codes and times.

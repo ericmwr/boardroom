@@ -13,6 +13,7 @@
  *   --delay-ms <n>          simulated thinking time per turn (default 1200)
  *   --turn-deadline-ms <n>  simulated turn deadline (default 120000, the application default)
  *   --work-root <path>      the runtime work root; needed for live mode, no default
+ *   --claude-program <path> look at this claude.exe instead of the installed one (016D-1A); every check stays, needs --work-root
  *   --live-timeout-ms <n>   shorter time limit for the provider program itself (5000 to 300000; never lengthens a provider's own limit: Claude and Codex 120000, Grok 300000)
  */
 import fs from 'node:fs';
@@ -25,6 +26,7 @@ import { acquireInstanceLease, InstanceActiveError, instanceLabel, runningInstan
 import { PROVIDERS, PROVIDER_LABELS } from '../app/providers/contract.ts';
 import { newSimulationControl, simulatedAdapters } from '../app/providers/simulated.ts';
 import { store } from '../app/store.ts';
+import { claudeProgramProblem } from '../live/claude-program.ts';
 import { livePolicies } from '../live/policy.ts';
 import { createLiveService, hostInputs, type LiveService, recordedLaunches } from '../live/service.ts';
 import { createHostProjects } from '../projects/host.ts';
@@ -32,7 +34,7 @@ import type { ApiProvider } from './api-types.ts';
 import { createAppServer } from './server.ts';
 import { LocalSession, loadOrCreateSessionKey } from './session.ts';
 
-export const APP_VERSION = '0.10.0-016D-1';
+export const APP_VERSION = '0.10.0-016D-1A';
 export const DEFAULT_PORT = 4800;
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -51,13 +53,19 @@ function intOption(args: string[], name: string, dflt: number, min: number, max:
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const out = (s = ''): void => void process.stdout.write(`${s}\n`);
-  const known = new Set(['--port', '--db', '--delay-ms', '--turn-deadline-ms', '--work-root', '--live-timeout-ms']);
+  const known = new Set(['--port', '--db', '--delay-ms', '--turn-deadline-ms', '--work-root', '--claude-program', '--live-timeout-ms']);
   for (let i = 0; i < args.length; i += 2) if (!known.has(args[i]!)) throw new Error(`unknown option ${args[i]}; options: ${[...known].join(', ')}`);
   const port = intOption(args, '--port', DEFAULT_PORT, 1024, 65535);
   const delayMs = intOption(args, '--delay-ms', 1200, 0, 60_000);
   const turnDeadlineMs = intOption(args, '--turn-deadline-ms', DEFAULT_TURN_DEADLINE_MS, 1000, 600_000);
   const workRoot = option(args, '--work-root');
   if (args.includes('--work-root') && (workRoot === undefined || workRoot === '')) throw new Error('--work-root needs the full path of the work root');
+  const claudeProgram = option(args, '--claude-program');
+  if (args.includes('--claude-program')) {
+    const problem = claudeProgramProblem(claudeProgram ?? '');
+    if (problem !== null) throw new Error(problem);
+    if (workRoot === undefined) throw new Error('--claude-program needs --work-root');
+  }
   const policies = livePolicies(option(args, '--live-timeout-ms') === undefined ? null : Number(option(args, '--live-timeout-ms')));
   const dbPath = path.resolve(option(args, '--db') ?? path.join(REPO, 'data', 'boardroom.sqlite'));
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -94,7 +102,7 @@ async function main(): Promise<number> {
   }
 
   const live: LiveService | null =
-    workRoot === undefined ? null : createLiveService({ ...hostInputs(), workRoot, repoRoot: REPO, policies, recordedLaunches: (provider) => recordedLaunches(db, provider) });
+    workRoot === undefined ? null : createLiveService({ ...hostInputs(), workRoot, repoRoot: REPO, policies, ...(claudeProgram !== undefined ? { claudeProgram } : {}), recordedLaunches: (provider) => recordedLaunches(db, provider) });
   const control = newSimulationControl({ delayMs, lateMs: 3000 });
   const coordinator = new Coordinator({ db, adapters: simulatedAdapters(control), turnDeadlineMs, instanceGuard: () => lease.assertHeld(),
     ...(live !== null ? { live: live.options, liveCouncil: live.council } : {}),
@@ -180,6 +188,7 @@ async function main(): Promise<number> {
 
   out(`Database: ${dbPath}`);
   out(live === null ? 'Live mode: off (started without --work-root).' : 'Live mode: disabled until every check in the browser passes. Nothing is checked until you ask.');
+  if (claudeProgram !== undefined) out('Claude program: only the one named with --claude-program. To go back to the installed one, start without this option.');
   if (lease.tookOver) out('The previous Boardroom instance did not close cleanly; any discussion it was running is marked interrupted for your review.');
   for (const r of store.unreviewedInterrupted(db)) out(`Interrupted discussion needs review: "${r.question.slice(0, 60)}"`);
   if (!fs.existsSync(path.join(REPO, 'web', 'dist', 'index.html'))) out('The browser interface is not built yet: run npm.cmd run boardroom:install, then start again.');
