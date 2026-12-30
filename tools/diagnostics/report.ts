@@ -20,7 +20,7 @@ export const SCHEMA_VERSION = 3;
 export const TOOL_NAME = 'boardroom-m0a-diagnostics';
 export const TOOL_VERSION = '0.7.0';
 /** The assignment whose code produced the report. Update with every assignment that changes the harness or the tools. */
-export const ASSIGNMENT_ID = '016D-1A';
+export const ASSIGNMENT_ID = '016D-1B';
 
 export interface DiagnosticReport {
   schemaVersion: number;

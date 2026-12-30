@@ -19,9 +19,9 @@ import { GROK_MODEL, PARTS_ARCHIVE, PARTS_HOST, partsRoot, recordParts, unpackPa
 
 test('LV-66 the repository authorizes for Grok exactly what Eric approved in 013B and 014B: 13 calls, one model, low effort, one executable with its reviewed programs; Claude and Codex are unchanged', () => {
   assert.deepEqual({ ...GROK_LIVE_AUTHORIZATION }, { callBudget: 13, nativeIsolationRecord: LIVE_AUTHORIZATION.nativeIsolationRecord, signInConfirmed: true, model: 'grok-4.7' });
-  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'codex', 'grok']);
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'claude', 'codex', 'grok']);
   const sha256 = 'A9DBC7D1083FAC53DAE9D4D9F3601B1622290FB2B86EF4468ADD647AC8BDF1D3'.toLowerCase();
-  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES[2], { provider: 'grok', sha256, publisher: 'X Corp.', version: '2.0.25', approvedIn: '013B' });
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.find((a) => a.provider === 'grok'), { provider: 'grok', sha256, publisher: 'X Corp.', version: '2.0.25', approvedIn: '013B' });
   const a = grokArguments(GROK_LIVE_AUTHORIZATION.model!);
   assert.deepEqual([a[a.indexOf('--model') + 1], a[a.indexOf('--effort') + 1]], ['grok-4.7', 'low']);
   assert.deepEqual([LIVE_AUTHORIZATION.callBudget, LIVE_AUTHORIZATION.signInConfirmed, CODEX_LIVE_AUTHORIZATION.callBudget, CODEX_LIVE_AUTHORIZATION.signInConfirmed], [13, true, 13, true]);

@@ -650,7 +650,8 @@ Four questions stay separate, and no answer implies the next:
   Reports show the first 16 hex characters only; the full value is
   never written (a 64-hex run would also trip the secret scanner).
 - `APPROVED_EXECUTABLE_IDENTITIES` in `src/readiness/identity.ts` holds
-  **one entry** since 011B: Claude Code 2.1.322.0. A newly discovered hash never approves itself.
+  Claude Code 2.1.322.0 (011B) and 2.1.358.0 (016D-1B, only when named with
+  `--claude-program`), Codex 0.180.0 (012B) and Grok Build 2.0.25 (013B). A newly discovered hash never approves itself.
 - `verifyIdentityBeforeExecution(path, fullSha256)` is the comparison a
   future launch path must call immediately before starting a provider.
   It accepts only a full 64-character hash and fails closed on every

@@ -27,7 +27,7 @@ import { createWindowsProbe, type MetadataProbe, NULL_PROBE } from '../readiness
 import type { ApprovedExecutableIdentity } from '../readiness/types.ts';
 import type { LockProvider } from '../workroot/writer-lock.ts';
 import { AttemptJournal } from './attempt-journal.ts';
-import { CLAUDE_CANDIDATE, programTooOld } from './claude-program.ts';
+import { programTooOld } from './claude-program.ts';
 import { COUNCIL_AUTHORIZATION, type CouncilAuthorization } from './council-policy.ts';
 import { homeConfigProblem, type HomeConfigProblem, homeConfigText, type LiveProvider } from './home-config.ts';
 import { type LiveAuthorization, type LivePolicies, type LivePolicy, PROVIDER_TIMEOUT_MS } from './policy.ts';
@@ -344,11 +344,13 @@ export class LiveGate {
     const e = a.environment;
 
     const id = c.executable.identity;
-    const version = this.#approved.find((x) => x.sha256 === id?.sha256)?.version ?? '';
+    const match = this.#approved.find((x) => x.sha256 === id?.sha256);
+    const version = match?.version ?? '';
     const which = named !== undefined ? 'The program named with --claude-program' : 'The installed program';
     if (c.executable.status !== 'NATIVE_VERIFIED' || c.executable.selected === null || id?.sha256 === null || id === null) this.#set('executable', 'blocked', named !== undefined ? `${which} could not be verified. The installed one is not used in its place.` : `No single, signed ${P.program} program could be verified.`);
     else if (this.#approved.length === 0) this.#set('executable', 'ok', `Signed by the expected publisher (identity ${id.sha256Prefix ?? 'unknown'}). This does not approve it.`);
-    else if (c.executable.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') this.#set('executable', 'blocked', `${which} is not the approved version${id.sha256 === CLAUDE_CANDIDATE.sha256 ? ` (it is the prepared version ${CLAUDE_CANDIDATE.version}, not approved yet)` : ''}. It was not run.`);
+    else if (c.executable.authorization.approval !== 'MATCHES_APPROVED_IDENTITY') this.#set('executable', 'blocked', `${which} is not ${this.#approved.length > 1 ? 'an' : 'the'} approved version. It was not run.`);
+    else if (match?.onlyWhenNamed === true && named === undefined) this.#set('executable', 'blocked', `The installed program is version ${version}, which is approved only when it is named with --claude-program. It was not run.`);
     else if (P.id === 'claude' && programTooOld(this.#auth.model ?? '', version)) this.#set('executable', 'blocked', `Version ${version} is too old for the approved model.`);
     else this.#set('executable', 'ok', `Signed by the expected publisher and identical to the approved version ${version}${named !== undefined ? ', named with --claude-program' : ''}.`);
 

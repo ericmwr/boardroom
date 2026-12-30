@@ -40,4 +40,4 @@ Merge: PR #56 by Claude after Eric's confirmation, `3720d63` (2026-12-30).
 
 ## 4. Is the evidence still valid after 016D-1A?
 
-**Yes, nothing needs to be repeated** ([reason and check](../milestones/016D-1A-claude-code-upgrade-record.md#6-does-review-081-stay-valid)).
+**Yes, nothing needs to be repeated** ([reason and check](../milestones/016D-1A-claude-code-upgrade-record.md#6-does-review-081-stay-valid)). Also after 016D-1B, with [its own reason](../milestones/016D-1B-second-claude-program-record.md#4-does-review-081-still-apply).

@@ -120,23 +120,33 @@ test('R18 executable content identity is separate from publisher verification an
     assert.ok(c.missingPrerequisites.some((m) => /Approved execution identity/.test(m)));
   });
 
-  await t.test('the reviewed list approves exactly one Claude, one Codex and one Grok executable; any other content differs and none stands for another (011B, 012B, 013B)', async () => {
-    assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'codex', 'grok']);
+  await t.test('the reviewed list approves exactly two Claude, one Codex and one Grok executable; any other content differs and none stands for another (011B, 012B, 013B, 016D-1B)', async () => {
+    assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.map((a) => a.provider), ['claude', 'claude', 'codex', 'grok']);
+    const [first, second, codexId, grokId] = APPROVED_EXECUTABLE_IDENTITIES;
     const w = fakeWindows('r18-repository-list');
     const exe = installFakeClaudeNpm(w);
     const a = await assessReadiness(fakeOpts(w, { probe: mockProbe((f) => (f === exe ? ANTHROPIC_VALID : null)), approvedIdentities: APPROVED_EXECUTABLE_IDENTITIES }));
     const c = a.providers.find((p) => p.provider === 'claude')!;
     assert.equal(c.executable.authorization.approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
     assert.equal(c.readiness, 'BLOCKED');
-    const approved = { ...c.executable.identity!, sha256: APPROVED_EXECUTABLE_IDENTITIES[0]!.sha256 };
+    const approved = { ...c.executable.identity!, sha256: first!.sha256 };
+    // Each Claude program is approved on its own; one changed digit is not.
+    for (const own of [first!, second!]) {
+      const id = { ...approved, sha256: own.sha256 };
+      assert.deepEqual([authorizationFor('claude', id).approval, authorizationFor('claude', id).executionAuthorized], ['MATCHES_APPROVED_IDENTITY', false]);
+      assert.equal(authorizationFor('claude', id, [own]).approval, 'MATCHES_APPROVED_IDENTITY');
+      assert.equal(authorizationFor('claude', id, APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a !== own)).approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
+      assert.equal(authorizationFor('claude', { ...id, sha256: own.sha256.slice(0, -1) + (own.sha256.endsWith('0') ? '1' : '0') }).approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
+      for (const p of ['codex', 'grok'] as const) assert.equal(authorizationFor(p, id).approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
+    }
     assert.equal(authorizationFor('claude', approved).approval, 'MATCHES_APPROVED_IDENTITY');
     assert.equal(authorizationFor('claude', approved).executionAuthorized, false);
     assert.equal(authorizationFor('codex', approved).approval, 'DIFFERS_FROM_APPROVED_IDENTITY', 'the Claude approval is not a Codex approval');
     assert.equal(authorizationFor('grok', approved).approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
-    const codex = { ...approved, sha256: APPROVED_EXECUTABLE_IDENTITIES[1]!.sha256 };
+    const codex = { ...approved, sha256: codexId!.sha256 };
     assert.deepEqual([authorizationFor('codex', codex).approval, authorizationFor('codex', codex).executionAuthorized], ['MATCHES_APPROVED_IDENTITY', false]);
     assert.equal(authorizationFor('claude', codex).approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
-    const grok = { ...approved, sha256: APPROVED_EXECUTABLE_IDENTITIES[2]!.sha256 };
+    const grok = { ...approved, sha256: grokId!.sha256 };
     assert.deepEqual([authorizationFor('grok', grok).approval, authorizationFor('grok', grok).executionAuthorized], ['MATCHES_APPROVED_IDENTITY', false]);
     for (const p of ['claude', 'codex'] as const) assert.equal(authorizationFor(p, grok).approval, 'DIFFERS_FROM_APPROVED_IDENTITY');
   });

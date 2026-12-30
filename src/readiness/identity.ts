@@ -33,6 +33,8 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 export const APPROVED_EXECUTABLE_IDENTITIES: readonly ApprovedExecutableIdentity[] = [
   // Inspected by the Architect on Eric's PC: Authenticode Valid.
   { provider: 'claude', sha256: '345996b4bdbae21d817f750fae2f34cbf8d81224a5444c78136091d121beb298', publisher: 'Anthropic, PBC', version: '2.1.322.0', approvedIn: '011B' },
+  // A second Claude Code beside the first, used only when named with --claude-program. Inspected on Eric's PC: Authenticode Valid; the same bytes as the published npm package win32-x64 2.1.358.
+  { provider: 'claude', sha256: '3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454', publisher: 'Anthropic, PBC', version: '2.1.358.0', approvedIn: '016D-1B', onlyWhenNamed: true },
   // Inspected on Eric's PC: Authenticode Valid; the same bytes as the published npm package 0.180.0-win32-x64.
   { provider: 'codex', sha256: '1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2', publisher: 'OpenAI OpCo, LLC', version: '0.180.0', approvedIn: '012B' },
   // Inspected on Eric's PC: Authenticode Valid; the same bytes as the published release. Its unpacked programs are pinned in src/live/program-parts.ts.

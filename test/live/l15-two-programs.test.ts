@@ -1,5 +1,5 @@
 /**
- * Live suite, part 15 (Assignment 016D-1A): two Claude Code programs side by
+ * Live suite, part 15 (Assignments 016D-1A, 016D-1B): two Claude Code programs side by
  * side and the way back. Simulated Windows parts and simulated programs; both
  * "claude.exe" files are invented and only hashed. Cloud evidence only.
  */
@@ -9,7 +9,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CLAUDE_CANDIDATE, claudeProgramProblem, programTooOld } from '../../src/live/claude-program.ts';
+import { claudeProgramProblem, programTooOld } from '../../src/live/claude-program.ts';
+import { classifyHomeEntry } from '../../src/live/home-config.ts';
+import { INVESTIGATION_AUTHORIZATION } from '../../src/live/investigation-policy.ts';
 import { LIVE_AUTHORIZATION } from '../../src/live/policy.ts';
 import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts';
 import { REPO_ROOT } from '../m0a/helpers.ts';
@@ -23,7 +25,7 @@ function stage(w: LiveWorld): { exe: string; both: NonNullable<LiveWorld['hooks'
   fs.appendFileSync(exe, 'newer');
   w.moreFiles.set(exe, ANTHROPIC_VALID);
   const onlyOld = w.hooks.approvedIdentities!;
-  return { exe, onlyOld, both: [...onlyOld, { provider: 'claude', sha256: createHash('sha256').update(fs.readFileSync(exe)).digest('hex'), publisher: 'Anthropic, PBC', version: '2.1.358', approvedIn: 'test' }] };
+  return { exe, onlyOld, both: [...onlyOld, { provider: 'claude', sha256: createHash('sha256').update(fs.readFileSync(exe)).digest('hex'), publisher: 'Anthropic, PBC', version: '2.1.358', approvedIn: 'test', onlyWhenNamed: true }] };
 }
 const line = (b: Bench): { state: string; detail: string } => b.live.claude.gate.status().checks.find((c) => c.id === 'executable')!;
 async function refused(w: LiveWorld, o: Parameters<typeof appOn>[1], says: RegExp): Promise<void> {
@@ -35,17 +37,14 @@ async function refused(w: LiveWorld, o: Parameters<typeof appOn>[1], says: RegEx
   await b.close();
 }
 
-test('LV-123 as committed: only 2.1.322 is approved, 2.1.358 is a named candidate and nothing more; model and budget are unchanged', () => {
+test('LV-123 as committed: exactly two Claude programs, the newer one only when named; model and budget are unchanged; neither fits a model it is too old for (016D-1B)', () => {
   const claude = APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider === 'claude');
-  assert.deepEqual(claude.map((a) => [a.version, a.sha256.slice(0, 16)]), [['2.1.322.0', '345996b4bdbae21d']]);
-  assert.equal(CLAUDE_CANDIDATE.sha256, '3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454');
+  assert.deepEqual(claude.map((a) => [a.version, a.sha256.slice(0, 16), a.onlyWhenNamed ?? false]), [['2.1.322.0', '345996b4bdbae21d', false], ['2.1.358.0', '3aa9da6362ba934b', true]]);
   assert.equal(LIVE_AUTHORIZATION.model, 'claude-sonnet-4-6');
   assert.equal(LIVE_AUTHORIZATION.callBudget, 13);
-  // The candidate is read for one sentence only.
-  for (const f of fs.readdirSync(path.join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' }).filter((x) => x.endsWith('.ts'))) {
-    const uses = fs.readFileSync(path.join(REPO_ROOT, 'src', f), 'utf8').split('\n').filter((l) => l.includes('CLAUDE_CANDIDATE') && !l.startsWith('import') && !l.startsWith('export const'));
-    if (uses.length > 0) assert.ok(uses.length === 1 && uses[0]!.includes('not approved yet'), f);
-  }
+  assert.equal(INVESTIGATION_AUTHORIZATION.claude, null, 'investigations stay switched off');
+  assert.deepEqual(claude.map((a) => programTooOld('claude-sonnet-4-6', a.version)), [false, false]);
+  assert.deepEqual(claude.map((a) => programTooOld('claude-sonnet-5-6', a.version)), [true, false]);
 });
 
 test('LV-124 the approved newer program beside the installed one: chosen by the option, and without the option the old one runs again', { skip: SKIP }, async () => {
@@ -83,7 +82,7 @@ test('LV-125 a named program that is not approved, not signed, missing or half c
   w.moreFiles.set(s.exe, ANTHROPIC_VALID);
   await refused(w, { claudeProgram: path.join(path.dirname(s.exe), 'other', 'claude.exe'), hooks: { approvedIdentities: s.both } }, /could not be verified/);
   fs.truncateSync(s.exe, 300);
-  await refused(w, { claudeProgram: s.exe, hooks: { approvedIdentities: s.both } }, /not the approved version/);
+  await refused(w, { claudeProgram: s.exe, hooks: { approvedIdentities: s.both } }, /not an approved version/);
   assert.deepEqual(w.started(), []);
   // The way back after any of these: the same computer without the option.
   const b = appOn(w, { hooks: { approvedIdentities: s.both } });
@@ -188,9 +187,10 @@ test('LV-131 an ordinary model that needs a newer program is refused with the ol
 test('LV-132 the procedures before the approved question start the program only for its version and its sign-in state (A-082-01)', () => {
   const blocks = (n: string): string[] => [...readSourceText(path.join(REPO_ROOT, 'docs', 'milestones', n)).matchAll(/```powershell\n([\s\S]*?)```/g)].map((m) => m[1]!);
   const verify = blocks('016D-1A-P2-verification.md');
-  const rehearsals = verify.filter((b) => b.includes('Ask-Program'));
+  const final = blocks('016D-1B-windows-procedures.md');
+  const rehearsals = [...verify, ...final].filter((b) => b.includes('Ask-Program'));
   assert.equal(rehearsals.length, 2);
-  for (const b of [...blocks('016D-1A-P1-staging.md'), ...verify, ...blocks('016D-1A-P4-recovery.md')]) {
+  for (const b of [...blocks('016D-1A-P1-staging.md'), ...verify, ...final, ...blocks('016D-1A-P4-recovery.md')]) {
     assert.doesNotMatch(b, /--print|(?<!node )\s-p\s|--model|\|\s*&\s*\$/, 'no question');
     assert.doesNotMatch(b, /&\s*\$(?:new|old|program)\b/, 'no start outside the checked function');
   }
@@ -201,4 +201,48 @@ test('LV-132 the procedures before the approved question start the program only 
     // Every start is followed by the comparison of the folder.
     for (const line of b.split('\n').filter((l) => /^\s*"\d\. /.test(l))) assert.match(line, /; After$/, line);
   }
+});
+
+test('LV-133 the newer program at the installed place, for example after an update, is not accepted without the option; nothing is substituted (016D-1B)', { skip: SKIP }, async () => {
+  const w = await liveWorld('updated-in-place');
+  const s = stage(w);
+  const old = fs.readFileSync(w.exe);
+  fs.copyFileSync(s.exe, w.exe);
+  await refused(w, { hooks: { approvedIdentities: s.both } }, /version 2\.1\.358, which is approved only when it is named with --claude-program\. It was not run/);
+  assert.deepEqual(w.started(), []);
+  // Named, the staged file answers. With the old file back, the ordinary start works again.
+  const n = appOn(w, { claudeProgram: s.exe, hooks: { approvedIdentities: s.both } });
+  assert.equal((await askLive(n)).run.status, 'completed');
+  await n.close();
+  fs.writeFileSync(w.exe, old);
+  const o = appOn(w, { hooks: { approvedIdentities: s.both } });
+  assert.equal((await askLive(o)).run.status, 'completed');
+  await o.close();
+  assert.deepEqual(w.started(), [s.exe, w.exe]);
+});
+
+test('LV-134 .claude.json and backups, seen in the rehearsal, are covered by the existing names; no neighbouring name is (016D-1B)', { skip: SKIP }, async () => {
+  for (const n of ['.claude.json', 'backups']) assert.equal(classifyHomeEntry(n), 'provider-managed', n);
+  for (const n of ['claude.json', '.Claude.json', '.claude.json.old', '.claude.json2', 'backup', 'Backups', 'backups.json', '.backups', '.storage-write.lock', '.credentials.json.sealed']) assert.equal(classifyHomeEntry(n), 'unknown', n);
+  for (const n of ['settings.local.json', 'CLAUDE.md', '.mcp.json', 'hooks']) assert.equal(classifyHomeEntry(n), 'configuration', n);
+  const w = await liveWorld('rehearsal-names');
+  const s = stage(w);
+  fs.writeFileSync(path.join(w.home, '.claude.json'), '{}');
+  fs.mkdirSync(path.join(w.home, 'backups'), { recursive: true });
+  for (const claudeProgram of [s.exe, undefined]) {
+    const b = appOn(w, { hooks: { approvedIdentities: s.both }, ...(claudeProgram !== undefined ? { claudeProgram } : {}) });
+    await b.live.claude.check();
+    assert.equal(b.live.claude.gate.blocker(), null);
+    await b.close();
+  }
+  // Boardroom's own settings stay protected whatever else is there.
+  fs.appendFileSync(path.join(w.home, 'settings.json'), ' ');
+  for (const claudeProgram of [s.exe, undefined]) {
+    const b = appOn(w, { hooks: { approvedIdentities: s.both }, ...(claudeProgram !== undefined ? { claudeProgram } : {}) });
+    await b.live.claude.check();
+    assert.notEqual(b.live.claude.gate.blocker(), null);
+    assert.equal(startLive(b).ok, false);
+    await b.close();
+  }
+  assert.deepEqual(w.started(), []);
 });

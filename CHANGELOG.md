@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016D-1B: second approved Claude program (from `b10dfed`)
+
+- Claude Code 2.1.358 approved by its exact SHA-256 beside 2.1.322, and only when named with `--claude-program`; at the installed place it is refused.
+- `.claude.json` and `backups` were already covered by the rules of the Claude folder; no rule was changed.
+- Final Windows procedures 2B, 2C and 3; 2B accepts exactly these two new names and checks their type. LV-133, LV-134.
+- Recorded: procedures 1 and 2A passed on Eric's PC (Reviews 085, 086), Review 083, merge of 016D-1A. Model, budgets and the investigation switch are unchanged.
+
 ### Assignment 016D-1A: Claude Code upgrade preparation (from `3720d63`, nothing approved or installed)
 
 - Claude Code 2.1.358 identified as the exact candidate for Sonnet 5.6: official package, SHA-256, publisher signature, differences from 2.1.322. Not approved.

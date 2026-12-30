@@ -1,6 +1,6 @@
 # Procedure 1: Download and inspect Claude Code 2.1.358
 
-**Status: proposed, not authorized. Starts no provider, installs nothing, uses no launch.** Part of [016D-1A](016D-1A-claude-code-upgrade-record.md). Never run on Windows yet. Time: about 10 minutes, 170 MB download, 500 MB of space.
+**Status: passed on Eric's PC on 2026-12-30 ([evidence](../reviews/016D-1A-windows-staging-evidence-record.md)) and used.** The rest is the text as reviewed. ** Starts no provider, installs nothing, uses no launch.** Part of [016D-1A](016D-1A-claude-code-upgrade-record.md). Time: about 10 minutes, 170 MB download, 500 MB of space.
 
 **Rules for all four procedures:** a normal **Windows PowerShell** window, not "as administrator". Boardroom and every Claude window are closed. Never open, copy or send a file from the Claude folder. At `STOP` or anything unexpected: change nothing, delete nothing, send the text shown. Reports show no user name if you leave out paths.
 
