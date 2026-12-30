@@ -52,3 +52,5 @@ XP-01 to XP-05 are evidence for `d243dd90c3a38fe1`. They are **carried over by c
 | `src/server/main.ts`, `src/app/cli/demo.ts` | Not used by X0 |
 
 **Decided (Review 074):** XP-01 to XP-05 are retained as valid Windows evidence. Only XP-06 needs another native run.
+
+**Later:** XP-06 passed on 2026-12-30 and X0 was accepted ([record](016D-1-windows-closeout-evidence-record.md)).

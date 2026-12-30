@@ -32,7 +32,7 @@ import type { ApiProvider } from './api-types.ts';
 import { createAppServer } from './server.ts';
 import { LocalSession, loadOrCreateSessionKey } from './session.ts';
 
-export const APP_VERSION = '0.9.0-016C';
+export const APP_VERSION = '0.10.0-016D-1';
 export const DEFAULT_PORT = 4800;
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 

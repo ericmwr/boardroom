@@ -29,7 +29,9 @@ export function recordedLaunches(db: Db, provider: LiveProvider): number {
          AND EXISTS (SELECT 1 FROM run_events e WHERE e.run_id = a.run_id AND e.type = 'attempt_stage' AND json_extract(e.data, '$.attemptId') = a.id)
          AND NOT EXISTS (SELECT 1 FROM run_events e WHERE e.run_id = a.run_id AND e.type = 'attempt_stage' AND json_extract(e.data, '$.attemptId') = a.id AND json_extract(e.data, '$.stage') IN ('starting', 'waiting', 'ending')))`,
   ).get(provider) as { n: number };
-  return Number(r.n);
+  // An investigation is one launch too (016D-1, BUD-1), unless its own record says that no process was created.
+  const i = db.prepare("SELECT COUNT(*) AS n FROM investigations WHERE provider = ? AND launched_at IS NOT NULL AND COALESCE(json_extract(evidence, '$.started'), 1) <> 0").get(provider) as { n: number };
+  return Number(r.n) + Number(i.n);
 }
 
 export interface LiveProviderService {

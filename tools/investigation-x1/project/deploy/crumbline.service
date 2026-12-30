@@ -1,0 +1,11 @@
+[Unit]
+Description=Crumbline web shop
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/crumbline/environment
+ExecStart=/opt/crumbline/bin/python -m crumbline.web
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,7 @@
 # Project investigation: proposed architecture
 
 **Status: accepted as design direction** (Architect Review 069, recorded in [016B](../milestones/016B-specification-v0.4-record.md); proposed in
-[016A](../milestones/016A-autonomous-project-context.md)); nothing is implemented. Where this text and [specification 0.4](../../Boardroom-v0.4.md) or
+[016A](../milestones/016A-autonomous-project-context.md)); the Claude part is built in [016D-1](../milestones/016D-1-claude-investigation-record.md) and switched off; its proof with the real program (X1) is open. Where this text and [specification 0.4](../../Boardroom-v0.4.md) or
 the [authority and security model](project-authority-and-security.md) differ, those two are valid. Changed in 016B: six permissions instead of three, one storage folder
 for each project, databases always left out, ledger entry before each release, evidence states, project memory. Decisions: [ADR-014](../decisions/ADR-014-managed-read-only-investigation.md) to [ADR-018](../decisions/ADR-018-project-memory.md). Numbers marked (H) are starting values to be set by experiment.
 

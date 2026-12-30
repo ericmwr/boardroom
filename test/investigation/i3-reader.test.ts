@@ -1,0 +1,260 @@
+/** IN-20 to IN-31 (Assignment 016D-1): the Reader over a real local connection: secret, host, origin, limits, order, ledger, withdrawal, end. */
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import os from 'node:os';
+import test from 'node:test';
+import { finish, ledger } from '../../src/investigation/records.ts';
+import { LIMIT_TEXT, READER_PATH } from '../../src/investigation/reader.ts';
+import { openDatabase } from '../../src/app/db.ts';
+import { raw, startApp } from '../web/helpers.ts';
+import { bench, FILES, given, request, sha, storeOf } from './support.ts';
+
+const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 30));
+const CALL = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'project_overview', arguments: {} } });
+
+test('IN-20 the handshake offers tools only; every use is recorded with what was given and confirmed afterwards', async () => {
+  const b = await bench();
+  assert.equal(((await b.rpc('server/discover')).json!.error as { code: number }).code, -32601);
+  const init = (await b.rpc('initialize', { protocolVersion: '2025-06-18' })).json!.result as Record<string, unknown>;
+  assert.equal(init.protocolVersion, '2025-06-18');
+  assert.deepEqual(init.capabilities, { tools: {} });
+  assert.equal(((await b.rpc('initialize', { protocolVersion: '2099-01-01' })).json!.result as Record<string, unknown>).protocolVersion, '2025-11-25');
+  assert.equal(((await b.rpc('tools/list')).json!.result as { tools: unknown[] }).tools.length, 5);
+  for (const m of ['resources/list', 'prompts/list', 'completion/complete', 'logging/setLevel']) assert.ok((await b.rpc(m)).json!.error, m);
+  assert.equal(ledger(b.db, b.id).length, 0, 'the handshake is no use of a tool');
+  const r = await b.call('read_lines', { path: 'src/oven.ts', first_line: 1, last_line: 2 });
+  await settled();
+  const [c] = ledger(b.db, b.id);
+  assert.equal(c!.contentSha256, sha(r.text));
+  assert.equal(c!.bytes, Buffer.byteLength(r.text));
+  assert.deepEqual(c!.places, [['src/oven.ts', 1, 2]]);
+  assert.equal(c!.arguments, '{"first_line":1,"last_line":2,"path":"src/oven.ts"}');
+  assert.notEqual(c!.deliveredAt, null);
+  await b.close();
+});
+
+test('IN-21 without the exact secret nothing is answered; the fifth wrong one ends the investigation', async () => {
+  const b = await bench();
+  const good = `Bearer ${b.secret}`;
+  for (const h of ['', 'Bearer ', `Bearer ${b.secret}x`, b.secret]) {
+    const r = await request(b.reader.url, { body: CALL, headers: { authorization: h } });
+    assert.equal(r.status, 403);
+    assert.equal(r.text, '');
+  }
+  assert.deepEqual(b.fatal, []);
+  assert.equal((await request(b.reader.url, { body: CALL, headers: { authorization: good } })).status, 200, 'four wrong ones do not stop it');
+  await request(b.reader.url, { body: CALL });
+  await settled();
+  assert.deepEqual(b.fatal, ['wrong-secret']);
+  assert.equal((await request(b.reader.url, { body: CALL, headers: { authorization: good } })).status, 403, 'now the right one is useless too');
+  assert.equal(b.reader.counts.wrongSecrets, 5);
+  assert.equal(ledger(b.db, b.id).length, 1);
+  await b.close();
+});
+
+test('IN-22 the secret of an earlier or another investigation opens nothing', async () => {
+  const a = await bench();
+  const b = await bench();
+  assert.equal((await b.rpc('tools/list', {}, { authorization: `Bearer ${a.secret}` })).status, 403);
+  a.reader.end();
+  assert.equal((await a.call('project_overview')).status, 403);
+  assert.equal(a.reader.counts.late, 1);
+  await a.close();
+  await assert.rejects(a.call('project_overview'), /ECONNREFUSED/, 'the port is given back');
+  await b.close();
+});
+
+test('IN-23 foreign host, origin, path, method, kind and form are refused; the listener is on 127.0.0.1 only', async () => {
+  const b = await bench();
+  const auth = { authorization: `Bearer ${b.secret}` };
+  const status = async (o: Parameters<typeof request>[1]): Promise<number> => (await request(b.reader.url, { body: CALL, ...o, headers: { ...auth, ...o?.headers } })).status;
+  assert.equal(await status({ headers: { host: 'example.com' } }), 403);
+  assert.equal(await status({ headers: { host: `localhost:${new URL(b.reader.url).port}` } }), 403);
+  assert.equal(await status({ headers: { origin: new URL(b.reader.url).origin } }), 403, 'no browser page, not even one from this address');
+  assert.equal(await status({ path: '/' }), 404);
+  assert.equal(await status({ path: `${READER_PATH}?x=1` }), 404);
+  assert.equal(await status({ method: 'GET' }), 405);
+  assert.equal(await status({ method: 'DELETE' }), 405);
+  assert.equal(await status({ headers: { 'content-type': 'text/plain' } }), 415);
+  assert.equal(await status({ body: '{' }), 400);
+  assert.equal(await status({ body: `[${CALL}]` }), 400);
+  assert.equal(await status({ body: '{"jsonrpc":"2.0","id":{},"method":"ping"}' }), 400);
+  assert.equal(await status({ body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { x: 'y'.repeat(70_000) } }) }), 413);
+  const { port } = new URL(b.reader.url);
+  const other = Object.values(os.networkInterfaces()).flat().find((a) => a !== undefined && a.family === 'IPv4' && !a.internal)?.address;
+  if (other !== undefined) await assert.rejects(request(`http://${other}:${port}${READER_PATH}`, { body: CALL }), /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/);
+  await new Promise<void>((r) => net.connect(Number(port), '127.0.0.1', function (this: net.Socket) {
+    this.on('close', () => r()).on('error', () => undefined).end('not http\r\n\r\n');
+  }));
+  assert.equal(ledger(b.db, b.id).length, 0);
+  assert.deepEqual(b.fatal, []);
+  await b.close();
+});
+
+test('IN-24 the browser session opens no Reader, and the secret of the Reader opens no browser route', async () => {
+  const b = await bench();
+  const app = await startApp();
+  assert.equal((await request(b.reader.url, { body: CALL, headers: { cookie: app.cookie, 'x-boardroom-csrf': app.session.csrf } })).status, 403);
+  for (const p of ['/api/state', '/api/session']) assert.equal((await raw(app.port, { path: p, headers: { authorization: `Bearer ${b.secret}` } })).status, 401, p);
+  assert.ok((await raw(app.port, { path: READER_PATH, method: 'POST', body: CALL, headers: { authorization: `Bearer ${b.secret}`, 'content-type': 'application/json' } })).status >= 401);
+  await app.close();
+  await b.close();
+});
+
+test('IN-25 uses that arrive together are answered one after the other, each with its own number', async () => {
+  const b = await bench();
+  const r = await Promise.all(Array.from({ length: 12 }, (_, i) => b.call('read_lines', { path: 'README.md', first_line: 1 + (i % 5) })));
+  assert.ok(r.every((x) => x.isError === false));
+  const l = ledger(b.db, b.id);
+  assert.deepEqual(l.map((c) => c.number), Array.from({ length: 12 }, (_, i) => i + 1));
+  assert.deepEqual(l.map((c) => c.contentSha256).sort(), r.map((x) => sha(x.text)).sort());
+  await b.close();
+  // More than sixteen that wait: the investigation ends.
+  const many = await bench({ clear: false });
+  const all = Array.from({ length: 17 }, () => many.call('search_text', { text: 'a' }).catch(() => null));
+  await settled();
+  assert.deepEqual(many.fatal, ['too-many-calls']);
+  await many.reader.close();
+  assert.ok((await Promise.all(all)).every((x) => x === null || !x.text.includes('README')));
+  assert.equal(ledger(many.db, many.id).length, 0);
+  await many.close();
+});
+
+test('IN-26 steps: the last permitted one is answered, the next is refused with the fixed sentence, and eighty end it (BUD-2)', async () => {
+  const b = await bench({ limits: { steps: 3 } });
+  for (let i = 0; i < 3; i++) assert.equal((await b.call('report_gap', { missing: `x${i}` })).isError, false);
+  assert.equal(b.reader.limitReached, false);
+  const over = await b.call('read_lines', { path: 'README.md' });
+  assert.deepEqual([over.isError, over.text], [true, LIMIT_TEXT]);
+  assert.equal(b.reader.limitReached, true);
+  for (let i = 5; i <= 80; i++) await b.call('report_gap', { missing: 'x' });
+  await settled();
+  assert.deepEqual(b.fatal, ['too-many-calls']);
+  assert.equal(ledger(b.db, b.id).length, 80);
+  await b.close();
+  // Refused uses count as well.
+  const w = await bench({ limits: { steps: 2 } });
+  await w.call('no_such_tool');
+  await w.call('read_lines', { path: 5 });
+  assert.equal((await w.call('project_overview')).text, LIMIT_TEXT);
+  assert.deepEqual(ledger(w.db, w.id).map((c) => c.refusal), ['unknown-tool', 'invalid-parameters', 'step-limit']);
+  await w.close();
+});
+
+test('IN-27 text: exactly at the limit is given, one byte more is not, and nothing smaller slips through afterwards (BUD-2)', async () => {
+  const probe = await bench();
+  const size = Buffer.byteLength((await probe.call('read_lines', { path: 'src/oven.ts' })).text);
+  await probe.close();
+  for (const [limit, ok] of [[size * 2, true], [size * 2 - 1, false], [size * 2 + 1, true]] as const) {
+    const b = await bench({ limits: { textBytes: limit } });
+    assert.equal((await b.call('read_lines', { path: 'src/oven.ts' })).isError, false);
+    const second = await b.call('read_lines', { path: 'src/oven.ts' });
+    assert.equal(second.isError, !ok, String(limit));
+    if (!ok) {
+      assert.equal(second.text, LIMIT_TEXT);
+      assert.equal((await b.call('report_gap', { missing: 'x' })).text, LIMIT_TEXT);
+    }
+    await b.close();
+  }
+});
+
+test('IN-28 time: before the deadline an answer, at it an end without a row (BUD-2)', async () => {
+  const b = await bench({ limits: { seconds: 60 } });
+  b.clock.now += 59_999;
+  assert.equal((await b.call('project_overview')).isError, false);
+  b.clock.now += 1;
+  const r = await b.call('project_overview');
+  assert.equal(r.isError, true);
+  assert.doesNotMatch(r.text, /README/);
+  assert.deepEqual(b.fatal, ['time-limit']);
+  assert.equal(ledger(b.db, b.id).length, 1);
+  await b.close();
+});
+
+test('IN-29 permission withdrawn, project closed or snapshot changed between two uses: nothing more is given (PRM-3)', async () => {
+  const w = await bench();
+  assert.equal((await w.call('project_overview')).isError, false);
+  given(w.db, w.project, 'claude', 'withdrawn');
+  const r = await w.call('read_lines', { path: 'README.md' });
+  assert.equal(r.isError, true);
+  assert.doesNotMatch(r.text, /Bread/);
+  await settled();
+  assert.deepEqual(w.fatal, ['sending-withdrawn']);
+  assert.equal(ledger(w.db, w.id)[1]!.refusal, 'sending-withdrawn');
+  await w.close();
+
+  const again = await bench();
+  given(again.db, again.project, 'claude', 'withdrawn');
+  given(again.db, again.project);
+  await again.call('project_overview');
+  assert.deepEqual(again.fatal, ['sending-withdrawn'], 'a new permission does not revive the approval that rested on the old one');
+  await again.close();
+
+  const s = await bench();
+  const real = s.store.get.bind(s.store);
+  s.store.get = (n) => ({ ...real(n)!, identity: 'f'.repeat(64) });
+  assert.equal((await s.call('project_overview')).isError, true);
+  assert.deepEqual(s.fatal, ['snapshot-damaged']);
+  await s.close();
+});
+
+test('IN-30 a row that cannot be written releases nothing and ends the investigation (RDR-6)', async () => {
+  const b = await bench();
+  b.db.exec("CREATE TRIGGER fails BEFORE INSERT ON investigation_calls BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  const r = await b.call('read_lines', { path: 'README.md' });
+  assert.equal(r.isError, true);
+  assert.doesNotMatch(r.text, /Bread|disk full/);
+  assert.deepEqual(b.fatal, ['ledger-failed']);
+  assert.equal((await b.call('project_overview')).status, 403);
+  await b.close();
+  // Ended in the database by somebody else: the same.
+  const e = await bench();
+  finish(e.db, e.id, { outcome: 'interrupted', reason: null, limitReached: false, reportedModel: null, answer: null, evidence: null }, new Date());
+  assert.doesNotMatch((await e.call('project_overview')).text, /README/);
+  assert.deepEqual(e.fatal, ['investigation-ended']);
+  await e.close();
+});
+
+test('IN-31 no text is given before the list of tools was checked; an end while a use waits gives nothing', async () => {
+  const late = await bench({ clear: false, toolCheckMs: 60 });
+  const r = await late.call('read_lines', { path: 'README.md' });
+  assert.doesNotMatch(r.text, /Bread/);
+  await settled();
+  assert.deepEqual(late.fatal, ['tools-not-checked']);
+  await late.close();
+
+  const ok = await bench({ clear: false });
+  const waiting = ok.call('read_lines', { path: 'README.md' });
+  await settled();
+  assert.equal(ledger(ok.db, ok.id).length, 0);
+  ok.reader.clear();
+  assert.match((await waiting).text, /Bread/);
+  await ok.close();
+
+  const stop = await bench({ clear: false });
+  const w = stop.call('read_lines', { path: 'README.md' });
+  await settled();
+  stop.reader.end();
+  assert.doesNotMatch((await w).text, /Bread/);
+  assert.equal(ledger(stop.db, stop.id).length, 0);
+  await stop.close();
+});
+
+test('IN-32 a Reader reaches only the project and snapshot of its investigation; a store of another project does not open (SEC-3)', async () => {
+  const db = openDatabase(':memory:');
+  const a = await bench({ db, files: { 'secret-a.txt': 'MARKER-OF-PROJECT-A\n' } });
+  finish(db, a.id, { outcome: 'stopped', reason: null, limitReached: false, reportedModel: null, answer: null, evidence: null }, new Date());
+  const b = await bench({ db, files: FILES });
+  for (const args of [{ text: 'MARKER-OF' }]) assert.match((await b.call('search_text', args)).text, /No line/);
+  assert.equal((await b.call('read_lines', { path: 'secret-a.txt' })).isError, true);
+  assert.equal((await b.call('read_lines', { path: 'README.md', snapshot: 2 })).isError, true, 'no parameter names a snapshot or a project');
+  assert.equal((await b.call('read_lines', { path: 'README.md', project: a.project })).isError, true);
+  await a.close();
+  await b.close();
+  db.close();
+  const { SnapshotStore } = await import('../../src/projects/snapshot-store.ts');
+  const { tempDir } = await import('../readiness/helpers.ts');
+  const file = `${tempDir('inv-store')}/a.sqlite`;
+  storeOf(FILES, { file, project: `proj_${'a'.repeat(32)}` }).close();
+  assert.throws(() => SnapshotStore.open(file, `proj_${'b'.repeat(32)}`, { create: false }));
+});

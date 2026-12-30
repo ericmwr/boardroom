@@ -37,20 +37,20 @@ Reader. Recommended only if the Architect wants the go or no-go answer before an
 
 ## 2. Launches: the existing budget is not enough for normal use
 
-Calculated, not reported from the PC (first Council included). P-5: experiments use the existing budget.
+Reported from the PC by Eric on 2026-12-30, after both Councils (updated in 016D-1). P-5: experiments use the existing budget.
 
 | | Claude | Codex | Grok |
 |---|---:|---:|---:|
-| Left of 13 | 9 | 10 | 7 |
-| First automatic Council (already recommended, still open) | −2 | −2 | −2 |
-| X1, X2 (016D) | −5 | | |
+| Left of 13 | 7 | 8 | 5 |
+| X1 (016D-1): 1. X2 (016D-2): 3 | −4 | | |
+| Check of the new Claude Code for Sonnet 5.6 (Eric, 2026-12-30) | −1 | | |
 | X3 (016E) | | −2 | |
 | X4 (016G) | | | −3 |
 | First Council with investigation (016H) | −2 | −2 | −2 |
 | **Left for all ordinary use** | **0** | **4** | **0** |
 
 So all experiments fit, but **nothing would be left to actually use the feature with Claude or Grok**, nor to repeat a failed test. No change is made or requested here. Eric should decide on
-further launches after 016D-2, when the use of one investigation is known. First needed: the exact numbers from the PC.
+further launches after 016D-2, when the use of one investigation is known. The exact numbers are known now. A second launch for X1, only with its own reason, is not in the table and would leave Claude one short for 016H.
 
 ## 3. Phases
 

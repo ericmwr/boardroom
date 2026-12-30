@@ -18,6 +18,7 @@
     "workroot": "node tools/workroot/run.ts",
     "grok:parts": "node tools/grok-parts/run.ts",
     "grok:evidence": "node tools/grok-evidence/run.ts",
+    "investigation:x1": "node tools/investigation-x1/run.ts",
     "test:readiness": "node --test --test-concurrency=1 \"test/readiness/*.test.ts\"",
     "test:s3": "node --test --test-concurrency=1 \"test/s3/*.test.ts\"",
     "test:ci": "node --test --test-concurrency=1 \"test/ci/*.test.ts\"",
@@ -27,6 +28,7 @@
     "native:s3": "node tools/native-s3/run.ts",
     "native:attempts": "node tools/native-attempts/run.ts",
     "native:projects": "node tools/native-projects/run.ts",
+    "native:investigation": "node tools/native-investigation/run.ts",
     "recovery:w10": "node tools/recovery-w10/run.ts",
     "demo": "node src/app/cli/demo.ts",
     "boardroom": "node src/server/main.ts",
@@ -34,6 +36,7 @@
     "test:live": "node --test \"test/live/*.test.ts\"",
     "test:projects": "node --test --test-concurrency=1 \"test/projects/*.test.ts\"",
     "test:web": "node --test --test-concurrency=1 \"test/web/*.test.ts\"",
+    "test:investigation": "node --test --test-concurrency=1 \"test/investigation/*.test.ts\"",
     "test:e2e": "node --test --test-concurrency=1 \"test/e2e/*.test.ts\""
   },
   "devDependencies": {

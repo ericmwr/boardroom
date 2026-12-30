@@ -17,14 +17,15 @@
  * - Grok Build: one JSON object at the end [DOC G2]; field names are not
  *   documented, so this parser is PROVISIONAL (`result`, optional `is_error`).
  */
-import type { OutputFormat, Outcome } from './types.ts';
+import { parseClaudeInvestigation } from './claude-investigation.ts';
+import type { OutputFormat, Outcome, ReportedCall } from './types.ts';
 
 export type ParseResult =
-  | { kind: 'reply'; text: string; models?: string[] }
+  | { kind: 'reply'; text: string; models?: string[]; calls?: ReportedCall[] }
   /** endsWithError: this program reports a refusal as a failed turn and exits with an error code (Codex). */
   | { kind: 'refusal'; text: string; endsWithError?: true }
   | { kind: 'error'; category: 'login_required' | 'quota_reached' | 'provider_error'; note: string }
-  | { kind: 'invalid'; note: string };
+  | { kind: 'invalid'; note: string; calls?: ReportedCall[] };
 
 /** A short-lived server-side limit, documented as not the user's own usage limit (011A). */
 const TEMPORARY_LIMIT = /temporarily limiting requests/i;
@@ -38,7 +39,7 @@ function classifyErrorText(text: string): 'login_required' | 'quota_reached' | '
   return 'provider_error';
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
@@ -63,6 +64,20 @@ function claudeErrorCategory(obj: Record<string, unknown>, text: string): 'login
   return classifyErrorText(all);
 }
 
+/** The classified error a result object reports, or null. */
+export function claudeErrorResult(obj: Record<string, unknown>): ParseResult | null {
+  const text = typeof obj.result === 'string' ? obj.result : '';
+  if (obj.is_error !== false) {
+    // Documented: on an API error is_error is true while subtype may still be "success".
+    const category = claudeErrorCategory(obj, `${text} ${typeof obj.subtype === 'string' ? obj.subtype : ''}`);
+    return { kind: 'error', category, note: `is_error=true (subtype ${typeof obj.subtype === 'string' ? obj.subtype.slice(0, 40) : 'absent'})` };
+  }
+  // Any documented sign that the run did not simply complete one turn is refused (011A).
+  if (typeof obj.subtype === 'string' && obj.subtype !== 'success') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `subtype ${obj.subtype.slice(0, 40)}` };
+  if (typeof obj.terminal_reason === 'string' && obj.terminal_reason !== 'completed') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `terminal_reason ${obj.terminal_reason.slice(0, 40)}` };
+  return null;
+}
+
 export function parseClaude(stdout: string): ParseResult {
   const obj = parseSingleObject(stdout);
   if (obj === null) {
@@ -73,15 +88,9 @@ export function parseClaude(stdout: string): ParseResult {
   }
   if (obj.type !== 'result') return { kind: 'invalid', note: 'missing type "result"' };
   if (typeof obj.is_error !== 'boolean') return { kind: 'invalid', note: 'missing boolean is_error' };
+  const failed = claudeErrorResult(obj);
+  if (failed !== null) return failed;
   const text = typeof obj.result === 'string' ? obj.result : '';
-  if (obj.is_error) {
-    // Documented: on an API error is_error is true while subtype may still be "success".
-    const category = claudeErrorCategory(obj, `${text} ${typeof obj.subtype === 'string' ? obj.subtype : ''}`);
-    return { kind: 'error', category, note: `is_error=true (subtype ${typeof obj.subtype === 'string' ? obj.subtype.slice(0, 40) : 'absent'})` };
-  }
-  // Any documented sign that the run did not simply complete one turn is refused (011A).
-  if (typeof obj.subtype === 'string' && obj.subtype !== 'success') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `subtype ${obj.subtype.slice(0, 40)}` };
-  if (typeof obj.terminal_reason === 'string' && obj.terminal_reason !== 'completed') return { kind: 'error', category: claudeErrorCategory(obj, text), note: `terminal_reason ${obj.terminal_reason.slice(0, 40)}` };
   if (typeof obj.result !== 'string') return { kind: 'invalid', note: 'missing string result' };
   if (typeof obj.num_turns === 'number' && obj.num_turns > 1) return { kind: 'invalid', note: 'more than one turn reported' };
   if (Array.isArray(obj.earlier_results) && obj.earlier_results.length > 0) return { kind: 'invalid', note: 'more than one result reported' };
@@ -94,7 +103,7 @@ export function parseClaude(stdout: string): ParseResult {
  * True when an object names one key twice. JSON.parse keeps only the last one,
  * so contradicting evidence would disappear unseen. Expects valid JSON.
  */
-function hasDuplicateKey(json: string): boolean {
+export function hasDuplicateKey(json: string): boolean {
   const open: Set<string>[] = [];
   for (const m of json.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?|[{}]/g)) {
     if (m[0] === '{') open.push(new Set());
@@ -110,13 +119,13 @@ function hasDuplicateKey(json: string): boolean {
 }
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@\[\]-]{0,127}$/;
-const isCount = (v: unknown, min: number): boolean => Number.isSafeInteger(v) && (v as number) >= min;
+export const isCount = (v: unknown, min: number): boolean => Number.isSafeInteger(v) && (v as number) >= min;
 const absentOr = (v: unknown, ok: (v: unknown) => boolean): boolean => v === undefined || ok(v);
 /** The model without its release date: the only difference accepted between the two names of one entry. */
-const undated = (m: string): string => m.replace(/-\d{8}$/, '');
+export const undated = (m: string): string => m.replace(/-\d{8}$/, '');
 
 /** Every model in modelUsage, or the code of the first problem. One bad entry spoils the whole evidence. */
-function claudeModelEvidence(usage: unknown): { models: string[] } | { problem: string } {
+export function claudeModelEvidence(usage: unknown): { models: string[] } | { problem: string } {
   if (usage === undefined) return { problem: 'model-not-reported' };
   if (!isRecord(usage)) return { problem: 'model-evidence-malformed' };
   const models = Object.keys(usage);
@@ -138,6 +147,12 @@ function claudeTurnProblem(obj: Record<string, unknown>): string | null {
   if (obj.num_turns === undefined) return 'turn-count-missing';
   if (!isCount(obj.num_turns, 0)) return 'turn-count-malformed';
   if (obj.num_turns !== 1) return 'turn-count-not-one';
+  return claudeStopProblem(obj);
+}
+
+/** What keeps the end of a result from being one completed answer; the number of turns is judged by the caller. */
+export function claudeStopProblem(obj: Record<string, unknown>): string | null {
+  if (obj.subtype !== 'success') return 'subtype-missing';
   if (obj.stop_reason === undefined || obj.stop_reason === null) return 'stop-reason-missing';
   if (obj.stop_reason === 'max_tokens' || obj.stop_reason === 'model_context_window_exceeded') return 'answer-cut-off';
   if (obj.stop_reason === 'tool_use') return 'tool-requested';
@@ -477,6 +492,8 @@ export function parseOutput(format: OutputFormat, stdout: string): ParseResult {
       return parseClaude(stdout);
     case 'claude-live':
       return parseClaudeLive(stdout);
+    case 'claude-investigation':
+      return parseClaudeInvestigation(stdout);
     case 'codex':
       return parseCodex(stdout);
     case 'codex-live':

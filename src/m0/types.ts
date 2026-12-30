@@ -17,8 +17,9 @@ export type ProviderId = 'codex' | 'claude' | 'grok' | 'fake';
  * 'claude' is the historical harness rule for Claude Code's JSON output.
  * 'claude-live' adds the requirements of a live reply (011A.1); an approved
  * provider can be started only with it. 'codex-live' is the same for Codex (012A), 'grok-live' for Grok Build (013A).
+ * 'claude-investigation' is the separate rule for an investigation through the Reader (016D-1); it never applies to an ordinary question.
  */
-export type OutputFormat = 'claude' | 'claude-live' | 'codex' | 'codex-live' | 'grok' | 'grok-live';
+export type OutputFormat = 'claude' | 'claude-live' | 'claude-investigation' | 'codex' | 'codex-live' | 'grok' | 'grok-live';
 
 /**
  * How an executable is launched.
@@ -214,6 +215,14 @@ export interface AttemptActivity {
 /** Real steps of one attempt, reported as they happen (013C). None of them says that a model is working. */
 export type AttemptStage = 'preparing' | 'starting' | 'waiting' | 'ending';
 
+/** One use of a Reader tool as the provider's program reported it (016D-1). Hashes only; compared with Boardroom's own ledger. */
+export interface ReportedCall {
+  tool: string;
+  argumentsSha256: string;
+  /** Null when the program reported no result for it. */
+  resultSha256: string | null;
+}
+
 export interface AttemptResult {
   /** null when the launch was refused before a reservation was made. */
   attemptId: string | null;
@@ -235,6 +244,8 @@ export interface AttemptResult {
   replyText?: string;
   /** Every model name the provider reported for this attempt, never shortened ('claude-live' only). A report, not proof. */
   reportedModels?: readonly string[];
+  /** 'claude-investigation' only: every tool call the program reported, in its order. */
+  reportedCalls?: readonly ReportedCall[];
   cwd: string | null;
   /**
    * Attempt-folder verdict (010B). Absent when the launch ran without attempt

@@ -333,10 +333,10 @@ test('LV-86 grok:parts: the read-only check before the sign-in uses the launch r
     assert.doesNotMatch(r.text, /[\\/]|live-grok-cmd|SYNTHETIC|OTHER|4444|5e5e/, 'no path, computer name or machine id');
   }
 
-  // Outside the application start, only the two read-only commands reach src/live; this one only for the one rule.
+  // Outside the application start, only the two read-only commands and the prepared, switched-off experiment X1 reach src/live; grok:parts only for the one rule.
   const tools = path.join(REPO_ROOT, 'tools');
   const users = (fs.readdirSync(tools, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && /from '[^']*\/live\//.test(fs.readFileSync(path.join(tools, f), 'utf8')));
-  assert.deepEqual(users.sort(), [path.join('grok-evidence', 'run.ts'), path.join('grok-parts', 'run.ts')], 'the two read-only commands (013A.1, 013C)');
+  assert.deepEqual(users.sort(), [path.join('grok-evidence', 'run.ts'), path.join('grok-parts', 'run.ts'), path.join('investigation-x1', 'run.ts')], 'the two read-only commands (013A.1, 013C) and X1 (016D-1)');
   const source = fs.readFileSync(path.join(tools, 'grok-parts', 'run.ts'), 'utf8');
   assert.deepEqual([...source.matchAll(/from '([^']+)'/g)].map((m) => m[1]), ['node:crypto', 'node:fs', 'node:path', 'node:url', '../../src/live/program-parts.ts']);
   assert.deepEqual([...new Set([...source.matchAll(/\bfs\.(\w+)/g)].map((m) => m[1]))], ['readFileSync']);

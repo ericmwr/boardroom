@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016D-1: Claude investigates a frozen project (from `142e221`, switched off)
+
+- Read-only Reader with five tools inside Boardroom, one secret for each attempt, ledger entry before each release, limits for uses, text, size and time.
+- Own command line and own answer rules for investigations; the program's report must match the ledger. Ordinary questions and Councils are unchanged.
+- Migration 9: permission to send, investigations with frozen approval facts, ledger. The first start updates the database after a checked copy.
+- Invented project "Crumbline" with a contradiction between decision and behaviour; `investigation:x1` prepared and refused without a reviewed value.
+- `native:investigation`: offline Windows check with a simulated program, prepared, not run. `test:investigation`: IN-01 to IN-93.
+- Research: Claude's approved model is still usable by name. Eric chose Sonnet 5.6 for X1; this needs a newer, separately approved Claude Code. No value was changed.
+- Recorded: XP-06 passed, X0 accepted, real upgrade, manual and automatic Council, launches left (Codex 8, Claude 7, Grok 5), Reviews 075 to 077, parallel processing deferred.
+
 ### Assignment 016C.2: corrections after Review 073 (from `c34fdef`)
 
 - A database that cannot be opened completely, for example because a newer Boardroom wrote it, is closed at once, and the original error is kept (A-073-01). Found by the first Windows run of X0.
