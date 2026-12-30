@@ -3,7 +3,7 @@
  * keep text that the Reader gave? It looks for the random mark that stands in
  * every result of one investigation and answers yes or no with counts. It
  * shows no name, no text and no position, follows no link, writes nothing,
- * and never opens a file that can hold a sign-in.
+ * and never opens a file that can hold a sign-in. That it runs once only is ensured by run.ts, which uses up the permission first.
  *
  * "No" means: not found as plain text in UTF-8 or UTF-16. Compressed or encrypted copies would not be seen.
  */

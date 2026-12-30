@@ -48,7 +48,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const session = '00000000-0000-4000-8000-000000000000';
 const use = (n, name, input) => say({ type: 'assistant', session_id: session, parent_tool_use_id: null, message: { model, role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${n}`, name, input }] } });
-const got = (n, content, isError) => say({ type: 'user', session_id: session, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content: [{ type: 'text', text: content }], is_error: isError }] } });
+const got = (n, content, isError) => say({ type: 'user', session_id: session, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content: Array.isArray(content) ? content : [{ type: 'text', text: content }], is_error: isError }] } });
 /** Calls one tool and reports it, unless the plan hides one of the two. */
 const step = async (s, n) => {
   if (s.wait !== undefined) await wait(s.wait);
@@ -58,7 +58,8 @@ const step = async (s, n) => {
   if (!s.invent && s.foreign === undefined) r = await rpc('tools/call', { name: s.tool, arguments: s.args ?? {} });
   const text = r.json?.result?.content?.[0]?.text ?? '';
   note({ step: n, status: r.status, text, isError: r.json?.result?.isError ?? null });
-  if (!s.hide) got(n, s.reportedResult ?? text, r.json?.result?.isError === true);
+  const shown = s.shorten !== undefined ? text.slice(0, s.shorten) : (s.reportedResult ?? text);
+  if (!s.hide && !s.noResult) got(n, shown, r.json?.result?.isError === true);
   return text;
 };
 

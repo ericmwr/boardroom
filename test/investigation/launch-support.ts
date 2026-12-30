@@ -14,7 +14,7 @@ import { activeProject, FILES, given, projectId, storeOf } from './support.ts';
 
 export const INVESTIGATOR = path.join(REPO_ROOT, 'test', 'fixtures', 'simulated-investigator.mjs');
 /** Synthetic: the repository's own value is null (IN-46). */
-export const PERMITTED: InvestigationAuthorizations = { claude: { decidedOn: '2026-12-31', model: MODEL, experiment: 'X1', launches: 2, markerSearch: true }, codex: null, grok: null };
+export const PERMITTED: InvestigationAuthorizations = { claude: { decidedOn: '2026-12-31', model: MODEL, experiment: 'X1', launches: 2, markerSearches: 1 }, codex: null, grok: null };
 
 export interface Note { step?: number; status?: number; text?: string; isError?: boolean | null; wrong?: number; discover?: number; args?: string[]; stdin?: string; cwd?: string; envNames?: string[]; temp?: string; pid?: number; home?: string }
 export interface World {

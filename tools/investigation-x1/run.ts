@@ -4,13 +4,14 @@
  *
  *   npm run investigation:x1 -- --preview
  *   npm run investigation:x1 -- --run --work-root <path> --confirm=<fingerprint>:<approval>
- *   npm run investigation:x1 -- --marker --confirm=<fingerprint>:<approval>
+ *   npm run investigation:x1 -- --marker --confirm=<fingerprint>:<approval>:<investigation>
  *   npm run investigation:x1 -- --report
  *
  * --preview prints what would be approved; it reads the invented project and starts nothing.
  * --run is one launch of Claude Code with Eric's subscription. It is refused while
  *   src/live/investigation-policy.ts has no value for Claude; no option changes that.
- * --marker searches Claude's dedicated folder once for the test mark (G-6), also only if that value permits it.
+ * --marker searches Claude's dedicated folder for the test mark of the named investigation (G-6), also only if that value permits it, and
+ *   only once: the permission is used up in the database before the search begins. A search that fails or is interrupted is used up as well.
  * --report prints the stored result of the last investigation again.
  *
  * The experiment has its own database (data/investigation-x1.sqlite). Eric's
@@ -27,7 +28,7 @@ import { copyBeforeUpdate } from '../../src/app/safety-copy.ts';
 import { acquireInstanceLease } from '../../src/app/instance-lease.ts';
 import { approvalText } from '../../src/investigation/approval.ts';
 import { LIMITS } from '../../src/investigation/limits.ts';
-import { closeInterrupted, get, type InvestigationRow, ledger, recordSending, sendingGiven } from '../../src/investigation/records.ts';
+import { beginMarkSearch, closeInterrupted, endMarkSearch, get, type InvestigationRow, ledger, markSearches, recordSending, sendingGiven } from '../../src/investigation/records.ts';
 import { InvestigationRefused, startInvestigation } from '../../src/investigation/runner.ts';
 import type { LiveHooks } from '../../src/live/gate.ts';
 import { ClaudeInvestigationLauncher } from '../../src/live/investigation-adapter.ts';
@@ -36,7 +37,7 @@ import { livePolicies } from '../../src/live/policy.ts';
 import { createLiveService, hostInputs, recordedLaunches } from '../../src/live/service.ts';
 import type { LiveGateInputs } from '../../src/live/gate.ts';
 import { sourceFingerprint } from '../diagnostics/source-info.ts';
-import { searchMarker } from './marker.ts';
+import { type MarkerAnswer, searchMarker } from './marker.ts';
 import { materialStore, PROJECT_ID, PROJECT_NAME, X1_QUESTION } from './material.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -52,6 +53,8 @@ export interface X1Deps {
   authorizations?: InvestigationAuthorizations;
   repoRoot?: string;
   onStop?: (stop: () => void) => void;
+  /** Tests only: takes the place of the search in the folder. */
+  search?: (home: string, mark: string) => MarkerAnswer;
 }
 
 const short = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
@@ -66,6 +69,14 @@ function approval(authorizations: InvestigationAuthorizations): string {
   }
 }
 
+/** What became of the search, from its stored row. */
+function searchText(result: string | null): string {
+  if (result === null) return 'MARKER SEARCH: begun and not ended. No result. The permission is used.';
+  const a = JSON.parse(result) as MarkerAnswer | { failed: true };
+  if ('failed' in a) return 'MARKER SEARCH: failed. No result. The permission is used.';
+  return `MARKER ${a.found ? 'FOUND: yes' : `FOUND: no${a.complete ? '' : ' (incomplete)'}`}. Files searched: ${a.filesSearched}. Sign-in files not opened: ${a.signInFiles}. Other entries not searched: ${a.notSearched}.`;
+}
+
 export function reportText(db: Db, r: InvestigationRow, fingerprint: string): string {
   const calls = ledger(db, r.id);
   const e = r.evidence === null ? {} : (JSON.parse(r.evidence) as Record<string, unknown>);
@@ -74,7 +85,9 @@ export function reportText(db: Db, r: InvestigationRow, fingerprint: string): st
   return [
     'X1 REPORT (invented project; no personal data)',
     `Source fingerprint: ${fingerprint}`,
+    `Investigation: ${r.id.slice(4, 12)}`,
     `Outcome: ${r.outcome ?? 'running'}${r.reason === null ? '' : ` (${r.reason})`}`,
+    `Technical connection: ${r.outcome === 'answered' ? 'every check of Boardroom passed' : 'NOT accepted'}. Quality of the investigation: not judged here (X1 procedure, section 5).`,
     `Time: ${seconds}. Model requested: ${r.model}. Models reported: ${r.reportedModel ?? 'none'}.`,
     `Snapshot identity: ${r.snapshotIdentity}`,
     `Approval: ${r.approvalSha256.slice(0, 16)}`,
@@ -87,6 +100,7 @@ export function reportText(db: Db, r: InvestigationRow, fingerprint: string): st
     '',
     'ANSWER',
     r.answer ?? '(none that passed every check)',
+    ...markSearches(db).filter((s) => s.investigationId === r.id).flatMap((s) => ['', searchText(s.result)]),
   ].join('\n');
 }
 
@@ -110,7 +124,7 @@ export async function runX1(args: readonly string[], d: X1Deps): Promise<number>
   }
   const plain = confirm === null && workRoot === null;
   if (!(mode === '--preview' && plain) && !(mode === '--report' && plain) && !(mode === '--run' && workRoot !== null) && !(mode === '--marker' && workRoot === null)) {
-    out('Use one of: --preview | --run --work-root <path> --confirm=<...> | --marker --confirm=<...> | --report');
+    out('Use one of: --preview | --run --work-root <path> --confirm=<...> | --marker --confirm=<...>:<investigation> | --report');
     return 1;
   }
   const fingerprint = d.fingerprint();
@@ -122,15 +136,15 @@ export async function runX1(args: readonly string[], d: X1Deps): Promise<number>
     out('X1 PREVIEW. Nothing is started and nothing is sent.');
     out(`Source fingerprint: ${fingerprint}`);
     out(`Approval: ${short(text)}`);
-    out(`Authorized: ${problem === null ? `yes, ${authorizations.claude!.launches} launch(es) over all time, marker search ${authorizations.claude!.markerSearch ? 'permitted' : 'not permitted'}` : `no (${problem})`}`);
+    out(`Authorized: ${problem === null ? `yes, ${authorizations.claude!.launches} launch(es) over all time, ${authorizations.claude!.markerSearches} marker search(es) over all time` : `no (${problem})`}`);
     out('');
     out(text);
     return 0;
   }
   if (mode !== '--report') {
     if (problem !== null) return out(`REFUSED: ${problem}. Nothing was started. Eric has to authorize this experiment in a reviewed change first.`), 2;
-    if (confirm !== wanted) return out('REFUSED: the confirmation does not belong to this version and this approval text. Nothing was started.'), 2;
-    if (mode === '--marker' && !authorizations.claude!.markerSearch) return out('REFUSED: the marker search is not authorized.'), 2;
+    if (mode === '--marker' ? confirm?.slice(0, -9) !== wanted || !/:[0-9a-f]{8}$/.test(confirm) : confirm !== wanted) return out('REFUSED: the confirmation does not belong to this version and this approval text. Nothing was started.'), 2;
+    if (mode === '--marker' && authorizations.claude!.markerSearches === 0) return out('REFUSED: the marker search is not authorized.'), 2;
   }
   if (mode !== '--run' && !fs.existsSync(d.dbFile)) return out('There is no stored investigation.'), 2;
 
@@ -151,14 +165,25 @@ export async function runX1(args: readonly string[], d: X1Deps): Promise<number>
     closeInterrupted(db, new Date());
     if (mode === '--marker') {
       const r = last(db);
-      const mark = r?.evidence == null ? null : ((JSON.parse(r.evidence) as { mark?: string }).mark ?? null);
-      const given = r === null ? 0 : ledger(db, r.id).filter((c) => c.refusal === null && c.deliveredAt !== null).length;
-      if (mark === null || given === 0) return out('REFUSED: no result was given in the last investigation, so a search would say nothing.'), 2;
+      if (r === null || confirm!.slice(-8) !== r.id.slice(4, 12) || r.approvalSha256.slice(0, 16) !== short(text)) return out('REFUSED: the confirmation does not name the last investigation of this approval. Nothing was searched.'), 2;
+      const mark = r.evidence === null ? null : ((JSON.parse(r.evidence) as { mark?: string }).mark ?? null);
+      const given = ledger(db, r.id).filter((c) => c.refusal === null && c.deliveredAt !== null).length;
+      if (mark === null || given === 0) return out('REFUSED: no result was given in the last investigation, so a search would say nothing. Nothing was searched.'), 2;
       const base = d.inputs.env.LOCALAPPDATA;
-      if (base === undefined || !path.isAbsolute(base)) return out('REFUSED: the dedicated folder could not be named.'), 2;
-      const a = searchMarker(path.join(base, 'Boardroom', 'providers', 'claude'), mark);
-      out(`MARKER ${a.found ? 'FOUND: yes' : `FOUND: no${a.complete ? '' : ' (incomplete)'}`}. Files searched: ${a.filesSearched}. Sign-in files not opened: ${a.signInFiles}. Other entries not searched: ${a.notSearched}.`);
-      return 0;
+      if (base === undefined || !path.isAbsolute(base)) return out('REFUSED: the dedicated folder could not be named. Nothing was searched.'), 2;
+      const { decidedOn, markerSearches } = authorizations.claude!;
+      // Used up on disk first. From here on nothing gives the permission back (A-078-03).
+      const number = beginMarkSearch(db, { investigationId: r.id, decidedOn, permitted: markerSearches, at: new Date().toISOString() });
+      if (number === null) return out('REFUSED: marker-search-used. The permitted search was already begun once. --report shows what became of it. Another search needs a separate decision by Eric.'), 2;
+      let result: string;
+      try {
+        result = JSON.stringify((d.search ?? searchMarker)(path.join(base, 'Boardroom', 'providers', 'claude'), mark));
+      } catch {
+        result = '{"failed":true}';
+      }
+      endMarkSearch(db, number, result, new Date().toISOString());
+      out(searchText(result));
+      return 'failed' in JSON.parse(result) ? 3 : 0;
     }
 
     const live = createLiveService({ ...d.inputs, workRoot: workRoot!, repoRoot: d.repoRoot ?? REPO, policies: livePolicies(null), recordedLaunches: (p) => recordedLaunches(db, p) }, d.hooks ?? {});

@@ -16,7 +16,7 @@ import { approvalText } from './approval.ts';
 import { investigationPrompt, MAX_QUESTION_BYTES } from './instructions.ts';
 import { type InvestigationLimits, LIMITS, limitsProblem } from './limits.ts';
 import { newSecret, Reader } from './reader.ts';
-import { compareCalls } from './reconcile.ts';
+import { compareCalls, contentDeliveries } from './reconcile.ts';
 import { begin, finish, get, type InvestigationProviderId, type InvestigationRow, launched, ledger, sendingGiven } from './records.ts';
 
 export interface LaunchRequest {
@@ -159,6 +159,12 @@ export async function startInvestigation(o: InvestigationOptions): Promise<Runni
     const r = reader as Reader | null;
     const calls = ledger(o.db, id);
     const compared = compareCalls(report.calls, calls);
+    let contentGiven: number | null = null;
+    try {
+      contentGiven = contentDeliveries(o.store, snapshot.number, calls);
+    } catch {
+      // The stored snapshot can no longer be read as it was: nothing proves what was given.
+    }
     const [outcome, reason] = ((): [InvestigationRow['outcome'] & string, string | null] => {
       if (ending === 'stopped') return ['stopped', 'stopped'];
       if (ending === 'time-limit' || (ending === null && report.outcome === 'timed_out')) return ['timed_out', 'time-limit'];
@@ -169,13 +175,16 @@ export async function startInvestigation(o: InvestigationOptions): Promise<Runni
       if (report.outcome === 'withheld' || report.answer === null) return ['withheld', report.code ?? 'answer-missing'];
       if (!toolsChecked) return ['withheld', 'tools-not-checked'];
       if (compared.problem !== null) return ['withheld', compared.problem];
+      // An answer without any project text that was given and confirmed is no investigation, however good it sounds.
+      if (contentGiven === null) return ['withheld', 'snapshot-damaged'];
+      if (contentGiven === 0) return ['withheld', 'no-project-text-given'];
       // Withdrawn after the last call: the same as before it.
       if (sendingGiven(o.db, o.projectId, o.launcher.id) !== sendingId) return ['withheld', 'sending-withdrawn'];
       return ['answered', null];
     })();
     finish(o.db, id, {
       outcome, reason, limitReached: r?.limitReached ?? false, reportedModel: report.reportedModel, answer: outcome === 'answered' ? report.answer : null,
-      evidence: JSON.stringify({ started: report.started, mark, toolsChecked, reader: r?.counts ?? null, compared, notConfirmed: calls.filter((c) => c.deliveredAt === null).length, program: report.evidence }),
+      evidence: JSON.stringify({ started: report.started, mark, toolsChecked, reader: r?.counts ?? null, compared, contentGiven, compatibility: compared.shorterResults > 0 ? ['reported-results-shorter'] : [], notConfirmed: calls.filter((c) => c.deliveredAt === null).length, program: report.evidence }),
     }, now());
     return get(o.db, id)!;
   })();

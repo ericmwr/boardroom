@@ -4,6 +4,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { openDatabase } from '../../src/app/db.ts';
+import { markSearches } from '../../src/investigation/records.ts';
 import { runTool, statusOf, type ToolContext } from '../../src/investigation/tools.ts';
 import { LIMITS } from '../../src/investigation/limits.ts';
 import type { InvestigationAuthorizations } from '../../src/live/investigation-policy.ts';
@@ -87,7 +90,7 @@ test('IN-72 as committed, X1 refuses to start and to search, also with a matchin
   assert.equal(fs.existsSync(path.join(REPO_ROOT, 'data', 'investigation-x1.sqlite')), dbBefore, 'nothing was written');
 });
 
-test('IN-73 rehearsal of X1 with a simulated program: one launch, a report, the marker search, and no third launch', { skip: SKIP }, async () => {
+test('IN-73 rehearsal of X1 with a simulated program: one launch, a report, one marker search, and no third launch', { skip: SKIP }, async () => {
   const w = await liveWorld('x1');
   Object.assign(w.plan, { program: INVESTIGATOR, steps: [{ tool: 'project_overview' }, { tool: 'read_lines', args: { path: 'config/production.toml' } }], reply: 'Standing orders differ. [crumbline:config/production.toml#L1-L3]' });
   const dir = tempDir('x1-db');
@@ -95,7 +98,7 @@ test('IN-73 rehearsal of X1 with a simulated program: one launch, a report, the 
   const ok = await confirmOf(d);
   const wr = w.inputs.workRoot;
   assert.equal(await runX1(['--run', '--work-root', wr, `--confirm=${ok}0`], d), 2);
-  assert.equal(await runX1(['--marker', `--confirm=${ok}`], d), 2, 'no investigation yet');
+  assert.equal(await runX1(['--marker', `--confirm=${ok}:01234567`], d), 2, 'no investigation yet');
   assert.equal(w.launches().length, 0);
   assert.equal(await runX1(['--run', '--work-root', wr, `--confirm=${ok}`], d), 0, d.lines.join('\n'));
   const report = d.lines.join('\n');
@@ -106,25 +109,81 @@ test('IN-73 rehearsal of X1 with a simulated program: one launch, a report, the 
   d.lines.length = 0;
   assert.equal(await runX1(['--report'], d), 0);
   assert.match(d.lines.join('\n'), /Standing orders differ/);
-  // G-6: first nothing, then a program that keeps what it was given.
+  assert.match(d.lines.join('\n'), /Technical connection: every check of Boardroom passed\. Quality of the investigation: not judged here/);
+  // G-6: this program keeps nothing.
+  const id = /^Investigation: ([0-9a-f]{8})$/m.exec(report)![1]!;
   d.lines.length = 0;
-  assert.equal(await runX1(['--marker', `--confirm=${ok}`], d), 0);
-  assert.match(d.lines.join('\n'), /^MARKER FOUND: no\. Files searched: \d+/);
-  w.plan.home = { 'history.jsonl': '<results>' };
+  for (const bad of [ok, `${ok}:`, `${ok}:${id === '01234567' ? '76543210' : '01234567'}`, `${ok}0:${id}`]) assert.equal(await runX1(['--marker', `--confirm=${bad}`], d), 2, bad);
+  assert.equal(await runX1(['--marker', `--confirm=${ok}:${id}`], d), 0);
+  assert.match(d.lines.at(-1)!, /^MARKER FOUND: no\. Files searched: \d+/);
+  // A second investigation does not bring a second search.
   assert.equal(await runX1(['--run', '--work-root', wr, `--confirm=${ok}`], d), 0);
-  d.lines.length = 0;
-  assert.equal(await runX1(['--marker', `--confirm=${ok}`], d), 0);
-  assert.match(d.lines.join('\n'), /MARKER FOUND: yes/);
+  const next = [...d.lines.join('\n').matchAll(/^Investigation: ([0-9a-f]{8})$/gm)].at(-1)![1]!;
+  assert.notEqual(next, id);
+  for (const x of [id, next]) assert.equal(await runX1(['--marker', `--confirm=${ok}:${x}`], d), 2);
+  assert.match(d.lines.at(-1)!, /marker-search-used/);
   assert.equal(await runX1(['--run', '--work-root', wr, `--confirm=${ok}`], d), 3, 'both permitted launches are used');
   assert.equal(w.launches().filter((l) => l.args !== undefined).length, 2);
 });
 
+/** A finished run whose program keeps what it was given, and everything needed to search. */
+const searched = async (name: string) => {
+  const w = await liveWorld(name);
+  Object.assign(w.plan, { program: INVESTIGATOR, steps: [{ tool: 'read_lines', args: { path: 'README.md' } }], home: { 'history.jsonl': '<results>' } });
+  const d = deps(w, tempDir('x1-db'));
+  const ok = await confirmOf(d);
+  assert.equal(await runX1(['--run', '--work-root', w.inputs.workRoot, `--confirm=${ok}`], d), 0, d.lines.join('\n'));
+  const id = /^Investigation: ([0-9a-f]{8})$/m.exec(d.lines.join('\n'))![1]!;
+  d.lines.length = 0;
+  return { d, args: ['--marker', `--confirm=${ok}:${id}`] };
+};
+
+test('IN-76 the marker search happens once: used up before it begins, never given back by repetition, failure or interruption (A-078-03)', { skip: SKIP }, async () => {
+  // Found, and then asked again.
+  const a = await searched('x1-once');
+  assert.equal(await runX1(a.args, a.d), 0);
+  assert.match(a.d.lines.at(-1)!, /^MARKER FOUND: yes/);
+  let calls = 0;
+  const never = { ...a.d, search: (): never => { calls++; throw new Error('must not be reached'); } };
+  for (let i = 0; i < 2; i++) assert.equal(await runX1(a.args, never), 2);
+  assert.equal(calls, 0);
+  a.d.lines.length = 0;
+  assert.equal(await runX1(['--report'], a.d), 0);
+  assert.match(a.d.lines.join('\n'), /MARKER FOUND: yes/, 'the stored answer can be read again without a search');
+
+  // Failed: used as well.
+  const b = await searched('x1-failed');
+  assert.equal(await runX1(b.args, { ...b.d, search: () => { throw new Error('folder not readable'); } }), 3);
+  assert.match(b.d.lines.at(-1)!, /^MARKER SEARCH: failed/);
+  assert.equal(await runX1(b.args, b.d), 2);
+  assert.match(b.d.lines.at(-1)!, /marker-search-used.*separate decision/);
+
+  // Interrupted: another process ends in the middle of the search, without any clean-up.
+  const c = await searched('x1-interrupted');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { runX1 } from ${JSON.stringify(pathToFileURL(path.join(REPO_ROOT, 'tools', 'investigation-x1', 'run.ts')).href)};
+    const o = JSON.parse(process.argv[1]);
+    await runX1(o.args, { out: () => {}, dbFile: o.dbFile, inputs: o.inputs, fingerprint: () => 'f'.repeat(16), authorizations: o.authorizations, search: () => { process.stdout.write('searching'); process.kill(process.pid, 'SIGKILL'); for (;;); } });
+  `, JSON.stringify({ args: c.args, dbFile: c.d.dbFile, inputs: c.d.inputs, authorizations: PERMITTED })], { encoding: 'utf8' });
+  assert.equal(child.stdout, 'searching', child.stderr);
+  const db = openDatabase(c.d.dbFile);
+  assert.deepEqual(markSearches(db).map((s) => [s.number, s.endedAt, s.result]), [[1, null, null]], 'recorded before it began');
+  // The killed process still holds the instance lease until it runs out; that alone already refuses. Here the time has passed.
+  db.exec('DELETE FROM app_instance');
+  db.close();
+  assert.equal(await runX1(c.args, c.d), 2);
+  assert.match(c.d.lines.at(-1)!, /marker-search-used/);
+  c.d.lines.length = 0;
+  assert.equal(await runX1(['--report'], c.d), 0);
+  assert.match(c.d.lines.join('\n'), /MARKER SEARCH: begun and not ended/);
+});
+
 test('IN-74 the marker search needs its own permission', { skip: SKIP }, async () => {
   const w = await liveWorld('x1-nomark');
-  const authorizations: InvestigationAuthorizations = { ...PERMITTED, claude: { ...PERMITTED.claude!, markerSearch: false } };
+  const authorizations: InvestigationAuthorizations = { ...PERMITTED, claude: { ...PERMITTED.claude!, markerSearches: 0 } };
   const d = deps(w, tempDir('x1-db'), { authorizations });
   const ok = await confirmOf(d);
-  assert.equal(await runX1(['--marker', `--confirm=${ok}`], d), 2);
+  assert.equal(await runX1(['--marker', `--confirm=${ok}:01234567`], d), 2);
   assert.match(d.lines.at(-1)!, /not authorized/);
 });
 

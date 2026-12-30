@@ -178,3 +178,34 @@ export function ledger(db: Db, id: string): LedgerCall[] {
     contentSha256: String(r.content_sha256), bytes: Number(r.bytes), refusal: text(r.refusal), deliveredAt: text(r.delivered_at),
   }));
 }
+
+/** One search for the test mark (G-6). `result` null: it was begun and never ended. */
+export interface MarkSearch {
+  number: number;
+  investigationId: string;
+  startedAt: string;
+  endedAt: string | null;
+  result: string | null;
+}
+export function markSearches(db: Db): MarkSearch[] {
+  return (db.prepare('SELECT * FROM investigation_mark_searches ORDER BY number').all() as Row[]).map((r) => ({ number: Number(r.number), investigationId: String(r.investigation_id), startedAt: String(r.started_at), endedAt: text(r.ended_at), result: text(r.result) }));
+}
+/**
+ * Uses up one permitted search for exactly this investigation. The row is on
+ * disk before this returns; only then may the search begin. Null: the permission is already
+ * used, also by a search that failed or was interrupted (A-078-03).
+ */
+export function beginMarkSearch(db: Db, s: { investigationId: string; decidedOn: string; permitted: number; at: string }): number | null {
+  return transaction(db, () => {
+    const number = 1 + Number((db.prepare('SELECT COUNT(*) AS n FROM investigation_mark_searches').get() as Row).n);
+    if (number > s.permitted) return null;
+    db.prepare('INSERT INTO investigation_mark_searches (number, investigation_id, decided_on, permitted, started_at) VALUES (?, ?, ?, ?, ?)').run(number, s.investigationId, s.decidedOn, s.permitted, s.at);
+    return number;
+  });
+}
+export function endMarkSearch(db: Db, number: number, result: string, at: string): void {
+  transaction(db, () => {
+    const r = db.prepare('UPDATE investigation_mark_searches SET ended_at = ?, result = ? WHERE number = ? AND ended_at IS NULL').run(at, result, number);
+    if (Number(r.changes) !== 1) throw new Error('the search has already ended');
+  });
+}

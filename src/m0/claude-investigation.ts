@@ -49,6 +49,14 @@ export function initProblem(e: Obj): string | null {
   return null;
 }
 
+/** The text of one reported result, or null when any part of it is not plain text. Nothing is left out before the comparison (A-078-01). */
+function resultText(content: unknown): string | null {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content) || content.length === 0) return null;
+  const parts = content.map((c) => (isRecord(c) && c.type === 'text' && typeof c.text === 'string' ? c.text : null));
+  return parts.includes(null) ? null : parts.join('');
+}
+
 /** Notices that say nothing about tools, models or the answer. */
 const SILENT_NOTICES: ReadonlySet<string> = new Set(['status', 'thinking_tokens', 'session_state_changed']);
 
@@ -133,7 +141,7 @@ export class InvestigationReport {
       if (typeof b.name !== 'string' || typeof b.id !== 'string' || !isRecord(b.input)) return this.#bad('output-malformed');
       if (!ALLOWED.has(b.name)) return this.#bad('tool-requested');
       if (this.#ids.has(b.id)) return this.#bad('tool-call-repeated');
-      const call: ReportedCall = { tool: b.name.slice(PREFIX.length), argumentsSha256: createHash('sha256').update(canonicalJson(b.input)).digest('hex'), resultSha256: null };
+      const call: ReportedCall = { tool: b.name.slice(PREFIX.length), argumentsSha256: createHash('sha256').update(canonicalJson(b.input)).digest('hex'), resultSha256: null, resultBytes: null };
       this.#ids.add(b.id);
       this.#open.set(b.id, call);
       this.calls.push(call);
@@ -148,8 +156,10 @@ export class InvestigationReport {
       const call = this.#open.get(b.tool_use_id);
       if (call === undefined) return this.#bad('tool-result-unexpected');
       this.#open.delete(b.tool_use_id);
-      const text = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((c) => (isRecord(c) && typeof c.text === 'string' ? c.text : '')).join('') : '';
+      const text = resultText(b.content);
+      if (text === null) continue; // no readable text: the comparison with the ledger refuses it
       call.resultSha256 = createHash('sha256').update(text).digest('hex');
+      call.resultBytes = Buffer.byteLength(text, 'utf8');
     }
   }
 

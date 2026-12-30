@@ -35,7 +35,7 @@ That is a date that can be reached soon. After it, every Claude question and eve
 |---|---|
 | Model | `claude-sonnet-5-6`; needs Claude Code 2.1.354 or newer; 1,000,000 tokens; not retired before 2027-12-21 [D] |
 | Program | Newest version on 2026-12-30: 2.1.358. **The channel "stable" is at 2.1.352 and does not have the model yet**, so the exact version must be named when it is installed |
-| File in the official npm package 2.1.358 for Windows | SHA-256 `3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454` (read in the cloud, never executed, deleted). A candidate, **not approved** |
+| Exact file, arguments, way back | [Below](#preparation-of-the-program-after-review-078). A candidate, **not approved** |
 | First look at that file | The options used by Boardroom, `alwaysLoad`, the list of server errors and the newer handshake are present [P]. This is not the review |
 | Release notes 2.1.323 to 2.1.358 | Several corrections for local HTTP servers and one for invented tool results with `--tools ""` (2.1.353) help X1. No removal of an option in use was found [D] |
 | Change of model by the program | For some topics the program may repeat a flagged request on an older model. Boardroom already switches this off (`switchModelsOnFlag: false`) and withholds an answer that names another model |
@@ -44,6 +44,60 @@ That is a date that can be reached soon. After it, every Claude question and eve
 
 **Ordinary questions and the Council use the same program file.** As soon as Claude Code is updated on the PC, Boardroom blocks every live Claude question and every live Council until the new file is approved. So the
 PC is updated only as a step of the plan below, not before.
+
+### Preparation of the program (after Review 078)
+
+Checked again on 2026-12-30. The two files were read as data in an empty folder, never executed, and deleted. **No program was updated and no value was changed.**
+
+**Minimum version.** Two official sources agree: the model page says "Use Claude Code v2.1.354 or later with Opus 5.6 and Sonnet 5.6", and the release notes of 2.1.354 say "Added Claude Sonnet 5.6 (`claude-sonnet-5-6`)" [D].
+
+**Exact proposed file.** 2.1.354 is the lowest version, 2.1.358 is proposed because it is the newest today and contains the corrections since then.
+
+| | Approved now | Proposed, **not approved** |
+|---|---|---|
+| Version | 2.1.322 | **2.1.358** |
+| Official package | `@anthropic-ai/claude-code-win32-x64@2.1.322` | `@anthropic-ai/claude-code-win32-x64@2.1.358` |
+| `claude.exe`, SHA-256 | `345996b4bdbae21d817f750fae2f34cbf8d81224a5444c78136091d121beb298` | `3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454` |
+| Channel today | – | "latest"; "stable" is 2.1.352 and too old |
+| Publisher signature | Checked on the PC | To be checked on the PC; not possible in the cloud |
+
+**Arguments.** "Present" means that the option with this spelling is in the program text of 2.1.358 [P]; the meaning is from today's official option list [D]. Real behaviour is seen only in a launch.
+
+| Argument | Investigation | Ask, Council | In 2.1.358 |
+|---|:-:|:-:|---|
+| `--print`, `--input-format text`, `--model`, `--max-turns`, `--system-prompt` | yes | yes | Present, same meaning |
+| `--output-format` | `stream-json` with `--verbose` | `json` | Present. New since 2.1.353: a field `earlier_results` in the `json` form when background work starts another turn. Boardroom accepts exactly one turn, so such an answer stays refused |
+| `--tools ""` | yes | yes | Present. 2.1.353 corrected invented tool calls in exactly this setting. Lists as several values can now stop the start; Boardroom gives each list as one value |
+| `--allowedTools` (five names) | yes | – | Present, same meaning |
+| `--disallowedTools mcp__*` | – | yes | Present, same meaning |
+| `--strict-mcp-config` | yes | yes | Present. The documentation names one exception, the program's own artifact server, unless artifacts are off. Boardroom switches them off (`enableArtifact: false`), and a second server in the report ends the run |
+| `--mcp-config` with address, header and `alwaysLoad` | yes | – | Present. Several corrections for local HTTP servers |
+| `--restricted` | yes | – | Present, same help text |
+| `--safe-mode` | – | yes | Present, same meaning |
+| `--permission-mode dontAsk`, `--permission-prompts none` | yes | yes | Present, same meaning |
+| `--disable-slash-commands`, `--no-chrome` | yes | yes | Present, same meaning |
+| `--no-session-persistence` | yes | yes | Present. The documentation adds that some session files are still saved; this is what G-6 looks for |
+| `--setting-sources user` | – | yes | Present, same meaning |
+| `--settings` (all keys of `LIVE_SETTINGS`) | yes | yes | Every key and every switch in it is still present |
+
+**Output.** Every field name and notice that the two answer rules use is still present in the program text. Two texts matter for the exact comparison: the program can put `[Tool result left out: ...]` or
+`[Old tool result content cleared]` in place of an old result when a conversation gets too long. Both exist already in 2.1.322. Whether they ever appear in the report is not known; if they do, the answer is withheld as `result-differs` or `result-shorter`.
+
+**Ordinary Ask and Council.** `claude-sonnet-4-6` is still in the program text, and today's documentation still names `--model claude-sonnet-4-6` as the way to use it on Pro, Max and Ultra [D]. So both could stay on 4.6 with the new
+program until its end (not before 2027-02-17). **Expected, not proven:** one ordinary question with the new program must show it.
+
+**Limits of this look.** 2.1.358 stores most of its own code in a compiled form, so its text shows names but much less of the logic than in 2.1.322. Not established: names of new files in the program's folder (Boardroom blocks unknown ones),
+whether the secret's variable is still passed on, and the exact form of the reported output. The update assignment must examine these.
+
+**Way back.** Boardroom accepts a file only by its hash, so a wrong or half update blocks Claude and starts nothing.
+
+1. Before the update, copy the approved `claude.exe` to a folder of its own and write down its hash.
+2. The version is named exactly, never a channel: `npm.cmd install -g @anthropic-ai/claude-code@<version>`. The program's own update stays off in Boardroom's folder; other Claude windows of Eric can still update it, so they stay closed.
+3. If anything does not match: `npm.cmd install -g @anthropic-ai/claude-code@2.1.322`, then compare the hash with the approved one. The package was still available today with exactly that hash. The saved file is the second way.
+4. The approval in the code goes back to the old entry by a reviewed change, or the version of Boardroom before the update is used.
+5. If the older program no longer accepts the sign-in that the newer one stored, Eric signs in again with the subscription. Codex and Grok are not affected at any point.
+
+The update, its approval and the first question with it are **a separate assignment**.
 
 ### Proposed order (needs its own assignment)
 
@@ -77,4 +131,5 @@ The findings marked [P] in this table are from version 2.1.322 and must be repea
 ## 5. Sources
 
 Claude Code documentation (command line, settings, MCP, model configuration, environment), Claude Code release notes, Anthropic's page on model retirement; read on 2026-12-30. Model Context Protocol
-specification, streamable HTTP. Such pages change; check again before the value is set.
+specification, streamable HTTP. Pages used for the program: [model configuration](https://code.claude.com/docs/en/model-config.md), [options](https://code.claude.com/docs/en/cli-reference.md),
+[installation](https://code.claude.com/docs/en/setup.md), [release notes](https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md). Such pages change; check again before the value is set.

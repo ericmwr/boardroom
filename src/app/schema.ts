@@ -585,6 +585,30 @@ CREATE TRIGGER investigation_deliveries_fixed BEFORE UPDATE ON investigation_del
 BEGIN SELECT RAISE(ABORT, 'the ledger never changes'); END;
 CREATE TRIGGER investigation_deliveries_kept BEFORE DELETE ON investigation_deliveries
 BEGIN SELECT RAISE(ABORT, 'the ledger is kept'); END;
+
+-- Searches for the test mark in a provider's own folder (G-6). The row is written before the search begins and uses up the permission, whatever happens then.
+-- permitted: how many searches Eric's decision allowed over all time. A row without an end is a search that was interrupted.
+CREATE TABLE investigation_mark_searches (
+  number           INTEGER PRIMARY KEY CHECK (number >= 1),
+  investigation_id TEXT NOT NULL REFERENCES investigations(id),
+  decided_on       TEXT NOT NULL,
+  permitted        INTEGER NOT NULL,
+  started_at       TEXT NOT NULL,
+  ended_at         TEXT,
+  result           TEXT CHECK (result IS NULL OR json_valid(result)),
+  CHECK (number <= permitted),
+  CHECK ((ended_at IS NULL) = (result IS NULL))
+);
+CREATE TRIGGER investigation_mark_searches_begin BEFORE INSERT ON investigation_mark_searches
+WHEN NEW.ended_at IS NOT NULL OR NEW.number <> 1 + (SELECT COUNT(*) FROM investigation_mark_searches)
+  OR NOT EXISTS (SELECT 1 FROM investigations i WHERE i.id = NEW.investigation_id AND i.state = 'ended' AND i.launched_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'a search belongs to an ended investigation and is counted'); END;
+CREATE TRIGGER investigation_mark_searches_once BEFORE UPDATE ON investigation_mark_searches
+WHEN OLD.ended_at IS NOT NULL OR NEW.ended_at IS NULL OR NEW.number <> OLD.number OR NEW.investigation_id <> OLD.investigation_id
+  OR NEW.decided_on <> OLD.decided_on OR NEW.permitted <> OLD.permitted OR NEW.started_at <> OLD.started_at
+BEGIN SELECT RAISE(ABORT, 'a search ends once and never changes'); END;
+CREATE TRIGGER investigation_mark_searches_kept BEFORE DELETE ON investigation_mark_searches
+BEGIN SELECT RAISE(ABORT, 'searches are kept'); END;
 `,
   },
 ];

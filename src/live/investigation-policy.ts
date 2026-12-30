@@ -19,8 +19,11 @@ export interface InvestigationAuthorization {
   experiment: 'X1';
   /** Launches of investigations over all time, counted in the attempt record. They also count against the provider's ordinary budget. */
   launches: 1 | 2;
-  /** Eric's permission to search the provider's own folder for the test mark once (G-6). The answer is only yes or no. */
-  markerSearch: boolean;
+  /**
+   * Eric's permission to search the provider's own folder for the test mark (G-6: "one authorized search"). The answer is only yes or no. How many
+   * searches over all time, whatever became of them. The first decision can only be 0 or 1; another search after a failed one is another decision and another reviewed change.
+   */
+  markerSearches: 0 | 1;
 }
 
 export type InvestigationAuthorizations = Readonly<Record<LiveProvider, Readonly<InvestigationAuthorization> | null>>;
@@ -32,7 +35,7 @@ export function investigationProblem(provider: LiveProvider, a: InvestigationAut
   const v = a[provider];
   if (v === null) return 'investigation-not-authorized';
   if (provider !== 'claude') return 'investigation-not-built';
-  if (!/^20\d{2}-\d{2}-\d{2}$/.test(v.decidedOn) || !/^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/.test(v.model) || v.experiment !== 'X1' || ![1, 2].includes(v.launches)) return 'investigation-value-not-valid';
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(v.decidedOn) || !/^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/.test(v.model) || v.experiment !== 'X1' || ![1, 2].includes(v.launches) || ![0, 1].includes(v.markerSearches)) return 'investigation-value-not-valid';
   return null;
 }
 

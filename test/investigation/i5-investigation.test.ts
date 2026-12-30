@@ -1,4 +1,4 @@
-/** IN-50 to IN-60 (Assignment 016D-1): one investigation from the approval to its end, with a simulated investigating Claude Code. */
+/** IN-50 to IN-62 (Assignment 016D-1): one investigation from the approval to its end, with a simulated investigating Claude Code. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
@@ -41,7 +41,8 @@ test('IN-50 a complete investigation: checked tools, matching ledger, secret and
   assert.ok(!JSON.stringify([x.notes(), r]).includes('PATH-MARKER'));
   assert.deepEqual(fs.readdirSync(x.w.host(ATTEMPTS)), [], 'the attempt folder is removed');
   assert.equal(recordedLaunches(x.db, 'claude'), 1);
-  assert.deepEqual(evidence(r).compared, { problem: null, reported: 4, ledger: 4, differentResults: 0 });
+  assert.deepEqual(evidence(r).compared, { problem: null, reported: 4, ledger: 4, differentResults: 0, shorterResults: 0, missingResults: 0 });
+  assert.deepEqual([evidence(r).contentGiven, evidence(r).compatibility], [2, []]);
   // The secret is nowhere in the database, the journal or the evidence.
   assert.ok(!JSON.stringify([x.db.prepare('SELECT * FROM investigations').all(), x.db.prepare('SELECT * FROM investigation_calls').all()]).includes('Bearer'));
   await x.close();
@@ -193,3 +194,46 @@ test('IN-59 a ledger that cannot be written when the program starts gives it not
   assert.equal(get(x.db, r.id)!.launchedAt, null);
   await x.close();
 });
+
+const OTHER = { tool: 'read_lines', args: { path: 'README.md' } };
+for (const [name, steps, reason, compatibility] of [
+  ['result-replaced', [{ ...READ, reportedResult: 'x'.repeat(5000) }], 'result-differs', []],
+  ['result-shortened', [{ ...READ, shorten: 60 }], 'result-shorter', ['reported-results-shorter']],
+  ['result-empty', [{ ...READ, reportedResult: '' }], 'result-shorter', ['reported-results-shorter']],
+  ['result-not-text', [{ ...READ, reportedResult: [{ type: 'image', source: {} }] }], 'result-not-reported', []],
+  ['result-missing', [{ ...READ, noResult: true }], 'tool-call-unanswered', []],
+  ['one-of-three-wrong', [READ, { ...READ, reportedResult: 'x'.repeat(5000) }, OTHER], 'result-differs', []],
+  ['repetition-with-one-shortened', [READ, READ, { ...READ, shorten: 10 }], 'result-shorter', ['reported-results-shorter']],
+] as const) {
+  test(`IN-61 ${name}: the answer is withheld (A-078-01)`, { skip: SKIP }, async () => {
+    const x = await world(name, { steps });
+    const r = await (await x.start()).done;
+    assert.deepEqual([r.outcome, r.reason, r.answer], ['withheld', reason, null], r.evidence!);
+    assert.deepEqual(evidence(r).compatibility, compatibility);
+    assert.equal(x.calls(r.id).length, steps.length, 'the ledger is kept');
+    await x.close();
+  });
+}
+
+test('IN-61 repeated uses with their right results are answered', { skip: SKIP }, async () => {
+  const x = await world('repeated', { steps: [READ, OTHER, READ, READ] });
+  const r = await (await x.start()).done;
+  assert.equal(r.outcome, 'answered', r.evidence!);
+  await x.close();
+});
+
+for (const [name, steps] of [
+  ['no-use', []],
+  ['refused-only', [{ tool: 'read_lines', args: { path: 'no/such.file' } }, { tool: 'read_lines', args: { path: '../x' } }]],
+  ['names-only', [{ tool: 'project_overview' }, { tool: 'find_files', args: { name: 'oven' } }, { tool: 'report_gap', args: { missing: 'x' } }, { tool: 'search_text', args: { text: 'no such text anywhere' } }]],
+  ['not-confirmed', [READ, OTHER]],
+] as const) {
+  test(`IN-62 ${name}: an answer without project text that was given and confirmed is withheld (A-078-02)`, { skip: SKIP }, async () => {
+    const x = await world(`empty-${name}`, { steps });
+    if (name === 'not-confirmed') x.db.exec("CREATE TRIGGER fails BEFORE INSERT ON investigation_deliveries BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    const r = await (await x.start()).done;
+    assert.deepEqual([r.outcome, r.reason, r.answer], ['withheld', 'no-project-text-given', null], r.evidence!);
+    assert.deepEqual([evidence(r).compared.problem, evidence(r).contentGiven, x.calls(r.id).length], [null, 0, steps.length]);
+    await x.close();
+  });
+}

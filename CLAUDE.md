@@ -817,7 +817,9 @@ changed is the offline mark on its own file. No `*.test.ts` name there. Cloud re
 Claude investigations (016D-1, `src/investigation/`, `src/live/investigation-*.ts`; ADR-014, [record](docs/milestones/016D-1-claude-investigation-record.md)): **switched off**. `INVESTIGATION_AUTHORIZATION` changes only under an
 assignment in which Eric authorizes exactly that (model, launches, marker search); no other approval counts for it, and the application itself has no way to start one (IN-81). `src/investigation/` starts nothing, opens no file and no outside connection.
 Never give project text before the program's own list of tools was checked, before the ledger row is stored, or after Stop, a foreign sign, the final result or a withdrawn permission. The secret is in one variable only: never on a command line, in a log
-or a row. The Reader never gets a sixth tool, a tool that writes, or another address than `127.0.0.1` without a review. Report and ledger must name the same uses: never repair, ignore or explain away a difference. Ordinary rules (`claude-live`,
+or a row. The Reader never gets a sixth tool, a tool that writes, or another address than `127.0.0.1` without a review. Report and ledger must name the same uses with exactly the same results
+(A-078-01): never repair, ignore, tolerate or explain away a difference; a shortened result is a finding about compatibility and never accepted. An answer also needs at least one confirmed, not refused result with real lines of the project (A-078-02).
+The marker search is used up on disk before it begins and never given back, whatever becomes of it (A-078-03); the technical acceptance of X1 never says anything about the quality of the investigation. Ordinary rules (`claude-live`,
 `arguments.ts`) stay separate. Limits rise in no way except a reviewed change. Migration 9 is released once merged. Material of X1 is `tools/investigation-x1/project/`, fixed by `manifest.json`: never hint at the solution in the project, the question
 or the instructions; the key is only in the [X1 procedure](docs/milestones/016D-1-X1-procedure.md). The helper process for a second launch is not built.
 

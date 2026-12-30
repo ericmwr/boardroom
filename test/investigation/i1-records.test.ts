@@ -1,4 +1,4 @@
-/** IN-01 to IN-07 (Assignment 016D-1): migration 9, frozen facts, ledger rules, permission A4, update with safety copy and the way back. */
+/** IN-01 to IN-08 (Assignment 016D-1): migration 9, frozen facts, ledger rules, permission A4, update with safety copy and the way back. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import { openDatabase } from '../../src/app/db.ts';
 import { contentDigest, copyBeforeUpdate } from '../../src/app/safety-copy.ts';
 import { MIGRATIONS } from '../../src/app/schema.ts';
 import { LIMITS } from '../../src/investigation/limits.ts';
-import { begin, closeInterrupted, finish, get, insertCall, launched, ledger, sendingGiven } from '../../src/investigation/records.ts';
+import { begin, beginMarkSearch, closeInterrupted, endMarkSearch, finish, get, insertCall, launched, ledger, markSearches, sendingGiven } from '../../src/investigation/records.ts';
 import { recordedLaunches } from '../../src/live/service.ts';
 import { REPO_ROOT } from '../m0a/helpers.ts';
 import { tempDir } from '../readiness/helpers.ts';
@@ -185,5 +185,33 @@ test('IN-07 a crash between the ledger row and the release leaves the row and "n
   const [c] = ledger(db, id);
   assert.equal(c!.tool, 'project_overview');
   assert.equal(c!.deliveredAt, null);
+  db.close();
+});
+
+test('IN-08 a marker search belongs to one ended, launched investigation, is used up when it begins and never changes (A-078-03)', () => {
+  const db = openDatabase(':memory:');
+  const p = projectId();
+  activeProject(db, p);
+  given(db, p);
+  const at = AT.toISOString();
+  const search = (investigationId: string, permitted = 1): number | null => beginMarkSearch(db, { investigationId, decidedOn: '2026-12-31', permitted, at });
+  const never = start(db, p);
+  assert.throws(() => search(never), /ended investigation/, 'still running');
+  finish(db, never, { ...ending, outcome: 'failed', answer: null }, AT);
+  assert.throws(() => search(never), /ended investigation/, 'never launched');
+  const id = start(db, p);
+  launched(db, id, AT);
+  finish(db, id, ending, AT);
+  assert.equal(search(id, 0), null, 'nothing permitted');
+  assert.equal(search(id), 1);
+  assert.equal(search(id), null, 'begun is used');
+  assert.throws(() => db.prepare("INSERT INTO investigation_mark_searches (number, investigation_id, decided_on, permitted, started_at) VALUES (2, ?, 'x', 1, ?)").run(id, at), /CHECK/, 'also for the database itself');
+  assert.throws(() => db.exec('UPDATE investigation_mark_searches SET permitted = 2'), /never changes/);
+  endMarkSearch(db, 1, '{"found":false}', at);
+  assert.throws(() => endMarkSearch(db, 1, '{"found":true}', at), /already ended/);
+  assert.throws(() => db.exec("UPDATE investigation_mark_searches SET result = '{}'"), /never changes/);
+  assert.throws(() => db.exec('DELETE FROM investigation_mark_searches'), /kept/);
+  assert.equal(search(id), null);
+  assert.deepEqual(markSearches(db).map((s) => s.result), ['{"found":false}']);
   db.close();
 });

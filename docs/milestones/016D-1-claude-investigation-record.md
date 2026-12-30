@@ -1,6 +1,6 @@
 # 016D-1: Claude investigates a frozen project, implementation record
 
-**Date:** 2026-12-30. **Base:** `142e221`. **Source fingerprint:** `29d5f464c3a3d6e2` (468 files). **Test helper:** `d3feebed9e15dec8` (native programs unchanged). **Specification:** [0.4](../../Boardroom-v0.4.md).
+**Date:** 2026-12-30. **Base:** `142e221`. **Source fingerprint:** `9d5cd79e11c78873` (468 files). **Test helper:** `d3feebed9e15dec8` (native programs unchanged). **Specification:** [0.4](../../Boardroom-v0.4.md).
 **State:** built and tested in the cloud with invented material and simulated programs. **Switched off. No provider was started, nothing was run on Windows, no real project was opened.**
 
 ## 1. Summary
@@ -48,7 +48,8 @@ goes on calling after a refusal is ended at 80 calls; at most 16 calls wait.
 | RDR-3, RDR-4, SEC-2, SEC-3 reading only, one snapshot, hostile names | IN-10 to IN-13, IN-32, IN-80 |
 | RDR-5 secret: missing, wrong, old, foreign origin | IN-21 to IN-24, IN-51, IN-60, IN-82 |
 | RDR-6 ledger before text, crash between | IN-04, IN-07, IN-20, IN-30, IN-59 |
-| RDR-8 own rules, ordinary rules unchanged | IN-40, IN-43, IN-45, IN-46 |
+| RDR-8 own rules, exact results, ordinary rules unchanged | IN-40, IN-43, IN-45, IN-46, IN-48, IN-61 |
+| Proof that project text was given (Review 078) | IN-47, IN-62 |
 | RDR-9, PRM-8, BUD-6 off without a reviewed value | IN-57, IN-72, IN-81 |
 | BUD-1 one launch, one common budget | IN-05, IN-57, IN-58 |
 | BUD-2 at, below and above each limit | IN-26 to IN-28, IN-54, IN-55 |
@@ -59,7 +60,7 @@ goes on calling after a refusal is ended at 80 calls; at most 16 calls wait.
 | SEC-4, IN-14, IN-15 sizes and long lines | IN-14, IN-15, IN-23 |
 | PRJ-5 no local path | IN-50, IN-70 |
 | Migration 9, frozen facts, way back | IN-01 to IN-06, PJ-37, PJ-38 |
-| G-6 marker search | IN-73 to IN-75 |
+| G-6 marker search, once only | IN-08, IN-73 to IN-76 |
 
 ## 4. Tests
 
@@ -77,8 +78,8 @@ Cloud, Linux, Node.js 24, on the fingerprint above; type check clean.
 | Projects | 55 | 55 | 0 | 0 |
 | Web server | 32 | 32 | 0 | 0 |
 | Browser | 32 | 32 | 0 | 0 |
-| **Investigation (new)** | 73 | 73 | 0 | 0 |
-| **All** | **2287** | **2277** | **0** | **10** |
+| **Investigation (new)** | 89 | 89 | 0 | 0 |
+| **All** | **2303** | **2293** | **0** | **10** |
 
 The skipped tests need Windows, as before.
 
@@ -89,7 +90,7 @@ command that reaches `src/live/`). The attempt suite's `Bench` can now start ano
 
 ## 5. Database: migration 9 and the way back
 
-Four new tables: permission to send (history), investigations, ledger, confirmed deliveries. Existing tables and rows are not changed. Triggers keep approved facts, ended investigations and ledger rows unchangeable.
+Five new tables: permission to send (history), investigations, ledger, confirmed deliveries, marker searches. Existing tables and rows are not changed. Triggers keep approved facts, ended investigations and ledger rows unchangeable.
 
 **The first start of this version updates Eric's database from form 8 to 9, although the function is off.** Boardroom saves a checked copy first and names it in the window. Older versions then refuse the file.
 
@@ -133,7 +134,8 @@ Reported before going further; the narrower reading was built.
 
 ## 8. Risks and limits
 
-- **The connection is unproven** with the real program. Strict comparison can withhold a good answer, for example if the program corrects or rejects a parameter by itself, or shortens its own history.
+- **The connection is unproven** with the real program. Exact comparison can withhold a good answer, for example if the program corrects or rejects a parameter by itself, adds a word to an
+  error text, or shortens a result in its report. That is wanted (A-078-01); X1 would then end with a finding and without an accepted answer.
 - If Claude Code leaves a **new entry** in its folder, all Claude questions stay blocked until review. The search in the program text gave no sign of one.
 - The model approved for ordinary questions may be retired from 2027-02-17 on.
 - **The chosen model needs a new program version.** The argument list and answer rules here were checked against 2.1.322 and must be checked again. Updating the PC early blocks all live Claude work.
@@ -141,6 +143,9 @@ Reported before going further; the narrower reading was built.
 - One investigation at a time. The status of a document is read from its own status line and can be wrong.
 - The offline Windows check does not include the live gate; that part has its evidence from the live questions.
 - Launches: Claude has 7. One check of the new program, X1 and X2 use 5; 2 stay, before any ordinary use. See the [roadmap](016B-implementation-roadmap.md#2-launches-the-existing-budget-is-not-enough-for-normal-use).
+
+- **The marker search is protected against repetition, not against Eric's own Windows user:** whoever replaces the experiment's database by an older copy also removes the record of the search.
+- "Project text was given" is a low bar on purpose: one line is enough. Whether the investigation was good is decided by people ([X1 procedure, section 5](016D-1-X1-procedure.md#5-qualitative-investigation-acceptance)).
 
 ## 9. Owner decisions
 
@@ -153,6 +158,26 @@ Reported before going further; the narrower reading was built.
 | O-5 | Model for ordinary questions and the Council after the update | `claude-sonnet-5-6` in the same change; 4.6 may end from 2027-02-17 on |
 | O-6 | More Claude launches | Decide after X1, when the use of one investigation is known |
 
+## 9a. Corrections after Architect Review 078
+
+Reviewed head `b46f6a5`, fingerprint `29d5f464c3a3d6e2`. All three findings were right.
+
+| Finding | Cause | Now |
+|---|---|---|
+| A-078-01 | Different results were counted but not refused, with the thought that a program may shorten its report. That contradicted E-3 of the X1 procedure | Results must be equal (SHA-256 of the whole text). Codes `result-differs`, `result-not-reported`, `result-shorter`. Right pairs are found first, so one wrong result cannot hide behind a right one. A result with a part that is not text counts as missing. A shorter result is also named as compatibility finding `reported-results-shorter`; the answer stays withheld |
+| A-078-02 | An empty report and an empty ledger agree with each other | `answered` also needs one confirmed, not refused `read_lines` or `search_text` result with a line that is neither empty nor withheld; otherwise `no-project-text-given`. No file or path is prescribed. The rule holds for every investigation, not only X1. Technical and qualitative acceptance are separate in the procedure and in the report |
+| A-078-03 | The command could be repeated with the same confirmation | The permission is a number (0 or 1). The confirmation names the investigation. A row is written before the search and uses the permission up, enforced by the database. Repetition, restart, failure and interruption: `marker-search-used`. The stored result can be read again with `--report` |
+
+**No conflict in the documents about repeated searches:** G-6 says "One authorized search", and section 4.9 of [authority and security](../architecture/project-authority-and-security.md) says that it "is authorized by Eric for that
+experiment". Nothing permits repetition.
+
+**Order:** uses may be reported in another order than in the ledger, because uses made together have no fixed order. Which result belongs to which use is checked by the program's own numbers.
+
+**Changed production files:** `src/investigation/reconcile.ts`, `runner.ts`, `records.ts`; `src/m0/claude-investigation.ts`, `types.ts`; `src/live/investigation-policy.ts` (form of the value; still off); `src/app/schema.ts` (migration 9,
+not yet released: one table more). Commands: `tools/investigation-x1/run.ts`, `marker.ts` (comment only).
+
+**Model and program:** Eric's decision is unchanged. Minimum version, exact file, arguments, ordinary questions and way back: [research, section 3](../research/016D-1-claude-model-and-connection.md#preparation-of-the-program-after-review-078).
+
 ## 10. Files, dependencies, deviations
 
 - **Created:** `src/investigation/` (8), `src/live/` (4), `src/m0/claude-investigation.ts`, `tools/investigation-x1/` (4 and the 40 invented files), `tools/native-investigation/`,
@@ -164,4 +189,4 @@ Reported before going further; the narrower reading was built.
 
 ## 11. Next steps
 
-Architect review → Eric's merge confirmation → assignment for the program update (O-3, O-5) → O-2 → O-4 with a small reviewed change → X1 → review → 016D-2.
+Architect re-check of the corrections → Eric's merge confirmation → assignment for the program update (O-3, O-5) → O-2 → O-4 with a small reviewed change → X1 → review → 016D-2.

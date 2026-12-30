@@ -219,8 +219,10 @@ export type AttemptStage = 'preparing' | 'starting' | 'waiting' | 'ending';
 export interface ReportedCall {
   tool: string;
   argumentsSha256: string;
-  /** Null when the program reported no result for it. */
+  /** Null when the program reported no readable result for it. */
   resultSha256: string | null;
+  /** Bytes of the reported result, so a shortened one can be named (A-078-01); null with resultSha256. */
+  resultBytes: number | null;
 }
 
 export interface AttemptResult {
