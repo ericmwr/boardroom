@@ -20,17 +20,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Coordinator, DEFAULT_TURN_DEADLINE_MS } from '../app/coordinator.ts';
 import { openDatabase } from '../app/db.ts';
+import { copyBeforeUpdate } from '../app/safety-copy.ts';
 import { acquireInstanceLease, InstanceActiveError, instanceLabel, runningInstanceText, LeaseLostError, type InstanceLease } from '../app/instance-lease.ts';
 import { PROVIDERS, PROVIDER_LABELS } from '../app/providers/contract.ts';
 import { newSimulationControl, simulatedAdapters } from '../app/providers/simulated.ts';
 import { store } from '../app/store.ts';
 import { livePolicies } from '../live/policy.ts';
 import { createLiveService, hostInputs, type LiveService, recordedLaunches } from '../live/service.ts';
+import { createHostProjects } from '../projects/host.ts';
 import type { ApiProvider } from './api-types.ts';
 import { createAppServer } from './server.ts';
 import { LocalSession, loadOrCreateSessionKey } from './session.ts';
 
-export const APP_VERSION = '0.8.0-015A';
+export const APP_VERSION = '0.9.0-016C';
 export const DEFAULT_PORT = 4800;
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -62,6 +64,23 @@ async function main(): Promise<number> {
 
   out('Boardroom: local browser application. Discussions use SIMULATED providers unless you choose Live.');
   out('Starting Boardroom starts no provider, makes no sign-in and uses no subscription.');
+  const occupied = (e: unknown): boolean => {
+    if (!(e instanceof InstanceActiveError)) return false;
+    out('');
+    for (const line of runningInstanceText(e)) out(line);
+    return true;
+  };
+  // 016C: a new form is applied only after a complete, checked copy exists, and never while another window uses the database.
+  try {
+    const copy = fs.existsSync(dbPath) ? copyBeforeUpdate(dbPath, new Date()) : null;
+    if (copy !== null) {
+      out(`The database gets a new form (${copy.from} to ${copy.to}). A checked copy was saved first:`);
+      out(`  ${copy.file}`);
+    }
+  } catch (e) {
+    if (occupied(e)) return 2;
+    throw e;
+  }
   const db = openDatabase(dbPath);
 
   // A-039-02: own the database before restart recovery can mark anything interrupted.
@@ -69,9 +88,7 @@ async function main(): Promise<number> {
   try {
     lease = acquireInstanceLease(db, { label: instanceLabel(port, process.pid) });
   } catch (e) {
-    if (e instanceof InstanceActiveError) {
-      out('');
-      for (const line of runningInstanceText(e)) out(line);
+    if (occupied(e)) {
       db.close();
       return 2;
     }
@@ -93,9 +110,12 @@ async function main(): Promise<number> {
   });
   const session = new LocalSession(loadOrCreateSessionKey(path.join(path.dirname(dbPath), 'boardroom-session.key')));
   const providers: ApiProvider[] = PROVIDERS.map((id) => ({ id, label: PROVIDER_LABELS[id], available: true, simulated: true, reason: null }));
+  const projects = createHostProjects({
+    ...hostInputs(), db, repoRoot: REPO, dataDir: path.dirname(dbPath), workRoot: workRoot ?? null, instanceGuard: () => lease.assertHeld(), log: (l) => out(`[boardroom] ${l}`),
+  });
   const app = createAppServer({
     db, coordinator, session, instanceId: lease.holder, userName: 'Eric', version: APP_VERSION, providers,
-    staticDir: path.join(REPO, 'web', 'dist'), ...(live !== null ? { live } : {}), log: (l) => out(`[boardroom] ${l}`),
+    staticDir: path.join(REPO, 'web', 'dist'), ...(live !== null ? { live } : {}), projects, log: (l) => out(`[boardroom] ${l}`),
   });
 
   /** Ends a live attempt and gives its verification a bounded time; closing the launcher ends its processes in any case. */
@@ -124,6 +144,7 @@ async function main(): Promise<number> {
     out(`\nBoardroom is closing (${why}).`);
     await app.close();
     if (live !== null) await stopLiveWork(code !== 3);
+    await projects.close();
     clearInterval(renewal);
     if (code !== 3) {
       try {
@@ -169,6 +190,8 @@ async function main(): Promise<number> {
   out(`First time in a browser, open this link instead:`);
   out(`  http://127.0.0.1:${port}/launch/${session.launchToken}`);
   out('Keep this window open while you use Boardroom. Press Ctrl+C to close it.');
+  // Reads the private storage only, after the browser can already be used. No folder of a project is looked at.
+  void projects.start().catch(() => out('[boardroom] projects: the private storage could not be checked'));
   return -1;
 }
 

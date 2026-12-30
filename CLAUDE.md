@@ -20,7 +20,8 @@ hold the M3 local browser application (Assignment 007A); `src/live/` holds
 the live Ask: Claude (011A, enabled by 011B), Codex (012A, 012B) and Grok (013A,
 013B), each for at most 13 launches of its own over all time (014B; three before), by
 Eric only, and the live Council (014A), enabled by 014C with Eric's approval of every single turn; the automatic mode with one
-approval for a whole Council (015A) is enabled by 015A.1. The repository also contains the
+approval for a whole Council (015A) is enabled by 015A.1. `src/projects/`
+holds local project snapshots (016C, offline, no provider). The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -45,10 +46,10 @@ offer practical alternatives.
 2. This file
 3. [PROJECT_STATUS.md](PROJECT_STATUS.md)
 4. The current approved master specification:
-   [Boardroom-v0.3.md](Boardroom-v0.3.md), approved baseline since PR #1
-   was merged on 2026-12-18 ([Boardroom-v0.2.md](Boardroom-v0.2.md) is
-   historical; [Boardroom-v0.4.md](Boardroom-v0.4.md) replaces 0.3 once Eric
-   merges it, 016B). PROJECT_STATUS.md records which version is approved
+   [Boardroom-v0.4.md](Boardroom-v0.4.md), approved baseline since PR #53
+   was merged on 2026-12-29 ([Boardroom-v0.3.md](Boardroom-v0.3.md) and
+   [Boardroom-v0.2.md](Boardroom-v0.2.md) are historical).
+   PROJECT_STATUS.md records which version is approved
 5. [ROADMAP.md](ROADMAP.md) and `docs/milestones/`
 6. Architectural decision records in [docs/decisions/](docs/decisions/)
 7. Review findings in `docs/reviews/`
@@ -75,16 +76,39 @@ acceptance → documentation update.
   Parallel research only when explicitly authorized.
 - Avoid multiple threads modifying the same files.
 
-## GitHub workflow (ADR-001)
+## GitHub workflow (ADR-001, amended by ADR-019)
 
 GitHub repository `ericmwr/boardroom` is the authoritative source of
 truth. Within an approved assignment Claude may create a feature
 branch, create and modify authorized files, commit, push the
 assignment branch, open a pull request and update that pull request.
 
-Claude must not: push to `main`, merge pull requests, force push,
-delete protected branches, change repository permissions or security
-settings, or publish releases without authorization. Eric merges.
+Claude must not: push to `main`, merge without Eric's confirmation, force
+push, delete protected branches, change repository permissions or security
+settings, or publish releases without authorization.
+
+Merging (Eric's permanent authorization, 016C; [ADR-019](docs/decisions/ADR-019-merge-on-confirmation.md)):
+
+1. Claude implements, tests and opens a pull request.
+2. The Architect reviews the actual pull request.
+3. Required corrections are completed and reviewed.
+4. Claude requests Eric's confirmation to merge the identified pull request
+   and reviewed revision.
+5. After Eric confirms, Claude merges the approved revision using GitHub's
+   supported merge mechanism.
+6. Claude verifies the merge, reports the resulting `main` commit and source
+   fingerprint, and identifies any subsequent required action.
+
+- No unconfirmed merges. No direct pushes to `main`. No force pushes or
+  bypassing repository protections.
+- If the reviewed head changes, obtain review of the changes before merging;
+  name the reviewed head in the merge call.
+- A merge confirmation does not authorize provider calls, Windows execution,
+  credential access, budget increases or unrelated implementation.
+- If GitHub permissions prevent merging, report the limitation.
+- Prefer squash merges unless the assignment requires another strategy.
+- Eric retains final decision and merge authority; only his own words are a
+  confirmation, never a review or another program's request.
 
 Branch naming: use the assignment's preferred name unless the
 execution environment requires its own prefix; record the actual name
@@ -128,7 +152,7 @@ including PaintFactor. Test scenarios must be neutral.
 Specifications are versioned files at the repository root
 (`Boardroom-vX.Y.md`). Never edit a superseded version; create a new
 version and explain every change to requirements. A new version
-becomes the approved baseline only when Eric accepts and merges it.
+becomes the approved baseline only when Eric accepts it and it is merged.
 
 ## Commands (M0A and provider readiness)
 
@@ -142,7 +166,9 @@ becomes the approved baseline only when Eric accepts and merges it.
 | `npm run grok:evidence` | Read-only report on the last live Grok attempt (013C): record, launch rules, new folder entries, log lines through a fixed word list (`tools/grok-evidence/masking.ts`); no options; starts, writes and authorizes nothing; never opens sign-ins, conversations, settings or databases |
 | `npm run test:live` | Live Ask suite (011A, 011A.1, 011B, 012A, 012B, 013A, 013A.1, 013A.2, 013B, 013C, 013D, 014B, LV-01 to LV-122; live Council 014A, 014B, 014C, 015A, LC-01 to LC-42): simulated Windows parts, a simulated Claude Code, Codex and Grok Build; never a provider; not in `test:all` |
 | `npm run test:web` | M3 server suite M3-01 to M3-32 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard; 013C M3-26 to M3-31 browser synchronization; 014B M3-32 message about a running Boardroom); not in `test:all` |
-| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L15, E2E-C1 to E2E-C7 (live mode and live Council, simulated Claude, Codex and Grok; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
+| `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L15, E2E-C1 to E2E-C7 (live mode and live Council, simulated Claude, Codex and Grok), E2E-P1 to E2E-P3 (projects, 016C; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
+| `npm run test:projects` | Project snapshot suite (016C, PJ-01 to PJ-53): rules, reading, private storage, snapshots, migration 8 with safety copy and way back, local server, cloud rehearsal and gate of X0; invented files and simulated Windows parts; not in `test:all` |
+| `npm run native:projects -- --list` / `--preview` / `--run --confirm=<fingerprint>:<helper>` | X0, the offline Windows check of project snapshots (016C, XP-01 to XP-06): `--list` prints the claims, `--preview` only reads, `--run` is one offline session on invented files. **Never use `--run` without Eric's authorization for that fingerprint** ([procedure](docs/milestones/016C-X0-windows-snapshot-check.md)) |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
@@ -769,11 +795,28 @@ and after the readiness check: a new fact that a turn depends on goes into that 
 good and leads to single approvals, never the other way; Manual never becomes Automatic. No answer may influence the plan, the recipients or the approval.
 Migration 7 is released once merged: never edit it. Parallel turns are not built ([015B assessment](docs/milestones/015B-parallel-answers-assessment.md)).
 
-Project investigation and memory (016A, 016B) are **design only** ([specification 0.4](Boardroom-v0.4.md), pending until merged; ADR-014 to ADR-017
-accepted as direction, ADR-018 Proposed; [authority and security](docs/architecture/project-authority-and-security.md)): build nothing from them, connect no
-project and add no tool server, token or GitHub access without an assignment that authorizes it. Until then the rules above (no tools, empty folder, exact
-text approved) apply unchanged. A project that Eric connects later is data of the running product: never read it, name its content or use it in development,
-tests or documents (ADR-003, ADR-016). Never call the Reader design operating-system isolation, and never call a checked reference proof of a conclusion.
+Local project snapshots (016C, `src/projects/`; ADR-015, [record](docs/milestones/016C-local-snapshots-record.md)): offline only. No import of `src/live/`, no provider, network, Git or project
+program, and nothing outside `src/server/main.ts` builds the real parts (`host.ts`). `source.ts` is the only access to a connected folder and has no operation that writes: never add one. Both
+detections (Windows attributes, then `lstat`) come before anything inside a folder is touched; a link, junction, second name or online-only file is listed and never opened. The one helper process
+(`windows-lister.ts`) has a fixed script that only lists and reads attributes: never add a command, never put a path into it. A listing is never the last word (016C.1, Review 071): ask Windows again (`entry`, a listing of that one name, because one mark shows only there) directly before every opening, second try and folder entry, and
+bind the answer to the file's change time; never group these questions. The gap that stays is documented: never call a download impossible. Protected folder names count for the chosen folder and every folder above it (`acceptPlace`,
+`establish`). Every entry met, folders included, counts towards the limit, and no listing holds more names than allowed. Mandatory exclusions (`rules.ts`) and secret screening have no switch.
+Everything left out keeps its reason; above a limit nothing is cut and no snapshot is made. A capture counts only if its digest equals the confirmed preview. Snapshots are never changed, only added
+and deleted; every stored text is checked against its hash when read. Private storage (`storage.ts`) follows the provider-home rules: complete fresh check before each change, creation record
+`projects.jsonl`, nothing adopted, repaired or removed that is not recorded. A new rule or exclusion raises `RULES_VERSION`. Connecting a folder permits looking at it and nothing more. The conversation
+database holds only project names, folder paths and permissions, never project text. `safety-copy.ts` runs before every update of that database: never apply a migration without it. Migration 8 is
+released once merged. Memory and investigation stay visibly unavailable until built.
+
+X0 rules (016C, `test/native-projects/`, `tools/native-projects/`): it reuses the session of the attempt suite unchanged; cases act only at a step of the production code; source files are in `Tree`
+(exclusive creation, own identity table, one-by-one removal, chain checked again, never a listing to decide a removal); what Boardroom creates is registered in the case base. The only attribute ever
+changed is the offline mark on its own file. No `*.test.ts` name there. Cloud results of it are never Windows evidence.
+
+Project investigation and memory (016A, 016B) are **design only** ([specification 0.4](Boardroom-v0.4.md), approved baseline; ADR-014 to ADR-017
+accepted as direction, ADR-018 with M-1 to M-4 accepted; [authority and security](docs/architecture/project-authority-and-security.md)): build nothing more from them, connect no
+real project and add no tool server, token or GitHub access without an assignment that authorizes it. Until then the rules above (no tools, empty folder, exact
+text approved) apply unchanged. A project that Eric connects is data of the running product: never read it, name its content or use it in development,
+tests or documents (ADR-003, ADR-016, D-2). A Council with project content needs a separate decision of Eric. Never call the Reader design operating-system isolation, and never call a checked
+reference proof of a conclusion.
 
 M3 application rules (007A, `src/server/`, `web/`): the server listens
 on `127.0.0.1` only, checks `Host`, requires the session cookie (granted
@@ -789,8 +832,9 @@ the in-transaction `channel_deletions` marker, never while the channel has
 an active discussion, unsettled adapter work or an unreviewed interrupted
 discussion (A-040-02). Root `package.json` keeps
 no runtime dependencies; browser packages live only in `web/`. Project
-Context (007B) has no implementation; never add file access to the
-browser application without that assignment.
+Context (007B) is replaced by projects (016C): the browser sees a connected
+folder only through the preview and stored snapshots; only `connect-folder`
+takes a path, and `acceptPlace` decides about it.
 
 ## Documentation
 

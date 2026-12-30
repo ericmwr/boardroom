@@ -1,6 +1,6 @@
 # 016B: Requirements and acceptance matrix
 
-For [specification 0.4](../../Boardroom-v0.4.md). The full requirement is there; the second column is only its first sentence. **Nothing here is built or tested yet.**
+For [specification 0.4](../../Boardroom-v0.4.md). The full requirement is there; the second column is only its first sentence. This is the state of 016B: nothing was built then. For the rows of phase 016C see the [016C record](016C-local-snapshots-record.md#5-requirements).
 
 **Columns.** *Phase*: where it is first accepted ([roadmap](016B-implementation-roadmap.md)). *Simulated*: what the cloud tests must show with invented data and simulated programs. *Windows*:
 needed on Eric's PC, without a provider unless named. *Live*: needs a real provider and Eric's authorization. "–" = not needed. A cloud result never counts as a Windows or live

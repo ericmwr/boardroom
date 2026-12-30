@@ -5,6 +5,7 @@
 - **Date:** 2026-12-29
 - **Amends, for investigations only:** [ADR-009](ADR-009-live-provider-gate.md) (approval of the exact text), [ADR-012](ADR-012-live-council-sharing.md) and
   [ADR-013](ADR-013-one-approval-for-a-live-council.md) (content of a Council)
+- **Confirmed:** Eric's D-2 (016C, 2026-12-29) confirms the separation between the running product and Boardroom's development
 - **Clarifies:** [ADR-003](ADR-003-project-independence.md) (section "Boardroom's development and connected projects")
 
 ## Context

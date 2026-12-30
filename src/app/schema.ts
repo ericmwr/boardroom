@@ -401,4 +401,68 @@ CREATE TRIGGER live_approvals_automatic_immutable BEFORE UPDATE OF automatic ON 
 BEGIN SELECT RAISE(ABORT, 'what an approval covers is immutable'); END;
 `,
   },
+  {
+    version: 8,
+    name: 'projects',
+    sql: `
+-- Projects and their folders (016C). Only names, choices and times: text of a project is never stored in this database, but in the project's own private
+-- file (src/projects/). A discussion does not use a project yet, and no message or approval refers to one.
+CREATE TABLE projects (
+  id          TEXT PRIMARY KEY CHECK (id GLOB 'proj_*' AND length(id) = 37),
+  name        TEXT NOT NULL,
+  state       TEXT NOT NULL CHECK (state IN ('creating', 'active', 'deleting', 'deleted')),
+  created_at  TEXT NOT NULL,
+  deleted_at  TEXT,
+  include     TEXT NOT NULL DEFAULT '[]',
+  patterns    TEXT NOT NULL DEFAULT '[]',
+  CHECK ((state = 'deleted') = (deleted_at IS NOT NULL)),
+  CHECK (state <> 'deleted' OR name = '')
+);
+CREATE UNIQUE INDEX projects_name ON projects(name COLLATE NOCASE) WHERE state <> 'deleted';
+
+CREATE TRIGGER projects_state BEFORE UPDATE OF state ON projects
+WHEN NOT (OLD.state = NEW.state OR (OLD.state = 'creating' AND NEW.state IN ('active', 'deleted')) OR (OLD.state = 'active' AND NEW.state = 'deleting') OR (OLD.state = 'deleting' AND NEW.state = 'deleted'))
+BEGIN SELECT RAISE(ABORT, 'not a step of a project'); END;
+CREATE TRIGGER projects_kept BEFORE DELETE ON projects
+BEGIN SELECT RAISE(ABORT, 'a deleted project keeps its number'); END;
+
+-- One folder for each project in this version. The path stays on this PC; it is removed with the project.
+CREATE TABLE project_sources (
+  id              TEXT PRIMARY KEY,
+  project_id      TEXT NOT NULL REFERENCES projects(id),
+  kind            TEXT NOT NULL CHECK (kind = 'folder'),
+  name            TEXT NOT NULL,
+  path            TEXT NOT NULL,
+  volume_serial   TEXT NOT NULL,
+  file_id         TEXT NOT NULL,
+  creation_time   TEXT NOT NULL,
+  connected_at    TEXT NOT NULL,
+  disconnected_at TEXT
+);
+CREATE UNIQUE INDEX project_sources_connected ON project_sources(project_id) WHERE disconnected_at IS NULL;
+
+-- One project for each channel in this version.
+CREATE TABLE project_channels (
+  channel_id   TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+  project_id   TEXT NOT NULL REFERENCES projects(id),
+  connected_at TEXT NOT NULL
+);
+CREATE INDEX project_channels_project ON project_channels(project_id);
+
+-- Every permission with its time and wording (PRM-1). The wording names neither the project nor its folder, so the history can stay when a project is deleted.
+CREATE TABLE project_permissions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id  TEXT NOT NULL REFERENCES projects(id),
+  permission  TEXT NOT NULL CHECK (permission IN ('A1', 'A2')),
+  action      TEXT NOT NULL CHECK (action IN ('given', 'withdrawn')),
+  wording     TEXT NOT NULL,
+  covers      TEXT,
+  at          TEXT NOT NULL
+);
+CREATE TRIGGER project_permissions_fixed BEFORE UPDATE ON project_permissions
+BEGIN SELECT RAISE(ABORT, 'the history of permissions never changes'); END;
+CREATE TRIGGER project_permissions_kept BEFORE DELETE ON project_permissions
+BEGIN SELECT RAISE(ABORT, 'the history of permissions is kept'); END;
+`,
+  },
 ];

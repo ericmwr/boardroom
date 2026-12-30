@@ -26,11 +26,13 @@
     "test:all": "node tools/test-all/run.ts",
     "native:s3": "node tools/native-s3/run.ts",
     "native:attempts": "node tools/native-attempts/run.ts",
+    "native:projects": "node tools/native-projects/run.ts",
     "recovery:w10": "node tools/recovery-w10/run.ts",
     "demo": "node src/app/cli/demo.ts",
     "boardroom": "node src/server/main.ts",
     "boardroom:install": "npm --prefix web ci --ignore-scripts --no-audit --no-fund && npm --prefix web run build",
     "test:live": "node --test \"test/live/*.test.ts\"",
+    "test:projects": "node --test --test-concurrency=1 \"test/projects/*.test.ts\"",
     "test:web": "node --test --test-concurrency=1 \"test/web/*.test.ts\"",
     "test:e2e": "node --test --test-concurrency=1 \"test/e2e/*.test.ts\""
   },

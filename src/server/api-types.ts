@@ -20,6 +20,8 @@ export interface ApiSession {
   version: string;
   providers: ApiProvider[];
   limits: { maxTextChars: number; maxContextMessages: number };
+  /** The project functions are part of this Boardroom (016C). Whether they can be used on this PC is in ProjectsView. */
+  projects: boolean;
 }
 
 export interface ApiProvider {
@@ -295,4 +297,6 @@ export type ApiStartPreview =
 export type ApiStreamEvent =
   | { type: 'hello'; instanceId: string }
   | { type: 'run'; runId: string; channelId: string | null; event: string; seq: number }
-  | { type: 'change'; scope: 'channels' | 'channel'; channelId: string | null };
+  | { type: 'change'; scope: 'channels' | 'channel'; channelId: string | null }
+  /** Projects (016C); null: the list of projects. */
+  | { type: 'change'; scope: 'projects'; projectId: string | null };

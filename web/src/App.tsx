@@ -9,12 +9,14 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiAppState, ApiChannelView, ApiCommandResult, ApiLiveProvider, ApiRun, ApiSession, ApiStartPreview, ApiStreamEvent } from '../../src/server/api-types.ts';
-import { api, ApiError, loadSession, newRequestId } from './api.ts';
+import type { ProjectsView } from '../../src/projects/api-types.ts';
+import { api, ApiError, loadSession, newRequestId, projectApi } from './api.ts';
 import { Composer, type ComposerDraft } from './Composer.tsx';
 import { councilAuthorized, CouncilProgress, CouncilStartDialog } from './Council.tsx';
 import { DeleteDialog, LiveConfirmDialog, PreviewDialog } from './Dialogs.tsx';
 import { Inspector, StopButton } from './Inspector.tsx';
 import { isLiveProvider, LIVE_PROVIDERS } from './Live.tsx';
+import { NewProjectDialog, type ProjectPlace, ProjectScreen } from './Projects.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { type ReadResult, Sync } from './sync.ts';
 import { Transcript } from './Transcript.tsx';
@@ -68,6 +70,12 @@ export function App() {
   const [focusNonce, setFocusNonce] = useState(0);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ data: Extract<ApiStartPreview, { ok: true }>; requestId: string; start: Record<string, unknown> } | null>(null);
+  const [projects, setProjects] = useState<ProjectsView | null>(null);
+  const [place, setPlace] = useState<ProjectPlace | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  /** Counts the reads of the stored state, so that an open project is read again with it. */
+  const [reads, setReads] = useState(0);
+  const withProjects = useRef(false);
   const [deleting, setDeleting] = useState<{ id: string; name: string; error: string | null } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [live, setLive] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
@@ -102,13 +110,13 @@ export function App() {
 
   const instanceRef = useRef<string | null>(null);
   const workingRef = useRef(false);
-  workingRef.current = state !== null && (state.activeRun !== null || state.unresolvedWork || LIVE_PROVIDERS.some((p) => state.live[p].checking));
+  workingRef.current = (projects?.work ?? null) !== null || state !== null && (state.activeRun !== null || state.unresolvedWork || LIVE_PROVIDERS.some((p) => state.live[p].checking));
 
   /** One read of the stored state. What it shows replaces what is on screen; it never starts anything. */
   const readState = useCallback(async (): Promise<ReadResult> => {
     try {
       const wanted = channelRef.current;
-      const s = await api.state();
+      const [s, x] = await Promise.all([api.state(), withProjects.current ? projectApi.all() : null]);
       const cid = wanted !== null && s.channels.some((c) => c.id === wanted) ? wanted : s.channels[0]?.id ?? null;
       const v = cid === null ? null : await api.channel(cid);
       if (channelRef.current !== wanted) return 'ok'; // another channel was chosen meanwhile; its own read follows
@@ -119,6 +127,8 @@ export function App() {
         pref.set('channel', cid);
       }
       setView(v);
+      setProjects(x);
+      setReads((n) => n + 1);
       setFatal(null);
       return 'ok';
     } catch (e) {
@@ -164,6 +174,7 @@ export function App() {
     window.addEventListener('online', wake);
     loadSession().then((s) => {
       if (sync.current !== keeper) return;
+      withProjects.current = s.projects;
       instanceRef.current = s.instanceId;
       setSession(s);
       keeper.start();
@@ -178,6 +189,7 @@ export function App() {
   }, [readState]);
 
   const selectChannel = (id: string): void => {
+    setPlace(null);
     if (id === channelRef.current) return setNavOpen(false);
     channelRef.current = id;
     setChannelId(id);
@@ -202,6 +214,17 @@ export function App() {
       return null;
     } finally {
       setBusy(false);
+    }
+  };
+
+  const projectCommand = async (cmd: Record<string, unknown>): Promise<{ ok: boolean; message: string; projectId?: string }> => {
+    try {
+      const r = await projectApi.command(cmd);
+      await refresh();
+      return r.ok ? { ok: true, message: '', ...(r.projectId !== undefined ? { projectId: r.projectId } : {}) } : { ok: false, message: r.message };
+    } catch (e) {
+      handleError(e);
+      return { ok: false, message: 'Boardroom could not be reached.' };
     }
   };
 
@@ -373,15 +396,15 @@ export function App() {
   const headerStop = activeInfo !== null && council === null && (narrow || !inspectorOpen || activeInfo.id !== focusRun?.id);
 
   return (
-    <div className={`app ${sidebarCollapsed && !narrow ? 'sb-collapsed' : ''} ${narrow ? 'is-narrow' : ''} ${medium ? 'is-medium' : ''} ${inspectorOpen ? 'in-open' : 'in-closed'}`}>
+    <div className={`app ${sidebarCollapsed && !narrow ? 'sb-collapsed' : ''} ${narrow ? 'is-narrow' : ''} ${medium ? 'is-medium' : ''} ${inspectorOpen ? 'in-open' : 'in-closed'} ${place !== null ? 'in-project' : ''}`}>
       {(!narrow || navOpen) && !(sidebarCollapsed && !narrow) && (
         <Sidebar
           state={state} channelId={channelId} focusRunId={focusRun?.id ?? null} userName={session.userName}
           collapsed={false}
           onCollapse={() => { if (narrow) setNavOpen(false); else { setSidebarCollapsed(true); pref.set('sidebar', 'collapsed'); } }}
-          onNewDiscussion={() => { setNewMode(true); setFocusRunId(null); setSelection(new Set()); setFocusNonce((n) => n + 1); setNavOpen(false); }}
+          onNewDiscussion={() => { setPlace(null); setNewMode(true); setFocusRunId(null); setSelection(new Set()); setFocusNonce((n) => n + 1); setNavOpen(false); }}
           onSelectChannel={selectChannel}
-          onSelectRun={(cid, rid) => { if (cid !== channelRef.current) selectChannel(cid); setNewMode(false); setFocusRunId(rid); setScrollToRun({ runId: rid, nonce: Date.now() }); setNavOpen(false); }}
+          onSelectRun={(cid, rid) => { setPlace(null); if (cid !== channelRef.current) selectChannel(cid); setNewMode(false); setFocusRunId(rid); setScrollToRun({ runId: rid, nonce: Date.now() }); setNavOpen(false); }}
           onCreate={async (name) => {
             const r = await command({ kind: 'create-channel', name });
             if (r === null) return 'Could not reach Boardroom.';
@@ -394,6 +417,9 @@ export function App() {
             return r === null ? 'Could not reach Boardroom.' : r.ok ? null : r.message;
           }}
           onDelete={(id) => setDeleting({ id, name: channelName(id) ?? '', error: null })}
+          projects={projects} place={place}
+          onProject={(id, page) => { setPlace({ projectId: id, page }); setNavOpen(false); }}
+          onNewProject={() => { setConnecting(true); setNavOpen(false); }}
         />
       )}
       {sidebarCollapsed && !narrow && (
@@ -405,7 +431,15 @@ export function App() {
       )}
       {narrow && navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
 
-      <main className="workspace">
+      {place !== null && projects !== null && (
+        <ProjectScreen
+          key={place.projectId} place={place} projects={projects} channels={state.channels} reads={reads} connection={live} onPlace={setPlace} command={projectCommand} onError={handleError}
+          onChannel={(id) => { if (id === channelRef.current) setPlace(null); else selectChannel(id); }}
+          onMenu={narrow ? () => setNavOpen(true) : null}
+          discussion={activeInfo === null ? null : <StopButton runId={activeInfo.id} status={activeInfo.status} onCommand={runCommand} />}
+        />
+      )}
+      {place === null && <main className="workspace">
         <header className="ws-head">
           {narrow && <button type="button" className="icon-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation"><Menu /></button>}
           <div className="ws-title">
@@ -449,10 +483,10 @@ export function App() {
           startBlocked={startBlocked} noteBlocked={view === null ? 'Select a channel first' : null} noteWarning={noteWarning}
           busy={busy} onStart={() => void openPreview()} onPostNote={() => void postNote()} focusNonce={focusNonce}
         />
-      </main>
+      </main>}
 
-      {narrow && inspectorOpen && <div className="scrim" onClick={() => setInspectorOpen(false)} />}
-      {(showInspector || !narrow) && (!narrow || inspectorOpen) && (
+      {place === null && narrow && inspectorOpen && <div className="scrim" onClick={() => setInspectorOpen(false)} />}
+      {place === null && (showInspector || !narrow) && (!narrow || inspectorOpen) && (
         <Inspector
           open={inspectorOpen}
           onToggle={() => { const next = !inspectorOpen; setInspectorOpen(next); if (!narrow) pref.set('inspector', next ? null : 'collapsed'); }}
@@ -469,6 +503,9 @@ export function App() {
       )}
       {preview !== null && preview.data.execution !== 'live' && (
         <PreviewDialog preview={preview.data} userName={session.userName} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => void confirmStart()} />
+      )}
+      {connecting && (
+        <NewProjectDialog command={projectCommand} onClose={() => setConnecting(false)} onCreated={(id) => { setConnecting(false); setPlace({ projectId: id, page: 'sources' }); }} />
       )}
       {deleting !== null && (
         <DeleteDialog

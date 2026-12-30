@@ -34,12 +34,13 @@ export type GateResult = { ok: true; mode: 'list' | 'preview' | 'run' } | { ok: 
 export const confirmation = (fingerprint: string, helper: string): string => `${fingerprint}:${helper}`;
 export const runCommand = (confirm: string): string => `npm.cmd run ${SCRIPT} -- --run --confirm=${confirm}`;
 
-export function evaluateGate(i: GateInput): GateResult {
+/** The same rules serve the project suite under its own script name (016C). */
+export function evaluateGate(i: GateInput, script: string = SCRIPT, command: string = COMMAND): GateResult {
   const no = (reason: string): GateResult => ({ ok: false, reason });
   if (i.env.NODE_TEST_CONTEXT !== undefined) return no('never under the Node.js test runner');
   const [mode, confirm, ...more] = i.argv;
   if (mode === '--list' && i.argv.length === 1) return { ok: true, mode: 'list' };
-  if (i.env.npm_lifecycle_event !== SCRIPT || i.env.npm_lifecycle_script !== COMMAND) return no(`this suite runs only from "npm run ${SCRIPT}" (no npm evidence of that script)`);
+  if (i.env.npm_lifecycle_event !== script || i.env.npm_lifecycle_script !== command) return no(`this suite runs only from "npm run ${script}" (no npm evidence of that script)`);
   if (more.length > 0 || !(mode === '--preview' && confirm === undefined) && !(mode === '--run' && confirm !== undefined)) return no('use exactly one of: --list, --preview, --run --confirm=<fingerprint>:<helper>');
   if (i.platform !== 'win32') return no(`runs on Windows only (this host is ${i.platform})`);
   if (Number(i.nodeVersion.split('.')[0]) !== 24) return no(`Node.js 24 is required (found ${i.nodeVersion})`);

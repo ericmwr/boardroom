@@ -4,7 +4,8 @@
 - **Date:** 2026-12-18
 - **Source:** Decision 003, Assignment 000.3
 - **Clarified by:** [ADR-016](ADR-016-sending-project-content.md) (016B): a project that Eric connects to the running product is its data, never part of
-  Boardroom's development. The text below is unchanged
+  Boardroom's development. **Confirmed by Eric as D-2 (016C, 2026-12-29):** PaintFactor may eventually be connected by Eric to his local Boardroom; Boardroom's
+  development, repository content, tests and cloud assignments remain independent of PaintFactor. The text below is unchanged
 
 ## Context
 

@@ -1,9 +1,9 @@
 # ADR-018: Persistent project memory, approved by the owner
 
-- **Status:** **Proposed** (016B). Eric decided **that** project memory is included (P-9). The design below awaits Architect review and Eric's acceptance.
-  Authorizes no implementation
+- **Status:** **Accepted** (Eric D-3, Assignment 016C, 2026-12-29, with M-1 to M-4). Proposed in 016B; inclusion decided with P-9. Authorizes no implementation: memory 1 and 2 are own
+  assignments
 - **Date:** 2026-12-29
-- **Would amend:** specification 0.3, which defers "long-term agent memory"
+- **Amends:** specification 0.3, which defers "long-term agent memory"
 - **Related:** [ADR-015](ADR-015-project-snapshots.md), [ADR-016](ADR-016-sending-project-content.md),
   [authority and security](../architecture/project-authority-and-security.md)
 
@@ -12,7 +12,7 @@
 Every investigation starts from nothing. Reasons, rejected ideas and agreed terms are lost between questions, or have to be typed again. Letting providers remember by themselves is
 not acceptable: an early mistake, or an instruction hidden in a file, would become "known" and influence every later answer.
 
-## 2. Proposed decision
+## 2. Decision
 
 1. Boardroom keeps a memory for each project. **It belongs to Eric.** Providers have none of their own; stored sessions stay forbidden.
 2. Providers may suggest entries. Only Eric changes a state. Nothing becomes established by repetition, agreement of three providers, a synthesis or time.
@@ -131,9 +131,11 @@ approvals. The Reader can read it for its own project only, and only the frozen 
 - **Files in the project folder:** Boardroom never writes to a source. Export gives Eric the text if he wants it there.
 - **Only the project's own decision records:** good sources, but they hold no Council conclusions, and not every project has them.
 
-## 12. Decisions asked for
+## 12. Decisions
 
-| # | Question | Recommendation |
+All four accepted by Eric on 2026-12-29 as recommended.
+
+| # | Question | Accepted |
 |---|---|---|
 | M-1 | Accept this design | Yes |
 | M-2 | Eric's own entries may be written and approved in one step | Yes |

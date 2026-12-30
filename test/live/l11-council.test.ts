@@ -504,7 +504,7 @@ test('LC-20 the version before (013C) upgrades without changing a row, twice in 
   for (let i = 0; i < 2; i++) {
     const up = openDatabase(file);
     assert.deepEqual(rows(up), before);
-    assert.deepEqual(up.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(up.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version), MIGRATIONS.map((m) => m.version));
     assert.deepEqual(up.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(up.prepare('PRAGMA integrity_check').get()!.integrity_check, 'ok');
     assert.equal(recordedLaunches(up, 'grok'), 1);

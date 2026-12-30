@@ -1,7 +1,7 @@
 # ADR-015: Investigations use unchangeable project snapshots
 
 - **Status:** **Accepted as design direction** (Architect Review 069; Eric P-7, P-8; recorded in 016B, takes effect with its merge). Proposed in 016A.
-  Authorizes no access to any project
+  Refinements of 016B accepted by Eric as D-6 (016C). Built in 016C with simulated Windows parts; the Windows proof (X0) is open. Authorizes no access to any project
 - **Date:** 2026-12-29
 - **Related:** [architecture, sections 4 and 5](../architecture/project-investigation.md#4-snapshots), ADR-005, ADR-008
 
@@ -17,7 +17,7 @@
    what was sent.
 7. A branch or tag is resolved to a full commit number before anything is fetched.
 
-**Made more precise in 016B** (for the Architect to confirm with the review of 016B):
+**Made more precise in 016B; accepted by Eric on 2026-12-29 (D-6: separate project storage folders and mandatory exclusion of source-project databases):**
 
 - **One folder for each project** with two database files: `projects\<project number>\snapshots.sqlite` and `memory.sqlite`. The Reader opens only the files of its own
   project, so another project cannot be reached by a mistake in a query. Deleting a project removes files instead of rows. Memory survives the deletion of
@@ -40,3 +40,12 @@ A program of the same Windows user could exchange a file between check and readi
 ## Consequences
 
 Answers can be checked later and compared fairly. Cost: disk space, a copy of private code on the PC, and capture must be proven on Windows before use.
+
+## Notes from the implementation (016C, 2026-12-29)
+
+- "It starts no program" (point 3) means: no program, hook or tool of a project, and no Git. To see links and online-only files before touching them, Boardroom keeps one Windows PowerShell
+  process with a fixed script open while a folder is looked at. It lists names and attributes, opens no file and changes nothing.
+- `projects\` and `projects.jsonl` are the new entries of the private folder. The second one records what Boardroom created there, like the record of the provider homes.
+- `memory.sqlite` does not exist yet. It comes with memory 1.
+- 016C.1 (Review 071): the attributes are asked again directly before each use. A short gap before the opening stays, because Node cannot open a file without following or downloading. Closing it needs a
+  native reader, which is a separate decision ([016C.1, section 2](../milestones/016C.1-review-071-corrections.md#what-remains-open-a-short-gap)).

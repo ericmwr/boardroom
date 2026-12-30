@@ -12,6 +12,20 @@ export const TOOL = 'boardroom-attempt-verification';
 export const TOOL_VERSION = '0.2.0';
 export const ASSIGNMENT = '010D.1';
 
+/** The words of one suite's report. */
+export interface ReportText {
+  title: string;
+  native: string;
+  coverage: string;
+  areas: Readonly<Record<number, string>>;
+}
+export const ATTEMPT_TEXT: ReportText = {
+  title: 'Attempt isolation verification',
+  native: 'Windows evidence: the production attempt code, helper, probe and Job Object launcher with a fake provider.',
+  coverage: 'Coverage by area (010B record, section 5)',
+  areas: AREAS,
+};
+
 export interface SuiteReport {
   schema: 1;
   tool: string;
@@ -36,8 +50,8 @@ export interface SuiteReport {
 }
 
 /** Per area: how many of its claims were observed. Derived, so it cannot disagree with the cases. */
-export function areaSummary(cases: readonly CaseRecord[], defs: readonly CaseDef[] = CASES): { area: string; observed: number; failed: number; notObserved: number; total: number }[] {
-  return Object.entries(AREAS).map(([n, area]) => {
+export function areaSummary(cases: readonly CaseRecord[], defs: readonly CaseDef[] = CASES, areas: Readonly<Record<number, string>> = AREAS): { area: string; observed: number; failed: number; notObserved: number; total: number }[] {
+  return Object.entries(areas).map(([n, area]) => {
     const ids = defs.flatMap((d) => d.claims.filter((c) => c.area === Number(n)).map((c) => ({ caseId: d.id, id: c.id })));
     const status = ids.map((i) => cases.find((c) => c.id === i.caseId)?.assertions.find((a) => a.id === i.id)?.status ?? 'not-observed');
     const count = (s: string): number => status.filter((x) => x === s).length;
@@ -48,11 +62,11 @@ export function areaSummary(cases: readonly CaseRecord[], defs: readonly CaseDef
 const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 const ms = (s: Spread): string => `${s.typical} | ${s.worst} | ${s.best}`;
 
-export function renderMarkdown(r: SuiteReport): string {
+export function renderMarkdown(r: SuiteReport, text: ReportText = ATTEMPT_TEXT, defs: readonly CaseDef[] = CASES): string {
   const out = [
-    `# Attempt isolation verification: ${r.completion}`,
+    `# ${text.title}: ${r.completion}`,
     '',
-    r.evidence === 'native' ? 'Windows evidence: the production attempt code, helper, probe and Job Object launcher with a fake provider.' : '**SIMULATED (cloud rehearsal). This is not Windows evidence.**',
+    r.evidence === 'native' ? text.native : '**SIMULATED (cloud rehearsal). This is not Windows evidence.**',
     '',
     '| Item | Value |',
     '|---|---|',
@@ -66,11 +80,11 @@ export function renderMarkdown(r: SuiteReport): string {
     `| Fixtures | objects made ${r.fixtures.created}, removed ${r.fixtures.removed}, left ${r.fixtures.left.length}; run folder ${cell(r.fixtures.container)} |`,
     `| Inventory before / after | ${cell(r.inventory.before)} / ${cell(r.inventory.after)}${r.inventory.problems.length > 0 ? `; ${cell(r.inventory.problems.join('; '))}` : ''} |`,
     '',
-    '## Coverage by area (010B record, section 5)',
+    `## ${text.coverage}`,
     '',
     '| Area | Claims | Observed | Failed | Not observed |',
     '|---|---|---|---|---|',
-    ...areaSummary(r.cases).map((a) => `| ${a.area} | ${a.total} | ${a.observed} | ${a.failed} | ${a.notObserved} |`),
+    ...areaSummary(r.cases, defs, text.areas).map((a) => `| ${a.area} | ${a.total} | ${a.observed} | ${a.failed} | ${a.notObserved} |`),
     '',
   ];
   if (r.timing !== null) {
@@ -91,7 +105,7 @@ export function renderMarkdown(r: SuiteReport): string {
     );
   }
   for (const c of r.cases) {
-    const def = CASES.find((d) => d.id === c.id);
+    const def = defs.find((d) => d.id === c.id);
     out.push(`## ${c.id} ${c.title}: ${c.outcome} (${c.evidence}, ${Math.round(c.durationMs / 1000)} s)`, '');
     if (c.assertions.length > 0) out.push('| Claim | Status | Observed |', '|---|---|---|', ...c.assertions.map((a) => `| ${a.id}: ${cell(def?.claims.find((x) => x.id === a.id)?.text ?? '')} | ${a.status} | ${cell(a.evidence)} |`), '');
     for (const l of [...c.detail, ...(c.bodyError !== null ? [`case: ${c.bodyError}`] : []), ...(c.cleanupError !== null ? [`cleanup: ${c.cleanupError}`] : []), ...c.settlement.filter((p) => p.outcome !== 'ended').map((p) => `process ${p.role}: ${p.outcome} (${p.how})`)]) out.push(`- ${cell(l)}`);
