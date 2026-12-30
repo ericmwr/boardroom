@@ -89,6 +89,8 @@ program until its end (not before 2027-02-17). **Expected, not proven:** one ord
 **Limits of this look.** 2.1.358 stores most of its own code in a compiled form, so its text shows names but much less of the logic than in 2.1.322. Not established: names of new files in the program's folder (Boardroom blocks unknown ones),
 whether the secret's variable is still passed on, and the exact form of the reported output. The update assignment must examine these.
 
+> **Replaced by [016D-1A](../milestones/016D-1A-claude-code-upgrade-record.md):** the way back below and the "Proposed order" describe replacing the installed program. The present plan keeps it and puts the new file beside it.
+
 **Way back.** Boardroom accepts a file only by its hash, so a wrong or half update blocks Claude and starts nothing.
 
 1. Before the update, copy the approved `claude.exe` to a folder of its own and write down its hash.

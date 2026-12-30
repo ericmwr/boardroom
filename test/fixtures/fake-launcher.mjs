@@ -93,6 +93,7 @@ if (mode === 'no-ready') {
 } else {
   // "Job": the provider leads its own process group.
   const target = opt('fake-target');
+  if (opt('fake-app-note') !== undefined) fs.appendFileSync(opt('fake-app-note'), `${app}\n`); // which program was named (016D-1A)
   const [file, args] = target === undefined ? [app, parsed.slice(1)] : [process.execPath, [target, opt('fake-target-arg') ?? '', ...parsed.slice(1)]];
   const child = spawn(file, args, { stdio: ['inherit', 'inherit', 'inherit'], detached: true, windowsHide: true });
   const pgid = child.pid;

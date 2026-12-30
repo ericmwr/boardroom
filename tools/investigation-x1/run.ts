@@ -3,7 +3,7 @@
  * (Assignment 016D-1). Prepared, not authorized.
  *
  *   npm run investigation:x1 -- --preview
- *   npm run investigation:x1 -- --run --work-root <path> --confirm=<fingerprint>:<approval>
+ *   npm run investigation:x1 -- --run --work-root <path> [--claude-program <path>] --confirm=<fingerprint>:<approval>
  *   npm run investigation:x1 -- --marker --confirm=<fingerprint>:<approval>:<investigation>
  *   npm run investigation:x1 -- --report
  *
@@ -33,6 +33,7 @@ import { InvestigationRefused, startInvestigation } from '../../src/investigatio
 import type { LiveHooks } from '../../src/live/gate.ts';
 import { ClaudeInvestigationLauncher } from '../../src/live/investigation-adapter.ts';
 import { INVESTIGATION_AUTHORIZATION, type InvestigationAuthorizations, investigationProblem } from '../../src/live/investigation-policy.ts';
+import { claudeProgramProblem } from '../../src/live/claude-program.ts';
 import { livePolicies } from '../../src/live/policy.ts';
 import { createLiveService, hostInputs, recordedLaunches } from '../../src/live/service.ts';
 import type { LiveGateInputs } from '../../src/live/gate.ts';
@@ -55,6 +56,8 @@ export interface X1Deps {
   onStop?: (stop: () => void) => void;
   /** Tests only: takes the place of the search in the folder. */
   search?: (home: string, mark: string) => MarkerAnswer;
+  /** Tests only: the simulated file behind an already accepted Windows path. It never decides whether a path is accepted. */
+  programFile?: (named: string) => string;
 }
 
 const short = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
@@ -116,15 +119,17 @@ export async function runX1(args: readonly string[], d: X1Deps): Promise<number>
   const rest = args.slice(1);
   let confirm: string | null = null;
   let workRoot: string | null = null;
+  let claudeProgram: string | null = null;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     if (a.startsWith('--confirm=') && confirm === null) confirm = a.slice(10);
     else if (a === '--work-root' && workRoot === null && rest[i + 1] !== undefined) workRoot = rest[++i]!;
+    else if (a === '--claude-program' && mode === '--run' && claudeProgram === null && claudeProgramProblem(rest[i + 1] ?? '') === null) claudeProgram = rest[++i]!;
     else return out('Unknown option. See the X1 procedure.'), 1;
   }
   const plain = confirm === null && workRoot === null;
   if (!(mode === '--preview' && plain) && !(mode === '--report' && plain) && !(mode === '--run' && workRoot !== null) && !(mode === '--marker' && workRoot === null)) {
-    out('Use one of: --preview | --run --work-root <path> --confirm=<...> | --marker --confirm=<...>:<investigation> | --report');
+    out('Use one of: --preview | --run --work-root <path> [--claude-program <path>] --confirm=<...> | --marker --confirm=<...>:<investigation> | --report');
     return 1;
   }
   const fingerprint = d.fingerprint();
@@ -186,7 +191,7 @@ export async function runX1(args: readonly string[], d: X1Deps): Promise<number>
       return 'failed' in JSON.parse(result) ? 3 : 0;
     }
 
-    const live = createLiveService({ ...d.inputs, workRoot: workRoot!, repoRoot: d.repoRoot ?? REPO, policies: livePolicies(null), recordedLaunches: (p) => recordedLaunches(db, p) }, d.hooks ?? {});
+    const live = createLiveService({ ...d.inputs, workRoot: workRoot!, repoRoot: d.repoRoot ?? REPO, policies: livePolicies(null), ...(claudeProgram !== null ? { claudeProgram: d.programFile?.(claudeProgram) ?? claudeProgram } : {}), recordedLaunches: (p) => recordedLaunches(db, p) }, d.hooks ?? {});
     const store = materialStore();
     try {
       const { gate } = live.claude;

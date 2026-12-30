@@ -1,7 +1,8 @@
 # 016D-1: Claude investigates a frozen project, implementation record
 
 **Date:** 2026-12-30. **Base:** `142e221`. **Source fingerprint:** `9d5cd79e11c78873` (468 files). **Test helper:** `d3feebed9e15dec8` (native programs unchanged). **Specification:** [0.4](../../Boardroom-v0.4.md).
-**State:** built and tested in the cloud with invented material and simulated programs. **Switched off. No provider was started, nothing was run on Windows, no real project was opened.**
+**Later:** accepted in Review 079, merged as `3720d63` (PR #56); offline Windows check passed, Review 081 ([evidence](../reviews/016D-1-native-investigation-evidence-record.md)).
+**State when delivered:** built and tested in the cloud with invented material and simulated programs. **Switched off. No provider was started, nothing was run on Windows, no real project was opened.**
 
 ## 1. Summary
 
@@ -151,11 +152,11 @@ Reported before going further; the narrower reading was built.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| O-1 | Merge after review (updates the database at the next start) | – |
-| O-2 | One run of the offline Windows check | Yes, before X1 |
-| O-3 | ~~Model for X1~~ **Decided by Eric (2026-12-30): Sonnet 5.6 with a newer Claude Code** ([meaning and order](../research/016D-1-claude-model-and-connection.md#what-the-decision-means)). Claude had recommended staying on 4.6 for X1. Open: the assignment for the program update | Before O-4 |
+| O-1 | ~~Merge after review~~ **Done** (updates the database at the next start) | – |
+| O-2 | ~~One run of the offline Windows check~~ **Passed, accepted** (Review 081) | – |
+| O-3 | ~~Model for X1~~ **Decided by Eric (2026-12-30): Sonnet 5.6 with a newer Claude Code** ([meaning and order](../research/016D-1-claude-model-and-connection.md#what-the-decision-means)). Claude had recommended staying on 4.6 for X1. Prepared in [016D-1A](016D-1A-claude-code-upgrade-record.md) | Before O-4 |
 | O-4 | X1: one launch, sending the invented project, marker search | After O-2 and O-3 |
-| O-5 | Model for ordinary questions and the Council after the update | `claude-sonnet-5-6` in the same change; 4.6 may end from 2027-02-17 on |
+| O-5 | Model for ordinary questions and the Council after the update ~~`claude-sonnet-5-6` in the same change~~ 4.6 stays for now (016D-1A); it may end from 2027-02-17 on |
 | O-6 | More Claude launches | Decide after X1, when the use of one investigation is known |
 
 ## 9a. Corrections after Architect Review 078

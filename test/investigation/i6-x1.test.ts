@@ -1,6 +1,7 @@
-/** IN-70 to IN-76 (Assignment 016D-1): the invented project, the prepared experiment X1 and the marker search. Nothing here starts a provider. */
+/** IN-70 to IN-77 (Assignment 016D-1): the invented project, the prepared experiment X1 and the marker search. Nothing here starts a provider. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +16,7 @@ import { MaterialChanged, materialStore, PROJECT_FOLDER, readMaterial, X1_QUESTI
 import { runX1, type X1Deps } from '../../tools/investigation-x1/run.ts';
 import { liveWorld, type LiveWorld, SKIP } from '../live/support.ts';
 import { REPO_ROOT } from '../m0a/helpers.ts';
-import { tempDir } from '../readiness/helpers.ts';
+import { ANTHROPIC_VALID, tempDir, writeFakeExe } from '../readiness/helpers.ts';
 import { INVESTIGATOR, PERMITTED } from './launch-support.ts';
 
 const manifest = path.join(PROJECT_FOLDER, '..', 'manifest.json');
@@ -210,4 +211,31 @@ test('IN-75 the marker search answers yes or no only, opens no sign-in file and 
     assert.equal(searchMarker(home, mark).found, true);
   }
   assert.throws(() => searchMarker(home, 'anything'), /not the mark/);
+});
+
+test('IN-77 X1 with Sonnet 5.6 starts only with the newer program: too old means no launch, the named one is used, the option belongs to --run (016D-1A)', { skip: SKIP }, async () => {
+  const w = await liveWorld('x1-program');
+  const exe = writeFakeExe(path.join(w.x.w.localAppData, 'BoardroomPrograms', 'claude-2.1.358', 'claude.exe'));
+  fs.appendFileSync(exe, 'newer');
+  w.moreFiles.set(exe, ANTHROPIC_VALID);
+  const model = 'claude-sonnet-5-6';
+  Object.assign(w.plan, { program: INVESTIGATOR, model, steps: [{ tool: 'read_lines', args: { path: 'config/production.toml' } }], reply: 'Read. [crumbline:config/production.toml#L1-L3]' });
+  const approvedIdentities = [...w.hooks.approvedIdentities!, { provider: 'claude' as const, sha256: createHash('sha256').update(fs.readFileSync(exe)).digest('hex'), publisher: 'Anthropic, PBC', version: '2.1.358', approvedIn: 'test' }];
+  const d = deps(w, tempDir('x1-program'), { hooks: { ...w.hooks, approvedIdentities }, authorizations: { ...PERMITTED, claude: { ...PERMITTED.claude!, model } } });
+  const ok = await confirmOf(d);
+  const named = 'C:\\Programs\\claude-2.1.358\\claude.exe';
+  const asked: string[] = [];
+  d.programFile = (p) => (asked.push(p), exe);
+  const run = ['--run', '--work-root', w.inputs.workRoot];
+  assert.equal(await runX1([...run, `--confirm=${ok}`], d), 3);
+  assert.match(d.lines.join('\n'), /program-too-old-for-model/);
+  assert.deepEqual(w.started(), []);
+  const paths = ['claude.exe', '\\Programs\\claude.exe', '/Programs/claude.exe', 'C:claude.exe', 'C:Programs\\claude.exe', '\\\\server\\share\\claude.exe', 'C:\\Programs\\..\\claude.exe', 'C:\\Programs\\claude.cmd'];
+  for (const bad of [['--preview', '--claude-program', named], ...paths.map((p) => [...run, '--claude-program', p, `--confirm=${ok}`]), [...run, '--claude-program', named, '--claude-program', named, `--confirm=${ok}`]]) assert.equal(await runX1(bad, d), 1, bad.join(' '));
+  assert.deepEqual(asked, [], 'a refused path reaches nothing (A-082-03)');
+  d.lines.length = 0;
+  assert.equal(await runX1([...run, '--claude-program', named, `--confirm=${ok}`], d), 0, d.lines.join('\n'));
+  assert.deepEqual(asked, [named]);
+  assert.deepEqual(w.started(), [exe]);
+  assert.match(d.lines.join('\n'), /Model requested: claude-sonnet-5-6/);
 });
