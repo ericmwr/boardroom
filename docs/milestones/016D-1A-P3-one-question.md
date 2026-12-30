@@ -1,5 +1,7 @@
 # Procedure 3: One ordinary Claude question with the new program
 
+**Replaced by the final [procedure 3 of 016D-1B](016D-1B-windows-procedures.md#procedure-3-one-ordinary-question-with-the-new-program). Do not use this text.**
+
 **Status: proposed, not authorized. Uses exactly one Claude launch (7 → 6).** Part of [016D-1A](016D-1A-claude-code-upgrade-record.md). Needs a passed [procedure 2](016D-1A-P2-verification.md) with all parts, on the same revision. Never run yet.
 
 **Rules for all four procedures:** a normal **Windows PowerShell** window, not "as administrator". Boardroom and every Claude window are closed. Never open, copy or send a file from the Claude folder. At `STOP` or anything unexpected: change nothing, delete nothing, send the text shown. Reports show no user name if you leave out paths.

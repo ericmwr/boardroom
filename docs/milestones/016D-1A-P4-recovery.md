@@ -1,6 +1,6 @@
 # Procedure 4: Back to Claude Code 2.1.322
 
-**Status: proposed.** R-1 and R-2 need no authorization: they only leave the new program unused. R-3 to R-5 do. Part of [016D-1A](016D-1A-claude-code-upgrade-record.md).
+**Status: proposed.** R-1 and R-2 need no authorization: they only leave the new program unused. R-3 to R-5 do. Applies to the [final procedures of 016D-1B](016D-1B-windows-procedures.md). Part of [016D-1A](016D-1A-claude-code-upgrade-record.md).
 
 **Rules for all four procedures:** a normal **Windows PowerShell** window, not "as administrator". Boardroom and every Claude window are closed. Never open, copy or send a file from the Claude folder. At `STOP` or anything unexpected: change nothing, delete nothing, send the text shown. Reports show no user name if you leave out paths.
 

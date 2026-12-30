@@ -129,6 +129,8 @@ export interface ApprovedExecutableIdentity {
   version: string;
   /** The assignment that approved it (for the audit trail). */
   approvedIn: string;
+  /** Accepted only when Eric names the file at the start, never when it is merely found as the installed program (016D-1B). */
+  onlyWhenNamed?: true;
 }
 
 export type IdentityApproval = 'NO_APPROVED_IDENTITY' | 'MATCHES_APPROVED_IDENTITY' | 'DIFFERS_FROM_APPROVED_IDENTITY' | 'NOT_APPLICABLE';

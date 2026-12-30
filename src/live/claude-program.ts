@@ -1,5 +1,5 @@
 /**
- * Two Claude Code programs side by side (Assignment 016D-1A).
+ * Two Claude Code programs side by side (Assignment 016D-1A; both approved since 016D-1B).
  *
  * Without an option Boardroom finds the installed program, as before. With
  * `--claude-program <full path with its drive>` it looks at exactly that file
@@ -8,17 +8,6 @@
  * file that fails is not replaced by the installed one. Starting without the
  * option is the way back.
  */
-
-/**
- * Read and compared in the cloud on 2026-12-30 (016D-1A record), so that a
- * refusal can name it. A candidate is NOT approved: nothing here is read
- * by the approval, which stays in APPROVED_EXECUTABLE_IDENTITIES.
- */
-export const CLAUDE_CANDIDATE = Object.freeze({
-  version: '2.1.358',
-  sha256: '3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454',
-  sizeBytes: 328_540_832,
-});
 
 /** Why this text cannot name the program, or null. A look at the text only; the file is judged by the readiness check. */
 export function claudeProgramProblem(p: string): string | null {

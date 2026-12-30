@@ -16,9 +16,9 @@ import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts'
 import { fakeSpec } from '../m0a/helpers.ts';
 import { buildHomes, REPO_ROOT, tempDir } from '../readiness/helpers.ts';
 
-test('LV-01 the repository authorizes exactly what Eric approved in 011B and 014B: 13 calls, one model, one Claude executable, an existing evidence record', () => {
+test('LV-01 the repository authorizes exactly what Eric approved in 011B, 014B and 016D-1B: 13 calls, one model, two Claude executables, an existing evidence record', () => {
   assert.deepEqual({ ...LIVE_AUTHORIZATION }, { callBudget: 13, nativeIsolationRecord: 'docs/reviews/M0B-prep/011B-windows-evidence-record.md, run 20261227T004030-649Z', signInConfirmed: true, model: 'claude-sonnet-4-6' });
-  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider === 'claude'), [{ provider: 'claude', sha256: '345996B4BDBAE21D817F750FAE2F34CBF8D81224A5444C78136091D121BEB298'.toLowerCase(), publisher: 'Anthropic, PBC', version: '2.1.322.0', approvedIn: '011B' }]);
+  assert.deepEqual(APPROVED_EXECUTABLE_IDENTITIES.filter((a) => a.provider === 'claude'), [{ provider: 'claude', sha256: '345996B4BDBAE21D817F750FAE2F34CBF8D81224A5444C78136091D121BEB298'.toLowerCase(), publisher: 'Anthropic, PBC', version: '2.1.322.0', approvedIn: '011B' }, { provider: 'claude', sha256: '3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454', publisher: 'Anthropic, PBC', version: '2.1.358.0', approvedIn: '016D-1B', onlyWhenNamed: true }]);
   const [record, run] = LIVE_AUTHORIZATION.nativeIsolationRecord!.split(', run ');
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, record!), 'utf8').includes(run!), 'the named record contains the named run');
   assert.equal(claudeArguments(LIVE_AUTHORIZATION.model!)[claudeArguments(LIVE_AUTHORIZATION.model!).indexOf('--model') + 1], 'claude-sonnet-4-6');

@@ -1,6 +1,7 @@
 # 016D-1A: Claude Code 2.1.358, upgrade preparation
 
 **Date:** 2026-12-30. **Base:** `3720d63`. **Source fingerprint:** `bd96953db0cecc20` (470 files; first version of this pull request: `e4d4c786603d67ca`). **Specification:** [0.4](../../Boardroom-v0.4.md).
+**Later:** accepted in Review 083, merged as `b10dfed` (PR #57). Procedures 1 and 2A passed on Eric's PC ([evidence](../reviews/016D-1A-windows-staging-evidence-record.md)); the approval of the file is [016D-1B](016D-1B-second-claude-program-record.md). The text below is as reviewed.
 **State:** prepared in the cloud. **Nothing was installed, approved or started. No launch was used.** Investigations stay switched off, `claude-sonnet-4-6` stays the model of ordinary questions, all budgets stay.
 
 Marks: **[C]** checked in the cloud, **[D]** official documentation, release notes or type definitions, **[P]** text in the program file (read as data, never executed), **[W]** can only be seen on Windows.

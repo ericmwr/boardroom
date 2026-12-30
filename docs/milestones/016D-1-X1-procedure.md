@@ -11,7 +11,7 @@ How good the investigation was, is a second question with its own acceptance (se
 |---|---|---|
 | 1 | ~~016D-1 reviewed and merged~~ done (`3720d63`) | Architect, Eric |
 | 2 | ~~[Offline Windows check](016D-1-windows-offline-check.md)~~ passed (Review 081) | Eric |
-| 3 | Model decided by Eric: **`claude-sonnet-5-6`**. First the [steps for Claude Code 2.1.358](016D-1A-claude-code-upgrade-record.md#8-proposed-execution-sequence): approval of its file and one ordinary question. **Never update the installed Claude Code** | Claude, Architect, Eric |
+| 3 | Model decided by Eric: **`claude-sonnet-5-6`**. Approval of Claude Code 2.1.358: [016D-1B](016D-1B-second-claude-program-record.md), in review. Then its [procedures 2B, 2C and 3](016D-1B-windows-procedures.md) with one ordinary question. **Never update the installed Claude Code** | Claude, Architect, Eric |
 | 4 | Eric authorizes in writing: **one** launch, the model, sending the invented project to Anthropic, and **one** marker search (G-6) | Eric |
 | 5 | A small reviewed change that enters exactly these values in `src/live/investigation-policy.ts`. It changes the fingerprint and the approval number | Claude, Architect, Eric |
 | 6 | At least one Claude launch left (now 7, one is needed for condition 3); extra usage off in the account | Eric |
