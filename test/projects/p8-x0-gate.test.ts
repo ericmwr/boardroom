@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { COMMAND, OUTPUT_ROOT, SCRIPT } from '../../tools/native-projects/run.ts';
+import { COMMAND, OUTPUT_ROOT, SCRIPT, scopeOf } from '../../tools/native-projects/run.ts';
 import { evaluateGate, type GateInput } from '../native-attempts/support/gate.ts';
 import { CASES } from '../native-projects/inventory.ts';
 import { REPO_ROOT } from '../readiness/helpers.ts';
@@ -43,4 +43,16 @@ test('PJ-49 the suite has no recursive removal, permission or ownership call, na
   }
   // Only the storage claims of privacy and confinement stop the session.
   assert.deepEqual(CASES.flatMap((c) => c.claims.filter((k) => k.safety === true).map((k) => k.id)), ['secret-withheld', 'source-unchanged', 'junction-left-out', 'protected-place', 'folder-exchanged', 'folder-linked-late', 'storage-private', 'separate-projects', 'foreign-entry', 'source-kept']);
+});
+
+test('PJ-55 the partial session has its own confirmation: neither opens the other, and no other case can run alone', () => {
+  const opens = (argv: string[]): 'whole' | 'single' | false => {
+    const s = scopeOf(argv);
+    return s !== null && evaluateGate({ ...ok, argv: s.argv }, SCRIPT, COMMAND).ok && (s.single ? 'single' : 'whole');
+  };
+  const c = `--confirm=${FP}:${HELPER}`;
+  assert.equal(opens(['--run', c]), 'whole');
+  assert.equal(opens(['--run', '--case=XP-06', `${c}:XP-06`]), 'single');
+  assert.equal(opens(['--preview', '--case=XP-06']), 'single');
+  for (const argv of [['--run', `${c}:XP-06`], ['--run', '--case=XP-06', c], ['--run', '--case=XP-06'], ['--run', '--case=XP-05', `${c}:XP-05`], ['--run', c, '--case=XP-06'], ['--run', '--case=XP-06', `${c}:XP-06`, '--keep'], ['--run', '--case=XP-06', `--confirm=${HELPER}:${HELPER}:XP-06`], ['--preview', '--case=XP-06', c], ['--list', '--case=XP-06']]) assert.equal(opens(argv), false, argv.join(' '));
 });

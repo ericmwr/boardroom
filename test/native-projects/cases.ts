@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { openDatabase } from '../../src/app/db.ts';
+import { openDatabase, SchemaTooNewError } from '../../src/app/db.ts';
 import { contentDigest, copyBeforeUpdate } from '../../src/app/safety-copy.ts';
 import { MIGRATIONS } from '../../src/app/schema.ts';
 import { store } from '../../src/app/store.ts';
@@ -25,6 +25,16 @@ import type { OpenWorld, World } from './support/world.ts';
 const PLANTED = 'Kuchen-4711-Geheim';
 const LONG = `${'long-folder-name-'.repeat(6)}/${'another-long-folder-name-'.repeat(5)}/${'and-one-more-'.repeat(6)}`;
 const UNUSUAL = ['bäcker größe.md', 'plan [old] (1) & more.txt', "it's $HOME %PATH% `x`.txt", 'レシピ 🥖.md', '.hidden-note.txt'];
+
+/** How an older form answers: only SchemaTooNewError is the refusal that counts; any other error is another problem (A-073-01). */
+export function refusalOf(open: () => void): string {
+  try {
+    open();
+    return 'accepted';
+  } catch (e) {
+    return e instanceof SchemaTooNewError ? 'SchemaTooNewError' : 'another error';
+  }
+}
 
 function bakery(t: Tree): void {
   t.file('README.md', '# Bakery planner\n\nPlans how much bread to bake.\n');
@@ -360,17 +370,21 @@ export function bodies(open: OpenWorld): Readonly<Record<string, CaseBody>> {
     const form = Number(up.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v);
     up.close();
     claims.ok('update', copy !== null && copy.from === 6 && same && form === 8, `form 6 to ${form}, 50 messages compared`);
-    let refused = false;
+    const refusal = refusalOf(() => openDatabase(file, six).close());
+    claims.ok('older-refuses', refusal === 'SchemaTooNewError', `answer of the older form: ${refusal}`);
+    // One try, at once: a connection left open by the refusal shows here on Windows (A-073-01).
+    let moved = 'moved at the first try';
     try {
-      openDatabase(file, six).close();
-    } catch {
-      refused = true;
+      fs.renameSync(file, `${file}.updated`);
+    } catch (e) {
+      moved = `not moved: ${(e as NodeJS.ErrnoException).code ?? 'unknown'}`;
     }
-    fs.renameSync(file, `${file}.updated`);
-    fs.renameSync(copy!.file, file);
-    const back = openDatabase(file, six);
-    claims.ok('way-back', refused && contentDigest(back) === digest, refused ? 'refused by the older form; the copy has every row' : 'not refused');
-    back.close();
+    if (claims.ok('file-released', moved === 'moved at the first try', moved) && copy !== null) {
+      fs.renameSync(copy.file, file);
+      const back = openDatabase(file, six);
+      claims.ok('way-back', contentDigest(back) === digest, 'the copy under the old name, every table compared');
+      back.close();
+    }
     claims.note('The two invented database files of this case stay in the output folder of this session.');
     return null;
   };

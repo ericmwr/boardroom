@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016C.2: corrections after Review 073 (from `c34fdef`)
+
+- A database that cannot be opened completely, for example because a newer Boardroom wrote it, is closed at once, and the original error is kept (A-073-01). Found by the first Windows run of X0.
+- An error inside a database change is no longer replaced by a message about the failed way back of that change.
+- X0: XP-06 accepts only the exact refusal, checks that the file is free, and can run alone (`--case=XP-06`, own confirmation). M1-48, PJ-54, PJ-55.
+- Recorded: first X0 run (XP-01 to XP-05 passed and retained, XP-06 failed) with its measured times, Review 074, Review 072 with option A, merge of 016C as `c34fdef`.
+
 ### Assignment 016C.1: corrections after Review 071 (same pull request)
 
 - A protected folder such as `.git` or `.ssh`, or a folder inside one, can no longer be chosen as a project folder.

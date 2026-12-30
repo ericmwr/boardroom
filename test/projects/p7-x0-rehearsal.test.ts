@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { runSuite } from '../../tools/native-attempts/run.ts';
-import { projectSuite } from '../../tools/native-projects/run.ts';
+import { projectSuite, singleSuite } from '../../tools/native-projects/run.ts';
+import { SchemaTooNewError } from '../../src/app/db.ts';
+import { refusalOf } from '../native-projects/cases.ts';
 import type { SuiteReport } from '../native-attempts/support/report.ts';
 import { AREAS, CASES } from '../native-projects/inventory.ts';
 import { type SimOptions, simulated } from './native-sim/world.ts';
@@ -59,4 +61,18 @@ test('PJ-47 something unknown in the source folder is never removed: everything 
   assert.equal(left.length, 1, 'the run folder stays');
   assert.ok(report.fixtures.left.length > 0);
   assert.equal(report.cases[1]!.evidence, 'not-run');
+});
+
+test('PJ-54 XP-06 alone: every claim of the way back, a report that says it is partial, and only the exact refusal counts', { skip: SKIP }, async () => {
+  const s = simulated({});
+  const report = await runSuite(s.parts, { fingerprint: 'f'.repeat(16), log: () => undefined }, singleSuite(projectSuite(s.open)));
+  assert.deepEqual([report.exitCode, report.cases.map((c) => c.id)], [0, ['XP-06']], why(report));
+  assert.deepEqual(report.cases[0]!.assertions.map((a) => [a.id, a.status]), ['update', 'older-refuses', 'file-released', 'way-back'].map((id) => [id, 'observed']));
+  assert.deepEqual(fs.readdirSync(s.r.local), []);
+  const dir = path.join(s.parts.outputRoot, fs.readdirSync(s.parts.outputRoot)[0]!);
+  assert.match(fs.readFileSync(path.join(dir, 'report.md'), 'utf8'), /^# Windows check X0, ONLY XP-06: PASS/);
+  assert.match(singleSuite(projectSuite(s.open)).text.native, /Partial session: only XP-06 was run/);
+  assert.equal(refusalOf(() => { throw new SchemaTooNewError('x'); }), 'SchemaTooNewError');
+  assert.equal(refusalOf(() => { throw new Error('database is locked'); }), 'another error');
+  assert.equal(refusalOf(() => undefined), 'accepted');
 });

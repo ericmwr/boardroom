@@ -49,3 +49,5 @@ Answers can be checked later and compared fairly. Cost: disk space, a copy of pr
 - `memory.sqlite` does not exist yet. It comes with memory 1.
 - 016C.1 (Review 071): the attributes are asked again directly before each use. A short gap before the opening stays, because Node cannot open a file without following or downloading. Closing it needs a
   native reader, which is a separate decision ([016C.1, section 2](../milestones/016C.1-review-071-corrections.md#what-remains-open-a-short-gap)).
+- Architect Review 072 (2026-12-30): this gap is accepted for the current phase. Projects are fully local folders outside cloud synchronization services; the native reader is considered again before
+  cloud-backed projects are supported.
