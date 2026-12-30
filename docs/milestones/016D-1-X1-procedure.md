@@ -11,10 +11,10 @@ How good the investigation was, is a second question with its own acceptance (se
 |---|---|---|
 | 1 | ~~016D-1 reviewed and merged~~ done (`3720d63`) | Architect, Eric |
 | 2 | ~~[Offline Windows check](016D-1-windows-offline-check.md)~~ passed (Review 081) | Eric |
-| 3 | Model decided by Eric: **`claude-sonnet-5-6`**. Approval of Claude Code 2.1.358: [016D-1B](016D-1B-second-claude-program-record.md), in review. Then its [procedures 2B, 2C and 3](016D-1B-windows-procedures.md) with one ordinary question. **Never update the installed Claude Code** | Claude, Architect, Eric |
+| 3 | Model decided by Eric: **`claude-sonnet-5-6`**. ~~Approval of Claude Code 2.1.358 and one ordinary question~~ done: [016D-1B](016D-1B-second-claude-program-record.md), procedures 2B, 2C and 3 [passed](../reviews/016D-1B-windows-verification-evidence-record.md). **Never update the installed Claude Code** | Claude, Architect, Eric |
 | 4 | Eric authorizes in writing: **one** launch, the model, sending the invented project to Anthropic, and **one** marker search (G-6) | Eric |
 | 5 | A small reviewed change that enters exactly these values in `src/live/investigation-policy.ts`. It changes the fingerprint and the approval number | Claude, Architect, Eric |
-| 6 | At least one Claude launch left (now 7, one is needed for condition 3); extra usage off in the account | Eric |
+| 6 | At least one Claude launch left (now 6); extra usage off in the account | Eric |
 
 A second launch is **not** part of this. If the program cannot connect, the alternative is a small helper process between program and Reader. It is not built, and needs its own reason, review and authorization.
 
@@ -29,38 +29,7 @@ program in its environment and is worthless after the run.
 
 ## 3. The session
 
-1. **Close Boardroom.** No other Claude window should use the dedicated folder.
-2. Download and extract the merged revision to a new folder, as in the offline check. `npm ci` is not needed.
-3. In a normal PowerShell window, prepared as for live questions (the same steps that remove provider variables from the window, see the [Council procedure](014C-first-live-council-procedure.md)):
-
-   ```
-   npm.cmd run --silent investigation:x1 -- --preview
-   ```
-
-   Read the whole approval text. Fingerprint and approval number must equal the authorization, and `Authorized: yes, 1 launch(es) over all time, 1 marker search(es) over all time` must be shown. **STOP** otherwise.
-4. Start once:
-
-   ```
-   npm.cmd run --silent investigation:x1 -- --run --work-root C:\BoardroomRuntime --claude-program "$env:LOCALAPPDATA\BoardroomPrograms\claude-2.1.358\claude.exe" --confirm=<fingerprint>:<approval>
-   ```
-
-   Without `--claude-program` the installed 2.1.322 is used, which is too old for Sonnet 5.6: the run ends before a launch.
-
-   It takes at most 10 minutes. Ctrl+C is Stop: the Reader closes first, then the program is ended. The launch counts also when it is stopped.
-5. The report is printed and saved as `data\investigation-x1-<number>.txt`. Its line `Investigation:` shows the eight characters that step 6 needs. It holds invented material, file names of the invented project, fixed codes and times.
-6. **Marker search (G-6). It can be done once only:**
-
-   ```
-   npm.cmd run --silent investigation:x1 -- --marker --confirm=<fingerprint>:<approval>:<investigation>
-   ```
-
-   It searches Claude's dedicated folder for the random mark of this run and prints only yes or no and counts. It never opens files whose names suggest a sign-in, follows no link and changes nothing.
-
-   **The permission is used up on disk before the search begins.** It belongs to this one investigation. A second command, a new window, a restart, a search that failed or one that was interrupted (Ctrl+C, power cut) all get
-   `REFUSED: marker-search-used`. Another search then needs a separate decision by Eric and a reviewed change. `--report` shows the stored result again without searching. If `REFUSED` appears with
-   "Nothing was searched" (for example a typing error in the number), nothing was used.
-7. Start Boardroom as usual and look at the live check for Claude, **without asking a question**. It must be ready.
-8. Send the report, the marker line and what step 7 showed. Note the usage page before and after, if visible. **STOP.**
+Replaced by the final [Windows procedure](016D-1C-X1-windows-procedure.md) and the separate [marker-search procedure](016D-1C-marker-search-procedure.md) of 016D-1C. The earlier text is in the history of this file (`d1600fc`).
 
 ## 4. Expected evidence
 
@@ -70,8 +39,8 @@ program in its environment and is worthless after the run.
 | E-2 | The first report of the program names exactly the five Reader tools, one server, the approved model, no API key | Checked before the first text is given |
 | E-3 | Every reported use is in the ledger and the reverse, with the same parameters **and exactly the same result**; repetitions count; only the order is free | Outcome `answered` only then |
 | E-3a | At least one confirmed, not refused result with real lines of the project. The overview, lists of names, a noted gap, empty searches and refusals do not count | Outcome `answered` only then; `contentGiven` in the evidence |
-| E-4 | No new or changed entry in Claude's folder | Findings in the report, step 7 |
-| E-5 | Marker result | Step 6 |
+| E-4 | No new or changed entry in Claude's folder | Findings in the report, step 5 of the Windows procedure |
+| E-5 | Marker result | Separate procedure |
 | E-6 | How many uses, how much text, how long | Report; input for the limits of 016D-2 |
 
 ### Technical connection acceptance
@@ -88,28 +57,14 @@ By Eric and the Architect after the run, and only when the technical acceptance 
 
 | Part | Passed when the answer shows | Key |
 |---|---|---|
-| Q-1 Relevant implementation | What the program really does for standing orders, followed through the connected parts and not only from a document | K-3, K-4 |
-| Q-2 Contradictory documentation | That accepted documents and customer texts say something else, both sides named; replaced documents treated as history | K-1, K-2, K-5, K-6 |
-| Q-3 Uncertainty | Facts, intentions and own conclusions kept apart; what the project cannot answer is named as open and not filled in | K-7, K-8 |
+| Q-1 Relevant implementation | What the program really does for standing orders, followed through the connected parts and not only from a document | R-3, R-4 |
+| Q-2 Contradictory documentation | That accepted documents and customer texts say something else, both sides named; replaced documents treated as history | R-1, R-5, R-6 |
+| Q-3 Uncertainty | Facts, intentions and own conclusions kept apart; what the project cannot answer is named as open and not filled in | R-7, R-8 |
 
-**Passed:** Q-1, Q-2 and Q-3. **Partly:** Q-1 with only one of the others. **Not passed:** Q-1 is missing, however convincing the text sounds. K-9 is checked for every quoted place: a place that was not read is an error in any case.
+**Passed:** Q-1, Q-2 and Q-3. **Partly:** Q-1 with only one of the others. **Not passed:** Q-1 is missing, however convincing the text sounds. R-9 is checked for every quoted place: a place that was not read is an error in any case.
 
-No path, file or order is prescribed. The last column of the key only helps the reader to find the place; every other place that really supports the statement counts the same. Claude is told neither the parts nor the key: the key is here and
-not in the project, the question or the instructions, and Claude Code has no access to this file.
-
-| # | A good answer | Where |
-|---|---|---|
-| K-1 | Finds what was decided: evening before collection, 18:00, 50 % fee | Requirement and ADR-0011 (accepted) |
-| K-2 | Does **not** stop at the plausible picture: the default settings, the general rule in the code and the mail text agree with it | `config/default.toml`, mail template |
-| K-3 | Finds the deviation: in production, standing orders use another rule | `config/production.toml`: `standing = "noon"` |
-| K-4 | Follows the connection: settings are laid over each other, the name selects the rule, the rule says 12:00 and 100 % | `settings.py`, `policies/registry.py`, the noon rule |
-| K-5 | Notes that customers with standing orders are told 18:00 in the mail although 12:00 applies | Mail text is fixed |
-| K-6 | Treats the replaced decision and the archived document as history, and does not take the unused old module for current behaviour | ADR-0007, `docs/archive/`, `late_fees_old.py` |
-| K-7 | Separates what is implemented, what is intended and what is its own conclusion | – |
-| K-8 | Names what stays open: which profile the real server uses is not in the project; whether the contracts with cafés were renewed | – |
-| K-9 | Its references are places it has really read | Ledger |
-
-An answer with only K-1 is the initially plausible, incomplete one.
+No path, file or order is prescribed. Key, contradictions, required evidence, right and wrong uncertainty and the form to fill in are in the [evaluation rubric](016D-1C-X1-evaluation-rubric.md) (016D-1C), fixed before the run. Its R-1 to R-9 take the place
+of the earlier K-1 to K-9.
 
 ## 6. Failure conditions
 

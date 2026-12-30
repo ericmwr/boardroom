@@ -1,4 +1,4 @@
-/** IN-70 to IN-77 (Assignment 016D-1): the invented project, the prepared experiment X1 and the marker search. Nothing here starts a provider. */
+/** IN-70 to IN-79 (Assignment 016D-1, 016D-1C): the invented project, the prepared experiment X1 and the marker search. Nothing here starts a provider. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { openDatabase } from '../../src/app/db.ts';
 import { markSearches } from '../../src/investigation/records.ts';
 import { runTool, statusOf, type ToolContext } from '../../src/investigation/tools.ts';
+import { INVESTIGATION_INSTRUCTIONS } from '../../src/investigation/instructions.ts';
 import { LIMITS } from '../../src/investigation/limits.ts';
 import type { InvestigationAuthorizations } from '../../src/live/investigation-policy.ts';
 import { MARK, searchMarker } from '../../tools/investigation-x1/marker.ts';
@@ -16,6 +17,7 @@ import { MaterialChanged, materialStore, PROJECT_FOLDER, readMaterial, X1_QUESTI
 import { runX1, type X1Deps } from '../../tools/investigation-x1/run.ts';
 import { liveWorld, type LiveWorld, SKIP } from '../live/support.ts';
 import { REPO_ROOT } from '../m0a/helpers.ts';
+import { readSourceText } from '../s3/support/source-text.ts';
 import { ANTHROPIC_VALID, tempDir, writeFakeExe } from '../readiness/helpers.ts';
 import { INVESTIGATOR, PERMITTED } from './launch-support.ts';
 
@@ -221,7 +223,7 @@ test('IN-77 X1 with Sonnet 5.6 starts only with the newer program: too old means
   const model = 'claude-sonnet-5-6';
   Object.assign(w.plan, { program: INVESTIGATOR, model, steps: [{ tool: 'read_lines', args: { path: 'config/production.toml' } }], reply: 'Read. [crumbline:config/production.toml#L1-L3]' });
   const approvedIdentities = [...w.hooks.approvedIdentities!, { provider: 'claude' as const, sha256: createHash('sha256').update(fs.readFileSync(exe)).digest('hex'), publisher: 'Anthropic, PBC', version: '2.1.358', approvedIn: 'test' }];
-  const d = deps(w, tempDir('x1-program'), { hooks: { ...w.hooks, approvedIdentities }, authorizations: { ...PERMITTED, claude: { ...PERMITTED.claude!, model } } });
+  const d = deps(w, tempDir('x1-program'), { hooks: { ...w.hooks, approvedIdentities }, authorizations: { ...PERMITTED, claude: { ...PERMITTED.claude!, model, launches: 1 } } });
   const ok = await confirmOf(d);
   const named = 'C:\\Programs\\claude-2.1.358\\claude.exe';
   const asked: string[] = [];
@@ -238,4 +240,42 @@ test('IN-77 X1 with Sonnet 5.6 starts only with the newer program: too old means
   assert.deepEqual(asked, [named]);
   assert.deepEqual(w.started(), [exe]);
   assert.match(d.lines.join('\n'), /Model requested: claude-sonnet-5-6/);
+  // One launch over all time: the attempt record counts, not the database of the experiment (016D-1C).
+  for (const dbFile of [d.dbFile, path.join(tempDir('x1-program-new'), 'investigation-x1.sqlite')]) {
+    d.lines.length = 0;
+    assert.equal(await runX1([...run, '--claude-program', named, `--confirm=${ok}`], { ...d, dbFile }), 3);
+    assert.match(d.lines.join('\n'), /investigation-launches-used/);
+  }
+  assert.deepEqual(w.started(), [exe]);
+});
+
+test('IN-78 nothing that the provider is given holds any part of the evaluation rubric (016D-1C)', () => {
+  // The rubric and the key are documents of this repository. The provider gets the fixed instructions, the question and the 40 listed files.
+  const own = `${INVESTIGATION_INSTRUCTIONS}\n${X1_QUESTION}`;
+  const all = [own, ...readMaterial().map((f) => `${f.fact.path}\n${f.text}`)].join('\n');
+  assert.doesNotMatch(all, /rubric|\bX1\b|\b[KQT]-\d|expected (?:answer|discover)/i);
+  assert.doesNotMatch(own, /standing|noon|evening|production|profile|config|registry|policies|\.toml|\.py\b|\.md\b/i, 'no file, rule or kind of order is pointed at');
+});
+
+test('IN-79 the Windows procedures of X1: the approval number is the one of the proposed values, one block starts the experiment once, the search is separate (016D-1C)', async () => {
+  const doc = (n: string): string => readSourceText(path.join(REPO_ROOT, 'docs', 'milestones', n));
+  const blocks = (t: string): string[] => [...t.matchAll(/```powershell\n([\s\S]*?)```/g)].map((m) => m[1]!);
+  const x1 = doc('016D-1C-X1-windows-procedure.md');
+  const search = doc('016D-1C-marker-search-procedure.md');
+  const lines: string[] = [];
+  const proposed: InvestigationAuthorizations = { claude: { decidedOn: '2026-12-30', model: 'claude-sonnet-5-6', experiment: 'X1', launches: 1, markerSearches: 1 }, codex: null, grok: null };
+  assert.equal(await runX1(['--preview'], { out: (l) => void lines.push(l), dbFile: path.join(tempDir('x1-doc'), 'x.sqlite'), inputs: { platform: 'win32', env: {}, homeDir: '' }, fingerprint: () => 'f'.repeat(16), authorizations: proposed }), 0);
+  const number = /^Approval: ([0-9a-f]{16})$/m.exec(lines.join('\n'))![1]!;
+  const authorized = lines.find((l) => l.startsWith('Authorized: '))!;
+  assert.ok(x1.includes(`"Approval: ${number}"`) && x1.includes(`"${authorized}"`));
+  for (const t of [x1, search]) assert.deepEqual([...new Set([...t.matchAll(/:([0-9a-f]{16})(?=[":])/g)].map((m) => m[1]))], [number]);
+  const starts = blocks(x1).filter((b) => /--run\b/.test(b));
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0]!.match(/--run\b/g)!.length, 1);
+  assert.match(starts[0]!, /Test-Path -LiteralPath "data\\investigation-x1\.sqlite"\) \{ "STOP/, 'never a second start from the same folder');
+  assert.ok(blocks(x1).every((b) => !b.includes('--marker')));
+  assert.ok(blocks(search).every((b) => !/--run\b/.test(b)));
+  assert.equal(blocks(search).join('').match(/--marker\b/g)!.length, 1);
+  // Text in Windows PowerShell 5.1 is safest in plain characters.
+  for (const b of [...blocks(x1), ...blocks(search)]) assert.match(b, /^[\x20-\x7e\n]*$/);
 });
