@@ -27,13 +27,14 @@ The authorization for this run is used. **The Windows infrastructure of investig
 
 No real provider took part. Whether Claude Code connects to the Reader, how it reports its tools and what it keeps is still unknown. X1 is meant to show that.
 
-## 3. Reviews 079 to 081
+## 3. Reviews 079 to 082
 
 | Review | Result |
 |---|---|
 | 079 (2026-12-30) | 016D-1 accepted for merge at head `7d17700`. Technical and qualitative acceptance of an investigation stay separate in **all** later milestones. The gap with an older restored database and the one marker search is accepted for the invented project only and is **looked at again before any private project**. Claude Code 2.1.358 accepted as a candidate only |
-| 080 | Named by the assignment. Its text was not given to Claude, so nothing is recorded about it |
-| 081 (2026-12-30) | The run above accepted; Assignment 016D-1A given |
+| 080 | The offline check of investigations accepted as the step before the Claude Code upgrade (recorded as stated in Review 082) |
+| 081 (2026-12-30) | All 25 native Windows observations of the run above accepted; Assignment 016D-1A given |
+| 082 (2026-12-30) | Review of 016D-1A: Review 081 stays accepted; three corrections ([record](../milestones/016D-1A-claude-code-upgrade-record.md#13-corrections-after-architect-review-082)) |
 
 Merge: PR #56 by Claude after Eric's confirmation, `3720d63` (2026-12-30).
 

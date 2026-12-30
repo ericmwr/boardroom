@@ -14,6 +14,7 @@ import { LIVE_AUTHORIZATION } from '../../src/live/policy.ts';
 import { APPROVED_EXECUTABLE_IDENTITIES } from '../../src/readiness/identity.ts';
 import { REPO_ROOT } from '../m0a/helpers.ts';
 import { ANTHROPIC_VALID, probeResult, tempDir, writeFakeExe } from '../readiness/helpers.ts';
+import { readSourceText } from '../s3/support/source-text.ts';
 import { appOn, askLive, AUTHORIZED, type Bench, CODEX_AUTHORIZED, liveWorld, type LiveWorld, SKIP, startLive } from './support.ts';
 
 /** An invented newer program in a folder of its own, beside the installed one. */
@@ -155,14 +156,16 @@ test('LV-129 the option concerns Claude only: Codex is found and judged as befor
 });
 
 test('LV-130 the path of the option and the minimum version of a model', () => {
-  for (const ok of ['C:\\Users\\someone\\AppData\\Local\\BoardroomPrograms\\claude-2.1.358\\claude.exe', 'D:/programs/Claude.exe']) assert.equal(claudeProgramProblem(ok), null, ok);
-  for (const bad of ['', 'claude.exe', 'C:claude.exe', '\\\\server\\share\\claude.exe', '//server/share/claude.exe', '\\\\?\\C:\\x\\claude.exe', 'C:\\x\\..\\claude.exe', 'C:\\x\\claude.cmd', 'C:\\x\\', 'C:\\Users\\a\\AppData\\Local\\Boardroom\\claude.exe', 'c:\\users\\a\\appdata\\local\\BOARDROOM\\x\\claude.exe']) assert.notEqual(claudeProgramProblem(bad), null, bad);
+  for (const ok of ['C:\\Users\\someone\\AppData\\Local\\BoardroomPrograms\\claude-2.1.358\\claude.exe', 'D:/programs/Claude.exe', 'c:\\claude.exe', 'C:\\Program Files\\claude 2.1\\claude.exe']) assert.equal(claudeProgramProblem(ok), null, ok);
+  // Without a drive Windows adds the current one (root-relative), or that drive's current folder (drive-relative): A-082-03.
+  for (const relative of ['\\claude.exe', '/claude.exe', '\\programs\\claude.exe', '/programs/claude.exe', '\\programs/claude.exe', 'C:claude.exe', 'C:programs\\claude.exe', 'C:programs/claude.exe', 'CD:\\claude.exe', '1:\\claude.exe']) assert.match(claudeProgramProblem(relative) ?? '', /starting with its drive/, relative);
+  for (const bad of ['', 'claude.exe', '\\\\.\\C:\\x\\claude.exe', '//?/C:/x/claude.exe', 'C:\\\\x\\claude.exe', 'C:\\x\\.\\claude.exe', 'C:\\x\\claude.exe\\', 'C:\\x\\claude.exe:other', 'C:\\x\\note.txt:claude.exe', 'C:\\x\\claude.exe.', 'C:\\x\\claude.exe ', 'C:\\Users\\a\\AppData\\Local\\Boardroom.\\claude.exe', '\\\\server\\share\\claude.exe', '//server/share/claude.exe', '\\\\?\\C:\\x\\claude.exe', 'C:\\x\\..\\claude.exe', 'C:\\x\\claude.cmd', 'C:\\x\\', 'C:\\Users\\a\\AppData\\Local\\Boardroom\\claude.exe', 'c:\\users\\a\\appdata\\local\\BOARDROOM\\x\\claude.exe']) assert.notEqual(claudeProgramProblem(bad), null, bad);
   assert.equal(programTooOld('claude-sonnet-4-6', '2.1.322.0'), false);
   for (const [v, old] of [['2.1.322.0', true], ['2.1.353', true], ['2.1.354', false], ['2.1.358', false], ['2.2.0', false], ['2.0.999', true], ['', true], ['new', true]] as const) assert.equal(programTooOld('claude-sonnet-5-6', v), old, v);
   // The application refuses before it opens or creates anything.
   const db = path.join(tempDir('named-main'), 'x.sqlite');
   const main = (...a: string[]) => spawnSync(process.execPath, [path.join(REPO_ROOT, 'src', 'server', 'main.ts'), '--db', db, ...a], { encoding: 'utf8' });
-  for (const [a, says] of [[['--work-root', 'C:\\x', '--claude-program', 'claude.exe'], /needs the full path/], [['--claude-program', 'C:\\x\\claude.exe'], /needs --work-root/], [['--work-root', 'C:\\x', '--claude-program'], /needs the full path/]] as const) {
+  for (const [a, says] of [[['--work-root', 'C:\\x', '--claude-program', 'claude.exe'], /needs the full path/], [['--work-root', 'C:\\x', '--claude-program', '\\x\\claude.exe'], /starting with its drive/], [['--work-root', 'C:\\x', '--claude-program', '/x/claude.exe'], /starting with its drive/], [['--work-root', 'C:\\x', '--claude-program', 'C:x\\claude.exe'], /starting with its drive/], [['--claude-program', 'C:\\x\\claude.exe'], /needs --work-root/], [['--work-root', 'C:\\x', '--claude-program'], /needs the full path/]] as const) {
     const r = main(...a);
     assert.equal(r.status, 1);
     assert.match(r.stderr, says);
@@ -180,4 +183,22 @@ test('LV-131 an ordinary model that needs a newer program is refused with the ol
   assert.equal(b.live.claude.gate.blocker(), null);
   await b.close();
   assert.deepEqual(w.started(), []);
+});
+
+test('LV-132 the procedures before the approved question start the program only for its version and its sign-in state (A-082-01)', () => {
+  const blocks = (n: string): string[] => [...readSourceText(path.join(REPO_ROOT, 'docs', 'milestones', n)).matchAll(/```powershell\n([\s\S]*?)```/g)].map((m) => m[1]!);
+  const verify = blocks('016D-1A-P2-verification.md');
+  const rehearsals = verify.filter((b) => b.includes('Ask-Program'));
+  assert.equal(rehearsals.length, 2);
+  for (const b of [...blocks('016D-1A-P1-staging.md'), ...verify, ...blocks('016D-1A-P4-recovery.md')]) {
+    assert.doesNotMatch(b, /--print|(?<!node )\s-p\s|--model|\|\s*&\s*\$/, 'no question');
+    assert.doesNotMatch(b, /&\s*\$(?:new|old|program)\b/, 'no start outside the checked function');
+  }
+  for (const b of rehearsals) {
+    assert.match(b, /if \(@\("--version", "auth status"\) -cnotcontains \$command\) \{ Fail /);
+    assert.equal(b.match(/Process\]::Start\(/g)!.length, 1);
+    assert.deepEqual([...new Set([...b.matchAll(/Ask-Program \$program "([^"]*)"/g)].map((m) => m[1]))].sort(), ['--version', 'auth status']);
+    // Every start is followed by the comparison of the folder.
+    for (const line of b.split('\n').filter((l) => /^\s*"\d\. /.test(l))) assert.match(line, /; After$/, line);
+  }
 });

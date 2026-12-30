@@ -13,8 +13,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Claude Code 2.1.358 identified as the exact candidate for Sonnet 5.6: official package, SHA-256, publisher signature, differences from 2.1.322. Not approved.
 - `--claude-program <path>` for `boardroom` and `investigation:x1 --run`: the new program can lie beside the installed one. The option chooses a file and approves nothing; the way back is a start without it.
 - The live check names the approved version it found. A program that is too old for its model is refused before a launch.
-- Four Windows procedures: staging, verification, one question, recovery. LV-123 to LV-131, IN-77.
-- Recorded: offline Windows check of investigations passed (25 of 25), Reviews 079 and 081, merge of 016D-1. Ordinary model, budgets, answer rules and the investigation switch are unchanged.
+- Four Windows procedures: staging, verification, one question, recovery. LV-123 to LV-132, IN-77.
+- Recorded: offline Windows check of investigations passed (25 of 25), Reviews 079 to 081, merge of 016D-1. Ordinary model, budgets, answer rules and the investigation switch are unchanged.
+
+### Assignment 016D-1A: corrections after Review 082 (same pull request)
+
+- A-082-01: the rehearsal of the new program contains no question any more, only its version and sign-in state.
+- A-082-02: procedure 2 checks exit codes, exact version, sign-in, method, connection and folder after every start, stops at the first difference and shows no account data.
+- A-082-03: `--claude-program` needs a path with its drive, for Boardroom and X1 alike.
 
 ### Assignment 016D-1: Claude investigates a frozen project (from `142e221`, switched off)
 

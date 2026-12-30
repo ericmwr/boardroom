@@ -2,13 +2,12 @@
  * Two Claude Code programs side by side (Assignment 016D-1A).
  *
  * Without an option Boardroom finds the installed program, as before. With
- * `--claude-program <full path>` it looks at exactly that file instead, for
- * Claude only. The option chooses a file; it never approves one: signature,
+ * `--claude-program <full path with its drive>` it looks at exactly that file
+ * instead, for Claude only. The option chooses a file; it never approves one: signature,
  * approved SHA-256, home, budget and every other check stay the same, and a
  * file that fails is not replaced by the installed one. Starting without the
  * option is the way back.
  */
-import path from 'node:path';
 
 /**
  * Read and compared in the cloud on 2026-12-30 (016D-1A record), so that a
@@ -23,9 +22,11 @@ export const CLAUDE_CANDIDATE = Object.freeze({
 
 /** Why this text cannot name the program, or null. A look at the text only; the file is judged by the readiness check. */
 export function claudeProgramProblem(p: string): string | null {
-  const w = path.win32;
-  if (!w.isAbsolute(p) || /^[\\/]{2}/.test(p) || p.split(/[\\/]/).some((s) => s === '..' || s === '.')) return '--claude-program needs the full path of a file on this computer';
-  if (w.basename(p).toLowerCase() !== 'claude.exe') return '--claude-program must name a file called claude.exe';
+  // `path.win32.isAbsolute` also accepts `\x` without a drive, which Windows completes with the current drive (A-082-03).
+  // So the drive is required, and every part has to be a plain name: no `..`, no second colon, no ending that Windows drops.
+  const parts = p.slice(3).split(/[\\/]/);
+  if (!/^[A-Za-z]:[\\/]/.test(p) || parts.some((s) => !/^[^:]*[^:. ]$/.test(s))) return '--claude-program needs the full path of a file on this computer, starting with its drive, for example C:\\';
+  if (parts.at(-1)!.toLowerCase() !== 'claude.exe') return '--claude-program must name a file called claude.exe';
   // Boardroom's own folder holds nothing else: a program there would block every provider.
   if (/(?:^|[\\/])appdata[\\/]local[\\/]boardroom[\\/]/i.test(p)) return "--claude-program must not be inside Boardroom's own folder";
   return null;

@@ -6,8 +6,10 @@
 
 Model, text rules and limits are the ordinary ones: `claude-sonnet-4-6`, 120 seconds, no tools. The only new thing is the program.
 
+**Know before you authorize:** this is the first time the new program answers anything. Files that it creates only then could not be seen earlier (Review 082). If one is new to Boardroom, the answer may be withheld, the launch is used, and Claude is blocked for **both** programs until the name was reviewed. Codex and Grok are not affected.
+
 1. Note the usage page of the Claude account (plan use, extra usage **off**).
-2. Start as in procedure 2, part C, step 2, with the separate database:
+2. **Open a new PowerShell window only for this procedure**; close it at the end. The first line changes settings in this window only. Start as in procedure 2, part C, step 2, with the separate database:
 
    ```powershell
    Get-ChildItem Env: | Where-Object Name -match '^(XAI|GROK|CURSOR|OPENAI|CODEX|ANTHROPIC|CLAUDE)_' | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
@@ -20,8 +22,8 @@ Model, text rules and limits are the ordinary ones: `claude-sonnet-4-6`, 120 sec
    Name two advantages and one disadvantage of writing meeting notes by hand. Use general knowledge only, at most 80 words.
    ```
 5. Compare the exact text in the dialog, approve, send **once**. Never repeat, whatever happens.
-6. Afterwards press **Check readiness** once more (starts nothing). It shows whether the program left something new in the folder.
-7. Close with Ctrl+C. Start **without** `--claude-program` and press **Check readiness**: 2.1.322.0 must still be accepted, **6 of 13 left**. Close.
+6. Afterwards press **Check readiness** once more (starts nothing). It shows whether the program left something new in the folder. If it does, do step 7 all the same, then [procedure 4, R-3](016D-1A-P4-recovery.md).
+7. Close with Ctrl+C. Start **without** `--claude-program` and press **Check readiness**: 2.1.322.0 must still be accepted, **6 of 13 left**. Close it and the window.
 8. Look at the usage page again.
 
 ## Passed means

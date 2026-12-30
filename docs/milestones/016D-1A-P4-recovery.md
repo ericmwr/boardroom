@@ -10,7 +10,7 @@
 |---|---|---|
 | R-1 | Anything is wrong with the new program | Close Boardroom. Start it **without** `--claude-program`. Press **Check readiness**: it must name 2.1.322.0. Done |
 | R-2 | The new revision of Boardroom itself is the problem | Start the earlier Boardroom folder as before. Your real database was not used by procedures 2 and 3, so it still fits |
-| R-3 | Boardroom says that the Claude folder has an unknown entry or changed settings | **Both programs are blocked on purpose.** Delete nothing. Send the message; the name comes from procedure 2. A reviewed change decides |
+| R-3 | Boardroom says that the Claude folder has an unknown entry or changed settings | **Both programs are blocked on purpose.** Delete nothing. Send the message and the names from the block below. A reviewed change decides |
 | R-4 | The old program is no longer signed in | Sign in again with the **old** program, only with the subscription: [sign-in procedure, part 2](011A-windows-claude-sign-in-procedure.md#part-2-sign-in-only-with-authorization). Then R-1 |
 | R-5 | The installed 2.1.322 was changed after all, for example by another Claude window | See below |
 
@@ -23,6 +23,14 @@ $old = "$env:APPDATA\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe"
 ```
 
 Expected: `True`, `Valid`.
+
+## R-3: names in the Claude folder (reads names only)
+
+```powershell
+Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\Boardroom\providers\claude" -Force | ForEach-Object { $_.Name }
+```
+
+It opens no file. Send the list.
 
 ## R-5: get the exact old version again
 

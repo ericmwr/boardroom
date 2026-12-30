@@ -56,6 +56,8 @@ export interface X1Deps {
   onStop?: (stop: () => void) => void;
   /** Tests only: takes the place of the search in the folder. */
   search?: (home: string, mark: string) => MarkerAnswer;
+  /** Tests only: the simulated file behind an already accepted Windows path. It never decides whether a path is accepted. */
+  programFile?: (named: string) => string;
 }
 
 const short = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
@@ -189,7 +191,7 @@ export async function runX1(args: readonly string[], d: X1Deps): Promise<number>
       return 'failed' in JSON.parse(result) ? 3 : 0;
     }
 
-    const live = createLiveService({ ...d.inputs, workRoot: workRoot!, repoRoot: d.repoRoot ?? REPO, policies: livePolicies(null), ...(claudeProgram !== null ? { claudeProgram } : {}), recordedLaunches: (p) => recordedLaunches(db, p) }, d.hooks ?? {});
+    const live = createLiveService({ ...d.inputs, workRoot: workRoot!, repoRoot: d.repoRoot ?? REPO, policies: livePolicies(null), ...(claudeProgram !== null ? { claudeProgram: d.programFile?.(claudeProgram) ?? claudeProgram } : {}), recordedLaunches: (p) => recordedLaunches(db, p) }, d.hooks ?? {});
     const store = materialStore();
     try {
       const { gate } = live.claude;
