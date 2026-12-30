@@ -203,6 +203,9 @@ Review 040 and merged (PR #28, `2b831a8`). See
 
 The existing launch budget covers the tests but leaves almost nothing for use (record, D-1).
 
+**Future optimization, not scheduled (Review 074):** faster snapshot creation and text search. Measured on Eric's PC with 20,000 files: creation 80.4 s, search 10.3 s ([times](docs/reviews/016C-X0-native-run-evidence-record.md#measured-times)). The checks directly
+before each opening stay.
+
 ## M4 — Testing, hardening and release
 
 **Objective.** Prepare Eric's first release.

@@ -58,8 +58,8 @@ Use **Windows PowerShell** opened normally (**not** "Run as administrator") and 
    npm.cmd run native:projects -- --run --confirm=<fingerprint>:<helper>
    ```
 
-   Leave the window open and the PC awake until it ends by itself. Do not press Ctrl+C. XP-05 can be quiet for a long time. The time on Windows is **unknown**; measuring it is part
-   of the check. Assumption: 10 to 30 minutes.
+   Leave the window open and the PC awake until it ends by itself. Do not press Ctrl+C. XP-05 can be quiet for a long time. Run 1 took about 8 minutes for all cases,
+   of which XP-05 took 374 seconds.
 4. The last lines name the result and a folder below `diagnostics-output\native-projects`. Send **only `report.md`** from it. It holds claims, counts, times and fixed codes, no
    path, user name or file text.
 5. **STOP in every case.** Run it once, and remove or rename nothing.
