@@ -71,7 +71,7 @@ export interface LiveWorld {
   grokAnswer: { value: FileProbeResult };
   answers: Map<string, Partial<SecurityPathResult>>;
   /** What the simulated provider does next, and which one the simulated launcher runs (askLive sets it). */
-  plan: { provider?: LiveProvider; scenario: string; reply?: string; delayMs?: number; over?: Record<string, unknown>; without?: string[]; lines?: unknown[] };
+  plan: { /** Another simulated program than the usual one (016D-1). */ program?: string; [more: string]: unknown; provider?: LiveProvider; scenario: string; reply?: string; delayMs?: number; over?: Record<string, unknown>; without?: string[]; lines?: unknown[] };
   attemptLocks: FakeLockRegistry;
   inputs: Omit<LiveGateInputs, 'recordedLaunches' | 'policies'>;
   hooks: LiveHooks;
@@ -127,7 +127,7 @@ export async function liveWorld(prefix: string, o: { launcherMode?: string; home
   const fsOf = NATIVE_ATTEMPT_FS;
   const cfg = cloudContainment({ ...(o.launcherMode !== undefined ? { mode: o.launcherMode } : {}), terminateTimeoutMs: 1_500, readyTimeoutMs: 3_000 });
   const fixedArgs = cfg.extraArgs ?? [];
-  Object.defineProperty(cfg, 'extraArgs', { enumerable: true, get: () => [...fixedArgs, '--fake-target', { claude: SIMULATED_CLAUDE, codex: SIMULATED_CODEX, grok: SIMULATED_GROK }[plan.provider ?? 'claude'], '--fake-target-arg', JSON.stringify({ ...plan, record })] });
+  Object.defineProperty(cfg, 'extraArgs', { enumerable: true, get: () => [...fixedArgs, '--fake-target', plan.program ?? { claude: SIMULATED_CLAUDE, codex: SIMULATED_CODEX, grok: SIMULATED_GROK }[plan.provider ?? 'claude'], '--fake-target-arg', JSON.stringify({ ...plan, record })] });
   return {
     x, exe, exeSha256, home: path.join(app, 'providers', 'claude'), codexExe, codexSha256, codexHome: path.join(app, 'providers', 'codex'), grokExe, grokSha256, grokHome, stateDir, journal: path.join(stateDir, 'attempts.jsonl'), probe, fileAnswer, codexAnswer, grokAnswer, answers, plan, attemptLocks, host,
     inputs: { workRoot: WORK_ROOT, platform: 'win32', env: w.env, homeDir: w.profile, repoRoot: REPO_ROOT },

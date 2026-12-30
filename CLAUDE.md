@@ -21,7 +21,7 @@ the live Ask: Claude (011A, enabled by 011B), Codex (012A, 012B) and Grok (013A,
 013B), each for at most 13 launches of its own over all time (014B; three before), by
 Eric only, and the live Council (014A), enabled by 014C with Eric's approval of every single turn; the automatic mode with one
 approval for a whole Council (015A) is enabled by 015A.1. `src/projects/`
-holds local project snapshots (016C, offline, no provider). The repository also contains the
+holds local project snapshots (016C, offline, no provider); `src/investigation/` holds the read-only Reader for investigations by Claude (016D-1), switched off. The repository also contains the
 M0A offline execution harness, its fake-provider tests, diagnostic
 utilities and the S3 work-root work (accepted 2026-12-24); these are
 feasibility tools, not the application. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current
@@ -168,7 +168,10 @@ becomes the approved baseline only when Eric accepts it and it is merged.
 | `npm run test:web` | M3 server suite M3-01 to M3-32 (security, commands, SSE, lease, deletion, Markdown safety; 007A.1 M3-24/M3-25 interrupted-discussion deletion guard; 013C M3-26 to M3-31 browser synchronization; 014B M3-32 message about a running Boardroom); not in `test:all` |
 | `npm run test:e2e` | M3 browser suite E2E-01 to E2E-07 and E2E-L1 to E2E-L15, E2E-C1 to E2E-C7 (live mode and live Council, simulated Claude, Codex and Grok), E2E-P1 to E2E-P3 (projects, 016C; `BOARDROOM_E2E_SHOTS=<folder>` saves screenshots) with the cloud image's Playwright (skips if absent or `web/dist` missing); not in `test:all` |
 | `npm run test:projects` | Project snapshot suite (016C, PJ-01 to PJ-55): rules, reading, private storage, snapshots, migration 8 with safety copy and way back, local server, cloud rehearsal and gate of X0; invented files and simulated Windows parts; not in `test:all` |
-| `npm run native:projects -- --list` / `--preview` / `--run --confirm=<fingerprint>:<helper>` | X0, the offline Windows check of project snapshots (016C, XP-01 to XP-06): `--list` prints the claims, `--preview` only reads, `--run` is one offline session on invented files; `--case=XP-06` with its own confirmation runs that case alone (016C.2). Run 1 is used. **Never use `--run` without Eric's authorization for that fingerprint and scope** ([procedure](docs/milestones/016C-X0-windows-snapshot-check.md)) |
+| `npm run native:projects -- --list` / `--preview` / `--run --confirm=<fingerprint>:<helper>` | X0, the offline Windows check of project snapshots (016C, XP-01 to XP-06): `--list` prints the claims, `--preview` only reads, `--run` is one offline session on invented files; `--case=XP-06` with its own confirmation runs that case alone (016C.2). X0 is accepted (2026-12-30); no run is needed. **Never use `--run` without Eric's authorization for that fingerprint and scope** ([procedure](docs/milestones/016C-X0-windows-snapshot-check.md)) |
+| `npm run test:investigation` | Investigation suite (016D-1, IN-01 to IN-93): records, tools, Reader, report rules, whole runs with a simulated Claude Code, X1, boundaries, cloud rehearsal and gate of the offline Windows check; not in `test:all` |
+| `npm run native:investigation -- --list` / `--preview` / `--run --confirm=<fingerprint>:<helper>` | Offline Windows check of investigations (016D-1, XI-01 to XI-05) with the real launcher and a simulated program. **Never use `--run` without Eric's authorization for that fingerprint** ([procedure](docs/milestones/016D-1-windows-offline-check.md)) |
+| `npm run investigation:x1 -- --preview` / `--run ...` / `--marker ...` / `--report` | X1, the first real investigation on an invented project. `--run` is a **live provider launch**, refused while the reviewed value is off; never run it in the cloud ([procedure](docs/milestones/016D-1-X1-procedure.md)) |
 | `npm run demo` | M1 terminal demonstration on the real coordinator and SQLite (`data/boardroom-demo.sqlite`, git-ignored, or `--db <path>`); simulated providers only |
 | `npm test` | Offline test suite T1 to T41 (fake providers only; T41 compiles the launcher's message code with the host C compiler) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
@@ -811,7 +814,16 @@ X0 rules (016C, `test/native-projects/`, `tools/native-projects/`): it reuses th
 (exclusive creation, own identity table, one-by-one removal, chain checked again, never a listing to decide a removal); what Boardroom creates is registered in the case base. The only attribute ever
 changed is the offline mark on its own file. No `*.test.ts` name there. Cloud results of it are never Windows evidence.
 
-Project investigation and memory (016A, 016B) are **design only** ([specification 0.4](Boardroom-v0.4.md), approved baseline; ADR-014 to ADR-017
+Claude investigations (016D-1, `src/investigation/`, `src/live/investigation-*.ts`; ADR-014, [record](docs/milestones/016D-1-claude-investigation-record.md)): **switched off**. `INVESTIGATION_AUTHORIZATION` changes only under an
+assignment in which Eric authorizes exactly that (model, launches, marker search); no other approval counts for it, and the application itself has no way to start one (IN-81). `src/investigation/` starts nothing, opens no file and no outside connection.
+Never give project text before the program's own list of tools was checked, before the ledger row is stored, or after Stop, a foreign sign, the final result or a withdrawn permission. The secret is in one variable only: never on a command line, in a log
+or a row. The Reader never gets a sixth tool, a tool that writes, or another address than `127.0.0.1` without a review. Report and ledger must name the same uses with exactly the same results
+(A-078-01): never repair, ignore, tolerate or explain away a difference; a shortened result is a finding about compatibility and never accepted. An answer also needs at least one confirmed, not refused result with real lines of the project (A-078-02).
+The marker search is used up on disk before it begins and never given back, whatever becomes of it (A-078-03); the technical acceptance of X1 never says anything about the quality of the investigation. Ordinary rules (`claude-live`,
+`arguments.ts`) stay separate. Limits rise in no way except a reviewed change. Migration 9 is released once merged. Material of X1 is `tools/investigation-x1/project/`, fixed by `manifest.json`: never hint at the solution in the project, the question
+or the instructions; the key is only in the [X1 procedure](docs/milestones/016D-1-X1-procedure.md). The helper process for a second launch is not built.
+
+Project investigation beyond that, and memory (016A, 016B) are **design only** ([specification 0.4](Boardroom-v0.4.md), approved baseline; ADR-014 to ADR-017
 accepted as direction, ADR-018 with M-1 to M-4 accepted; [authority and security](docs/architecture/project-authority-and-security.md)): build nothing more from them, connect no
 real project and add no tool server, token or GitHub access without an assignment that authorizes it. Until then the rules above (no tools, empty folder, exact
 text approved) apply unchanged. A project that Eric connects is data of the running product: never read it, name its content or use it in development,

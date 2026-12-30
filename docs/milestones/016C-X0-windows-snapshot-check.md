@@ -1,7 +1,7 @@
 # 016C: Offline Windows check of project snapshots (X0)
 
 **Status: run once on 2026-12-30** for `d243dd90c3a38fe1`: XP-01 to XP-05 passed, XP-06 failed ([evidence](../reviews/016C-X0-native-run-evidence-record.md), [correction](016C.2-review-073-corrections.md)). That
-authorization is used. **Next, not authorized:** XP-06 alone (section 6). Rehearsed in the cloud with simulated Windows parts (PJ-45 to PJ-49, PJ-54, PJ-55). A rehearsal is never Windows evidence.
+authorization is used. **XP-06 alone then passed on `2b76eb8330d8a1f8`, and X0 is accepted** ([record](../reviews/016D-1-windows-closeout-evidence-record.md)); no further run is needed. Since 016D-1 the case updates to the current form (9). Rehearsed in the cloud with simulated Windows parts (PJ-45 to PJ-49, PJ-54, PJ-55). A rehearsal is never Windows evidence.
 
 X0 answers one question: do the read-only capture and the private storage of [016C](016C-local-snapshots-record.md) behave on Eric's PC as the simulated tests assume? It uses
 invented files only. It needs no provider, sign-in, network, installation or `npm ci`, and it uses no launch.

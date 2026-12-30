@@ -1,0 +1,11 @@
+# Values for the public shop. Only what differs from default.toml.
+
+[mail]
+sender = "shop@crumbline.example"
+
+[cancellation]
+# running contracts, remove when they are renewed
+standing = "noon"
+
+[ovens]
+cleaning_minutes = 12

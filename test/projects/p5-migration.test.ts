@@ -42,12 +42,12 @@ for (const form of [6, 7] as const) {
     const digest = contentDigest(old);
     old.close();
     const copy = copyBeforeUpdate(file, new Date(T))!;
-    assert.deepEqual([copy.from, copy.to, path.basename(copy.file)], [form, 8, `boardroom.sqlite.before-update-${form}-to-8-20261229T030000Z.copy`]);
+    assert.deepEqual([copy.from, copy.to, path.basename(copy.file)], [form, 9, `boardroom.sqlite.before-update-${form}-to-9-20261229T030000Z.copy`]);
     const up = openDatabase(file);
     // Migration 7 adds one column to the approvals; everything else is compared exactly.
     const plain = (r: unknown[]): unknown => JSON.parse(JSON.stringify(r.filter((t) => (t as [string])[0] !== 'council_approvals'), (k, v: unknown) => (k === 'automatic' ? undefined : v)));
     assert.deepEqual(plain(rows(up)), plain(before));
-    assert.deepEqual(versions(up), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(versions(up), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.deepEqual(up.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(up.prepare('PRAGMA integrity_check').get()!.integrity_check, 'ok');
     up.exec("INSERT INTO channels VALUES ('ch_new', 'Written later', 't')");
@@ -120,11 +120,11 @@ test('PJ-41 the real program updates a 014C database, names the copy, and starts
     child.kill('SIGINT');
     await gone;
   }
-  assert.match(out, /new form \(6 to 8\)/);
+  assert.match(out, /new form \(6 to 9\)/);
   const copies = fs.readdirSync(path.dirname(file)).filter((n) => n.endsWith('.copy'));
   assert.equal(copies.length, 1);
   const db = openDatabase(file);
-  assert.deepEqual(versions(db), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(versions(db), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM projects').get()!.n, 0);
   db.close();
 });

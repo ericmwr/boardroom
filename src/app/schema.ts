@@ -465,4 +465,150 @@ CREATE TRIGGER project_permissions_kept BEFORE DELETE ON project_permissions
 BEGIN SELECT RAISE(ABORT, 'the history of permissions is kept'); END;
 `,
   },
+  {
+    version: 9,
+    name: 'investigations',
+    sql: `
+-- A4, "send content of this project to this company" (016D-1; P-1, PRM-1, PRM-2). One row for each step, never changed. The newest row for a project and a
+-- company counts. This version of the application has no screen that writes here.
+CREATE TABLE project_sending (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id  TEXT NOT NULL REFERENCES projects(id),
+  provider    TEXT NOT NULL CHECK (provider IN ('codex', 'claude', 'grok')),
+  action      TEXT NOT NULL CHECK (action IN ('given', 'withdrawn')),
+  wording     TEXT NOT NULL,
+  at          TEXT NOT NULL
+);
+CREATE INDEX project_sending_newest ON project_sending(project_id, provider, id);
+CREATE TRIGGER project_sending_fixed BEFORE UPDATE ON project_sending
+BEGIN SELECT RAISE(ABORT, 'the history of permissions never changes'); END;
+CREATE TRIGGER project_sending_kept BEFORE DELETE ON project_sending
+BEGIN SELECT RAISE(ABORT, 'the history of permissions is kept'); END;
+
+-- One investigation: one provider, one snapshot, one launch. What was approved is frozen in approval_text; the limits beside it are the ones that are enforced.
+-- Of the one-attempt ticket only the SHA-256 is kept; it opens nothing.
+CREATE TABLE investigations (
+  id                TEXT PRIMARY KEY CHECK (id GLOB 'inv_*' AND length(id) = 36),
+  project_id        TEXT NOT NULL REFERENCES projects(id),
+  snapshot_number   INTEGER NOT NULL CHECK (snapshot_number > 0),
+  snapshot_identity TEXT NOT NULL CHECK (length(snapshot_identity) = 64),
+  sending_id        INTEGER NOT NULL REFERENCES project_sending(id),
+  provider          TEXT NOT NULL CHECK (provider IN ('codex', 'claude', 'grok')),
+  model             TEXT NOT NULL,
+  question          TEXT NOT NULL CHECK (question <> ''),
+  approval_text     TEXT NOT NULL,
+  approval_sha256   TEXT NOT NULL CHECK (length(approval_sha256) = 64),
+  approved_at       TEXT NOT NULL,
+  max_steps         INTEGER NOT NULL CHECK (max_steps BETWEEN 1 AND 40),
+  max_text_bytes    INTEGER NOT NULL CHECK (max_text_bytes BETWEEN 1 AND 409600),
+  max_result_bytes  INTEGER NOT NULL CHECK (max_result_bytes BETWEEN 1 AND 16384),
+  max_seconds       INTEGER NOT NULL CHECK (max_seconds BETWEEN 1 AND 900),
+  ticket_sha256     TEXT NOT NULL UNIQUE CHECK (length(ticket_sha256) = 64),
+  state             TEXT NOT NULL CHECK (state IN ('running', 'ended')),
+  launched_at       TEXT,
+  deadline_at       TEXT,
+  ended_at          TEXT,
+  outcome           TEXT CHECK (outcome IN ('answered', 'refused', 'withheld', 'stopped', 'timed_out', 'failed', 'interrupted')),
+  reason            TEXT,
+  limit_reached     INTEGER NOT NULL DEFAULT 0 CHECK (limit_reached IN (0, 1)),
+  reported_model    TEXT,
+  answer            TEXT,
+  evidence          TEXT,
+  CHECK ((launched_at IS NULL) = (deadline_at IS NULL)),
+  CHECK ((state = 'ended') = (ended_at IS NOT NULL)),
+  CHECK ((state = 'ended') = (outcome IS NOT NULL)),
+  CHECK ((answer IS NOT NULL) = (outcome IS NOT NULL AND outcome = 'answered'))
+);
+-- One at a time in this version.
+CREATE UNIQUE INDEX investigations_running ON investigations(state) WHERE state = 'running';
+CREATE INDEX investigations_project ON investigations(project_id);
+
+CREATE TRIGGER investigations_begin BEFORE INSERT ON investigations
+WHEN NEW.state <> 'running' OR NEW.launched_at IS NOT NULL
+  OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = NEW.project_id AND p.state = 'active')
+  OR NOT EXISTS (SELECT 1 FROM project_sending s WHERE s.id = NEW.sending_id AND s.project_id = NEW.project_id AND s.provider = NEW.provider AND s.action = 'given'
+    AND NOT EXISTS (SELECT 1 FROM project_sending l WHERE l.project_id = s.project_id AND l.provider = s.provider AND l.id > s.id))
+BEGIN SELECT RAISE(ABORT, 'an investigation needs an active project and the permission to send to this company'); END;
+CREATE TRIGGER investigations_frozen BEFORE UPDATE OF id, project_id, snapshot_number, snapshot_identity, sending_id, provider, model, question, approval_text, approval_sha256, approved_at,
+  max_steps, max_text_bytes, max_result_bytes, max_seconds, ticket_sha256 ON investigations
+BEGIN SELECT RAISE(ABORT, 'what was approved never changes'); END;
+CREATE TRIGGER investigations_launch_once BEFORE UPDATE OF launched_at, deadline_at ON investigations
+WHEN OLD.launched_at IS NOT NULL OR OLD.state <> 'running'
+BEGIN SELECT RAISE(ABORT, 'an investigation is launched once'); END;
+CREATE TRIGGER investigations_final BEFORE UPDATE ON investigations WHEN OLD.state = 'ended'
+BEGIN SELECT RAISE(ABORT, 'an ended investigation is final'); END;
+CREATE TRIGGER investigations_kept BEFORE DELETE ON investigations
+BEGIN SELECT RAISE(ABORT, 'investigations are kept'); END;
+CREATE TRIGGER projects_not_while_investigated BEFORE UPDATE OF state ON projects
+WHEN NEW.state IN ('deleting', 'deleted') AND EXISTS (SELECT 1 FROM investigations i WHERE i.project_id = NEW.id AND i.state = 'running')
+BEGIN SELECT RAISE(ABORT, 'an investigation is using this project'); END;
+
+-- The access ledger. A row is written before a result is released; a row with a refusal released nothing but that fixed sentence. bytes counts the whole result.
+-- places lists what was given: [path] for a name alone, [path, first line, last line] for text.
+CREATE TABLE investigation_calls (
+  investigation_id TEXT NOT NULL REFERENCES investigations(id),
+  number           INTEGER NOT NULL,
+  at               TEXT NOT NULL,
+  tool             TEXT NOT NULL,
+  arguments        TEXT NOT NULL CHECK (length(arguments) <= 2000),
+  arguments_sha256 TEXT NOT NULL CHECK (length(arguments_sha256) = 64),
+  places           TEXT NOT NULL,
+  content_sha256   TEXT NOT NULL CHECK (length(content_sha256) = 64),
+  bytes            INTEGER NOT NULL CHECK (bytes >= 0),
+  refusal          TEXT,
+  PRIMARY KEY (investigation_id, number),
+  CHECK (json_valid(places)),
+  CHECK (refusal IS NULL OR places = '[]')
+) WITHOUT ROWID;
+CREATE TRIGGER investigation_calls_allowed BEFORE INSERT ON investigation_calls
+WHEN NOT EXISTS (
+  SELECT 1 FROM investigations i WHERE i.id = NEW.investigation_id AND i.state = 'running' AND i.launched_at IS NOT NULL AND NEW.at < i.deadline_at
+    AND NEW.number = 1 + (SELECT COUNT(*) FROM investigation_calls c WHERE c.investigation_id = NEW.investigation_id)
+    AND (NEW.refusal IS NOT NULL OR (
+      NEW.number <= i.max_steps AND NEW.bytes <= i.max_result_bytes
+      AND NEW.bytes + (SELECT COALESCE(SUM(c.bytes), 0) FROM investigation_calls c WHERE c.investigation_id = NEW.investigation_id AND c.refusal IS NULL) <= i.max_text_bytes)))
+BEGIN SELECT RAISE(ABORT, 'not allowed by the limits of this investigation'); END;
+CREATE TRIGGER investigation_calls_fixed BEFORE UPDATE ON investigation_calls
+BEGIN SELECT RAISE(ABORT, 'the ledger never changes'); END;
+CREATE TRIGGER investigation_calls_kept BEFORE DELETE ON investigation_calls
+BEGIN SELECT RAISE(ABORT, 'the ledger is kept'); END;
+
+-- The result was handed to the operating system completely. A ledger row without this one is "not confirmed".
+CREATE TABLE investigation_deliveries (
+  investigation_id TEXT NOT NULL,
+  number           INTEGER NOT NULL,
+  at               TEXT NOT NULL,
+  PRIMARY KEY (investigation_id, number),
+  FOREIGN KEY (investigation_id, number) REFERENCES investigation_calls(investigation_id, number)
+) WITHOUT ROWID;
+CREATE TRIGGER investigation_deliveries_fixed BEFORE UPDATE ON investigation_deliveries
+BEGIN SELECT RAISE(ABORT, 'the ledger never changes'); END;
+CREATE TRIGGER investigation_deliveries_kept BEFORE DELETE ON investigation_deliveries
+BEGIN SELECT RAISE(ABORT, 'the ledger is kept'); END;
+
+-- Searches for the test mark in a provider's own folder (G-6). The row is written before the search begins and uses up the permission, whatever happens then.
+-- permitted: how many searches Eric's decision allowed over all time. A row without an end is a search that was interrupted.
+CREATE TABLE investigation_mark_searches (
+  number           INTEGER PRIMARY KEY CHECK (number >= 1),
+  investigation_id TEXT NOT NULL REFERENCES investigations(id),
+  decided_on       TEXT NOT NULL,
+  permitted        INTEGER NOT NULL,
+  started_at       TEXT NOT NULL,
+  ended_at         TEXT,
+  result           TEXT CHECK (result IS NULL OR json_valid(result)),
+  CHECK (number <= permitted),
+  CHECK ((ended_at IS NULL) = (result IS NULL))
+);
+CREATE TRIGGER investigation_mark_searches_begin BEFORE INSERT ON investigation_mark_searches
+WHEN NEW.ended_at IS NOT NULL OR NEW.number <> 1 + (SELECT COUNT(*) FROM investigation_mark_searches)
+  OR NOT EXISTS (SELECT 1 FROM investigations i WHERE i.id = NEW.investigation_id AND i.state = 'ended' AND i.launched_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'a search belongs to an ended investigation and is counted'); END;
+CREATE TRIGGER investigation_mark_searches_once BEFORE UPDATE ON investigation_mark_searches
+WHEN OLD.ended_at IS NOT NULL OR NEW.ended_at IS NULL OR NEW.number <> OLD.number OR NEW.investigation_id <> OLD.investigation_id
+  OR NEW.decided_on <> OLD.decided_on OR NEW.permitted <> OLD.permitted OR NEW.started_at <> OLD.started_at
+BEGIN SELECT RAISE(ABORT, 'a search ends once and never changes'); END;
+CREATE TRIGGER investigation_mark_searches_kept BEFORE DELETE ON investigation_mark_searches
+BEGIN SELECT RAISE(ABORT, 'searches are kept'); END;
+`,
+  },
 ];

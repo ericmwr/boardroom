@@ -62,6 +62,9 @@ export interface RunOptions {
   deadlineMs?: number;
   /** Runs while the provider waits; the attempt is cancelled when it returns. */
   whenReady?: (lines: ProviderLine[]) => Promise<void> | void;
+  /** Another start than the usual one, for the investigation suite (016D-1): the finished specification and what observes the attempt. */
+  spec?: (s: LaunchSpec) => LaunchSpec;
+  observe?: Pick<HarnessContext, 'onOutput' | 'onStage' | 'redactLiterals'>;
   /** The provider's evidence file, when another process chose it. */
   evidence?: string;
   /** After prepare(), before dispatch: the folder exists and is empty except for tmp. */
@@ -101,6 +104,8 @@ export interface BenchOptions {
   /** The attempt journal of this case; an existing one is replayed, as a new process would. */
   journal: string;
   claims?: Claims;
+  /** Another fake provider of this repository (016D-1); the fake-only policy then names that one. */
+  provider?: string;
 }
 
 export class Bench {
@@ -139,7 +144,7 @@ export class Bench {
     this.folders = new AttemptFolders({ workRoot: this.p.workRoot, platform: 'win32', env: this.p.env, homeDir: this.p.homeDir, repoRoot: REPO_ROOT, registry: this.registry }, hooks);
     this.#ctx = {
       registry: this.registry,
-      policy: { mode: 'fake-only', fakeProviderScript: PROVIDER, nodeExecutable: process.execPath },
+      policy: { mode: 'fake-only', fakeProviderScript: o.provider ?? PROVIDER, nodeExecutable: process.execPath },
       workRoot: o.runDir, // unused with isolation
       platform: 'win32',
       isolation: this.#watchedIsolation(),
@@ -346,7 +351,8 @@ export class Bench {
     const ended = new Promise<void>((r) => (end = r));
     currentLedger().track(attemptTracked(ended, () => proof));
     this.#mark('called');
-    const running = runAttempt(this.spec(o.scenario ?? 'files', evidence, o.deadlineMs ?? PROVIDER_DEADLINE_MS, stop.signal), this.#ctx);
+    const usual = this.spec(o.scenario ?? 'files', evidence, o.deadlineMs ?? PROVIDER_DEADLINE_MS, stop.signal);
+    const running = runAttempt(o.spec?.(usual) ?? usual, { ...this.#ctx, ...o.observe });
     let over = false;
     void running.finally(() => (over = true)).catch(() => undefined);
     if (o.whenReady !== undefined) {

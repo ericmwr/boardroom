@@ -369,7 +369,7 @@ export function bodies(open: OpenWorld): Readonly<Record<string, CaseBody>> {
     const same = JSON.stringify(up.prepare('SELECT * FROM messages ORDER BY rowid').all()) === messages;
     const form = Number(up.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v);
     up.close();
-    claims.ok('update', copy !== null && copy.from === 6 && same && form === 8, `form 6 to ${form}, 50 messages compared`);
+    claims.ok('update', copy !== null && copy.from === 6 && same && form === MIGRATIONS.length, `form 6 to ${form}, 50 messages compared`);
     const refusal = refusalOf(() => openDatabase(file, six).close());
     claims.ok('older-refuses', refusal === 'SchemaTooNewError', `answer of the older form: ${refusal}`);
     // One try, at once: a connection left open by the refusal shows here on Windows (A-073-01).

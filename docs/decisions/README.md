@@ -23,7 +23,7 @@
 | [ADR-019](ADR-019-merge-on-confirmation.md) | Claude carries out a merge after Eric's confirmation | Accepted (016C) | 2026-12-29 |
 
 "Accepted as design direction" (ADR-014 to ADR-017) means that Eric and the Architect approved how it shall be built. It is not proof that a
-provider or Windows behaves as needed; each record lists what is still to be proved. Eric merged 016B on 2026-12-29 (`e477f3c`).
+provider or Windows behaves as needed; each record lists what is still to be proved. ADR-014 was built for Claude in 016D-1 (switched off; proof X1 open). Eric merged 016B on 2026-12-29 (`e477f3c`).
 
 "Accepted" means the Product Owner and Architect made the decision
 (Assignment 000.3). The records themselves enter the repository when

@@ -45,6 +45,7 @@ import path from 'node:path';
 import type { AttemptRegistry } from './attempt-registry.ts';
 import { checkBillingGuard } from './billing-guard.ts';
 import { withAttemptTemp } from './child-env.ts';
+import { READER_TICKET_VARIABLE } from './claude-investigation.ts';
 import { classifyOutcome, parseOutput } from './output-parse.ts';
 import { errorSigns, outputShape } from './output-signs.ts';
 import { DescendantTracker, getIdentity, pidExists, probeStates, terminateTree, type InspectDeps, type TerminateDeps } from './process-tree.ts';
@@ -120,6 +121,8 @@ export interface HarnessContext {
   workRoot: string;
   /** Told about each real step of the attempt (013C); never decides anything. */
   onStage?: (stage: AttemptStage) => void;
+  /** Sees standard output while the program runs (016D-1); never changes or decides anything here. */
+  onOutput?: (chunk: Buffer) => void;
   /** Optional JSON-lines event log (redacted; never prompts, arguments or env values). */
   logPath?: string;
   /** Extra literals to redact (tests pass synthetic sentinels). */
@@ -202,7 +205,10 @@ function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
 function approvedProviderProblem(spec: LaunchSpec, policy: ApprovedProviderPolicy, platform: NodeJS.Platform, isolated: boolean): string | null {
   if (!isolated) return 'provider-needs-attempt-isolation';
   if (platform !== 'win32') return 'provider-needs-windows-containment';
-  const format = policy.provider === 'claude' ? 'claude-live' : policy.provider === 'codex' ? 'codex-live' : policy.provider === 'grok' ? 'grok-live' : null;
+  // An investigation has its own answer rule and needs the Reader's secret; an ordinary question must not carry one (016D-1).
+  const investigation = policy.provider === 'claude' && spec.outputFormat === 'claude-investigation';
+  if (investigation !== Object.hasOwn(spec.env.env, READER_TICKET_VARIABLE)) return 'provider-not-approved';
+  const format = investigation ? 'claude-investigation' : policy.provider === 'claude' ? 'claude-live' : policy.provider === 'codex' ? 'codex-live' : policy.provider === 'grok' ? 'grok-live' : null;
   if (format === null || spec.provider !== policy.provider || spec.outputFormat !== format) return 'provider-not-approved';
   const exe = spec.executable.absolutePath;
   if (exe === null || spec.executable.launcherKind !== 'exe' || !samePath(exe, policy.executablePath, platform)) return 'executable-not-approved';
@@ -755,6 +761,16 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     activity.firstOutputAt ??= activity.lastOutputAt;
   });
   child.stdout!.on('data', onData(stdout));
+  if (ctx.onOutput !== undefined) {
+    child.stdout!.on('data', (chunk: Buffer) => {
+      if (outputClosed) return;
+      try {
+        ctx.onOutput!(chunk);
+      } catch {
+        // an observer never affects the attempt
+      }
+    });
+  }
   child.stderr!.on('data', onData(stderr));
   child.stdin!.on('error', () => {
     /* child closed stdin early; recorded through exit status */
@@ -1051,11 +1067,13 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
   let outcome: Outcome;
   let replyText: string | undefined;
   let reportedModels: readonly string[] | undefined;
+  let reportedCalls: AttemptResult['reportedCalls'];
   let accepted = false;
   if (stopReason !== null) {
     outcome = stopReason;
   } else {
     const parsed = parseOutput(spec.outputFormat, stdout.text());
+    if (parsed.kind === 'reply' || parsed.kind === 'invalid') reportedCalls = parsed.calls;
     diagnostics.parseNote = parsed.kind === 'invalid' || parsed.kind === 'error' ? parsed.note : null;
     outcome = classifyOutcome({ parse: parsed, exitCode, externalSignal: signal, stdoutTruncated: stdout.truncated, stdoutBytes: stdout.total });
     if ((outcome === 'success' || outcome === 'refusal') && (parsed.kind === 'reply' || parsed.kind === 'refusal')) {
@@ -1102,6 +1120,7 @@ async function launchAttempt(spec: LaunchSpec, ctx: HarnessContext, isolated: Is
     treeTerminated,
     ...(replyText !== undefined ? { replyText } : {}),
     ...(reportedModels !== undefined ? { reportedModels } : {}),
+    ...(reportedCalls !== undefined ? { reportedCalls } : {}),
     cwd,
     diagnostics,
   };

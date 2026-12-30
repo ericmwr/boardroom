@@ -60,11 +60,11 @@ first release (M5, post-MVP).
 | Current state | See [PROJECT_STATUS.md](PROJECT_STATUS.md), the authoritative status |
 | Master specification | [Boardroom-v0.4.md](Boardroom-v0.4.md), approved baseline; [0.3](Boardroom-v0.3.md) and [0.2](Boardroom-v0.2.md) kept as history |
 | Application | Local browser application; simulated providers by default, live ones only with `--work-root` and Eric's approval |
-| Projects | Local snapshots of a folder: built in 016C, check on Windows not complete, not yet for real projects. Investigation, GitHub and memory: specified only |
+| Projects | Local snapshots of a folder: built in 016C, accepted on Windows. Investigation by Claude: built in 016D-1, switched off. GitHub and memory: specified only |
 
 ## Architecture
 
-From the master specification. All of these exist. Of the project functions only local snapshots exist (016C, Windows check not complete).
+From the master specification. All of these exist. Of the project functions local snapshots exist (016C); investigation by Claude is built and switched off (016D-1).
 
 | Component | Responsibility |
 |---|---|

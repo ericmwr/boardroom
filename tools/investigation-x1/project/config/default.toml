@@ -1,0 +1,24 @@
+# Every setting with its normal value.
+
+[shop]
+name = "Crumbline"
+smallest_order_cents = 500
+
+[branches.market]
+time_zone = "Europe/Copenhagen"
+closed = ["sunday"]
+
+[branches.harbour]
+time_zone = "Europe/Copenhagen"
+closed = ["sunday", "monday"]
+
+[cancellation]
+single = "evening"
+standing = "evening"
+
+[mail]
+reminder_hour = 16
+sender = "orders@crumbline.example"
+
+[ovens]
+cleaning_minutes = 10

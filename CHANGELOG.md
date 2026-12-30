@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016D-1: Claude investigates a frozen project (from `142e221`, switched off)
+
+- Read-only Reader with five tools inside Boardroom, one secret for each attempt, ledger entry before each release, limits for uses, text, size and time.
+- Own command line and own answer rules for investigations; the program's report must match the ledger. Ordinary questions and Councils are unchanged.
+- Migration 9: permission to send, investigations with frozen approval facts, ledger. The first start updates the database after a checked copy.
+- Invented project "Crumbline" with a contradiction between decision and behaviour; `investigation:x1` prepared and refused without a reviewed value.
+- `native:investigation`: offline Windows check with a simulated program, prepared, not run. `test:investigation`: IN-01 to IN-93.
+- Research: Claude's approved model is still usable by name. Eric chose Sonnet 5.6 for X1; this needs a newer, separately approved Claude Code. No value was changed.
+- Recorded: XP-06 passed, X0 accepted, real upgrade, manual and automatic Council, launches left (Codex 8, Claude 7, Grok 5), Reviews 075 to 077, parallel processing deferred.
+
+### Assignment 016D-1: corrections after Review 078 (same pull request)
+
+- An investigation is answered only when every reported result is exactly the one Boardroom gave (A-078-01), and only when project text was given and confirmed (A-078-02). A shortened report is a named finding, never accepted.
+- X1: the marker search happens once; the permission is used up on disk before it begins, for the named investigation only (A-078-03). Migration 9, not yet released, has one table more.
+- X1 procedure: technical connection acceptance and qualitative investigation acceptance are separate. Research: minimum version and exact file of Claude Code for Sonnet 5.6, arguments, way back. IN-08, IN-47, IN-48, IN-61, IN-62, IN-76.
+
 ### Assignment 016C.2: corrections after Review 073 (from `c34fdef`)
 
 - A database that cannot be opened completely, for example because a newer Boardroom wrote it, is closed at once, and the original error is kept (A-073-01). Found by the first Windows run of X0.

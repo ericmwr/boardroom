@@ -8,6 +8,7 @@
  */
 import path from 'node:path';
 import { isDenylistedName, PROVIDER_FIXED_VARIABLES, PROVIDER_HOME_VARIABLES, PROVIDER_PARTS_VARIABLE } from './billing-guard.ts';
+import { READER_TICKET_VARIABLE } from './claude-investigation.ts';
 import type { ChildEnvPlan, ProviderId } from './types.ts';
 
 /** Names copied from the parent when present (compared case-insensitively). */
@@ -74,7 +75,7 @@ export function classifyChildEnvName(name: string, platform: NodeJS.Platform = p
 }
 
 /** Boardroom-owned names that may be added explicitly. */
-export const BOARDROOM_ADDABLE_NAMES: readonly string[] = ['BOARDROOM_CHANNEL_MARKER', 'BOARDROOM_ATTEMPT_ID'];
+export const BOARDROOM_ADDABLE_NAMES: readonly string[] = ['BOARDROOM_CHANNEL_MARKER', 'BOARDROOM_ATTEMPT_ID', READER_TICKET_VARIABLE];
 
 export interface ChildEnvOptions {
   /** Parent environment to copy allowlisted names from. Defaults to process.env. */
