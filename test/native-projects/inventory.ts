@@ -79,7 +79,9 @@ export const CASES: readonly CaseDef[] = [
     title: 'update of an invented conversation database',
     claims: [
       { id: 'update', area: 6, text: 'a database in the form of version 014C (6) is updated to form 8 after a checked copy, and every row stays' },
-      { id: 'way-back', area: 6, text: 'the older form refuses the updated file and works with the copy' },
+      { id: 'older-refuses', area: 6, text: 'the older form refuses the updated file, and for exactly this reason' },
+      { id: 'file-released', area: 6, text: 'the refusal leaves the file free: it gets another name at once, with one try' },
+      { id: 'way-back', area: 6, text: 'the older form works with the copy, and every row is there' },
     ],
   },
 ];

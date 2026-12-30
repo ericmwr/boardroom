@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-29. **Base:** `e477f3c` (no drift from the revision named in the assignment). **Source fingerprint:** `d243dd90c3a38fe1` (397 files; first delivery `9bea0f36c01c13c5`). **Specification:**
 [0.4](../../Boardroom-v0.4.md). **State:** built and tested in the cloud with invented files and simulated Windows parts. **Nothing was run on Windows, no real project was
-opened, and no provider was called.** Corrected after Review 071 ([016C.1](016C.1-review-071-corrections.md)); awaiting the re-check.
+opened, and no provider was called.** Corrected after Review 071 ([016C.1](016C.1-review-071-corrections.md)); approved in Review 072 and merged as `c34fdef`. X0 ran
+once on 2026-12-30: XP-01 to XP-05 passed, XP-06 failed on an unclosed database, corrected in [016C.2](016C.2-review-073-corrections.md). The text below describes the state at delivery.
 
 ## 1. Summary
 

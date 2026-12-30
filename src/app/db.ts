@@ -12,15 +12,25 @@ export type Db = DatabaseSync;
 
 export class SchemaTooNewError extends Error {}
 
+/** Returns a ready connection or none: when anything fails after the opening, the file is released before the original error is passed on (A-073-01). */
 export function openDatabase(location: string, migrations: readonly Migration[] = MIGRATIONS): Db {
   const db = new DatabaseSync(location);
-  db.exec('PRAGMA foreign_keys = ON');
-  // DELETE journal mode keeps the database a single file between runs.
-  db.exec('PRAGMA journal_mode = DELETE');
-  db.exec('PRAGMA synchronous = FULL');
-  db.exec('PRAGMA busy_timeout = 2000');
-  migrate(db, migrations);
-  return db;
+  try {
+    db.exec('PRAGMA foreign_keys = ON');
+    // DELETE journal mode keeps the database a single file between runs.
+    db.exec('PRAGMA journal_mode = DELETE');
+    db.exec('PRAGMA synchronous = FULL');
+    db.exec('PRAGMA busy_timeout = 2000');
+    migrate(db, migrations);
+    return db;
+  } catch (e) {
+    try {
+      db.close();
+    } catch {
+      // The first problem is the one that counts.
+    }
+    throw e;
+  }
 }
 
 export function migrate(db: Db, migrations: readonly Migration[]): void {
@@ -52,7 +62,12 @@ export function transaction<T>(db: Db, fn: () => T): T {
     db.exec('COMMIT');
     return r;
   } catch (e) {
-    db.exec('ROLLBACK');
+    try {
+      // SQLite ends the transaction itself after some errors; a second ROLLBACK would then hide the cause (A-073-01).
+      if (db.isTransaction) db.exec('ROLLBACK');
+    } catch {
+      // The first problem is the one that counts.
+    }
     throw e;
   }
 }

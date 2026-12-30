@@ -88,10 +88,8 @@ async function main(): Promise<number> {
   try {
     lease = acquireInstanceLease(db, { label: instanceLabel(port, process.pid) });
   } catch (e) {
-    if (occupied(e)) {
-      db.close();
-      return 2;
-    }
+    db.close();
+    if (occupied(e)) return 2;
     throw e;
   }
 

@@ -1,6 +1,7 @@
 # 016C: Offline Windows check of project snapshots (X0)
 
-**Status: prepared, not authorized, never run on Windows.** Rehearsed in the cloud with simulated Windows parts (PJ-45 to PJ-49). A rehearsal is never Windows evidence.
+**Status: run once on 2026-12-30** for `d243dd90c3a38fe1`: XP-01 to XP-05 passed, XP-06 failed ([evidence](../reviews/016C-X0-native-run-evidence-record.md), [correction](016C.2-review-073-corrections.md)). That
+authorization is used. **Next, not authorized:** XP-06 alone (section 6). Rehearsed in the cloud with simulated Windows parts (PJ-45 to PJ-49, PJ-54, PJ-55). A rehearsal is never Windows evidence.
 
 X0 answers one question: do the read-only capture and the private storage of [016C](016C-local-snapshots-record.md) behave on Eric's PC as the simulated tests assume? It uses
 invented files only. It needs no provider, sign-in, network, installation or `npm ci`, and it uses no launch.
@@ -28,7 +29,7 @@ This avoids the two causes of the historical S3 cleanup problem: no folder is ma
 | XP-03 | A file that changes or disappears, a folder exchanged for a junction, a change between preview and creation, a file or folder that becomes special after the listing | 6 |
 | XP-04 | Private storage and its permissions, snapshot, restart, refresh, two projects, a foreign entry, deletion | 8 |
 | XP-05 | **1,000 and 20,000 files**: complete, searchable, deleted; one file above the limit is refused; times for each step | 3 |
-| XP-06 | An invented database in the form of version 014C (6): checked copy, update to form 8, way back | 2 |
+| XP-06 | An invented database in the form of version 014C (6): checked copy, update to form 8, exact refusal by the older form, file free at once, way back | 4 |
 
 `npm.cmd run --silent native:projects -- --list` prints every claim. Three claims are optional: Windows usually allows symbolic links only with a special setting, and the online-only
 mark (two claims) may be refused. They then say "not observed", never "passed".
@@ -86,3 +87,27 @@ The two invented database files of XP-06 (`invented.sqlite` and `invented.sqlite
 
 After review and merge, one sentence for one run, with the values from the merged revision, for example: "I authorize one run of X0 for fingerprint `<16 characters>` and helper
 `<prefix>`, on invented files only." A merge confirmation is not this authorization. Any code change makes the values invalid.
+
+## 6. Rerun of XP-06 alone
+
+After run 1 only XP-06 is open. It works on two invented database files in the output folder and never touches the real database. The rules of section 1 and the exit codes of section 3 apply unchanged.
+
+**Authorization**, one sentence by Eric after the merge, with the values of the merged revision: "I authorize one run of XP-06 of X0 for fingerprint `<16 characters>` and helper `<prefix>`, on invented files only."
+
+1. Close Boardroom. Download the ZIP of the merged revision and extract it to a **new** folder. Leave the folder of run 1 as it is.
+2. In a normal PowerShell window (not as administrator), in the folder that contains `package.json`:
+
+   ```
+   npm.cmd run --silent native:projects -- --preview --case=XP-06
+   ```
+
+   Expected: the fingerprint and helper of the authorization, `Earlier fixtures: 0 blocking`, `Ready.` and the command of step 3. **STOP** if anything differs, and send these lines.
+3. Run the printed command once:
+
+   ```
+   npm.cmd run native:projects -- --run --case=XP-06 --confirm=<fingerprint>:<helper>:XP-06
+   ```
+
+4. Send only `report.md`. Its title must say `ONLY XP-06`. **STOP in every case**: no second run, nothing removed or renamed.
+
+Passed means: exit 0 and the claims `update`, `older-refuses`, `file-released` and `way-back` observed. The confirmation does not open the whole check, and the confirmation for the whole check does not open this one.

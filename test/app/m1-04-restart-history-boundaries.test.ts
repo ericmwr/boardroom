@@ -5,11 +5,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Coordinator } from '../../src/app/coordinator.ts';
 import { openDatabase, SchemaTooNewError } from '../../src/app/db.ts';
-import { MIGRATIONS } from '../../src/app/schema.ts';
+import { type Migration, MIGRATIONS } from '../../src/app/schema.ts';
 import type { ProviderAdapter } from '../../src/app/providers/contract.ts';
 import { newSimulationControl, simulatedAdapters } from '../../src/app/providers/simulated.ts';
 import { store } from '../../src/app/store.ts';
@@ -111,6 +112,69 @@ test('M1-43 migrations are recorded once and a database from a newer version is 
     db.close();
     assert.throws(() => openDatabase(t.file), SchemaTooNewError);
   } finally {
+    t.cleanup();
+  }
+});
+
+/** Connections of this process to one file (Linux); null where the system cannot say it this way. */
+function connections(file: string): number | null {
+  if (process.platform !== 'linux') return null;
+  return fs.readdirSync('/proc/self/fd').filter((n) => {
+    try {
+      return fs.readlinkSync(`/proc/self/fd/${n}`) === file;
+    } catch {
+      return false;
+    }
+  }).length;
+}
+
+test('M1-48 a database that cannot be made ready is released at once, and the original error stays (A-073-01)', () => {
+  const t = tempDb();
+  const close = DatabaseSync.prototype.close;
+  const extra: string[] = [];
+  try {
+    const file = fs.realpathSync(path.dirname(t.file)) + path.sep + path.basename(t.file);
+    openDatabase(file).close();
+    const bad = `${file}.bad`;
+    fs.writeFileSync(bad, 'this is no database, only a text that is long enough to be read as one\n'.repeat(20));
+    extra.push(bad);
+    const next = (sql: string): readonly Migration[] => [...MIGRATIONS, { version: MIGRATIONS.length + 1, name: 'invented', sql }];
+    const other = MIGRATIONS.map((m) => (m.version === 2 ? { ...m, name: 'another-name' } : m));
+    const cases: [string, string, () => unknown, (e: Error) => boolean][] = [
+      ['newer form', file, () => openDatabase(file, MIGRATIONS.slice(0, 6)), (e) => e instanceof SchemaTooNewError],
+      ['another history', file, () => openDatabase(file, other), (e) => /expected "another-name"/.test(e.message)],
+      ['failing migration', file, () => openDatabase(file, next('SELECT no_such_function()')), (e) => /no_such_function/.test(e.message)],
+      // SQLite itself ends the transaction here: the cause must not become "no transaction is active".
+      ['transaction ended by SQLite', file, () => openDatabase(file, next('CREATE TABLE z (a UNIQUE); INSERT INTO z VALUES (1); INSERT OR ROLLBACK INTO z VALUES (1)')), (e) => /UNIQUE constraint failed: z\.a/.test(e.message)],
+      ['no database (first settings)', bad, () => openDatabase(bad), (e) => /not a database/.test(e.message)],
+    ];
+    for (const closeFails of [false, true]) {
+      for (const [what, name, open, expected] of cases) {
+        let closed = 0;
+        DatabaseSync.prototype.close = function (this: DatabaseSync): void {
+          closed++;
+          close.call(this);
+          if (closeFails) throw new Error('invented: closing failed');
+        };
+        try {
+          assert.throws(open, expected, what);
+        } finally {
+          DatabaseSync.prototype.close = close;
+        }
+        assert.equal(closed, 1, what);
+        assert.ok([0, null].includes(connections(name)), what);
+        // One try, no waiting: on Windows this fails while a connection is open.
+        fs.renameSync(name, `${name}.moved`);
+        fs.renameSync(`${name}.moved`, name);
+      }
+    }
+    const db = openDatabase(file);
+    assert.equal(connections(file) ?? 1, 1, 'the count does see an open connection');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()!.n, MIGRATIONS.length);
+    db.close();
+  } finally {
+    DatabaseSync.prototype.close = close;
+    for (const f of extra) fs.unlinkSync(f);
     t.cleanup();
   }
 });

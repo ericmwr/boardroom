@@ -69,9 +69,9 @@ async function main(): Promise<void> {
   try {
     lease = acquireInstanceLease(db, { label: 'terminal demo' });
   } catch (e) {
+    db.close();
     if (e instanceof InstanceActiveError) {
       process.stdout.write('Another Boardroom instance owns this database. Close it first, or use --db with another file. Nothing was changed.\n');
-      db.close();
       process.exitCode = 2;
       return;
     }
