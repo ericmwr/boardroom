@@ -6,7 +6,8 @@
  * approved. A value changes only in an assignment in which Eric authorizes
  * exactly that. Approvals of single questions or of a Council never count here.
  *
- * All three are off. X1, the first real experiment, needs the value for Claude.
+ * Codex and Grok are off. The value for Claude (Eric's decision, 016D-1C) permits only X1, on the invented project: one launch and one marker
+ * search over all time. It starts nothing: running X1 and searching each need Eric's own go-ahead for the exact version.
  */
 import type { LiveProvider } from './home-config.ts';
 
@@ -28,7 +29,11 @@ export interface InvestigationAuthorization {
 
 export type InvestigationAuthorizations = Readonly<Record<LiveProvider, Readonly<InvestigationAuthorization> | null>>;
 
-export const INVESTIGATION_AUTHORIZATION: InvestigationAuthorizations = Object.freeze({ claude: null, codex: null, grok: null });
+export const INVESTIGATION_AUTHORIZATION: InvestigationAuthorizations = Object.freeze({
+  claude: Object.freeze({ decidedOn: '2026-12-30', model: 'claude-sonnet-5-6', experiment: 'X1', launches: 1, markerSearches: 1 }),
+  codex: null,
+  grok: null,
+});
 
 /** Why this provider may not investigate, as a fixed code, or null. Only Claude has a connection in this version. */
 export function investigationProblem(provider: LiveProvider, a: InvestigationAuthorizations = INVESTIGATION_AUTHORIZATION): string | null {

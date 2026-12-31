@@ -34,7 +34,9 @@ test('IN-81 the application cannot start an investigation: only the prepared exp
   assert.ok(files('src/server').every((f) => !imports(f).some((i) => i.startsWith('src/investigation/'))));
   // No option, variable or button can switch it on.
   for (const f of ['src/live/investigation-policy.ts', 'src/live/investigation-adapter.ts', 'tools/investigation-x1/run.ts']) assert.doesNotMatch(source(f), /process\.env/, f);
-  assert.match(source('src/live/investigation-policy.ts'), /Object\.freeze\(\{ claude: null, codex: null, grok: null \}\)/);
+  // One value, for X1 with Claude; nothing else in the product or the tools supplies one.
+  assert.equal(source('src/live/investigation-policy.ts').match(/decidedOn: '/g)?.length, 1);
+  assert.deepEqual([...files('src'), ...files('tools')].filter((f) => /markerSearches: 1|experiment: 'X1',/.test(source(f))), ['src/live/investigation-policy.ts']);
 });
 
 test('IN-82 the secret is never on a command line, in a log, a row or a message', () => {
