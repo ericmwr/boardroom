@@ -11,6 +11,8 @@
  */
 import { createHash } from 'node:crypto';
 import { claudeErrorResult, claudeModelEvidence, claudeStopProblem, hasDuplicateKey, isCount, isRecord, undated } from './output-parse.ts';
+import { startReportFacts, unknownEventName } from './claude-start-report.ts';
+import type { StartReportFacts } from './claude-start-report.ts';
 import type { ParseResult } from './output-parse.ts';
 import type { ReportedCall } from './types.ts';
 
@@ -66,6 +68,10 @@ export class InvestigationReport {
   /** The provider's own error result, classified as for ordinary questions. */
   error: ParseResult | null = null;
   initSeen = false;
+  /** Fixed words and counts about extensions, kept whatever the check decides (016D-1D). */
+  start: StartReportFacts | null = null;
+  /** The public name of the first event that is not known here, or 'undocumented'. */
+  unknownEvent: string | null = null;
   model: string | null = null;
   readonly calls: ReportedCall[] = [];
   result: Obj | null = null;
@@ -74,6 +80,11 @@ export class InvestigationReport {
 
   #bad(code: string): void {
     this.problem ??= code;
+  }
+
+  #unknown(e: Obj): void {
+    this.unknownEvent ??= unknownEventName(e);
+    this.#bad('event-unknown');
   }
 
   line(text: string): void {
@@ -106,13 +117,14 @@ export class InvestigationReport {
     if (!this.initSeen) return this.#bad('start-report-missing');
     if (e.type === 'assistant') return this.#assistant(e);
     if (e.type === 'user') return this.#user(e);
-    this.#bad('event-unknown');
+    this.#unknown(e);
   }
 
   #system(e: Obj): void {
     if (e.subtype === 'init') {
       if (this.initSeen) return this.#bad('start-report-repeated');
       this.initSeen = true;
+      this.start = startReportFacts(e);
       this.model = typeof e.model === 'string' ? e.model : null;
       const p = initProblem(e);
       if (p !== null) this.#bad(p);
@@ -124,7 +136,7 @@ export class InvestigationReport {
     if (s === 'api_retry') return this.#bad('retry-reported');
     if (s === 'permission_denied') return this.#bad('tool-requested');
     if (s === 'model_refusal_fallback') return this.#bad('model-rerouted');
-    this.#bad('event-unknown');
+    this.#unknown(e);
   }
 
   #assistant(e: Obj): void {

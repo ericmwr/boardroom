@@ -70,8 +70,11 @@ await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
 const tools = (await rpc('tools/list', {})).json?.result?.tools?.map((t) => `mcp__boardroom__${t.name}`) ?? [];
 if (plan.before !== undefined) step(plan.before, 900); // used before the list of tools was reported
 if (plan.beforeMs !== undefined) await wait(plan.beforeMs);
+// Extensions that belong to the program itself, unless the given settings switch them off by name (as read in the public package of an earlier release).
+const off = JSON.parse(args[args.indexOf('--settings') + 1]).enabledPlugins ?? {};
+const own = (plan.builtIn ?? []).filter((n) => off[`${n}@builtin`] !== false || (plan.cannotSwitchOff ?? []).includes(n)).map((name) => ({ name, path: 'builtin', source: `${name}@builtin` }));
 if (plan.noStart !== true)
-  say({ type: 'system', subtype: 'init', session_id: session, tools: [...tools, ...(plan.extraTools ?? [])], mcp_servers: [{ name: 'boardroom', status: 'connected' }, ...(plan.extraServers ?? [])], model, permissionMode: 'dontAsk', apiKeySource: 'none', slash_commands: [], plugins: [], ...plan.init });
+  say({ type: 'system', subtype: 'init', session_id: session, tools: [...tools, ...(plan.extraTools ?? [])], mcp_servers: [{ name: 'boardroom', status: 'connected' }, ...(plan.extraServers ?? [])], model, permissionMode: 'dontAsk', apiKeySource: 'none', slash_commands: [], plugins: own, ...plan.init });
 
 const texts = plan.together ? await Promise.all((plan.steps ?? []).map(step)) : [];
 if (!plan.together) for (const [n, s] of (plan.steps ?? []).entries()) texts.push(await step(s, n));

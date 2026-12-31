@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareCalls, contentDeliveries } from '../../src/investigation/reconcile.ts';
 import type { LedgerCall } from '../../src/investigation/records.ts';
-import { claudeArguments } from '../../src/live/arguments.ts';
-import { claudeInvestigationArguments, readerConnection } from '../../src/live/investigation-arguments.ts';
+import { claudeArguments, LIVE_SETTINGS } from '../../src/live/arguments.ts';
+import { claudeInvestigationArguments, INVESTIGATION_SETTINGS, readerConnection } from '../../src/live/investigation-arguments.ts';
 import { INVESTIGATION_AUTHORIZATION, investigationProblem } from '../../src/live/investigation-policy.ts';
 import { OutputWatch } from '../../src/live/output-watch.ts';
 import { LIVE_AUTHORIZATION } from '../../src/live/policy.ts';
+import { BUILT_IN_EXTENSIONS, POLICY_EXTENSIONS, startReportFacts } from '../../src/m0/claude-start-report.ts';
 import { canonicalJson, parseClaudeInvestigation, READER_TICKET_VARIABLE, READER_TOOLS, reportedToolName } from '../../src/m0/claude-investigation.ts';
 import { parseClaudeLive } from '../../src/m0/output-parse.ts';
 import { sha, storeOf } from './support.ts';
@@ -40,6 +41,54 @@ test('IN-41 anything else in the first report makes the answer unusable (RDR-7)'
     [{ mcp_servers: [{ name: 'boardroom', status: 'connected' }, { name: 'mail', status: 'connected' }] }, 'connector-offered'], [{ mcp_servers: [{ name: 'mail', status: 'connected' }] }, 'connector-offered'],
     [{ plugins: [{ name: 'x' }] }, 'extension-loaded'], [{ apiKeySource: 'ANTHROPIC_API_KEY' }, 'sign-in-not-subscription'], [{ apiKeySource: undefined }, 'sign-in-not-subscription'], [{ model: undefined }, 'model-not-reported'],
   ] as const) assert.equal(code(init(over), result()), want, JSON.stringify(over));
+});
+
+test('IN-49 every extension is refused, whatever it calls itself; what is kept are fixed words and counts (016D-1D)', () => {
+  const own = (name: string): O => ({ name, path: 'builtin', source: `${name}@builtin` });
+  const none = { entries: 0, builtIn: [], knownNameElsewhere: [], builtInUnknown: 0, elsewhere: 0, errors: 0 };
+  const PRIVATE = 'C:\\Users\\Somebody\\secret-extension';
+  for (const [plugins, want] of [
+    [null, { ...none, field: 'null' }], [{}, { ...none, field: 'object' }], ['none', { ...none, field: 'other' }], [false, { ...none, field: 'other' }],
+    [[own('cc-plugin-verbs'), own('cc-plugin-agents-md')], { ...none, field: 'list', entries: 2, builtIn: ['cc-plugin-agents-md', 'cc-plugin-verbs'] }],
+    [[own('cc-plugin-sec-default')], { ...none, field: 'list', entries: 1, builtIn: ['cc-plugin-sec-default'] }],
+    [[own('cc-plugin-somebody')], { ...none, field: 'list', entries: 1, builtInUnknown: 1 }],
+    [[{ name: 'cc-plugin-verbs', path: PRIVATE }], { ...none, field: 'list', entries: 1, knownNameElsewhere: ['cc-plugin-verbs'] }],
+    [[{ name: 'cc-plugin-verbs', path: 'builtin', source: `verbs@${PRIVATE}` }], { ...none, field: 'list', entries: 1, knownNameElsewhere: ['cc-plugin-verbs'] }],
+    [[{ name: PRIVATE, path: PRIVATE, version: PRIVATE }, null, 'x', [own('cc-plugin-verbs')]], { ...none, field: 'list', entries: 4, elsewhere: 4 }],
+    [Array.from({ length: 500 }, () => ({ name: PRIVATE })), { ...none, field: 'list', entries: 99, elsewhere: 99 }],
+  ] as const) {
+    const e = init({ plugins, session_id: PRIVATE, cwd: PRIVATE });
+    assert.equal(code(e, result()), 'extension-loaded', JSON.stringify(want));
+    const facts = startReportFacts(e);
+    assert.deepEqual(facts, want);
+    assert.ok(!/Users|secret|Somebody|somebody/.test(JSON.stringify(facts)));
+    // The watch keeps the same facts although it stops at this line.
+    const seen: string[] = [];
+    const w = new OutputWatch(M, { checked: () => seen.push('checked'), foreign: (c) => seen.push(c), finished: () => seen.push('finished') });
+    assert.equal(w.start, null);
+    w.push(Buffer.from(`${JSON.stringify(e)}\n`));
+    assert.deepEqual([seen, w.start], [['extension-loaded'], want]);
+  }
+  // As before 016D-1D: a missing field and an empty list pass this one check.
+  for (const [plugins, field] of [[undefined, 'absent'], [[], 'list']] as const) {
+    assert.deepEqual(startReportFacts(init({ plugins })), { ...none, field });
+    assert.notEqual(code(init({ plugins }), use('1'), got('1'), result()), 'extension-loaded');
+  }
+  assert.equal(startReportFacts(init({ plugin_errors: [{ message: PRIVATE }] })).errors, 1);
+  assert.equal(startReportFacts(init({ plugin_errors: PRIVATE })).errors, null);
+});
+
+test('IN-65 an unknown event still ends the run; only its public name is kept (016D-1D)', () => {
+  for (const [event, want] of [
+    [{ type: 'system', subtype: 'commands_changed', commands: ['PRIVATE'] }, 'system/commands_changed'], [{ type: 'tool_progress', tool_name: 'PRIVATE' }, 'tool_progress'],
+    [{ type: 'system', subtype: 'PRIVATE' }, 'undocumented'], [{ type: 'PRIVATE' }, 'undocumented'], [{ type: 'commands_changed' }, 'undocumented'],
+  ] as const) {
+    assert.equal(code(init(), event, result()), 'event-unknown');
+    const seen: string[] = [];
+    const w = new OutputWatch(M, { checked: () => seen.push('checked'), foreign: (c) => seen.push(c), finished: () => seen.push('finished') });
+    w.push(Buffer.from(`${text(init(), event)}\n`));
+    assert.deepEqual([seen, w.unknownEvent], [['checked', 'event-unknown'], want]);
+  }
 });
 
 test('IN-42 a foreign tool, model, notice or a second answer during the run makes it unusable (RDR-8)', () => {
@@ -165,6 +214,14 @@ test('IN-46 the command line is fixed: no secret, no question, only the Reader; 
   assert.deepEqual(claudeInvestigationArguments(M, 'http://127.0.0.1:50124/reader').filter((x, i) => x !== a[i]).length, 1, 'only the port differs');
   for (const bad of ['http://localhost:1/reader', 'http://127.0.0.1:0/reader', 'http://127.0.0.1:70000/reader', 'https://127.0.0.1:1/reader', 'http://127.0.0.1:1/reader?x', 'http://example.com/reader', 'http://127.0.0.1:1/reader"']) assert.throws(() => readerConnection(bad), bad);
   assert.ok(claudeArguments(M).includes('--safe-mode') && !claudeArguments(M).includes('--mcp-config'));
+
+  // Extensions of the program are switched off by name, for investigations only; everything else is as for ordinary questions (016D-1D).
+  const { enabledPlugins, ...rest } = JSON.parse(at('--settings')) as O;
+  assert.deepEqual(rest, LIVE_SETTINGS);
+  assert.deepEqual(enabledPlugins, INVESTIGATION_SETTINGS.enabledPlugins);
+  assert.deepEqual(Object.entries(enabledPlugins as O), BUILT_IN_EXTENSIONS.map((n) => [`${n}@builtin`, false]), 'only false, never true');
+  assert.equal(new Set([...BUILT_IN_EXTENSIONS, ...POLICY_EXTENSIONS]).size, 25);
+  assert.ok(!claudeArguments(M).join().includes('enabledPlugins'));
 
   assert.deepEqual(INVESTIGATION_AUTHORIZATION, { claude: { decidedOn: '2026-12-30', model: 'claude-sonnet-5-6', experiment: 'X1', launches: 1, markerSearches: 1 }, codex: null, grok: null }, 'exactly what Eric decided');
   assert.ok(Object.isFrozen(INVESTIGATION_AUTHORIZATION) && Object.isFrozen(INVESTIGATION_AUTHORIZATION.claude));

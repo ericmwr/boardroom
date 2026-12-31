@@ -1,5 +1,7 @@
 # X1: recovery after the refused start of 2026-12-31
 
+**Used on 2026-12-31 (UTC); not to be run again.** Outcome: [evidence record](../reviews/016D-1C-X1-run-evidence-record.md). The text below is unchanged.
+
 **Status: proposed for Architect review. Neither part is authorized.** It replaces steps 2 and 3 of the [X1 procedure](016D-1C-X1-windows-procedure.md) for this one case. Evidence and reasons: [record of the refused start](../reviews/016D-1C-X1-refused-start-record.md).
 
 | Fact | Value |

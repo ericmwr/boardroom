@@ -95,6 +95,34 @@ for (const [name, plan, outcome, reason] of [
   });
 }
 
+for (const [name, plan, startReport] of [
+  // What X1 met, as far as it is known: the program's own extensions.
+  ['one-new-extension-of-the-program', { builtIn: ['cc-plugin-verbs', 'cc-plugin-invented-later'] }, { builtInUnknown: 1 }],
+  ['one-that-cannot-be-switched-off', { builtIn: ['cc-plugin-verbs', 'cc-plugin-sec-default'] }, { builtIn: ['cc-plugin-sec-default'] }],
+  ['the-switch-has-no-effect', { builtIn: ['cc-plugin-verbs'], cannotSwitchOff: ['cc-plugin-verbs'] }, { builtIn: ['cc-plugin-verbs'] }],
+  ['an-installed-extension', { init: { plugins: [{ name: 'OWN-NAME', path: 'C:\\\\OWN-PATH' }] } }, { elsewhere: 1 }],
+] as const) {
+  test(`IN-63 ${name}: withheld, nothing given, and the evidence says it in fixed words (016D-1D)`, { skip: SKIP }, async () => {
+    const x = await world(name, { ...plan, steps: [READ] });
+    const r = await (await x.start()).done;
+    assert.deepEqual([r.outcome, r.reason, r.answer], ['withheld', 'extension-loaded', null], r.evidence!);
+    assert.deepEqual(JSON.parse(r.evidence!).program.startReport, { field: 'list', entries: 1, builtIn: [], knownNameElsewhere: [], builtInUnknown: 0, elsewhere: 0, errors: 0, ...startReport });
+    assert.ok(!/OWN-|invented-later/.test(r.evidence!));
+    assert.ok(x.notes().every((n) => !(n.text ?? '').includes('OVEN')), 'nothing of the project was given');
+    assert.equal(x.calls(r.id).length, 0);
+    await x.close();
+  });
+}
+
+test('IN-64 with the known extensions of the program switched off by name the Reader still works (016D-1D)', { skip: SKIP }, async () => {
+  const x = await world('switched-off', { builtIn: ['cc-plugin-agents-md', 'cc-plugin-plugin-authoring', 'cc-plugin-privacy', 'cc-plugin-verbs'], steps: [READ] });
+  const r = await (await x.start()).done;
+  assert.equal(r.outcome, 'answered', r.evidence!);
+  assert.deepEqual(JSON.parse(r.evidence!).program.startReport, { field: 'list', entries: 0, builtIn: [], knownNameElsewhere: [], builtInUnknown: 0, elsewhere: 0, errors: 0 });
+  assert.equal(x.calls(r.id).length, 1);
+  await x.close();
+});
+
 test('IN-53 a use before the list of tools was reported waits, and gets nothing when that list is wrong', { skip: SKIP }, async () => {
   const x = await world('before', { before: { ...READ, hide: true }, beforeMs: 300, extraTools: ['Bash'] });
   const r = await (await x.start()).done;
@@ -111,6 +139,7 @@ test('IN-60 after its final result the program gets nothing more, although it st
   assert.equal(x.calls(r.id).length, 1);
   assert.equal(x.notes().find((n) => n.step === 901)!.status, 403);
   assert.equal(evidence(r).reader.late, 1);
+  assert.equal(evidence(r).refusals['after-end'], 1, 'the reasons are stored with the counts');
   await x.close();
 });
 

@@ -4,7 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import test from 'node:test';
 import { finish, ledger } from '../../src/investigation/records.ts';
-import { LIMIT_TEXT, READER_PATH } from '../../src/investigation/reader.ts';
+import { brokenConnection, LIMIT_TEXT, READER_PATH, REFUSAL_REASONS } from '../../src/investigation/reader.ts';
 import { openDatabase } from '../../src/app/db.ts';
 import { raw, startApp } from '../web/helpers.ts';
 import { bench, FILES, given, request, sha, storeOf } from './support.ts';
@@ -33,6 +33,95 @@ test('IN-20 the handshake offers tools only; every use is recorded with what was
   await b.close();
 });
 
+/** A connection of its own that stays open. */
+async function line(b: Awaited<ReturnType<typeof bench>>, text: string): Promise<net.Socket> {
+  const s = net.connect(Number(new URL(b.reader.url).port), '127.0.0.1').on('error', () => undefined);
+  await new Promise<void>((r) => s.once('connect', () => r()));
+  s.write(text);
+  await settled();
+  return s;
+}
+const post = (b: Awaited<ReturnType<typeof bench>>, body: string, length = Buffer.byteLength(body)): string =>
+  `POST ${READER_PATH} HTTP/1.1\r\nhost: ${new URL(b.reader.url).host}\r\nauthorization: Bearer ${b.secret}\r\ncontent-type: application/json\r\ncontent-length: ${length}\r\n\r\n${body}`;
+const PING = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
+const sum = (b: Awaited<ReturnType<typeof bench>>): number => Object.values(b.reader.refusals).reduce((x, y) => x + y, 0);
+/** As both official client libraries did against this Reader on 2026-12-31; `discover` as the newer one with automatic choice of the version. */
+async function start(b: Awaited<ReturnType<typeof bench>>, discover = false): Promise<void> {
+  const good = { authorization: `Bearer ${b.secret}` };
+  if (discover) await b.rpc('server/discover');
+  await b.rpc('initialize', { protocolVersion: '2025-11-25' });
+  assert.equal((await request(b.reader.url, { body: '{"jsonrpc":"2.0","method":"notifications/initialized"}', headers: good })).status, 202);
+  assert.equal((await request(b.reader.url, { method: 'GET', headers: good })).status, 405, 'the optional event stream is not offered');
+  await b.rpc('tools/list');
+}
+const counted = (requests: number, refusedRequests: number, late = 0): object => ({ requests, refusedRequests, wrongSecrets: 0, late, answered: 0, refusedCalls: 0 });
+
+test('IN-33 an ordinary start of the connection leaves one refused request; a request after the end is `late` and so was not the second one of X1 (A-100-01)', async () => {
+  for (const discover of [false, true]) {
+    const b = await bench();
+    await start(b, discover);
+    assert.deepEqual(b.reader.counts, counted(discover ? 5 : 4, 1));
+    assert.deepEqual(b.reader.refusals, { 'event-stream': 1 });
+    assert.equal((await b.call('read_lines', { path: 'README.md' })).isError, false, 'the refused stream prevents no use of a tool');
+    b.reader.end();
+    assert.equal((await b.rpc('tools/list')).status, 403);
+    assert.equal(b.reader.counts.late, 1);
+    assert.deepEqual(b.reader.refusals, { 'event-stream': 1, 'after-end': 1 });
+    await b.close();
+  }
+});
+
+test('IN-66 five requests, two refused, none late, no wrong secret (X1): several different orders give it, and only the reasons tell them apart (A-100-01)', async () => {
+  const seen = new Set<string>();
+  const good = (b: Awaited<ReturnType<typeof bench>>): Record<string, string> => ({ authorization: `Bearer ${b.secret}` });
+  const orders: Record<string, (b: Awaited<ReturnType<typeof bench>>) => Promise<unknown>> = {
+    'one more question about versions, and a connection cut when the program was ended': async (b) => {
+      await start(b, true);
+      const s = await line(b, ''); // open and idle, as a client keeps it
+      b.reader.end();
+      s.resetAndDestroy();
+    },
+    'the event stream asked for twice': async (b) => { await start(b); await request(b.reader.url, { method: 'GET', headers: good(b) }); },
+    'the session given back': async (b) => { await start(b); await request(b.reader.url, { method: 'DELETE', headers: good(b) }); },
+    'another address looked for': async (b) => { await start(b); await request(b.reader.url, { method: 'GET', path: '/.well-known/oauth-protected-resource', headers: good(b) }); },
+    'an answer instead of a request': async (b) => { await start(b); await request(b.reader.url, { body: '{"jsonrpc":"2.0","id":1,"result":{}}', headers: good(b) }); },
+  };
+  for (const [name, f] of Object.entries(orders)) {
+    const b = await bench();
+    await f(b);
+    await settled();
+    assert.deepEqual(b.reader.counts, counted(5, 2), name);
+    assert.equal(sum(b), 2, name);
+    seen.add(JSON.stringify(b.reader.refusals));
+    await b.close();
+  }
+  assert.equal(seen.size, Object.keys(orders).length, 'each order has its own reasons');
+});
+
+test('IN-67 a broken connection is counted under a fixed word, before and after the end, and nothing of it is kept (A-100-01)', async () => {
+  const b = await bench();
+  (await line(b, '')).resetAndDestroy();
+  await settled();
+  assert.deepEqual([b.reader.counts, b.reader.refusals], [counted(0, 1), { 'connection-reset': 1 }]);
+  await line(b, 'private-words not http\r\n\r\n');
+  assert.equal(b.reader.refusals['connection-malformed'], 1);
+  // Cut in the middle of a request: that request and its connection both count, so it can not be the one unexplained refusal of X1.
+  (await line(b, post(b, '{"private-words', 500))).resetAndDestroy();
+  await settled();
+  assert.deepEqual([b.reader.counts, b.reader.refusals], [counted(1, 4), { 'connection-reset': 2, 'connection-malformed': 1, 'broken-off': 1 }]);
+  const s = await line(b, post(b, PING));
+  b.reader.end();
+  s.resetAndDestroy();
+  await settled();
+  assert.equal(b.reader.refusals['connection-reset-after-end'], 1);
+  assert.equal(b.reader.counts.late, 0);
+  assert.equal(sum(b), b.reader.counts.refusedRequests);
+  assert.deepEqual(b.fatal, []);
+  await b.close();
+  for (const [code, word] of [['ECONNABORTED', 'connection-reset'], ['EPIPE', 'connection-reset'], ['ERR_HTTP_REQUEST_TIMEOUT', 'connection-timeout'], ['HPE_HEADER_OVERFLOW', 'connection-malformed'], ['EWHAT /private', 'connection-other'], [undefined, 'connection-other'], [7, 'connection-other']]) assert.equal(brokenConnection(code, false), word);
+  assert.ok(REFUSAL_REASONS.every((r) => /^[a-z]+(?:-[a-z]+)*$/.test(r)));
+});
+
 test('IN-21 without the exact secret nothing is answered; the fifth wrong one ends the investigation', async () => {
   const b = await bench();
   const good = `Bearer ${b.secret}`;
@@ -48,6 +137,7 @@ test('IN-21 without the exact secret nothing is answered; the fifth wrong one en
   assert.deepEqual(b.fatal, ['wrong-secret']);
   assert.equal((await request(b.reader.url, { body: CALL, headers: { authorization: good } })).status, 403, 'now the right one is useless too');
   assert.equal(b.reader.counts.wrongSecrets, 5);
+  assert.deepEqual(b.reader.refusals, { 'wrong-secret': 5, 'after-end': 1 });
   assert.equal(ledger(b.db, b.id).length, 1);
   await b.close();
 });
@@ -73,8 +163,9 @@ test('IN-23 foreign host, origin, path, method, kind and form are refused; the l
   assert.equal(await status({ headers: { origin: new URL(b.reader.url).origin } }), 403, 'no browser page, not even one from this address');
   assert.equal(await status({ path: '/' }), 404);
   assert.equal(await status({ path: `${READER_PATH}?x=1` }), 404);
-  assert.equal(await status({ method: 'GET' }), 405);
-  assert.equal(await status({ method: 'DELETE' }), 405);
+  assert.equal(await status({ method: 'GET', body: undefined }), 405);
+  assert.equal(await status({ method: 'DELETE', body: undefined }), 405);
+  assert.equal(await status({ method: 'PUT' }), 405);
   assert.equal(await status({ headers: { 'content-type': 'text/plain' } }), 415);
   assert.equal(await status({ body: '{' }), 400);
   assert.equal(await status({ body: `[${CALL}]` }), 400);
@@ -86,6 +177,8 @@ test('IN-23 foreign host, origin, path, method, kind and form are refused; the l
   await new Promise<void>((r) => net.connect(Number(port), '127.0.0.1', function (this: net.Socket) {
     this.on('close', () => r()).on('error', () => undefined).end('not http\r\n\r\n');
   }));
+  assert.deepEqual(b.reader.refusals, { 'other-address': 2, origin: 1, 'other-path': 2, 'event-stream': 1, 'session-end': 1, 'other-method': 1, 'content-type': 1, 'not-json': 1, 'message-form': 2, 'too-large': 1, 'connection-malformed': 1 });
+  assert.equal(sum(b), b.reader.counts.refusedRequests);
   assert.equal(ledger(b.db, b.id).length, 0);
   assert.deepEqual(b.fatal, []);
   await b.close();

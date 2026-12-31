@@ -12,6 +12,7 @@
  *  - `--safe-mode` would switch off every MCP server, also the Reader. `--restricted` takes its place:
  *    no commands, no web access, and no settings except the ones given here and managed ones (which the gate refuses).
  *  - `--allowedTools` names the five tools one by one; `--strict-mcp-config` with `--mcp-config` loads the Reader only.
+ *  - the extensions that are part of the program are switched off by name (016D-1D).
  *  - streamed output, so the list of tools can be checked before project text is given.
  *
  * Never added: --bare, --fallback-model, --continue, --resume, --add-dir, a second server, a permission bypass.
@@ -19,8 +20,18 @@
 import { INVESTIGATION_INSTRUCTIONS } from '../investigation/instructions.ts';
 import { LIMITS } from '../investigation/limits.ts';
 import { READER_SERVER, READER_TICKET_VARIABLE, READER_TOOLS, reportedToolName } from '../m0/claude-investigation.ts';
+import { BUILT_IN_EXTENSIONS } from '../m0/claude-start-report.ts';
 import { LIVE_SETTINGS } from './arguments.ts';
 import { MODEL_NAME } from './policy.ts';
+
+/**
+ * The settings of an ordinary question, and every extension that is part of
+ * Claude Code switched off by name (016D-1D): the documentation says that
+ * `disableAllHooks` does not reach these, and `--restricted` is not said to. That the switch works through `--settings`
+ * is an inference until it was seen on the PC. What stays on, or is new, is still
+ * refused by `initProblem`: this list never admits anything.
+ */
+export const INVESTIGATION_SETTINGS = { ...LIVE_SETTINGS, enabledPlugins: Object.fromEntries(BUILT_IN_EXTENSIONS.map((n) => [`${n}@builtin`, false])) } as const;
 
 const READER_URL = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/reader$/;
 
@@ -51,7 +62,7 @@ export function claudeInvestigationArguments(model: string, url: string): readon
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
     '--no-session-persistence',
-    '--settings', JSON.stringify(LIVE_SETTINGS),
+    '--settings', JSON.stringify(INVESTIGATION_SETTINGS),
     '--system-prompt', INVESTIGATION_INSTRUCTIONS,
   ]);
 }

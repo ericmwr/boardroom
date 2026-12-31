@@ -1,5 +1,6 @@
 /** Watches the output of a running investigation (Assignment 016D-1). Pure: it decides nothing about files, starts nothing and keeps no text. */
 import { InvestigationReport } from '../m0/claude-investigation.ts';
+import type { StartReportFacts } from '../m0/claude-start-report.ts';
 import { isPinnedModel } from './arguments.ts';
 
 const MAX_WATCHED_LINE = 1024 * 1024;
@@ -21,6 +22,15 @@ export class OutputWatch {
   constructor(model: string, on: { checked: () => void; foreign: (code: string) => void; finished: () => void }) {
     this.#model = model;
     this.#on = on;
+  }
+
+  /** What the first report said about extensions; null when no such report came. */
+  get start(): StartReportFacts | null {
+    return this.#report.start;
+  }
+
+  get unknownEvent(): string | null {
+    return this.#report.unknownEvent;
   }
 
   push(chunk: Uint8Array): void {

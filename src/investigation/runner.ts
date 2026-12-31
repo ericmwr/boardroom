@@ -184,7 +184,7 @@ export async function startInvestigation(o: InvestigationOptions): Promise<Runni
     })();
     finish(o.db, id, {
       outcome, reason, limitReached: r?.limitReached ?? false, reportedModel: report.reportedModel, answer: outcome === 'answered' ? report.answer : null,
-      evidence: JSON.stringify({ started: report.started, mark, toolsChecked, reader: r?.counts ?? null, compared, contentGiven, compatibility: compared.shorterResults > 0 ? ['reported-results-shorter'] : [], notConfirmed: calls.filter((c) => c.deliveredAt === null).length, program: report.evidence }),
+      evidence: JSON.stringify({ started: report.started, mark, toolsChecked, reader: r?.counts ?? null, refusals: r?.refusals ?? null, compared, contentGiven, compatibility: compared.shorterResults > 0 ? ['reported-results-shorter'] : [], notConfirmed: calls.filter((c) => c.deliveredAt === null).length, program: report.evidence }),
     }, now());
     return get(o.db, id)!;
   })();
