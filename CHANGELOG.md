@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016D-1D: why X1 was refused (from `0bf4345`, nothing started)
+
+- Recorded: X1 ran once and was withheld (`extension-loaded`) before any project text was given; Reviews 095 to 099; 5 Claude launches left.
+- Most probable cause: extensions that are part of Claude Code itself. The rejection is unchanged.
+- Investigations switch 23 known built-in extensions off by name. Ordinary questions are unchanged.
+- The evidence now says in fixed words and counts what the start report listed, and the public name of an unknown event. IN-33, IN-49, IN-63 to IN-65; IN-46 extended.
+
 ### X1 recovery after the refused start (Review 095, from `67b1542`, documents only)
 
 - Recorded: X1 was refused with `attempt-journal-in-use` before any launch, because a Boardroom server was open. Nothing was used.

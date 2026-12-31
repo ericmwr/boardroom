@@ -33,6 +33,22 @@ test('IN-20 the handshake offers tools only; every use is recorded with what was
   await b.close();
 });
 
+test('IN-33 an ordinary start of the connection leaves one refused request, and a request after the end a second one (016D-1D)', async () => {
+  // The order that both official client libraries showed against this Reader on 2026-12-31. X1 counted 5 requests, 2 refused, 0 uses.
+  const b = await bench();
+  await b.rpc('initialize', { protocolVersion: '2025-11-25' });
+  const good = { authorization: `Bearer ${b.secret}` };
+  assert.equal((await request(b.reader.url, { body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers: good })).status, 202);
+  assert.equal((await request(b.reader.url, { method: 'GET', headers: good })).status, 405, 'the optional event stream is not offered');
+  await b.rpc('tools/list');
+  assert.deepEqual(b.reader.counts, { requests: 4, refusedRequests: 1, wrongSecrets: 0, late: 0, answered: 0, refusedCalls: 0 });
+  b.reader.end();
+  assert.equal((await b.rpc('tools/list')).status, 403);
+  assert.deepEqual(b.reader.counts, { requests: 5, refusedRequests: 2, wrongSecrets: 0, late: 1, answered: 0, refusedCalls: 0 });
+  assert.equal(ledger(b.db, b.id).length, 0);
+  await b.close();
+});
+
 test('IN-21 without the exact secret nothing is answered; the fifth wrong one ends the investigation', async () => {
   const b = await bench();
   const good = `Bearer ${b.secret}`;

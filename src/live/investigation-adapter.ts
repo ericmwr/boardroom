@@ -88,7 +88,8 @@ export class ClaudeInvestigationLauncher implements InvestigationLauncher {
           ...(h.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: h.verifyTimeoutMs } : {}),
         },
       );
-      return this.#report(r, r.dispatched ? f.changed() : [], profile);
+      const report = this.#report(r, r.dispatched ? f.changed() : [], profile);
+      return { ...report, evidence: { ...report.evidence, startReport: watch.start, unknownEvent: watch.unknownEvent } };
     } finally {
       this.#gate.invalidate();
     }
