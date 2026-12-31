@@ -31,8 +31,8 @@ export const OUTPUT_ROOT = path.join('diagnostics-output', 'native-investigation
 
 export const INVESTIGATION_SUITE: SuiteDef = {
   tool: 'boardroom-investigation-verification',
-  toolVersion: '0.1.0',
-  assignment: '016D-1',
+  toolVersion: '0.2.0',
+  assignment: '016D-1E',
   text: {
     title: 'Investigations, offline Windows check before X1',
     native: 'Windows evidence: the production Reader, runner, attempt folders and launcher with a SIMULATED program and an invented project. It says nothing about Claude Code.',

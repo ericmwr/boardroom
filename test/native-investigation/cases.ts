@@ -1,5 +1,5 @@
 /**
- * The case bodies of the offline check before X1 (Assignment 016D-1). The
+ * The case bodies of the offline check before X1 (Assignments 016D-1 and 016D-1E). The
  * Reader, the runner, the watch of the output, the command line, the attempt
  * folders and the launcher are the production ones. Only the program is
  * simulated: a script of this repository in the role of Claude Code. No
@@ -28,14 +28,19 @@ import { claudeInvestigationArguments } from '../../src/live/investigation-argum
 import { OutputWatch } from '../../src/live/output-watch.ts';
 import { buildChildEnv } from '../../src/m0/child-env.ts';
 import { READER_TICKET_VARIABLE } from '../../src/m0/claude-investigation.ts';
+import { defaultContainmentConfig } from '../../src/m0/windows-containment.ts';
 import { digestOf, type FileFact, identityOf } from '../../src/projects/inspect.ts';
 import { NO_SETTINGS } from '../../src/projects/rules.ts';
 import { SnapshotStore } from '../../src/projects/snapshot-store.ts';
+import { outsidePlaces, runCheck } from '../../tools/extension-check/check.ts';
+import { reportText } from '../../tools/extension-check/report.ts';
+import { checkEnvironment, SETUPS } from '../../tools/extension-check/setup.ts';
 import type { CaseBody, Setup } from '../native-attempts/cases.ts';
 import { Bench, processesEnded, type Ran } from '../native-attempts/support/bench.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 export const PROGRAM = path.join(REPO_ROOT, 'test', 'fixtures', 'simulated-investigator.mjs');
+const EXTENSION_PROGRAM = path.join(REPO_ROOT, 'test', 'fixtures', 'simulated-extension-host.mjs');
 const MODEL = 'claude-test-model-1';
 const PROJECT = `proj_${'1d'.repeat(16)}`;
 const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
@@ -291,4 +296,44 @@ const update: CaseBody = async ({ claims, runDir }) => {
   return null;
 };
 
-export const BODIES: Readonly<Record<string, CaseBody>> = { 'XI-01': complete, 'XI-02': stop, 'XI-03': time, 'XI-04': foreign, 'XI-05': update };
+/** The production code of the extension check with the launcher of this session; only the program is a script of this repository. Not covered: Claude Code itself and a PC without a network. */
+const extensions: CaseBody = async (s) => {
+  const { claims } = s;
+  const { harness, kind } = await s.open(s.base);
+  const parent = path.join(s.runDir, 'extension-check');
+  fs.mkdirSync(parent);
+  const record = path.join(s.runDir, 'extension-check.jsonl');
+  const env = Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k.toUpperCase(), v]));
+  const windows = { systemRoot: env.SYSTEMROOT ?? '/windows', systemDrive: env.SYSTEMDRIVE ?? 'C:' };
+  const run = (plan: Record<string, unknown>): ReturnType<typeof runCheck> => runCheck({
+    parent, windows, containment: harness.containment ?? defaultContainmentConfig(), network: () => null, time: { answerMs: 20_000, endMs: 5_000 },
+    program: { file: process.execPath, prefix: [EXTENSION_PROGRAM, JSON.stringify({ record, ...plan })], problem: () => null },
+    outside: () => (kind === 'native' ? outsidePlaces(env) : {}),
+  });
+  const notes = (): { env?: Record<string, string>; cwd?: string; got?: unknown }[] => fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as object);
+
+  const r = await run({ tries: true, child: true });
+  const all = r.starts;
+  claims.note(`first check: ${r.verdict}; ${r.findings.join('; ')}`);
+  claims.ok('check-contained', all.length === 3 && all.every((x) => x.settled && x.stop === null), `${all.length} starts; other processes at the end ${all.map((x) => x.otherProcesses ?? '-').join(', ')}`);
+  const seen = notes().filter((n) => n.env !== undefined);
+  const real = ['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'USERNAME', 'USERDOMAIN', 'LOGONSERVER'];
+  const strange = seen.flatMap((n) => {
+    const wanted = checkEnvironment(path.dirname(n.cwd!), 1, windows);
+    const got = Object.fromEntries(Object.entries(n.env!).map(([k, v]) => [k.toUpperCase(), v]));
+    return [...Object.keys(got).filter((k) => !k.startsWith('=') && !Object.hasOwn(wanted, k)), ...real.filter((k) => got[k]?.toLowerCase() !== wanted[k]!.toLowerCase())];
+  });
+  claims.ok('check-invented', seen.length === 3 && strange.length === 0 && all.every((x) => x.outsideChanged.length === 0), `${seen.length} programs; ${strange.length} variables differ; places changed: ${all.flatMap((x) => x.outsideChanged).join(', ') || 'none'}`);
+  claims.ok('check-answers', r.verdict === 'SWITCHED_OFF' && all.every((x) => x.reached === 'reloaded'), SETUPS.map((n, i) => `${n} ${all[i]?.said.extensions?.entries ?? '-'}`).join(', '));
+  const text = reportText(r, { fingerprint: '0'.repeat(16), at: 'now', simulated: true });
+  claims.ok('check-refuses', all.every((x) => Object.values(x.tries).join() === '1,1,1,1') && !text.includes('sentinel') && !text.includes('SENTINEL'), 'one try of each group in every start');
+
+  const before = notes().filter((n) => n.got !== undefined).length;
+  const t = await run({ first: [{ type: 'assistant' }] });
+  const messages = notes().filter((n) => n.got !== undefined).length - before;
+  claims.ok('check-stops', t.starts.length === 1 && t.starts[0]!.stop === 'turn-seen' && t.starts[0]!.settled && messages <= 1, `${t.findings.join('; ')}; ${messages} messages`);
+  claims.ok('check-removed', [...all, ...t.starts].every((x) => x.folder === 'removed') && fs.readdirSync(parent).length === 0, `${[...all, ...t.starts].map((x) => x.folder).join(', ')}`);
+  return null;
+};
+
+export const BODIES: Readonly<Record<string, CaseBody>> = { 'XI-01': complete, 'XI-02': stop, 'XI-03': time, 'XI-04': foreign, 'XI-05': update, 'XI-06': extensions };

@@ -19,6 +19,7 @@
     "grok:parts": "node tools/grok-parts/run.ts",
     "grok:evidence": "node tools/grok-evidence/run.ts",
     "investigation:x1": "node tools/investigation-x1/run.ts",
+    "extension:check": "node tools/extension-check/run.ts",
     "test:readiness": "node --test --test-concurrency=1 \"test/readiness/*.test.ts\"",
     "test:s3": "node --test --test-concurrency=1 \"test/s3/*.test.ts\"",
     "test:ci": "node --test --test-concurrency=1 \"test/ci/*.test.ts\"",
