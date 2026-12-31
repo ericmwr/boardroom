@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-30 (Assignment 016D-1C)
+Last updated: 2026-12-31 (X1 recovery, Review 095)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -136,7 +136,8 @@ both. The texts are left unchanged on purpose (decision D10), and this file reco
 | 016D-1 | Claude investigates a frozen project (cloud only, switched off, zero calls) | `src/investigation/`, Reader and connection, migration 9, invented project, X1 and offline Windows check prepared, Q-8 researched, IN-01 to IN-93; closeout of X0 and both Councils; fingerprint `9d5cd79e11c78873` ([record](docs/milestones/016D-1-claude-investigation-record.md)). Review 078: A-078-01 exact results, A-078-02 proof of project text, A-078-03 one marker search, corrected on the same pull request. Accepted in Review 079; merged (PR #56, `3720d63`). Offline Windows check passed, accepted in Review 081 ([evidence](docs/reviews/016D-1-native-investigation-evidence-record.md)) |
 | 016D-1A | Claude Code 2.1.358, upgrade preparation (cloud only, zero calls) | Official file, signature and differences examined; candidate **not approved**; `--claude-program` keeps both versions side by side; way back tested with simulated programs (LV-123 to LV-132, IN-77); four procedures; fingerprint `bd96953db0cecc20` ([record](docs/milestones/016D-1A-claude-code-upgrade-record.md). Review 082: accepted in principle; A-082-01 no question in the rehearsal, A-082-02 strict sign-in checks, A-082-03 paths with their drive, corrected on the same pull request. Accepted in Review 083; merged (PR #57, `b10dfed`). Procedures 1 and 2A passed on the PC ([evidence](docs/reviews/016D-1A-windows-staging-evidence-record.md)) |
 | 016D-1B | Second approved Claude program (cloud only, zero calls) | 2.1.358 beside 2.1.322, accepted only with `--claude-program`; `.claude.json` and `backups` already covered; final procedures 2B, 2C and 3; LV-133, LV-134; fingerprint `db90731d2b8a8f7e` ([record](docs/milestones/016D-1B-second-claude-program-record.md)). Accepted in Review 087; merged (PR #58, `d1600fc`). Procedures 2B, 2C and 3 passed: first answer with 2.1.358 in 32.839 s, no extra use, 6 Claude launches left ([evidence](docs/reviews/016D-1B-windows-verification-evidence-record.md)) |
-| 016D-1C | Preparation of X1 (cloud only, zero calls) | Eric approved the values: `claude-sonnet-5-6`, one launch, one marker search; final Windows procedure, separate marker search, evaluation rubric; IN-77 extended, IN-78, IN-79; fingerprint `08499e784f4e2c1d` ([record](docs/milestones/016D-1C-X1-preparation-record.md)). Awaiting Architect review |
+| 016D-1C | Preparation of X1 (cloud only, zero calls) | Eric approved the values: `claude-sonnet-5-6`, one launch, one marker search; final Windows procedure, separate marker search, evaluation rubric; IN-77 extended, IN-78, IN-79; fingerprint `08499e784f4e2c1d` ([record](docs/milestones/016D-1C-X1-preparation-record.md)). Accepted (Review 093), merged (PR #59, `67b1542`) |
+| X1 recovery | After the refused start (Review 095; documents only, zero calls) | X1 was refused before any launch because a Boardroom was open. [Record](docs/reviews/016D-1C-X1-refused-start-record.md), [recovery procedure](docs/milestones/016D-1C-X1-recovery-procedure.md) with a check for open servers; source and fingerprint unchanged. Awaiting Architect review |
 | 005B.3F.3E.1 | Review 031 corrections (same PR #19) | Public development recorded (A-031-01); run name from `github.sha` only and expression placement enforced (A-031-02, CI-11s); workflow identity and Git blob SHA-256 convention (A-031-03); Review 031 record. Stopped for final Architect review; no workflow run |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
@@ -242,7 +243,7 @@ containment integrity conditions; attempt accounting is preserved
 
 ## Next planned assignment
 
-**Next activity:** Architect review of 016D-1C. After that, each with its own decision of Eric: merge, [X1](docs/milestones/016D-1C-X1-windows-procedure.md) with one
+**Next activity:** Architect review of the [X1 recovery procedure](docs/milestones/016D-1C-X1-recovery-procedure.md). After that, each with its own decision of Eric: merge, its part A (check only), part B (X1) with one
 launch, the [marker search](docs/milestones/016D-1C-marker-search-procedure.md), then 016D-2. No real project may be connected to a provider before the evidence of the
 [authority model, section 7](docs/architecture/project-authority-and-security.md#7-evidence-before-private-projects). Projects are fully local folders outside cloud synchronization services (Review 072).
 

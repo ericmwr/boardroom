@@ -1,6 +1,6 @@
 # X1 on Eric's PC: final Windows procedure
 
-**Status: proposed, not authorized.** It replaces section 3 of the [X1 procedure](016D-1-X1-procedure.md). [Marker search](016D-1C-marker-search-procedure.md): separate, afterwards. [Rubric](016D-1C-X1-evaluation-rubric.md): for the judgement, never for Claude.
+**Status: the first start (2026-12-31) was refused before any launch. Do not use steps 2 and 3 again: the [recovery procedure](016D-1C-X1-recovery-procedure.md) takes their place** (in review, not authorized). This document replaces section 3 of the [X1 procedure](016D-1-X1-procedure.md). [Marker search](016D-1C-marker-search-procedure.md): separate, afterwards. [Rubric](016D-1C-X1-evaluation-rubric.md): for the judgement, never for Claude.
 
 | Fact | Value |
 |---|---|

@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### X1 recovery after the refused start (Review 095, from `67b1542`, documents only)
+
+- Recorded: X1 was refused with `attempt-journal-in-use` before any launch, because a Boardroom server was open. Nothing was used.
+- Recovery procedure: look for open Boardroom servers, prove that the existing database is equal to a new one, keep a copy, review, then one start under a new authorization. No source change.
+- Clarified (Review 093): the rubric is out of reach of the approved Reader tools; this is no operating-system isolation. Criteria unchanged.
+
 ### Assignment 016D-1C: preparation of X1 (from `d1600fc`, nothing started)
 
 - Values for the first real investigation, approved by Eric: Claude, `claude-sonnet-5-6`, one launch, one marker search. Running either still needs his own go-ahead.

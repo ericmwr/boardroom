@@ -3,7 +3,7 @@
 **For the Architect and Eric. Fixed before the run; not changed afterwards.** It replaces the key that stood in the [X1 procedure](016D-1-X1-procedure.md).
 
 **Where it is kept.** Only here, in the documents of the repository. It is not in the invented project, the question or the fixed instructions (test IN-78). Claude Code gets five tools that read a snapshot in memory, an empty folder, and no web, command or file tool.
-It cannot open this file, although the file lies in the folder on the PC. Do not paste any of it into a Claude window before X1.
+None of these approved tools can reach this file, although it lies in the folder on the PC. That is a limit of the tools Boardroom offers, **not an isolation by the operating system** (clarified after Review 093; the criteria are unchanged). Do not paste any of it into a Claude window before X1.
 
 **Two separate judgements.** The technical one is made by Boardroom's fixed rules. The qualitative one is made by people, and only if the technical one passed. Neither can replace the other.
 

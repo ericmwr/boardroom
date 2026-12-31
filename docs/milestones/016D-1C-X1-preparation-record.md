@@ -1,6 +1,6 @@
 # 016D-1C: preparation of X1, the first autonomous investigation
 
-**Date:** 2026-12-30. **Base:** `d1600fc`. **Branch:** `claude/016d1c-prepare-x1`. **Source fingerprint:** `08499e784f4e2c1d` (470 files). **State:** the values approved by Eric are entered; for Architect review. No Windows run, no provider start, no search, no launch.
+**Date:** 2026-12-30. **Base:** `d1600fc`. **Branch:** `claude/016d1c-prepare-x1`. **Source fingerprint:** `08499e784f4e2c1d` (470 files). **State:** the values approved by Eric are entered; accepted (Review 093) and merged (PR #59, `67b1542`). At that time no Windows run, no provider start, no search, no launch.
 
 ## 1. Summary
 
@@ -51,7 +51,7 @@ With these values the approval number is **`fbf9502c43ecae1b`**. It stands for t
 | 40 uses, 409,600 bytes, 16,384 per result, 600 s | Reader and database | Investigation suite |
 | No repetition, no replacement | No such code; the procedure refuses a second start | IN-79 |
 | Own database; no real project; real database not touched | `data\investigation-x1.sqlite` in the new folder | IN-72, IN-73 |
-| Rubric not given to the provider | It is not in the project, question or instructions | **IN-78 (new)** |
+| Rubric not given to the provider | It is not in the project, question or instructions, and the approved Reader tools cannot reach it. No operating-system isolation (Review 093) | **IN-78 (new)** |
 | Procedure and code agree | Approval number and values in the documents are compared with the code | **IN-79 (new)** |
 
 **Review 081 still applies:** none of the 114 files that the offline Windows check loads is changed.
