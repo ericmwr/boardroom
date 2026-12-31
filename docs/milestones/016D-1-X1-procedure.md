@@ -1,6 +1,6 @@
 # X1: first real investigation by Claude (proposed procedure)
 
-**Status: proposed. Not authorized, and switched off in the code.** As delivered, `--run` answers `REFUSED: investigation-not-authorized`; no option changes that.
+**Status: the values are approved and entered (016D-1C); running X1 is not authorized.** `--run` starts only with the confirmation for exactly this version and approval text, and only Eric's own go-ahead permits its use.
 
 **Question of X1:** can Claude Code, on Eric's subscription, investigate a frozen invented project through Boardroom's Reader and nothing else, and does its own report match Boardroom's ledger?
 How good the investigation was, is a second question with its own acceptance (section 5).
@@ -12,8 +12,8 @@ How good the investigation was, is a second question with its own acceptance (se
 | 1 | ~~016D-1 reviewed and merged~~ done (`3720d63`) | Architect, Eric |
 | 2 | ~~[Offline Windows check](016D-1-windows-offline-check.md)~~ passed (Review 081) | Eric |
 | 3 | Model decided by Eric: **`claude-sonnet-5-6`**. ~~Approval of Claude Code 2.1.358 and one ordinary question~~ done: [016D-1B](016D-1B-second-claude-program-record.md), procedures 2B, 2C and 3 [passed](../reviews/016D-1B-windows-verification-evidence-record.md). **Never update the installed Claude Code** | Claude, Architect, Eric |
-| 4 | Eric authorizes in writing: **one** launch, the model, sending the invented project to Anthropic, and **one** marker search (G-6) | Eric |
-| 5 | A small reviewed change that enters exactly these values in `src/live/investigation-policy.ts`. It changes the fingerprint and the approval number | Claude, Architect, Eric |
+| 4 | ~~Eric approves the values: one launch, the model, sending the invented project to Anthropic, one marker search (G-6)~~ done (016D-1C). **Open:** his go-ahead to run X1, and later one for the search | Eric |
+| 5 | The reviewed change with exactly these values: [016D-1C](016D-1C-X1-preparation-record.md), in review | Claude, Architect, Eric |
 | 6 | At least one Claude launch left (now 6); extra usage off in the account | Eric |
 
 A second launch is **not** part of this. If the program cannot connect, the alternative is a small helper process between program and Reader. It is not built, and needs its own reason, review and authorization.

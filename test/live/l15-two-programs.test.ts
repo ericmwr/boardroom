@@ -42,7 +42,8 @@ test('LV-123 as committed: exactly two Claude programs, the newer one only when 
   assert.deepEqual(claude.map((a) => [a.version, a.sha256.slice(0, 16), a.onlyWhenNamed ?? false]), [['2.1.322.0', '345996b4bdbae21d', false], ['2.1.358.0', '3aa9da6362ba934b', true]]);
   assert.equal(LIVE_AUTHORIZATION.model, 'claude-sonnet-4-6');
   assert.equal(LIVE_AUTHORIZATION.callBudget, 13);
-  assert.equal(INVESTIGATION_AUTHORIZATION.claude, null, 'investigations stay switched off');
+  // X1 (016D-1C): the only approved program that is new enough for its model is the one that must be named.
+  assert.deepEqual(claude.filter((a) => !programTooOld(INVESTIGATION_AUTHORIZATION.claude!.model, a.version)).map((a) => [a.version, a.onlyWhenNamed]), [['2.1.358.0', true]]);
   assert.deepEqual(claude.map((a) => programTooOld('claude-sonnet-4-6', a.version)), [false, false]);
   assert.deepEqual(claude.map((a) => programTooOld('claude-sonnet-5-6', a.version)), [true, false]);
 });

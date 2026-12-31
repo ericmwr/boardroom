@@ -31,13 +31,13 @@ New, normal **Windows PowerShell 5.1** window. Put the eight characters into the
     Set-Location -LiteralPath "$env:USERPROFILE\Boardroom-X1\boardroom-$commit"
     if (-not (Test-Path -LiteralPath "data\investigation-x1.sqlite" -PathType Leaf)) { throw "there is no stored investigation" }
     $source = node -e "import('./tools/diagnostics/source-info.ts').then(m => console.log(m.sourceFingerprint(process.cwd()).fingerprint))"
-    if ($LASTEXITCODE -ne 0 -or "$source".Trim() -cne "<fingerprint>") { throw "this is not the reviewed source version" }
+    if ($LASTEXITCODE -ne 0 -or "$source".Trim() -cne "08499e784f4e2c1d") { throw "this is not the reviewed source version" }
     $report = @(node tools\investigation-x1\run.ts --report)
     if ($LASTEXITCODE -ne 0) { throw "the report could not be read" }
     if ($report -cnotcontains "Investigation: $investigation") { throw "the last investigation is another one" }
     if (@($report | Where-Object { $_ -cmatch '^MARKER (FOUND|SEARCH):' }).Count -gt 0) { throw "the search was already made" }
   } catch { "STOP: $($_.Exception.Message). Nothing was searched."; return }
-  node tools\investigation-x1\run.ts --marker "--confirm=<fingerprint>:fbf9502c43ecae1b:$investigation"
+  node tools\investigation-x1\run.ts --marker "--confirm=08499e784f4e2c1d:fbf9502c43ecae1b:$investigation"
   "Exit code: $LASTEXITCODE"
 }
 ```
@@ -59,4 +59,4 @@ Send the `MARKER` line and the exit code. **STOP.** To see the line again, witho
 
 ## Authorization text (proposal)
 
-> **Marker search:** I authorize one marker search by the procedure of 016D-1C for investigation `<investigation>`, with source fingerprint `<fingerprint>` and approval number `fbf9502c43ecae1b`, in Boardroom's Claude folder. No question, no launch, no second search.
+> **Marker search:** I authorize one marker search by the procedure of 016D-1C for investigation `<investigation>`, with source fingerprint `08499e784f4e2c1d` and approval number `fbf9502c43ecae1b`, in Boardroom's Claude folder. No question, no launch, no second search.

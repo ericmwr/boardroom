@@ -153,7 +153,7 @@ test('IN-47 only confirmed, not refused uses that gave lines with text count as 
   store.close();
 });
 
-test('IN-46 the command line is fixed: no secret, no question, only the Reader; ordinary questions keep theirs and nothing is switched on', () => {
+test('IN-46 the command line is fixed: no secret, no question, only the Reader; ordinary questions keep theirs; only X1 with Claude has a value (016D-1C)', () => {
   const url = 'http://127.0.0.1:50123/reader';
   const a = claudeInvestigationArguments(M, url);
   const at = (n: string): string => a[a.indexOf(n) + 1]!;
@@ -166,10 +166,13 @@ test('IN-46 the command line is fixed: no secret, no question, only the Reader; 
   for (const bad of ['http://localhost:1/reader', 'http://127.0.0.1:0/reader', 'http://127.0.0.1:70000/reader', 'https://127.0.0.1:1/reader', 'http://127.0.0.1:1/reader?x', 'http://example.com/reader', 'http://127.0.0.1:1/reader"']) assert.throws(() => readerConnection(bad), bad);
   assert.ok(claudeArguments(M).includes('--safe-mode') && !claudeArguments(M).includes('--mcp-config'));
 
-  assert.deepEqual(INVESTIGATION_AUTHORIZATION, { claude: null, codex: null, grok: null }, 'no provider may investigate');
-  for (const p of ['claude', 'codex', 'grok'] as const) assert.equal(investigationProblem(p), 'investigation-not-authorized');
+  assert.deepEqual(INVESTIGATION_AUTHORIZATION, { claude: { decidedOn: '2026-12-30', model: 'claude-sonnet-5-6', experiment: 'X1', launches: 1, markerSearches: 1 }, codex: null, grok: null }, 'exactly what Eric decided');
+  assert.ok(Object.isFrozen(INVESTIGATION_AUTHORIZATION) && Object.isFrozen(INVESTIGATION_AUTHORIZATION.claude));
+  assert.equal(investigationProblem('claude'), null);
+  for (const p of ['codex', 'grok'] as const) assert.equal(investigationProblem(p), 'investigation-not-authorized');
   const v = { decidedOn: '2026-12-31', model: 'claude-sonnet-4-6', experiment: 'X1', launches: 1, markerSearches: 0 } as const;
   const none = { claude: null, codex: null, grok: null };
+  assert.equal(investigationProblem('claude', none), 'investigation-not-authorized');
   assert.equal(investigationProblem('claude', { ...none, claude: v }), null);
   assert.equal(investigationProblem('codex', { ...none, codex: v }), 'investigation-not-built');
   for (const bad of [{ launches: 3 }, { markerSearches: 2 }, { model: 'sonnet' }, { decidedOn: 'soon' }, { experiment: 'X2' }]) assert.equal(investigationProblem('claude', { ...none, claude: { ...v, ...bad } as never }), 'investigation-value-not-valid');

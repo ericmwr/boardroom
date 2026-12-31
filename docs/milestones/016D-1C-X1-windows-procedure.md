@@ -5,7 +5,7 @@
 | Fact | Value |
 |---|---|
 | Merge commit | `<merge commit>` (filled in after the merge) |
-| Source fingerprint | `<fingerprint>` |
+| Source fingerprint | `08499e784f4e2c1d` |
 | Approval number | `fbf9502c43ecae1b` |
 | Program, model | Claude Code 2.1.358, named; `claude-sonnet-5-6` |
 | Uses | **Exactly one Claude launch, whatever the result (6 → 5)** |
@@ -37,7 +37,7 @@ Download `https://github.com/ericmwr/boardroom/archive/<merge commit>.zip` in th
     Expand-Archive -LiteralPath $zip -DestinationPath $folder
     Set-Location -LiteralPath "$folder\boardroom-$commit"
     $source = node -e "import('./tools/diagnostics/source-info.ts').then(m => console.log(m.sourceFingerprint(process.cwd()).fingerprint))"
-    if ($LASTEXITCODE -ne 0 -or "$source".Trim() -cne "<fingerprint>") { throw "this is not the reviewed source version" }
+    if ($LASTEXITCODE -ne 0 -or "$source".Trim() -cne "08499e784f4e2c1d") { throw "this is not the reviewed source version" }
     $text = @(node tools\investigation-x1\run.ts --preview)
     if ($LASTEXITCODE -ne 0) { throw "the preview did not work" }
     if ($text -cnotcontains "Approval: fbf9502c43ecae1b") { throw "the approval number is another one" }
@@ -60,7 +60,7 @@ Same window. The block removes provider settings from this window only, refuses 
   if (-not (Test-Path -LiteralPath "tools\investigation-x1\run.ts")) { "STOP: this is not the window of step 2. Nothing was started."; return }
   if (Test-Path -LiteralPath "data\investigation-x1.sqlite") { "STOP: X1 was already begun. Nothing was started."; return }
   Get-ChildItem Env: | Where-Object Name -match '^(XAI|GROK|CURSOR|OPENAI|CODEX|ANTHROPIC|CLAUDE)_' | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
-  node tools\investigation-x1\run.ts --run --work-root C:\BoardroomRuntime --claude-program "$env:LOCALAPPDATA\BoardroomPrograms\claude-2.1.358\claude.exe" "--confirm=<fingerprint>:fbf9502c43ecae1b"
+  node tools\investigation-x1\run.ts --run --work-root C:\BoardroomRuntime --claude-program "$env:LOCALAPPDATA\BoardroomPrograms\claude-2.1.358\claude.exe" "--confirm=08499e784f4e2c1d:fbf9502c43ecae1b"
   "Exit code: $LASTEXITCODE"
 }
 ```
@@ -118,4 +118,4 @@ The codes one by one: [X1 procedure, section 6](016D-1-X1-procedure.md#6-failure
 
 ## Authorization text (proposal)
 
-> **X1:** I authorize one live investigation by the X1 procedure of 016D-1C, with Claude Code 2.1.358 (SHA-256 `3aa9da63…5454`), model `claude-sonnet-5-6`, source fingerprint `<fingerprint>` and approval number `fbf9502c43ecae1b`. Text of the invented project Crumbline may be sent to Anthropic. It uses one of the six Claude launches left, whatever the result. The marker search is not included.
+> **X1:** I authorize one live investigation by the X1 procedure of 016D-1C, with Claude Code 2.1.358 (SHA-256 `3aa9da63…5454`), model `claude-sonnet-5-6`, source fingerprint `08499e784f4e2c1d` and approval number `fbf9502c43ecae1b`. Text of the invented project Crumbline may be sent to Anthropic. It uses one of the six Claude launches left, whatever the result. The marker search is not included.

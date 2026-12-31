@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Assignment 016D-1C: preparation of X1 (from `d1600fc`, nothing started)
 
-- Proposed values for the first real investigation: Claude Code 2.1.358, `claude-sonnet-5-6`, one launch, one marker search. Not entered before Eric's decision.
+- Values for the first real investigation, approved by Eric: Claude, `claude-sonnet-5-6`, one launch, one marker search. Running either still needs his own go-ahead.
 - Final Windows procedure for X1, separate procedure for the marker search, evaluation rubric fixed before the run. IN-77 extended, IN-78, IN-79.
 - Recorded: procedures 2B, 2C and 3 passed (Reviews 088 to 092), merge of 016D-1B, 6 Claude launches left; 2.1.358 may be used for ordinary Councils when named.
 

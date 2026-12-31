@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { LIMITS } from '../../src/investigation/limits.ts';
 import { get, recordSending } from '../../src/investigation/records.ts';
 import { InvestigationRefused, prepareApproval, startInvestigation } from '../../src/investigation/runner.ts';
-import { INVESTIGATION_AUTHORIZATION } from '../../src/live/investigation-policy.ts';
 import { ClaudeInvestigationLauncher } from '../../src/live/investigation-adapter.ts';
 import { recordedLaunches } from '../../src/live/service.ts';
 import { READER_TICKET_VARIABLE } from '../../src/m0/claude-investigation.ts';
@@ -149,8 +148,7 @@ test('IN-56 permission withdrawn during the run ends it; withdrawn after the las
 
 test('IN-57 nothing starts without the reviewed value, with other facts than approved, or beyond the permitted launches (RDR-9)', { skip: SKIP }, async () => {
   const x = await world('off', { steps: [READ] });
-  assert.throws(() => new ClaudeInvestigationLauncher(x.live.claude.gate, INVESTIGATION_AUTHORIZATION), /investigation-not-authorized/);
-  assert.throws(() => new ClaudeInvestigationLauncher(x.live.claude.gate), /investigation-not-authorized/);
+  assert.throws(() => new ClaudeInvestigationLauncher(x.live.claude.gate, { claude: null, codex: null, grok: null }), /investigation-not-authorized/);
   assert.throws(() => new ClaudeInvestigationLauncher(x.live.codex.gate), /investigation-not-built/);
   const facts = { store: x.store, projectId: x.project, projectName: 'Bakery', snapshotNumber: 1, question: 'Q', launcher: x.launcher() };
   const text = prepareApproval(facts);

@@ -1,6 +1,6 @@
 # 016D-1C: preparation of X1, the first autonomous investigation
 
-**Date:** 2026-12-30. **Base:** `d1600fc`. **Branch:** `claude/016d1c-prepare-x1`. **State:** the values below wait for Eric's decision and are **not entered**; the investigation is switched off. No Windows run, no provider start, no search, no launch.
+**Date:** 2026-12-30. **Base:** `d1600fc`. **Branch:** `claude/016d1c-prepare-x1`. **Source fingerprint:** `08499e784f4e2c1d` (470 files). **State:** the values approved by Eric are entered; for Architect review. No Windows run, no provider start, no search, no launch.
 
 ## 1. Summary
 
@@ -8,14 +8,14 @@
 - X1 needs **one changed production file**, `src/live/investigation-policy.ts`, with one value. Everything else that X1 uses was reviewed in 016D-1, 016D-1A and 016D-1B and is unchanged.
 - New documents: [Windows procedure](016D-1C-X1-windows-procedure.md), [marker search](016D-1C-marker-search-procedure.md), [evaluation rubric](016D-1C-X1-evaluation-rubric.md).
 
-## 2. Proposed values
+## 2. Approved values
 
-A value changes only under an assignment in which Eric authorizes exactly that (rule in `investigation-policy.ts`; RDR-9, BUD-6). The assignment names a proposal, so Eric is asked first.
+A value changes only under an assignment in which Eric authorizes exactly that (rule in `investigation-policy.ts`; RDR-9, BUD-6). The assignment named a proposal, so Eric was asked first. **He chose "Approve launch and marker search"** (his local date 2026-12-30). Only then were the values entered.
 
-| Value | Proposed | Meaning |
+| Value | Entered | Meaning |
 |---|---|---|
 | Provider | `claude` only | Codex and Grok stay off |
-| `decidedOn` | the day of Eric's decision | – |
+| `decidedOn` | `2026-12-30` | Day of Eric's decision |
 | `model` | `claude-sonnet-5-6` | Only for X1. Ordinary questions and Councils stay on `claude-sonnet-4-6` |
 | `experiment` | `X1` | Only the invented project; there is no other experiment in the code |
 | `launches` | 1 | Over all time, counted in the attempt record, also with a new database. Counts against the 13 as well |
@@ -23,17 +23,17 @@ A value changes only under an assignment in which Eric authorizes exactly that (
 
 With these values the approval number is **`fbf9502c43ecae1b`**. It stands for the whole approval text: question, fixed instructions, snapshot, tools, limits and model.
 
-**Exact wording for Eric's decision:**
+**Exact wording behind that choice:**
 
 > I approve entering these values for X1 in the reviewed code: provider Claude Code, model `claude-sonnet-5-6`, one investigation launch over all time and one marker search over all time. Text of the invented project Crumbline may be sent to Anthropic for it. This does not yet permit starting X1 or the search.
 
-**Why the search is part of the same value (recommended):** entered later, it would change the source version between the run and the search. It stays separately authorized: its own procedure, its own written authorization, its own confirmation number that names the investigation.
+**Why the search is part of the same value:** entered later, it would change the source version between the run and the search. It stays separately authorized: its own procedure, its own written authorization, its own confirmation number that names the investigation.
 
 ## 3. Four separate decisions of Eric
 
 | # | Decision | Permits |
 |---|---|---|
-| 1 | The values above | Entering them in the code |
+| 1 | The values above. **Given** | Entering them in the code |
 | 2 | Merge of the reviewed head | The merge |
 | 3 | X1, with fingerprint and approval number | One launch, 6 → 5 |
 | 4 | Marker search, with the number of the investigation | One search |
@@ -83,15 +83,15 @@ None of them can be answered without the launch. **None was a reason to loosen a
 
 ## 8. Files, dependencies, deviations
 
-- **Production code:** none changed so far; after decision 1 only `src/live/investigation-policy.ts`.
-- **Tests:** `test/investigation/i6-x1.test.ts` (IN-77 extended; IN-78, IN-79 new).
+- **Production code:** only `src/live/investigation-policy.ts` (the value and its comment). In the tool `tools/investigation-x1/run.ts` one comment line.
+- **Tests:** the five that named the switched-off value now check the exact decided one (IN-46, IN-57, IN-72, IN-81, LV-123); IN-77 runs with the committed value and shows that a second launch is refused, also with a new database; IN-78, IN-79 new. No test starts the committed command with a matching confirmation.
 - **Documents:** the evidence record, this record, procedure, marker search, rubric; X1 procedure (sections 1, 3, 5) and status documents.
 - **Dependencies, database, budgets, limits, home rules, command lines:** unchanged.
 - **Deviation:** none.
 
 ## 9. Tests
 
-Linux, Node.js 24, simulated Windows parts and programs. **Not Windows evidence.** Preparation, with the value still off (source fingerprint `3abb5c14c29bcef3`, 470 files; the final one follows with the values):
+Linux, Node.js 24, simulated Windows parts and programs. **Not Windows evidence.** Complete run with the entered values:
 
 | Suite | Tests | Passed | Failed | Skipped (Windows only) |
 |---|---:|---:|---:|---:|
@@ -105,10 +105,8 @@ Linux, Node.js 24, simulated Windows parts and programs. **Not Windows evidence.
 | S3 | 1,058 | 1,055 | 0 | 3 |
 | **All** | **2,318** | **2,308** | **0** | **10** |
 
-After the values are entered, five tests change with them (IN-46, IN-57, IN-72, IN-81 and LV-123 name the switched-off value), and the affected suites run again.
-
 **Rehearsal of the PowerShell blocks (outside the suites):** PowerShell 7.4 for Linux with a stand-in for `node`: 20 cases (right runs, wrong or missing files, other values, second starts, search already made), all as intended. Windows PowerShell 5.1 has not run these blocks; their parts for download, version check and window settings passed there in procedure 2C.
 
 ## 10. Next
 
-Eric's decision 1 → value entered, fingerprint fixed → Architect review → merge confirmation → X1 → review → marker search → review.
+Architect review → merge confirmation → X1 → review → marker search → review.

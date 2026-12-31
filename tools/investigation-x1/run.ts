@@ -1,6 +1,6 @@
 /**
  * X1: the first real investigation by Claude Code, on an invented project
- * (Assignment 016D-1). Prepared, not authorized.
+ * (Assignment 016D-1; value entered in 016D-1C). Every use needs Eric's own go-ahead.
  *
  *   npm run investigation:x1 -- --preview
  *   npm run investigation:x1 -- --run --work-root <path> [--claude-program <path>] --confirm=<fingerprint>:<approval>

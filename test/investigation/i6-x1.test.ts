@@ -11,7 +11,7 @@ import { markSearches } from '../../src/investigation/records.ts';
 import { runTool, statusOf, type ToolContext } from '../../src/investigation/tools.ts';
 import { INVESTIGATION_INSTRUCTIONS } from '../../src/investigation/instructions.ts';
 import { LIMITS } from '../../src/investigation/limits.ts';
-import type { InvestigationAuthorizations } from '../../src/live/investigation-policy.ts';
+import { INVESTIGATION_AUTHORIZATION, type InvestigationAuthorizations } from '../../src/live/investigation-policy.ts';
 import { MARK, searchMarker } from '../../tools/investigation-x1/marker.ts';
 import { MaterialChanged, materialStore, PROJECT_FOLDER, readMaterial, X1_QUESTION } from '../../tools/investigation-x1/material.ts';
 import { runX1, type X1Deps } from '../../tools/investigation-x1/run.ts';
@@ -76,21 +76,34 @@ const confirmOf = async (d: X1Deps & { lines: string[] }): Promise<string> => {
   return `${'f'.repeat(16)}:${/^Approval: ([0-9a-f]{16})$/m.exec(d.lines.join('\n'))![1]}`;
 };
 
-test('IN-72 as committed, X1 refuses to start and to search, also with a matching confirmation', () => {
+test('IN-72 as committed, the preview shows exactly the decided values; nothing starts or is searched without the matching confirmation, and nothing at all without a value', async () => {
   const dbBefore = fs.existsSync(path.join(REPO_ROOT, 'data', 'investigation-x1.sqlite'));
+  // Never a matching confirmation here: on Eric's PC that would be the real experiment.
   const run = (...a: string[]) => spawnSync(process.execPath, [path.join(REPO_ROOT, 'tools', 'investigation-x1', 'run.ts'), ...a], { encoding: 'utf8' });
   const p = run('--preview');
   assert.equal(p.status, 0, p.stderr);
-  assert.match(p.stdout, /Authorized: no \(investigation-not-authorized\)/);
-  const fp = /fingerprint: (\S+)/.exec(p.stdout)![1]!;
-  const ap = /Approval: (\S+)/.exec(p.stdout)![1]!;
-  for (const a of [['--run', '--work-root', 'C:\\x', `--confirm=${fp}:${ap}`], ['--marker', `--confirm=${fp}:${ap}`]]) {
+  assert.match(p.stdout, /^Authorized: yes, 1 launch\(es\) over all time, 1 marker search\(es\) over all time$/m);
+  assert.match(p.stdout, /^One investigation by Claude Code, model claude-sonnet-5-6\. It uses one launch of the program\.$/m);
+  assert.match(p.stdout, /^Approval: fbf9502c43ecae1b$/m, 'the text that Eric was asked about');
+  const wrong = `${'0'.repeat(16)}:fbf9502c43ecae1b`;
+  for (const a of [['--run', '--work-root', 'C:\\x'], ['--run', '--work-root', 'C:\\x', `--confirm=${wrong}`], ['--marker'], ['--marker', `--confirm=${wrong}:01234567`]]) {
     const r = run(...a);
     assert.equal(r.status, 2);
-    assert.match(r.stdout, /REFUSED: investigation-not-authorized/);
+    assert.match(r.stdout, /REFUSED: the confirmation does not belong to this version/);
   }
   for (const a of [[], ['--run'], ['--run', '--force'], ['--preview', '--x'], ['--run', '--work-root', 'x', '--model=other']]) assert.equal(run(...a).status, 1, a.join(' '));
   assert.equal(fs.existsSync(path.join(REPO_ROOT, 'data', 'investigation-x1.sqlite')), dbBefore, 'nothing was written');
+
+  // Without a value, also a matching confirmation starts nothing.
+  const lines: string[] = [];
+  const off: X1Deps = { out: (l) => void lines.push(l), dbFile: path.join(tempDir('x1-off'), 'x.sqlite'), inputs: { platform: 'win32', env: {}, homeDir: '' }, fingerprint: () => 'f'.repeat(16), authorizations: { claude: null, codex: null, grok: null } };
+  assert.equal(await runX1(['--preview'], off), 0);
+  const ok = `${'f'.repeat(16)}:${/^Approval: ([0-9a-f]{16})$/m.exec(lines.join('\n'))![1]}`;
+  for (const a of [['--run', '--work-root', 'C:\\x', `--confirm=${ok}`], ['--marker', `--confirm=${ok}:01234567`]]) {
+    assert.equal(await runX1(a, off), 2);
+    assert.match(lines.at(-1)!, /REFUSED: investigation-not-authorized/);
+  }
+  assert.equal(fs.existsSync(off.dbFile), false);
 });
 
 test('IN-73 rehearsal of X1 with a simulated program: one launch, a report, one marker search, and no third launch', { skip: SKIP }, async () => {
@@ -215,7 +228,7 @@ test('IN-75 the marker search answers yes or no only, opens no sign-in file and 
   assert.throws(() => searchMarker(home, 'anything'), /not the mark/);
 });
 
-test('IN-77 X1 with Sonnet 5.6 starts only with the newer program: too old means no launch, the named one is used, the option belongs to --run (016D-1A)', { skip: SKIP }, async () => {
+test('IN-77 with the committed value, X1 starts only with the newer program: too old means no launch, the named one is used, the option belongs to --run; a second launch is refused, also with a new database (016D-1A, 016D-1C)', { skip: SKIP }, async () => {
   const w = await liveWorld('x1-program');
   const exe = writeFakeExe(path.join(w.x.w.localAppData, 'BoardroomPrograms', 'claude-2.1.358', 'claude.exe'));
   fs.appendFileSync(exe, 'newer');
@@ -223,7 +236,7 @@ test('IN-77 X1 with Sonnet 5.6 starts only with the newer program: too old means
   const model = 'claude-sonnet-5-6';
   Object.assign(w.plan, { program: INVESTIGATOR, model, steps: [{ tool: 'read_lines', args: { path: 'config/production.toml' } }], reply: 'Read. [crumbline:config/production.toml#L1-L3]' });
   const approvedIdentities = [...w.hooks.approvedIdentities!, { provider: 'claude' as const, sha256: createHash('sha256').update(fs.readFileSync(exe)).digest('hex'), publisher: 'Anthropic, PBC', version: '2.1.358', approvedIn: 'test' }];
-  const d = deps(w, tempDir('x1-program'), { hooks: { ...w.hooks, approvedIdentities }, authorizations: { ...PERMITTED, claude: { ...PERMITTED.claude!, model, launches: 1 } } });
+  const d = deps(w, tempDir('x1-program'), { hooks: { ...w.hooks, approvedIdentities }, authorizations: INVESTIGATION_AUTHORIZATION });
   const ok = await confirmOf(d);
   const named = 'C:\\Programs\\claude-2.1.358\\claude.exe';
   const asked: string[] = [];
@@ -257,14 +270,13 @@ test('IN-78 nothing that the provider is given holds any part of the evaluation 
   assert.doesNotMatch(own, /standing|noon|evening|production|profile|config|registry|policies|\.toml|\.py\b|\.md\b/i, 'no file, rule or kind of order is pointed at');
 });
 
-test('IN-79 the Windows procedures of X1: the approval number is the one of the proposed values, one block starts the experiment once, the search is separate (016D-1C)', async () => {
+test('IN-79 the Windows procedures of X1: the approval number is the one of the committed values, one block starts the experiment once, the search is separate (016D-1C)', async () => {
   const doc = (n: string): string => readSourceText(path.join(REPO_ROOT, 'docs', 'milestones', n));
   const blocks = (t: string): string[] => [...t.matchAll(/```powershell\n([\s\S]*?)```/g)].map((m) => m[1]!);
   const x1 = doc('016D-1C-X1-windows-procedure.md');
   const search = doc('016D-1C-marker-search-procedure.md');
   const lines: string[] = [];
-  const proposed: InvestigationAuthorizations = { claude: { decidedOn: '2026-12-30', model: 'claude-sonnet-5-6', experiment: 'X1', launches: 1, markerSearches: 1 }, codex: null, grok: null };
-  assert.equal(await runX1(['--preview'], { out: (l) => void lines.push(l), dbFile: path.join(tempDir('x1-doc'), 'x.sqlite'), inputs: { platform: 'win32', env: {}, homeDir: '' }, fingerprint: () => 'f'.repeat(16), authorizations: proposed }), 0);
+  assert.equal(await runX1(['--preview'], { out: (l) => void lines.push(l), dbFile: path.join(tempDir('x1-doc'), 'x.sqlite'), inputs: { platform: 'win32', env: {}, homeDir: '' }, fingerprint: () => 'f'.repeat(16), authorizations: INVESTIGATION_AUTHORIZATION }), 0);
   const number = /^Approval: ([0-9a-f]{16})$/m.exec(lines.join('\n'))![1]!;
   const authorized = lines.find((l) => l.startsWith('Authorized: '))!;
   assert.ok(x1.includes(`"Approval: ${number}"`) && x1.includes(`"${authorized}"`));

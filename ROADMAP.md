@@ -188,7 +188,7 @@ Review 040 and merged (PR #28, `2b831a8`). See
 ## Projects and memory (extends M2 and M3)
 
 **Status:** specification 0.4 is the baseline, and Eric accepted this order (D-4, 2026-12-29): his own memory entries come after 016D, suggestions by an AI after 016F. **016C is merged
-and its Windows check X0 accepted (2026-12-30). 016D-1 is merged, switched off, and its offline Windows check is accepted (2026-12-30). The newer Claude Code for X1 is approved beside the old one and answered its first question ([evidence](docs/reviews/016D-1B-windows-verification-evidence-record.md)). X1 is prepared ([016D-1C](docs/milestones/016D-1C-X1-preparation-record.md)) and not authorized.** Nothing after it is built. Full plan with tests, dependencies, migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
+and its Windows check X0 accepted (2026-12-30). 016D-1 is merged, and its offline Windows check is accepted (2026-12-30). The newer Claude Code for X1 is approved beside the old one and answered its first question ([evidence](docs/reviews/016D-1B-windows-verification-evidence-record.md)). X1 is prepared, with its values approved ([016D-1C](docs/milestones/016D-1C-X1-preparation-record.md)) and not authorized.** Nothing after it is built. Full plan with tests, dependencies, migrations and rollback: [016B roadmap](docs/milestones/016B-implementation-roadmap.md).
 
 | Order | Phase | Result | Real launches for tests |
 |---|---|---|---|
