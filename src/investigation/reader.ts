@@ -40,10 +40,43 @@ const ENDED_TEXT = 'This investigation has ended. Nothing more is given.';
 /** Reasons that end the investigation and still get their row. */
 const RECORDED: ReadonlySet<string> = new Set(['sending-withdrawn', 'project-not-available']);
 
+/**
+ * Why a request was refused: fixed words, counted, nothing else kept (016D-1D, A-100-01). They decide nothing.
+ * Their sum is always `refusedRequests`. The `connection-` ones are no requests: the connection itself broke.
+ */
+export const REFUSAL_REASONS = [
+  'after-end', // any request after the end; the same number as `late`, except for tool calls that were already waiting
+  'other-address', // sender or `Host` is not this Reader
+  'origin', // sent by a web page
+  'other-path',
+  'wrong-secret',
+  'event-stream', // GET: the optional stream that the Reader does not offer
+  'session-end', // DELETE: the Reader has no sessions
+  'other-method',
+  'content-type',
+  'too-large',
+  'broken-off', // the connection ended before the text of the request was complete
+  'not-json',
+  'message-form', // JSON, but not one request or notice
+  'connection-reset',
+  'connection-reset-after-end', // typical for a program that was ended
+  'connection-malformed',
+  'connection-timeout',
+  'connection-other',
+] as const;
+export type RefusalReason = (typeof REFUSAL_REASONS)[number];
+
+/** Only the kind of the system's code is used; the code itself is not kept. */
+export function brokenConnection(code: unknown, ended: boolean): RefusalReason {
+  if (code === 'ECONNRESET' || code === 'ECONNABORTED' || code === 'EPIPE') return ended ? 'connection-reset-after-end' : 'connection-reset';
+  if (code === 'ERR_HTTP_REQUEST_TIMEOUT') return 'connection-timeout';
+  return typeof code === 'string' && code.startsWith('HPE_') ? 'connection-malformed' : 'connection-other';
+}
+
 /** Counts only; no text, no path, no address. */
 export interface ReaderCounts {
   requests: number;
-  /** Not a use of a tool: wrong host, origin, path, method or form. */
+  /** Not a use of a tool: one of `REFUSAL_REASONS`. Broken connections count here although they are no request. */
   refusedRequests: number;
   wrongSecrets: number;
   /** Requests after the end. */
@@ -74,6 +107,8 @@ export class Reader {
   readonly #server: http.Server;
   readonly #now: () => Date;
   readonly counts: ReaderCounts = { requests: 0, refusedRequests: 0, wrongSecrets: 0, late: 0, answered: 0, refusedCalls: 0 };
+  /** Only the reasons that happened. */
+  readonly refusals: Partial<Record<RefusalReason, number>> = {};
   #ended = false;
   #fatal = false;
   #limitReached = false;
@@ -92,8 +127,8 @@ export class Reader {
     this.#server = http.createServer({ requestTimeout: 15_000, headersTimeout: 5_000, maxHeaderSize: 16 * 1024 }, (q, s) => void this.#handle(q, s));
     this.#server.maxConnections = 32;
     // Never the address, never a header: a broken request is only counted.
-    this.#server.on('clientError', (_e, socket) => {
-      this.counts.refusedRequests++;
+    this.#server.on('clientError', (e: NodeJS.ErrnoException, socket) => {
+      this.#refused(brokenConnection(e.code, this.#ended));
       socket.destroy();
     });
   }
@@ -145,46 +180,52 @@ export class Reader {
     this.#o.onFatal(code);
   }
 
+  #refused(reason: RefusalReason): void {
+    this.counts.refusedRequests++;
+    this.refusals[reason] = (this.refusals[reason] ?? 0) + 1;
+  }
+
   async #handle(q: http.IncomingMessage, s: http.ServerResponse): Promise<void> {
     this.counts.requests++;
     s.on('error', () => undefined);
-    const refuse = (status: number, headers: Record<string, string> = {}): void => {
-      this.counts.refusedRequests++;
+    const refuse = (status: number, reason: RefusalReason, headers: Record<string, string> = {}): void => {
+      this.#refused(reason);
       s.writeHead(status, { 'content-length': '0', connection: 'close', ...headers }).end();
       q.resume();
     };
     if (this.#ended) {
       this.counts.late++;
-      return refuse(403);
+      return refuse(403, 'after-end');
     }
-    if (q.socket.remoteAddress !== '127.0.0.1' || q.headers.host !== this.#host || q.headers.origin !== undefined) return refuse(403);
-    if (q.url !== READER_PATH) return refuse(404);
+    if (q.socket.remoteAddress !== '127.0.0.1' || q.headers.host !== this.#host) return refuse(403, 'other-address');
+    if (q.headers.origin !== undefined) return refuse(403, 'origin');
+    if (q.url !== READER_PATH) return refuse(404, 'other-path');
     if (!this.#secretOk(q.headers.authorization)) {
       // 403, not 401: nobody can sign in here, and a program must not try to.
       this.counts.wrongSecrets++;
-      refuse(403);
+      refuse(403, 'wrong-secret');
       if (this.counts.wrongSecrets >= MAX_WRONG_SECRETS) this.#stop('wrong-secret');
       return;
     }
-    if (q.method !== 'POST') return refuse(405, { allow: 'POST' });
-    if (!/^application\/json\s*(?:;|$)/i.test(q.headers['content-type'] ?? '')) return refuse(415);
+    if (q.method !== 'POST') return refuse(405, q.method === 'GET' ? 'event-stream' : q.method === 'DELETE' ? 'session-end' : 'other-method', { allow: 'POST' });
+    if (!/^application\/json\s*(?:;|$)/i.test(q.headers['content-type'] ?? '')) return refuse(415, 'content-type');
     const body = await this.#body(q);
-    if (body === null) return refuse(413);
+    if (typeof body !== 'string') return refuse(413, body.refused);
     let message: unknown;
     try {
       message = JSON.parse(body);
     } catch {
-      return refuse(400);
+      return refuse(400, 'not-json');
     }
     // One message for each request; lists of messages are not accepted.
-    if (typeof message !== 'object' || message === null || Array.isArray(message)) return refuse(400);
+    if (typeof message !== 'object' || message === null || Array.isArray(message)) return refuse(400, 'message-form');
     const m = message as Record<string, unknown>;
-    if (m.jsonrpc !== '2.0' || typeof m.method !== 'string') return refuse(400);
+    if (m.jsonrpc !== '2.0' || typeof m.method !== 'string') return refuse(400, 'message-form');
     if (m.id === undefined) {
       s.writeHead(202, { 'content-length': '0' }).end(); // a notice such as "ready"; nothing follows from it
       return;
     }
-    if (!(typeof m.id === 'string' && m.id.length <= 200) && !Number.isSafeInteger(m.id)) return refuse(400);
+    if (!(typeof m.id === 'string' && m.id.length <= 200) && !Number.isSafeInteger(m.id)) return refuse(400, 'message-form');
     await this.#answer({ id: m.id as string | number, method: m.method, params: m.params }, s);
   }
 
@@ -193,19 +234,19 @@ export class Reader {
     return timingSafeEqual(hashOf(given), this.#secretHash);
   }
 
-  #body(q: http.IncomingMessage): Promise<string | null> {
+  #body(q: http.IncomingMessage): Promise<string | { refused: 'too-large' | 'broken-off' }> {
     return new Promise((resolve) => {
-      if (Number(q.headers['content-length'] ?? 0) > MAX_REQUEST_BYTES) return resolve(null);
+      if (Number(q.headers['content-length'] ?? 0) > MAX_REQUEST_BYTES) return resolve({ refused: 'too-large' });
       const parts: Buffer[] = [];
       let size = 0;
       q.on('data', (c: Buffer) => {
         size += c.length;
-        if (size > MAX_REQUEST_BYTES) resolve(null);
+        if (size > MAX_REQUEST_BYTES) resolve({ refused: 'too-large' });
         else parts.push(c);
       });
       q.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
-      q.on('close', () => resolve(null));
-      q.on('error', () => resolve(null));
+      q.on('close', () => resolve({ refused: 'broken-off' }));
+      q.on('error', () => resolve({ refused: 'broken-off' }));
     });
   }
 

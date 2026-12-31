@@ -139,6 +139,7 @@ test('IN-60 after its final result the program gets nothing more, although it st
   assert.equal(x.calls(r.id).length, 1);
   assert.equal(x.notes().find((n) => n.step === 901)!.status, 403);
   assert.equal(evidence(r).reader.late, 1);
+  assert.equal(evidence(r).refusals['after-end'], 1, 'the reasons are stored with the counts');
   await x.close();
 });
 

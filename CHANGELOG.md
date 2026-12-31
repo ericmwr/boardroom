@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Most probable cause: extensions that are part of Claude Code itself. The rejection is unchanged.
 - Investigations switch 23 known built-in extensions off by name. Ordinary questions are unchanged.
 - The evidence now says in fixed words and counts what the start report listed, and the public name of an unknown event. IN-33, IN-49, IN-63 to IN-65; IN-46 extended.
+- Review 100 (A-100-01): the first explanation of X1's second refused request was wrong and is withdrawn; the cause is open. The Reader now also counts why it refused, in fixed words (`refusals` in the evidence); its answers, limits and rules are unchanged. IN-66, IN-67; IN-21, IN-23, IN-33, IN-60 extended.
+- E2E-P3 waits for the page after opening a snapshot; the fault of the test was the same on `0bf4345`.
 
 ### X1 recovery after the refused start (Review 095, from `67b1542`, documents only)
 

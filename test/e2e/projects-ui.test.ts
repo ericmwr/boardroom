@@ -238,6 +238,7 @@ test('E2E-P3 keyboard only and a narrow window', { skip }, async (t) => {
   await page.evaluate('document.activeElement.blur()');
   await reach(/Open S-1/);
   await press('Enter');
+  await page.getByRole('button', { name: /README\.md/ }).waitFor(); // the keys must not be faster than the page
   await reach(/README\.md/);
   await press('Enter');
   await page.getByText('Plans how much bread to bake.').waitFor();
