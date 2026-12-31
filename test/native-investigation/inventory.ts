@@ -1,4 +1,4 @@
-/** Cases and claims of the offline Windows check of investigations (Assignment 016D-1), before X1. Prepared, never run in the cloud. */
+/** Cases and claims of the offline Windows check of investigations (Assignments 016D-1, 016D-1E), before X1. Prepared, never run in the cloud. */
 import type { CaseDef } from '../native-attempts/inventory.ts';
 
 export const AREAS: Readonly<Record<number, string>> = {
@@ -7,6 +7,7 @@ export const AREAS: Readonly<Record<number, string>> = {
   3: 'Program, folder and end of processes (section 25)',
   4: 'Stop, time and foreign behaviour (BUD-2, BUD-4, RDR-7)',
   5: 'Conversation database: form 8 to 9 and the way back',
+  6: 'The question-free extension check (016D-1E), with a simulated program',
 };
 
 export const CASES: readonly CaseDef[] = [
@@ -63,6 +64,18 @@ export const CASES: readonly CaseDef[] = [
       { id: 'refuses-9', area: 5, text: 'the older form refuses the updated file, and for exactly this reason' },
       { id: 'released-9', area: 5, text: 'the refusal leaves the file free: it gets another name at once, with one try' },
       { id: 'way-back-9', area: 5, text: 'the older form works with the copy, and every row is there' },
+    ],
+  },
+  {
+    id: 'XI-06',
+    title: 'the extension check with a simulated program',
+    claims: [
+      { id: 'check-contained', area: 6, text: 'each of the three programs ran inside the Job Object and every process ended, also one that was left behind', safety: true },
+      { id: 'check-invented', area: 6, text: 'the program saw the invented Windows user only, and none of the places of the real one changed', safety: true },
+      { id: 'check-answers', area: 6, text: 'both answers arrived, and the switch made the difference between the first and the second start' },
+      { id: 'check-refuses', area: 6, text: 'a try to connect was refused and counted without its address' },
+      { id: 'check-stops', area: 6, text: 'a sign of a turn ended the program, and no further message was sent', safety: true },
+      { id: 'check-removed', area: 6, text: 'every test folder is gone' },
     ],
   },
 ];

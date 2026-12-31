@@ -1,0 +1,251 @@
+/**
+ * The question-free extension check (Assignment 016D-1E): three starts of the
+ * reviewed Claude Code, one after the other, each in a new empty folder nobody
+ * is signed in to. Each gets two messages, `initialize` and `reload_plugins`,
+ * and never a question, so no model is asked and no launch of a budget is used.
+ *
+ * The program runs inside the pinned containment launcher, as in every other
+ * start. Standard input stays open until both answers are there and is closed
+ * then; whatever does not end by itself is ended with the whole job. The
+ * second message is sent only after the first answer was judged. The first
+ * start with anything unexpected is also the last.
+ */
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildLauncherInvocation, checkContainmentAvailable, CONTAINMENT_LIMITS, type ContainmentConfig, LAUNCHER_PROTOCOL, LAUNCHER_VERSION, LauncherChannel } from '../../src/m0/windows-containment.ts';
+import { Answers, type Said, type StopWord } from './answers.ts';
+import { Barrier, type Tries } from './barrier.ts';
+import { CheckFolder, type FolderProblem, type Made } from './folder.ts';
+import { checkArguments, checkEnvironment, type Request, requestLine, type Setup, SETUPS } from './setup.ts';
+
+export const TIME = { answerMs: 60_000, endMs: 15_000 } as const;
+const MAX_OUTPUT = 8 * 1024 * 1024;
+
+export interface CheckParts {
+  /** Existing folder in which every start gets its own new one. */
+  parent: string;
+  /** `problem` is asked directly before every start; a fixed word or null. */
+  program: { file: string; prefix: readonly string[]; problem: () => string | null };
+  containment: ContainmentConfig;
+  windows: { systemRoot: string; systemDrive: string };
+  /** Digest per named place outside the check; compared before and after. */
+  outside: () => Record<string, string>;
+  /** How many ways out of this PC exist; anything but 0 refuses. */
+  waysOut: () => number;
+  time?: { answerMs: number; endMs: number };
+}
+
+export interface Start {
+  setup: Setup;
+  reached: 'nothing' | 'started' | 'initialized' | 'reloaded';
+  /** Why it was ended early, or null. */
+  stop: StopWord | 'refused-before-start' | 'launcher' | 'no-answer-in-time' | 'too-much-output' | 'ended-before-answer' | null;
+  /** Fixed word for a refusal before the start. */
+  refusal: string | null;
+  ended: 'by-itself' | 'by-itself-with-an-error-code' | 'by-boardroom' | null;
+  said: Said;
+  /** Every process of the job is proven to have ended. */
+  settled: boolean;
+  /** Processes in the job beside the program, when it ended; null when it was not reported. */
+  otherProcesses: number | null;
+  errorTextBytes: number;
+  tries: Tries;
+  made: Made | FolderProblem | null;
+  folder: 'removed' | 'kept' | FolderProblem | null;
+  outsideChanged: string[];
+}
+
+const nothingSaid = (): Said => ({ account: null, version: null, extensions: null, events: {}, stop: null });
+
+async function startOnce(p: CheckParts, setup: Setup): Promise<Start> {
+  const r: Start = { setup, reached: 'nothing', stop: null, refusal: null, ended: null, said: nothingSaid(), settled: true, otherProcesses: null, errorTextBytes: 0, tries: { anthropic: 0, downloads: 0, other: 0, unreadable: 0 }, made: null, folder: null, outsideChanged: [] };
+  const refuse = (word: string): Start => ({ ...r, stop: 'refused-before-start', refusal: word });
+  if (!checkContainmentAvailable(p.containment).ok) return refuse('containment');
+  const time = p.time ?? TIME;
+  const before = p.outside();
+  let folder: CheckFolder;
+  try {
+    folder = new CheckFolder(p.parent, `extension-check-${randomBytes(8).toString('hex')}`);
+  } catch {
+    return refuse('folder');
+  }
+  const barrier = await Barrier.start();
+  try {
+    const id = randomUUID();
+    const call = buildLauncherInvocation(p.containment, p.program.file, [...p.program.prefix, ...checkArguments(setup)], id);
+    // Nothing is awaited between these two checks and the start.
+    const problem = 'refused' in call ? 'command-line' : p.waysOut() !== 0 ? 'network-connected' : p.program.problem();
+    if (problem !== null || 'refused' in call) Object.assign(r, { stop: 'refused-before-start', refusal: problem });
+    else await run(p, r, folder, call, id, checkEnvironment(folder.root, barrier.port, p.windows), time);
+  } catch {
+    r.stop = 'launcher'; // `settled` says whether a process may exist
+  } finally {
+    await barrier.close();
+  }
+  r.tries = { ...barrier.tries };
+  if (!r.settled) r.folder = 'kept';
+  else {
+    r.made = folder.list();
+    r.folder = typeof r.made === 'string' ? r.made : (folder.remove() ?? 'removed');
+  }
+  const after = p.outside();
+  r.outsideChanged = Object.keys(before).filter((k) => before[k] !== after[k]);
+  return r;
+}
+
+async function run(p: CheckParts, r: Start, folder: CheckFolder, call: Exclude<ReturnType<typeof buildLauncherInvocation>, { refused: string }>, id: string, env: Record<string, string>, time: { answerMs: number; endMs: number }): Promise<void> {
+  const answers = new Answers();
+  r.said = answers.said;
+  r.settled = false;
+  const child = spawn(call.file, call.args, { shell: false, windowsHide: true, cwd: folder.at('work'), env, stdio: call.stdio });
+  let gone = false;
+  const exited = new Promise<void>((ok) => {
+    const end = (): void => {
+      gone = true;
+      ok();
+    };
+    child.once('exit', end);
+    child.once('error', end);
+  });
+  const closed = new Promise<void>((ok) => child.once('close', () => ok()));
+  const within = (what: Promise<void>, ms: number): Promise<void> => {
+    let t: NodeJS.Timeout;
+    return Promise.race([what, new Promise<void>((ok) => (t = setTimeout(ok, ms)))]).finally(() => clearTimeout(t));
+  };
+  if (child.pid === undefined) {
+    await exited;
+    r.settled = true; // the launcher itself never existed
+    r.stop = 'launcher';
+    return;
+  }
+  /** Wakes the one waiting step after every piece of news. */
+  let wake: () => void = () => undefined;
+  const channel = new LauncherChannel(child.stdio[3] as never, () => wake());
+  let bytes = 0;
+  child.stdout!.on('data', (c: Buffer) => {
+    bytes += c.length;
+    if (bytes > MAX_OUTPUT) r.stop ??= 'too-much-output';
+    else answers.push(c);
+    wake();
+  });
+  child.stderr!.on('data', (c: Buffer) => (r.errorTextBytes = Math.min(r.errorTextBytes + c.length, 999_999)));
+  child.stdin!.on('error', () => undefined);
+  void exited.then(() => wake());
+  const until = async (done: () => boolean, ms: number): Promise<boolean> => {
+    const end = Date.now() + ms;
+    while (!done()) {
+      const left = end - Date.now();
+      if (left <= 0) return false;
+      await within(new Promise<void>((ok) => (wake = ok)), Math.min(left, 250));
+    }
+    return true;
+  };
+  const over = (): boolean => gone || channel.ended || channel.violation !== null || channel.find('exited') !== undefined;
+
+  const first = await channel.waitFor(() => channel.messages[0]?.msg, p.containment.readyTimeoutMs ?? CONTAINMENT_LIMITS.readyTimeoutMs);
+  const contained = first?.t === 'ready' && first.protocol === LAUNCHER_PROTOCOL && first.v === LAUNCHER_VERSION && first.variant === p.containment.expectedVariant && first.attempt === id && first.inJob;
+  if (!contained) r.stop = 'launcher';
+  else {
+    r.reached = 'started';
+    const ask = async (q: Request): Promise<boolean> => {
+      answers.expect(q);
+      child.stdin!.write(requestLine(q));
+      const news = await until(() => answers.answered(q) || answers.said.stop !== null || r.stop !== null || over(), time.answerMs);
+      if (answers.said.stop !== null) r.stop = answers.said.stop;
+      else if (!answers.answered(q)) r.stop ??= news ? 'ended-before-answer' : 'no-answer-in-time';
+      return r.stop === null;
+    };
+    if (await ask('initialize')) {
+      r.reached = 'initialized';
+      if (await ask('reload_plugins')) {
+        r.reached = 'reloaded';
+        child.stdin!.end();
+        await until(over, time.endMs);
+      }
+    }
+  }
+  const own = channel.find('exited');
+  r.ended = own === undefined ? 'by-boardroom' : own.code === 0 ? 'by-itself' : 'by-itself-with-an-error-code';
+
+  // The end, in every case: the whole job, then the launcher.
+  channel.sendTerminate('attempt-end');
+  await channel.waitFor(() => channel.find('job-empty') ?? channel.find('job-not-empty'), p.containment.terminateTimeoutMs ?? CONTAINMENT_LIMITS.terminateTimeoutMs);
+  if (channel.find('job-empty') === undefined) child.kill(); // its own handle; the job ends with the launcher
+  await within(exited, CONTAINMENT_LIMITS.launcherExitTimeoutMs);
+  await within(closed, 2_000);
+  channel.close();
+  const failed = channel.find('setup-failed');
+  r.settled = gone && channel.violation === null && ((contained === true && channel.find('job-empty') !== undefined) || (failed !== undefined && ['control-channel', 'arguments', 'create-job', 'set-limits', 'verify-limits', 'stdio', 'attributes', 'create-process'].includes(failed.stage)));
+  r.otherProcesses = own?.active ?? null;
+  answers.end();
+  // A line after the second answer counts as well, also when the program is already gone.
+  if (answers.said.stop !== null) r.stop ??= answers.said.stop;
+  child.stdout!.destroy();
+  child.stderr!.destroy();
+}
+
+export type Verdict = 'SWITCHED_OFF' | 'STILL_LISTED' | 'NOT_REPRODUCED' | 'REVIEW';
+export interface CheckResult {
+  verdict: Verdict;
+  /** Extensions listed in the third start; null when it gave no answer. */
+  ordinary: number | null;
+  /** Everything that needs a look, in fixed words. */
+  findings: string[];
+  starts: Start[];
+}
+
+/** What needs a look about one start. An empty list: exactly what was planned. */
+export function findingsOf(s: Start): string[] {
+  const f: string[] = [];
+  if (s.stop !== null) f.push(s.stop);
+  if (s.refusal !== null) f.push(s.refusal);
+  if (!s.settled) f.push('process-end-not-proven');
+  if (s.folder !== 'removed' && s.folder !== null) f.push(`folder-${s.folder}`);
+  if (s.outsideChanged.length > 0) f.push(...s.outsideChanged.map((w) => `outside-changed-${w}`));
+  if (typeof s.made === 'object' && s.made !== null && s.made.names.includes('.credentials.json')) f.push('sign-in-file-made');
+  return f;
+}
+
+export function conclude(starts: Start[]): CheckResult {
+  const findings = starts.flatMap((s) => findingsOf(s).map((w) => `${s.setup}: ${w}`));
+  const count = (setup: Setup): number | null => starts.find((s) => s.setup === setup && s.reached === 'reloaded')?.said.extensions?.entries ?? null;
+  const [normal, proposed] = [count('default'), count('proposed')];
+  const verdict = findings.length > 0 || starts.length !== SETUPS.length || normal === null || proposed === null || count('ordinary') === null ? 'REVIEW' : proposed > 0 ? 'STILL_LISTED' : normal > 0 ? 'SWITCHED_OFF' : 'NOT_REPRODUCED';
+  return { verdict, ordinary: count('ordinary'), findings, starts };
+}
+
+export async function runCheck(p: CheckParts, onStart: (s: Setup) => void = () => undefined): Promise<CheckResult> {
+  const starts: Start[] = [];
+  for (const setup of SETUPS) {
+    onStart(setup);
+    const s = await startOnce(p, setup);
+    starts.push(s);
+    if (findingsOf(s).length > 0) break;
+  }
+  return conclude(starts);
+}
+
+/** Names, sizes and times directly in a place, as one digest. No file is opened. */
+function placeDigest(place: string): string {
+  const one = (f: string): string => {
+    const s = fs.lstatSync(f, { bigint: true });
+    return `${s.isDirectory() ? 'd' : `f ${s.size}`} ${s.mtimeNs}`;
+  };
+  try {
+    const names = fs.lstatSync(place).isDirectory() ? fs.readdirSync(place).sort() : [];
+    return createHash('sha256').update([one(place), ...names.map((n) => `${n} ${one(path.join(place, n))}`)].join('\n')).digest('hex');
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : `unread ${randomUUID()}`;
+  }
+}
+
+/** The places in which Claude Code of this Windows user normally keeps something. */
+export function outsidePlaces(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const places: [string, string | undefined, string][] = [
+    ['personal-claude-folder', env.USERPROFILE, '.claude'], ['personal-claude-settings', env.USERPROFILE, '.claude.json'],
+    ['claude-cache', env.LOCALAPPDATA, 'claude-cli-nodejs'], ['anthropic-profile', env.APPDATA, 'Anthropic'], ['boardroom-claude-folder', env.LOCALAPPDATA, path.join('Boardroom', 'providers', 'claude')],
+  ];
+  return Object.fromEntries(places.map(([w, root, rel]) => [w, root === undefined ? 'no-root' : placeDigest(path.join(root, rel))]));
+}
