@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildLauncherInvocation, checkContainmentAvailable, CONTAINMENT_LIMITS, type ContainmentConfig, LAUNCHER_PROTOCOL, LAUNCHER_VERSION, LauncherChannel } from '../../src/m0/windows-containment.ts';
 import { Answers, type Said, type StopWord } from './answers.ts';
-import { Barrier, type Tries } from './barrier.ts';
+import { Barrier, type NetworkProblem, type Tries } from './barrier.ts';
 import { CheckFolder, type FolderProblem, type Made } from './folder.ts';
 import { checkArguments, checkEnvironment, type Request, requestLine, type Setup, SETUPS } from './setup.ts';
 
@@ -32,8 +32,8 @@ export interface CheckParts {
   windows: { systemRoot: string; systemDrive: string };
   /** Digest per named place outside the check; compared before and after. */
   outside: () => Record<string, string>;
-  /** How many ways out of this PC exist; anything but 0 refuses. */
-  waysOut: () => number;
+  /** Why the PC does not count as disconnected; asked directly before and after every start. */
+  network: () => NetworkProblem | null;
   time?: { answerMs: number; endMs: number };
 }
 
@@ -55,12 +55,14 @@ export interface Start {
   made: Made | FolderProblem | null;
   folder: 'removed' | 'kept' | FolderProblem | null;
   outsideChanged: string[];
+  /** The network answer after the end; null: still disconnected. What was in between is not known. */
+  networkAfter: NetworkProblem | null;
 }
 
 const nothingSaid = (): Said => ({ account: null, version: null, extensions: null, events: {}, stop: null });
 
 async function startOnce(p: CheckParts, setup: Setup): Promise<Start> {
-  const r: Start = { setup, reached: 'nothing', stop: null, refusal: null, ended: null, said: nothingSaid(), settled: true, otherProcesses: null, errorTextBytes: 0, tries: { anthropic: 0, downloads: 0, other: 0, unreadable: 0 }, made: null, folder: null, outsideChanged: [] };
+  const r: Start = { setup, reached: 'nothing', stop: null, refusal: null, ended: null, said: nothingSaid(), settled: true, otherProcesses: null, errorTextBytes: 0, tries: { anthropic: 0, downloads: 0, other: 0, unreadable: 0 }, made: null, folder: null, outsideChanged: [], networkAfter: null };
   const refuse = (word: string): Start => ({ ...r, stop: 'refused-before-start', refusal: word });
   if (!checkContainmentAvailable(p.containment).ok) return refuse('containment');
   const time = p.time ?? TIME;
@@ -76,7 +78,7 @@ async function startOnce(p: CheckParts, setup: Setup): Promise<Start> {
     const id = randomUUID();
     const call = buildLauncherInvocation(p.containment, p.program.file, [...p.program.prefix, ...checkArguments(setup)], id);
     // Nothing is awaited between these two checks and the start.
-    const problem = 'refused' in call ? 'command-line' : p.waysOut() !== 0 ? 'network-connected' : p.program.problem();
+    const problem = 'refused' in call ? 'command-line' : p.network() ?? p.program.problem();
     if (problem !== null || 'refused' in call) Object.assign(r, { stop: 'refused-before-start', refusal: problem });
     else await run(p, r, folder, call, id, checkEnvironment(folder.root, barrier.port, p.windows), time);
   } catch {
@@ -85,6 +87,7 @@ async function startOnce(p: CheckParts, setup: Setup): Promise<Start> {
     await barrier.close();
   }
   r.tries = { ...barrier.tries };
+  if (r.refusal === null) r.networkAfter = p.network();
   if (!r.settled) r.folder = 'kept';
   else {
     r.made = folder.list();
@@ -189,7 +192,7 @@ async function run(p: CheckParts, r: Start, folder: CheckFolder, call: Exclude<R
 export type Verdict = 'SWITCHED_OFF' | 'STILL_LISTED' | 'NOT_REPRODUCED' | 'REVIEW';
 export interface CheckResult {
   verdict: Verdict;
-  /** Extensions listed in the third start; null when it gave no answer. */
+  /** Extensions listed in the third start; null when it gave no answer. With load errors the number may be too low. */
   ordinary: number | null;
   /** Everything that needs a look, in fixed words. */
   findings: string[];
@@ -203,13 +206,24 @@ export function findingsOf(s: Start): string[] {
   if (s.refusal !== null) f.push(s.refusal);
   if (!s.settled) f.push('process-end-not-proven');
   if (s.folder !== 'removed' && s.folder !== null) f.push(`folder-${s.folder}`);
+  if (s.networkAfter !== null) f.push(`afterwards-${s.networkAfter}`);
   if (s.outsideChanged.length > 0) f.push(...s.outsideChanged.map((w) => `outside-changed-${w}`));
   if (typeof s.made === 'object' && s.made !== null && s.made.names.includes('.credentials.json')) f.push('sign-in-file-made');
   return f;
 }
 
+/**
+ * Load errors make a list unreliable (A-102-02): an extension that failed to load
+ * is missing from it. So an empty `proposed` list is no proof that the setting
+ * works, an empty `default` list none that nothing is built in, and an `ordinary`
+ * list may be too short. Any number but 0, in any start, needs a review. It does
+ * not end the check: an error count is an observation, no danger, and the next
+ * starts are needed to understand it.
+ */
+const loadErrors = (s: Start): string[] => (s.said.extensions === null || s.said.extensions.errors === 0 ? [] : ['load-errors']);
+
 export function conclude(starts: Start[]): CheckResult {
-  const findings = starts.flatMap((s) => findingsOf(s).map((w) => `${s.setup}: ${w}`));
+  const findings = starts.flatMap((s) => [...findingsOf(s), ...loadErrors(s)].map((w) => `${s.setup}: ${w}`));
   const count = (setup: Setup): number | null => starts.find((s) => s.setup === setup && s.reached === 'reloaded')?.said.extensions?.entries ?? null;
   const [normal, proposed] = [count('default'), count('proposed')];
   const verdict = findings.length > 0 || starts.length !== SETUPS.length || normal === null || proposed === null || count('ordinary') === null ? 'REVIEW' : proposed > 0 ? 'STILL_LISTED' : normal > 0 ? 'SWITCHED_OFF' : 'NOT_REPRODUCED';

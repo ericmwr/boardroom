@@ -55,7 +55,7 @@ rl.on('line', (line) => {
   if (bad.silent === q) return;
   if (bad.refuses === q) return say({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'SENTINEL refused' } });
   if (q === 'initialize') answer({ commands: [{ name: 'SENTINEL' }], agents: [], models: [], account: bad.account ?? { tokenSource: 'none', apiProvider: 'firstParty' }, claude_code_version: bad.version ?? '2.1.358' });
-  else answer({ commands: [], agents: [], mcpServers: [], plugins: list(), error_count: bad.errors ?? 0, ...(bad.answer ?? {}) });
+  else answer({ commands: [], agents: [], mcpServers: [], plugins: list(), error_count: plan.errorsIn?.[setup] ?? bad.errors ?? 0, ...(bad.answer ?? {}) });
 });
 rl.on('close', () => {
   note({ closed: true });

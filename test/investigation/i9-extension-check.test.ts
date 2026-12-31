@@ -1,4 +1,4 @@
-/** IN-94 to IN-103 (Assignment 016D-1E): the question-free extension check, with a simulated program and the cloud launcher. Never evidence about Claude Code or Windows. */
+/** IN-94 to IN-105 (Assignment 016D-1E): the question-free extension check, with a simulated program and the cloud launcher. Never evidence about Claude Code or Windows. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -9,7 +9,7 @@ import { claudeInvestigationArguments, INVESTIGATION_SETTINGS } from '../../src/
 import { checkBillingGuard, isDenylistedName } from '../../src/m0/billing-guard.ts';
 import { WINDOWS_RUNTIME_ADDED_NAMES } from '../../src/m0/child-env.ts';
 import { Answers, type StopWord } from '../../tools/extension-check/answers.ts';
-import { Barrier, groupOf, outsideAddresses } from '../../tools/extension-check/barrier.ts';
+import { Barrier, groupOf, NETWORK_ADVICE, networkProblem } from '../../tools/extension-check/barrier.ts';
 import { type CheckParts, type CheckResult, outsidePlaces, runCheck } from '../../tools/extension-check/check.ts';
 import { CheckFolder, LIMIT } from '../../tools/extension-check/folder.ts';
 import { reportText } from '../../tools/extension-check/report.ts';
@@ -37,7 +37,7 @@ function world(plan: Plan = {}, over: Partial<CheckParts> & { mode?: string } = 
     parts: {
       parent, program: { file: process.execPath, prefix: [PROGRAM, JSON.stringify({ record, ...plan })], problem: () => null },
       containment: cloudContainment({ terminateTimeoutMs: 5_000, readyTimeoutMs: 5_000, ...(mode !== undefined ? { mode } : {}) }),
-      windows: { systemRoot: '/windows', systemDrive: 'C:' }, outside: () => outsidePlaces({ USERPROFILE: personal }), waysOut: () => 0, time: { answerMs: 5_000, endMs: 3_000 }, ...parts,
+      windows: { systemRoot: '/windows', systemDrive: 'C:' }, outside: () => outsidePlaces({ USERPROFILE: personal }), network: () => null, time: { answerMs: 5_000, endMs: 3_000 }, ...parts,
     },
   };
 }
@@ -98,10 +98,64 @@ test('IN-96 a whole check: listed without the switch, gone with it, own look at 
 test('IN-97 the four conclusions: not reproduced, still listed, something from elsewhere, and extensions in ordinary questions', { skip: SKIP }, async () => {
   assert.equal((await runCheck(world({ names: [] }).parts)).verdict, 'NOT_REPRODUCED');
   assert.equal((await runCheck(world({ ignoresSetting: true }).parts)).verdict, 'STILL_LISTED');
-  const r = await runCheck(world({ names: ['cc-plugin-new-SENTINEL'], foreign: [{ name: 'SENTINEL', path: '/SENTINEL' }, { name: 'cc-plugin-diff', path: '/SENTINEL' }], errors: 2, ordinary: true }).parts);
+  const r = await runCheck(world({ names: ['cc-plugin-new-SENTINEL'], foreign: [{ name: 'SENTINEL', path: '/SENTINEL' }, { name: 'cc-plugin-diff', path: '/SENTINEL' }], ordinary: true }).parts);
   assert.deepEqual([r.verdict, r.ordinary], ['STILL_LISTED', 3]);
-  assert.deepEqual(r.starts[1]!.said.extensions, { field: 'list', entries: 3, builtIn: [], knownNameElsewhere: ['cc-plugin-diff'], builtInUnknown: 1, elsewhere: 1, errors: 2 });
+  assert.deepEqual(r.starts[1]!.said.extensions, { field: 'list', entries: 3, builtIn: [], knownNameElsewhere: ['cc-plugin-diff'], builtInUnknown: 1, elsewhere: 1, errors: 0 });
   assert.doesNotMatch(shared(r), /SENTINEL/);
+});
+
+test('IN-104 disconnected means that only the loopback address is in use; no adapter is excused by its name (A-102-01)', () => {
+  type All = ReturnType<typeof import('node:os').networkInterfaces>;
+  const a = (address: string, mac = '00:15:5d:00:00:01', internal = false): NonNullable<All[string]> => [{ address, internal, mac, netmask: '255.255.240.0', family: address.includes(':') ? 'IPv6' : 'IPv4', cidr: null, scopeid: 0 } as never];
+  const own: All = { 'Loopback Pseudo-Interface 1': [...a('127.0.0.1', '00:00:00:00:00:00', true), ...a('::1', '00:00:00:00:00:00', true)] };
+  const cases: [string, All, ReturnType<typeof networkProblem>][] = [
+    ['disconnected: Windows lists unused adapters not at all', own, null],
+    ['loopback over IPv4 only', { lo: a('127.0.0.1', '', true) }, null],
+    ['an external switch with the address of the home network', { ...own, 'vEthernet (External)': a('192.168.0.4', '3c:52:82:00:00:01') }, 'virtual-switch-in-use'],
+    ['an external switch with a public IPv6 address', { ...own, 'vEthernet (New Virtual Switch)': a('2001:db8::1') }, 'virtual-switch-in-use'],
+    ['an external switch still waiting for its address', { ...own, 'vEthernet (External)': a('169.254.3.4') }, 'virtual-switch-in-use'],
+    ['the default switch: probably internal, not proven', { ...own, 'vEthernet (Default Switch)': a('172.20.0.1') }, 'virtual-switch-in-use'],
+    ['the switch of WSL', { ...own, 'vEthernet (WSL (Hyper-V firewall))': a('172.30.0.1') }, 'virtual-switch-in-use'],
+    ['a renamed switch', { ...own, Office: a('172.20.0.1') }, 'network-connected'],
+    ['a switch beside a cable', { ...own, 'vEthernet (Default Switch)': a('172.20.0.1'), Ethernet: a('192.168.0.4') }, 'network-connected'],
+    ['a cable', { ...own, Ethernet: a('192.168.0.4') }, 'network-connected'],
+    ['wireless, IPv6 only', { ...own, 'Wi-Fi': a('2001:db8::1') }, 'network-connected'],
+    ['a cable without an address from the router', { ...own, Ethernet: a('169.254.3.4') }, 'network-connected'],
+    ['a link-local IPv6 address', { ...own, Ethernet: a('fe80::1') }, 'network-connected'],
+    ['a VPN', { ...own, Tunnel: a('10.8.0.2') }, 'network-connected'],
+    ['a name that only claims to be the loopback adapter', { 'Loopback Pseudo-Interface 1': a('192.168.0.4') }, 'network-connected'],
+    ['an unclear mark', { ...own, Ethernet: [{ address: '192.168.0.4' } as never] }, 'network-connected'],
+    ['no answer', {}, 'network-unknown'],
+    ['a list without an address', { Ethernet: [], Other: undefined }, 'network-unknown'],
+  ];
+  for (const [what, all, want] of cases) assert.equal(networkProblem(() => all), want, what);
+  assert.equal(networkProblem(() => { throw new Error('SENTINEL'); }), 'network-unknown');
+  for (const t of Object.values(NETWORK_ADVICE)) assert.match(t, /procedure|send these lines/);
+});
+
+test('IN-105 load errors never count as success: any number but 0 in any start needs a review, and all three starts are still made (A-102-02)', { skip: SKIP }, async () => {
+  const cases: [string, Plan, string[], number][] = [
+    ['proposed: empty list with one error', { errorsIn: { proposed: 1 } }, ['proposed: load-errors'], 0],
+    ['proposed: still listed and an error', { errorsIn: { proposed: 1 }, ignoresSetting: true }, ['proposed: load-errors'], 0],
+    ['default: listed and an error', { errorsIn: { default: 3 } }, ['default: load-errors'], 0],
+    ['default: nothing listed, but an error, is not "not reproduced"', { names: [], errorsIn: { default: 1 } }, ['default: load-errors'], 0],
+    ['ordinary: nothing listed, but an error, is not "none active"', { errorsIn: { ordinary: 1 } }, ['ordinary: load-errors'], 0],
+    ['ordinary: listed and an error', { errorsIn: { ordinary: 2 }, ordinary: true }, ['ordinary: load-errors'], 2],
+    ['all three', { errors: 200 }, ['default: load-errors', 'proposed: load-errors', 'ordinary: load-errors'], 0],
+  ];
+  for (const [what, plan, findings, ordinary] of cases) {
+    const r = await runCheck(world(plan).parts);
+    assert.deepEqual([r.verdict, r.findings, r.starts.length, r.ordinary], ['REVIEW', findings, 3, ordinary], what);
+    const text = shared(r);
+    assert.match(text, /^# Extension check: REVIEW/);
+    assert.doesNotMatch(text, /setting works|does not show|is not enough/, what);
+    assert.equal(text.match(/\(the list may be incomplete\)/g)!.length, findings.length, what);
+    assert.equal(/perhaps too few because of load errors/.test(text), findings.some((f) => f.startsWith('ordinary')), what);
+  }
+  for (const errors of [-1, 1.5, '0', null]) assert.deepEqual((await runCheck(world({ answer: { error_count: errors } }).parts)).findings, ['default: answer-form'], 'an unusual number ends the start');
+  const clean = reportText(await runCheck(world().parts), { fingerprint: 'f'.repeat(16), at: 'x', simulated: false });
+  assert.match(clean, /no start reported a load error[^]*loopback address was in use; it was not watched in between[^]*0 extensions listed; in this unsigned environment only/);
+  assert.doesNotMatch(clean, /no network|incomplete|too few/);
 });
 
 test('IN-98 the first unexpected thing ends the start and the whole check, unanswered and without its text', { skip: SKIP }, async () => {
@@ -161,7 +215,7 @@ test('IN-99 what does not end is ended with the whole job; without that proof no
 test('IN-100 nothing starts with a network, another program, another launcher or a parent that is no folder', { skip: SKIP }, async () => {
   const w = world();
   const cases: [Partial<CheckParts>, string][] = [
-    [{ waysOut: () => 1 }, 'network-connected'], [{ program: { ...w.parts.program, problem: () => 'program-not-reviewed' } }, 'program-not-reviewed'],
+    [{ network: () => 'network-connected' }, 'network-connected'], [{ program: { ...w.parts.program, problem: () => 'program-not-reviewed' } }, 'program-not-reviewed'],
     [{ containment: cloudContainment({ sha256: '0'.repeat(64) }) }, 'containment'], [{ parent: PROGRAM }, 'folder'],
   ];
   for (const [over, refusal] of cases) {
@@ -170,11 +224,11 @@ test('IN-100 nothing starts with a network, another program, another launcher or
     assert.deepEqual(fs.readdirSync(w.parent), [], refusal);
   }
   let asked = 0;
-  const later = await runCheck({ ...w.parts, waysOut: () => (asked++ === 0 ? 0 : 1) });
+  const later = await runCheck({ ...w.parts, network: () => (asked++ < 2 ? null : 'network-connected') });
   assert.deepEqual(later.starts.map((s) => s.refusal), [null, 'network-connected'], 'asked again before every start');
-  const a = (address: string, internal = false): never[] => [{ address, internal }] as never[];
-  assert.equal(outsideAddresses({ lo: a('127.0.0.1', true), 'vEthernet (WSL)': a('172.20.0.1'), Wifi: a('169.254.3.4'), v6: a('fe80::1') }), 0);
-  assert.equal(outsideAddresses({ Wifi: a('192.168.0.4'), v6: a('2001:db8::1') }), 2);
+  let looks = 0;
+  const during = await runCheck({ ...w.parts, network: () => (looks++ === 0 ? null : 'network-connected') });
+  assert.deepEqual([during.verdict, during.starts.length, during.findings], ['REVIEW', 1, ['default: afterwards-network-connected']], 'a connection that came up during a start ends the check');
 });
 
 test('IN-101 cleanup removes exactly what was looked at and keeps everything when in doubt', { skip: SKIP }, async () => {
@@ -265,8 +319,11 @@ test('IN-103 the command: Windows, npm, exact confirmation, once; preview writes
   assert.equal(await main(['--preview'], host()), 0);
   assert.match(log.at(-1)!, new RegExp(`npm\\.cmd run --silent ${SCRIPT} -- --run ${confirm}`));
   assert.deepEqual(fs.readdirSync(repo), []);
-  assert.equal(await main(['--preview'], host({ parts: () => ({ ...w.parts, waysOut: () => 1 }) })), 2);
-  assert.equal(await main(['--run', confirm], host({ parts: () => ({ ...w.parts, waysOut: () => 1 }) })), 2);
+  assert.equal(await main(['--preview'], host({ parts: () => ({ ...w.parts, network: () => 'network-connected' }) })), 2);
+  assert.equal(await main(['--run', confirm], host({ parts: () => ({ ...w.parts, network: () => 'network-connected' }) })), 2);
+  assert.match(log.at(-1)!, /network-connected\. An adapter is in use\./);
+  assert.equal(await main(['--preview'], host({ parts: () => ({ ...w.parts, network: () => 'virtual-switch-in-use' }) })), 2);
+  assert.match(log.slice(-2).join(''), /virtual-switch-in-use\. Only adapters named vEthernet[^]*NOT READY/);
   assert.deepEqual([fs.readdirSync(repo), w.notes()], [[], []], 'a refusal uses nothing up');
   assert.equal(await main(['--run', confirm], host()), 0, log.join(''));
   assert.deepEqual(fs.readdirSync(path.join(repo, OUTPUT)).sort(), ['report.md', 'used.json']);

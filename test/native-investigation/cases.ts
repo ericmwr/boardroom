@@ -306,7 +306,7 @@ const extensions: CaseBody = async (s) => {
   const env = Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k.toUpperCase(), v]));
   const windows = { systemRoot: env.SYSTEMROOT ?? '/windows', systemDrive: env.SYSTEMDRIVE ?? 'C:' };
   const run = (plan: Record<string, unknown>): ReturnType<typeof runCheck> => runCheck({
-    parent, windows, containment: harness.containment ?? defaultContainmentConfig(), waysOut: () => 0, time: { answerMs: 20_000, endMs: 5_000 },
+    parent, windows, containment: harness.containment ?? defaultContainmentConfig(), network: () => null, time: { answerMs: 20_000, endMs: 5_000 },
     program: { file: process.execPath, prefix: [EXTENSION_PROGRAM, JSON.stringify({ record, ...plan })], problem: () => null },
     outside: () => (kind === 'native' ? outsidePlaces(env) : {}),
   });

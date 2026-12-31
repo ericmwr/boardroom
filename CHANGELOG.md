@@ -11,7 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Assignment 016D-1E: extension check without a question (from `de40ad1`, nothing started)
 
 - New command `extension:check`: starts the approved Claude Code 2.1.358 three times, not signed in, without a network and without a question, and reports its extensions in fixed words and counts. Built and tested with a simulated program; not authorized to run.
-- IN-94 to IN-103; the offline Windows check has one more case (XI-06). Nothing in the application changed.
+- IN-94 to IN-105; the offline Windows check has one more case (XI-06). Nothing in the application changed.
+- Corrected after Review 102: no exception for virtual network adapters, only loopback addresses are allowed, asked before and after each start (A-102-01); a load error in any start prevents every conclusion (A-102-02).
 - Recommended, not built: load errors of extensions as an own reason to refuse an investigation, after the check.
 - Recorded: Review 101 accepted 016D-1D (A-100-01 closed; the cause of X1's second refused request stays open).
 

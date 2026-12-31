@@ -1,6 +1,6 @@
 # 016D-1E: a check of Claude Code's extensions without a question
 
-**State: built and tested with a simulated program, for Architect review. Claude Code was not started, no Windows run, no launch used, nothing on the PC touched.** Assignment and Review 101 from Eric, 2026-12-31. Base `de40ad1`. Follows [016D-1D](016D-1D-extension-loaded-record.md). Windows: [procedure](016D-1E-windows-procedure.md).
+**State: built, corrected after Review 102 (A-102-01, A-102-02; section 10), for Architect re-check. Tested with a simulated program only. Claude Code was not started, no Windows run, no launch used, nothing on the PC touched.** Assignment, Reviews 101 and 102 from Eric, 2026-12-31. Base `de40ad1`. Follows [016D-1D](016D-1D-extension-loaded-record.md). Windows: [procedure](016D-1E-windows-procedure.md).
 
 Marks: **[D]** Anthropic's public documentation or type declarations (Agent SDK 0.3.358). **[P]** text read in the official public package 2.1.335 as data, never started. **[C]** Boardroom's code or a simulated test. **[H]** inference about 2.1.358, not observed.
 
@@ -11,14 +11,14 @@ Marks: **[D]** Anthropic's public documentation or type declarations (Agent SDK 
 | 1. Which extensions does 2.1.358 report? | Not knowable without starting it. The check measures it: once as in X1, once with the proposed setting |
 | 2. Does the setting suppress them? | Expected [H], measured by the difference between these two starts |
 | 3. What do the two messages do? | Section 2. **They are not read-only:** the program and its extensions do start. No question means no model |
-| 4. Smallest check | Section 3: three starts, two messages each, a new empty folder each, nobody signed in, PC without a network |
+| 4. Smallest check | Section 3: three starts, two messages each, a new empty folder each, nobody signed in, PC disconnected |
 | 5. Little output | Section 4: words of Boardroom's own lists and counts only |
 | 6. Tests, cleanup, procedure | Section 5 and the [procedure](016D-1E-windows-procedure.md) |
 | 7. What it says about other uses | Section 6 |
 | 8. `plugin_errors` | Section 7: **recommended as a reason to refuse, but only after the check shows 0 errors with the proposed setting** |
 | 9. Offline Windows check | One case added (XI-06); one download and one sitting for both |
 
-**Recommendation:** run the check once, after the offline check passed. Extension code does start, but with no account, no way out of the PC and a folder that is thrown away.
+**Recommendation:** run the check once, after the offline check passed. Extension code does start, but with no account, no connected adapter and a folder that is thrown away.
 
 ## 2. What the start and the two messages do
 
@@ -35,7 +35,7 @@ Marks: **[D]** Anthropic's public documentation or type declarations (Agent SDK 
 
 **Not settled by reading:** whether 2.1.358 does something at its start that the documentation does not name. Therefore the check does not rely on it; see the network and folder rules below.
 
-Reading 2.1.335: Review 100 accepted it for that review. It was continued here for objective 3, on the same package, as data. Please confirm.
+Reading 2.1.335: Review 100 accepted it for that review. Continued here for objective 3, on the same package, as data; accepted in Review 102. Statements about one version stay marked as such.
 
 ## 3. The check
 
@@ -51,7 +51,7 @@ Against the real command lines only this differs: messages instead of text on st
 
 Order in each start: new folder; launcher; `initialize`; judge the answer; `reload_plugins`; judge; close the input; wait at most 15 seconds; end the whole job; look through the folder; remove it.
 
-**Two starts would answer objectives 1 and 2.** The third costs no launch and replaces a guess about ordinary questions by an observation. If the Architect does not want it, it is one word less in `SETUPS`.
+The third start is included by decision of Review 102. Its result holds for the tested, unsigned environment only.
 
 **Protections**
 
@@ -59,14 +59,14 @@ Order in each start: new folder; launcher; `initialize`; judge the answer; `relo
 |---|---|
 | A question or a turn | No such message exists in the code. Any sign of a turn ends everything |
 | Account, credentials | Empty folder. No inherited variable except the Windows folder and drive; invented user name and user folders. A named account ends everything |
-| Network | **The PC must be disconnected**; asked again directly before each start. In addition the program is told a proxy: a listener of Boardroom on `127.0.0.1` that refuses everything and counts tries in four groups |
+| Network | **The PC must be disconnected**: no address in use but its own loopback address, no exception for virtual adapters. Asked directly before and after each start. In addition the program is told a proxy: a listener of Boardroom on `127.0.0.1` that refuses everything and counts tries in four groups |
 | Unknown program | SHA-256 of the approved identity directly before each start |
 | Processes left behind | Pinned Job Object launcher; without proof that all ended, nothing is looked at or removed and no further start follows |
 | Files outside | Names, sizes and times in five usual places of Claude Code are compared before and after; nothing there is opened. An extension could write elsewhere: **not visible to this check** |
 | Repetition | Used up on disk before the first start |
 | Budgets, attempt record, sign-in folder, databases, X1 | Not reached by the code (IN-103) |
 
-The first unexpected thing is the last: no second try, no third start.
+The first unexpected thing is the last: no second try, no third start. One exception: load errors do not end the check, they only force the review (section 4).
 
 This is **not** isolation by the operating system. The program runs as Eric's Windows user and could read his files. Without a network and account it has nowhere to send them, and what it keeps is removed. The same program already runs with network and sign-in for ordinary questions.
 
@@ -78,17 +78,27 @@ Never kept or shown: raw lines, other names, paths, addresses, account values, e
 
 | Result | Meaning |
 |---|---|
-| `SWITCHED_OFF` | Listed without the switch, none with it |
-| `STILL_LISTED` | Something is listed in spite of the switch. X1 would be refused again |
-| `NOT_REPRODUCED` | Nothing is listed at all. The cause of X1 stays open |
-| `REVIEW` | Something was not as planned; no conclusion |
+| `SWITCHED_OFF` | Listed without the switch, none with it, **and no load error in any start** |
+| `STILL_LISTED` | Something is listed in spite of the switch, no load error in any start. X1 would be refused again |
+| `NOT_REPRODUCED` | Nothing is listed in the two investigation starts, no load error in any start. The cause of X1 stays open |
+| `REVIEW` | Something was not as planned, or a load error in any start; no conclusion |
+
+**Why a load error in any start prevents a conclusion:** an extension that failed to load is missing from the list.
+
+| Errors in | What they would hide |
+|---|---|
+| `proposed` | An empty list may mean "failed to load" instead of "switched off" |
+| `default` | An empty list may hide a built-in extension; a list with entries may be too short to compare with |
+| `ordinary` | "None active in ordinary questions" may be wrong; the report says "perhaps too few" |
+
+All three starts are still made, because the numbers side by side are what the review needs, and an error count is no danger.
 
 ## 5. Changes and tests
 
 - New: `tools/extension-check/` (seven files), `test/fixtures/simulated-extension-host.mjs`, `test/investigation/i9-extension-check.test.ts`. Changed: `package.json` (one command), offline check (case XI-06), LV-86 (list of files that may read `src/live/`). **Nothing in `src/` or `web/` changed:** Ask, Council, investigations, X1, values and budgets are as merged. No dependency, no migration.
-- IN-94 to IN-103: command lines, invented user, a whole check, the conclusions, 15 kinds of unexpected behaviour, six launcher faults, refusals before the start, cleanup (link, second name, exchanged folder, too many files, late file, changed place outside), proxy, command and its limits.
+- IN-94 to IN-105: command lines, invented user, a whole check, the conclusions, 15 kinds of unexpected behaviour, six launcher faults, refusals before the start, cleanup (link, second name, exchanged folder, too many files, late file, changed place outside), proxy, command and its limits, connected and uncertain adapters (IN-104), load errors in each start (IN-105).
 - XI-06 runs this very code on Windows with the real launcher and a simulated program, before Claude Code is ever started by it.
-- Results: type check clean; 2,338 tests, 2,328 passed, 10 skipped (Windows only), 0 failed, in one run after the last change of code. Fingerprint `243809cc17ca1fd4` (480 files).
+- Results: type check clean; 2,340 tests, 2,330 passed, 10 skipped (Windows only), 0 failed, in one run after the last change of code. Fingerprint `a3caa48143fe6cb3` (480 files).
 - The simulated program follows the setting as read in 2.1.335. It proves Boardroom's side only.
 
 **Cleanup** differs from the attempt folders: the program chooses its file names, so they are known only from looking afterwards. Therefore: root made exclusively under a random name; look only after all processes ended; remove one by one exactly what was seen, with identity and way checked again; keep everything when in doubt; look again at the end. No recursive deletion, no change of permissions.
@@ -105,6 +115,8 @@ If `ordinary` lists extensions, they were probably active in accepted answers to
 
 ## 7. Should `plugin_errors` refuse on its own?
 
+**Review 102: accepted as a proposal, after the behaviour of the restricted configuration is confirmed. Not built here.**
+
 An entry means: an extension did not load, or loaded without one of its parts [D]. Boardroom configures none, so an entry says that something unplanned was found. With an empty `plugins` list this passes unnoticed today; it is only counted.
 
 **Recommendation: yes, for investigations, as an own reason, after the check.** Not before: the setting names 23 extensions. If 2.1.358 reports a switched-off or missing one as an error, the rule would refuse every investigation and use up a launch.
@@ -120,7 +132,8 @@ The number of errors in the `reload_plugins` answer and the list in the start re
 
 - A program that ignores the proxy is not counted. The disconnected network is the protection, the proxy only the evidence.
 - The two switches (traffic, updates) are real variables here; in X1 they came with the settings. The start can therefore differ slightly from X1, in the direction of less traffic.
-- Windows' virtual switches (`vEthernet (…)`) do not count as a connection, because they lead outside only through another one. A VPN adapter does count and must be off.
+- **What "disconnected" proves:** directly before and after each start, Windows reported no address in use except the PC's own. It does not prove the time in between, it does not block anything, and it is no isolation by Windows. An adapter in use without any address, or one that Windows does not report, is not seen.
+- A virtual switch of Hyper-V, WSL or Docker, a virtual machine program or a VPN can keep an adapter in use after the cable is out. Then the check refuses and says what to do. This can refuse a PC that has no way out; that costs nothing.
 - A virus scanner can hold a file for a moment. Then the folder is kept and reported; nothing is tried again.
 - The check has never run on Windows.
 
@@ -136,3 +149,14 @@ The number of errors in the `reload_plugins` answer and the list in the start re
 | 6. Marker search, only if project text was given | 4 |
 
 Step 4 changes files that the offline check loads only if it goes beyond values. Which files count is decided there, so that the check is not repeated without need.
+
+## 10. Corrections after Review 102
+
+| Finding | Cause | Correction |
+|---|---|---|
+| **A-102-01** Adapters named `vEthernet (…)` never counted as a connection | The assumption that Windows' virtual switch leads outside only through another reported adapter was wrong: with an external switch, the PC's own connection **is** this adapter | No exception at all. Only loopback addresses are allowed, recognized by adapter type, not by name. Automatic addresses (169.254, fe80), accepted before, now refuse as well: their adapter is in use. No answer refuses. New: also asked after each start; a connection that came up ends the check |
+| **A-102-02** An empty `proposed` list with load errors gave `SWITCHED_OFF` | The number was reported but not used in the conclusion | 0 errors in every start are needed for any conclusion |
+
+**Why refuse instead of telling switches apart:** name, address and hardware address do not show the type of a switch; the reliable source (Hyper-V's own administration commands) needs administrator rights or an installed module, and this check must run without them. A further helper program that has never run on Windows would add risk for a small comfort.
+
+**Basis for "reported means in use":** the source of Node.js 24.24.0 (`deps/uv/src/win/util.c`) skips every adapter that is not up or has no address, and sets the loopback mark from the adapter type. Read, not observed on Windows.

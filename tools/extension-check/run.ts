@@ -12,7 +12,7 @@
  * touched. The run is used up on disk before the first start: a second one in the
  * same Boardroom folder is refused, whatever became of the first.
  *
- * Exit codes: 0 = all three starts went as planned. 2 = refused, nothing started. 3 = needs a review.
+ * Exit codes: 0 = all three starts went as planned, without load errors. 2 = refused, nothing started. 3 = needs a review.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultContainmentConfig } from '../../src/m0/windows-containment.ts';
 import { APPROVED_EXECUTABLE_IDENTITIES, verifyIdentityBeforeExecution } from '../../src/readiness/identity.ts';
 import { sourceFingerprint } from '../diagnostics/source-info.ts';
-import { outsideAddresses } from './barrier.ts';
+import { NETWORK_ADVICE, networkProblem } from './barrier.ts';
 import { type CheckParts, outsidePlaces, runCheck } from './check.ts';
 import { reportText } from './report.ts';
 
@@ -58,7 +58,7 @@ export function windowsCheckParts(env: Env, sha256: string): CheckParts {
     containment: defaultContainmentConfig(),
     windows: { systemRoot: env.SYSTEMROOT!, systemDrive: env.SYSTEMDRIVE! },
     outside: () => outsidePlaces(env),
-    waysOut: () => outsideAddresses(),
+    network: () => networkProblem(),
   };
 }
 
@@ -100,24 +100,26 @@ export async function main(argv: readonly string[], h: Host): Promise<number> {
 
   const parts = h.parts(h.program);
   const usedUp = path.join(h.repo, OUTPUT, 'used.json');
+  const network = parts.network();
   const checks: [string, boolean][] = [
     ['the reviewed program 2.1.358 is there', parts.program.problem() === null],
     ['the folder for the test folders is a plain folder', plainFolder(parts.parent)],
     ['no settings of an organization for Claude Code', absent(path.join(env.PROGRAMFILES!, 'ClaudeCode'))],
-    ['no network connection', parts.waysOut() === 0],
+    ['no network adapter in use', network === null],
     ['the check was not run from here before', absent(usedUp)],
   ];
   if (mode === '--preview') {
     h.log(`Code ${h.fingerprint}, program ${h.program.slice(0, 16)}\n${checks.map(([t, ok]) => `${ok ? 'ok ' : 'NO '} ${t}\n`).join('')}Nothing was started or written.\n`);
     if (!checks.every(([, ok]) => ok)) {
-      h.log('NOT READY. If only the network line says NO: disconnect and look again. Otherwise stop and send these lines.\n');
+      if (network !== null) h.log(`Network: ${network}. ${NETWORK_ADVICE[network]}\n`);
+      h.log('NOT READY. If only the network line says NO: follow the line above and look again. Otherwise stop and send these lines.\n');
       return 2;
     }
     h.log(`READY. Only with the owner's authorization for these two values:\n  npm.cmd run --silent ${SCRIPT} -- --run --confirm=${wanted}\n`);
     return 0;
   }
   const failed = checks.find(([, ok]) => !ok);
-  if (failed !== undefined) return no(`not true: ${failed[0]}`);
+  if (failed !== undefined) return no(`not true: ${failed[0]}${network === null ? '' : ` (${network}. ${NETWORK_ADVICE[network]})`}`);
 
   const at = new Date().toISOString();
   fs.mkdirSync(path.dirname(usedUp), { recursive: true });

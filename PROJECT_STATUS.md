@@ -1,6 +1,6 @@
 # Boardroom — Project Status
 
-Last updated: 2026-12-31 (016D-1E, Reviews 095 to 101)
+Last updated: 2026-12-31 (016D-1E, Reviews 095 to 102)
 
 This is the single authoritative project status. Update it at the end
 of every assignment.
@@ -139,7 +139,7 @@ both. The texts are left unchanged on purpose (decision D10), and this file reco
 | 016D-1C | Preparation of X1 (cloud only, zero calls) | Eric approved the values: `claude-sonnet-5-6`, one launch, one marker search; final Windows procedure, separate marker search, evaluation rubric; IN-77 extended, IN-78, IN-79; fingerprint `08499e784f4e2c1d` ([record](docs/milestones/016D-1C-X1-preparation-record.md)). Accepted (Review 093), merged (PR #59, `67b1542`) |
 | X1 recovery | After the refused start (Review 095; documents only, zero calls) | X1 was refused before any launch because a Boardroom was open. [Record](docs/reviews/016D-1C-X1-refused-start-record.md), [recovery procedure](docs/milestones/016D-1C-X1-recovery-procedure.md) with a check for open servers; source and fingerprint unchanged. Accepted (Review 096), merged (PR #60, `0bf4345`). **X1 then ran once and was withheld (`extension-loaded`)**, no project text given ([evidence](docs/reviews/016D-1C-X1-run-evidence-record.md)) |
 | 016D-1D | Why X1 was refused (cloud only, zero calls) | Most probable cause: Claude Code's own built-in extensions; not established, because no value was stored. The rejection stays. Investigations switch the known ones off by name; masked diagnostics; IN-33, IN-49, IN-63 to IN-67; Review 100: changes requested, A-100-01 (reasons of refused requests) corrected; fingerprint `f8b0b4129bc34694` ([record](docs/milestones/016D-1D-extension-loaded-record.md)). Accepted (Review 101), merged (PR #61, `de40ad1`) |
-| 016D-1E | Extension check without a question (cloud only, zero calls) | `extension:check`: three starts of 2.1.358, not signed in, no network, no question; fixed words and counts only. Simulated tests IN-94 to IN-103, offline Windows check extended by XI-06; nothing in the application changed; fingerprint `243809cc17ca1fd4` ([record](docs/milestones/016D-1E-extension-check-record.md), [procedure](docs/milestones/016D-1E-windows-procedure.md)). Awaiting Architect review; never run |
+| 016D-1E | Extension check without a question (cloud only, zero calls) | `extension:check`: three starts of 2.1.358, not signed in, no network, no question; fixed words and counts only. Simulated tests IN-94 to IN-105, offline Windows check extended by XI-06; nothing in the application changed; fingerprint `a3caa48143fe6cb3` ([record](docs/milestones/016D-1E-extension-check-record.md), [procedure](docs/milestones/016D-1E-windows-procedure.md)). Corrected after Review 102 (A-102-01, A-102-02); awaiting Architect re-check; never run |
 | 005B.3F.3E.1 | Review 031 corrections (same PR #19) | Public development recorded (A-031-01); run name from `github.sha` only and expression placement enforced (A-031-02, CI-11s); workflow identity and Git blob SHA-256 convention (A-031-03); Review 031 record. Stopped for final Architect review; no workflow run |
 
 M0A is closed: technically verified by Windows run 4 of the 004A.3 code,
@@ -245,7 +245,7 @@ containment integrity conditions; attempt accounting is preserved
 
 ## Next planned assignment
 
-**Next activity:** Architect review of [016D-1E](docs/milestones/016D-1E-extension-check-record.md). After that, each with its own decision: merge, the repeated offline Windows check, the extension check, a value for one more X1 launch, that launch, the marker search, then 016D-2.
+**Next activity:** Architect re-check of [016D-1E](docs/milestones/016D-1E-extension-check-record.md). After that, each with its own decision: merge, the repeated offline Windows check, the extension check, a value for one more X1 launch, that launch, the marker search, then 016D-2.
 The one permitted X1 launch is used; the code refuses another. No real project may be connected to a provider before the evidence of the
 [authority model, section 7](docs/architecture/project-authority-and-security.md#7-evidence-before-private-projects). Projects are fully local folders outside cloud synchronization services (Review 072).
 
