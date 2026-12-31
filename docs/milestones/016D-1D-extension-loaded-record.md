@@ -1,6 +1,6 @@
 # 016D-1D: why X1 was refused (`extension-loaded`), and the way to a successful investigation
 
-**State: corrected after Review 100, accepted in Review 101, merged (PR #61). The list check of section 9 is built in [016D-1E](016D-1E-extension-check-record.md). No provider was started, no Windows run, nothing on the PC touched.** Base `0bf4345`. Outcome of X1: [evidence record](../reviews/016D-1C-X1-run-evidence-record.md).
+**State: corrected after Review 100, accepted in Review 101, merged (PR #61, `de40ad1`). The list check of section 9 is built in [016D-1E](016D-1E-extension-check-record.md). No provider was started, no Windows run, nothing on the PC touched.** Base `0bf4345`. Outcome of X1: [evidence record](../reviews/016D-1C-X1-run-evidence-record.md).
 
 Marks: **[D]** public documentation or type declarations of Anthropic, read 2026-12-31. **[P]** text read in an official package file as data, never started. **[C]** Boardroom's code or a simulated test. **[H]** hypothesis, not observed.
 

@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Assignment 016D-1E: extension check without a question (from the merge of PR #61, nothing started)
+### Assignment 016D-1E: extension check without a question (from `de40ad1`, nothing started)
 
 - New command `extension:check`: starts the approved Claude Code 2.1.358 three times, not signed in, without a network and without a question, and reports its extensions in fixed words and counts. Built and tested with a simulated program; not authorized to run.
 - IN-94 to IN-103; the offline Windows check has one more case (XI-06). Nothing in the application changed.

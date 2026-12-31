@@ -1,6 +1,6 @@
 # 016D-1E: a check of Claude Code's extensions without a question
 
-**State: built and tested with a simulated program, for Architect review. Claude Code was not started, no Windows run, no launch used, nothing on the PC touched.** Assignment and Review 101 from Eric, 2026-12-31. Follows [016D-1D](016D-1D-extension-loaded-record.md). Windows: [procedure](016D-1E-windows-procedure.md).
+**State: built and tested with a simulated program, for Architect review. Claude Code was not started, no Windows run, no launch used, nothing on the PC touched.** Assignment and Review 101 from Eric, 2026-12-31. Base `de40ad1`. Follows [016D-1D](016D-1D-extension-loaded-record.md). Windows: [procedure](016D-1E-windows-procedure.md).
 
 Marks: **[D]** Anthropic's public documentation or type declarations (Agent SDK 0.3.358). **[P]** text read in the official public package 2.1.335 as data, never started. **[C]** Boardroom's code or a simulated test. **[H]** inference about 2.1.358, not observed.
 
