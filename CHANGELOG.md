@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Assignment 016D-1F: what Claude Code says before its first answer (from `8444b7d`, nothing started)
+
+- Recorded: the offline Windows check of 016D-1E is accepted; the extension check ran once and ended with `REVIEW` (`unknown-line`); Reviews 103 and 105 (the text of 104 is missing).
+- The check described an unusual line with one word. It now reports its form, place, counts and, only from fixed lists, its name; never its content.
+- A start that was only not understood no longer ends the other two; turns, requests, sign-ins and anything about processes, folders or the network still end everything. Every unusual line leads to `REVIEW`.
+- Stricter: further signs of a turn, `auth_status`, a status that says a model is asked.
+- `native:investigation` can run XI-06 alone with its own confirmation. IN-106 to IN-111; IN-98 adapted. Nothing in the application changed.
+
 ### Assignment 016D-1E: extension check without a question (from `de40ad1`, nothing started)
 
 - New command `extension:check`: starts the approved Claude Code 2.1.358 three times, not signed in, without a network and without a question, and reports its extensions in fixed words and counts. Built and tested with a simulated program; not authorized to run.

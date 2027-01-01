@@ -1,5 +1,5 @@
 /**
- * The question-free extension check (Assignment 016D-1E): three starts of the
+ * The question-free extension check (Assignments 016D-1E, 016D-1F): three starts of the
  * reviewed Claude Code, one after the other, each in a new empty folder nobody
  * is signed in to. Each gets two messages, `initialize` and `reload_plugins`,
  * and never a question, so no model is asked and no launch of a budget is used.
@@ -7,15 +7,18 @@
  * The program runs inside the pinned containment launcher, as in every other
  * start. Standard input stays open until both answers are there and is closed
  * then; whatever does not end by itself is ended with the whole job. The
- * second message is sent only after the first answer was judged. The first
- * start with anything unexpected is also the last.
+ * second message is sent only after the first answer was judged, and never after
+ * a line that was not understood. A danger (ENDS_ALL, or anything about processes,
+ * folders, the network or other places) ends the whole check; a start that was
+ * only not understood does not take the other starts away (016D-1F), and the
+ * result is REVIEW in both cases.
  */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildLauncherInvocation, checkContainmentAvailable, CONTAINMENT_LIMITS, type ContainmentConfig, LAUNCHER_PROTOCOL, LAUNCHER_VERSION, LauncherChannel } from '../../src/m0/windows-containment.ts';
-import { Answers, type Said, type StopWord } from './answers.ts';
+import { Answers, nothingSaid, type Said, type StopWord } from './answers.ts';
 import { Barrier, type NetworkProblem, type Tries } from './barrier.ts';
 import { CheckFolder, type FolderProblem, type Made } from './folder.ts';
 import { checkArguments, checkEnvironment, type Request, requestLine, type Setup, SETUPS } from './setup.ts';
@@ -58,8 +61,6 @@ export interface Start {
   /** The network answer after the end; null: still disconnected. What was in between is not known. */
   networkAfter: NetworkProblem | null;
 }
-
-const nothingSaid = (): Said => ({ account: null, version: null, extensions: null, events: {}, stop: null });
 
 async function startOnce(p: CheckParts, setup: Setup): Promise<Start> {
   const r: Start = { setup, reached: 'nothing', stop: null, refusal: null, ended: null, said: nothingSaid(), settled: true, otherProcesses: null, errorTextBytes: 0, tries: { anthropic: 0, downloads: 0, other: 0, unreadable: 0 }, made: null, folder: null, outsideChanged: [], networkAfter: null };
@@ -153,6 +154,10 @@ async function run(p: CheckParts, r: Start, folder: CheckFolder, call: Exclude<R
   else {
     r.reached = 'started';
     const ask = async (q: Request): Promise<boolean> => {
+      if (answers.said.held) {
+        r.stop = 'unknown-line';
+        return false;
+      }
       answers.expect(q);
       child.stdin!.write(requestLine(q));
       const news = await until(() => answers.answered(q) || answers.said.stop !== null || r.stop !== null || over(), time.answerMs);
@@ -184,7 +189,10 @@ async function run(p: CheckParts, r: Start, folder: CheckFolder, call: Exclude<R
   r.otherProcesses = own?.active ?? null;
   answers.end();
   // A line after the second answer counts as well, also when the program is already gone.
-  if (answers.said.stop !== null) r.stop ??= answers.said.stop;
+  // A danger counts even if the start was already over for a smaller reason.
+  const last = answers.said.stop;
+  if (last !== null && (r.stop === null || !ONLY_THIS_START.includes(last))) r.stop = last;
+  if (answers.said.held) r.stop ??= 'unknown-line';
   child.stdout!.destroy();
   child.stderr!.destroy();
 }
@@ -213,6 +221,17 @@ export function findingsOf(s: Start): string[] {
 }
 
 /**
+ * Stops that only say that a start was not understood or not finished: no turn, no
+ * request, no account, no other program, and the job is proven empty. The next start
+ * is still made, so that one visit to the PC shows all three.
+ */
+const ONLY_THIS_START: readonly string[] = ['unknown-line', 'not-json', 'line-too-long', 'too-much-output', 'request-refused', 'answer-form', 'no-answer-in-time', 'ended-before-answer'];
+export const endsAll = (s: Start): boolean => findingsOf(s).some((f) => !ONLY_THIS_START.includes(f));
+
+/** Described lines that did not end the start need a review too. */
+const unusual = (s: Start): string[] => (s.stop === null && s.said.shapes.length > 0 ? ['unusual-lines'] : []);
+
+/**
  * Load errors make a list unreliable (A-102-02): an extension that failed to load
  * is missing from it. So an empty `proposed` list is no proof that the setting
  * works, an empty `default` list none that nothing is built in, and an `ordinary`
@@ -223,7 +242,7 @@ export function findingsOf(s: Start): string[] {
 const loadErrors = (s: Start): string[] => (s.said.extensions === null || s.said.extensions.errors === 0 ? [] : ['load-errors']);
 
 export function conclude(starts: Start[]): CheckResult {
-  const findings = starts.flatMap((s) => [...findingsOf(s), ...loadErrors(s)].map((w) => `${s.setup}: ${w}`));
+  const findings = starts.flatMap((s) => [...findingsOf(s), ...unusual(s), ...loadErrors(s)].map((w) => `${s.setup}: ${w}`));
   const count = (setup: Setup): number | null => starts.find((s) => s.setup === setup && s.reached === 'reloaded')?.said.extensions?.entries ?? null;
   const [normal, proposed] = [count('default'), count('proposed')];
   const verdict = findings.length > 0 || starts.length !== SETUPS.length || normal === null || proposed === null || count('ordinary') === null ? 'REVIEW' : proposed > 0 ? 'STILL_LISTED' : normal > 0 ? 'SWITCHED_OFF' : 'NOT_REPRODUCED';
@@ -236,7 +255,7 @@ export async function runCheck(p: CheckParts, onStart: (s: Setup) => void = () =
     onStart(setup);
     const s = await startOnce(p, setup);
     starts.push(s);
-    if (findingsOf(s).length > 0) break;
+    if (endsAll(s)) break;
   }
   return conclude(starts);
 }

@@ -332,7 +332,16 @@ const extensions: CaseBody = async (s) => {
   const t = await run({ first: [{ type: 'assistant' }] });
   const messages = notes().filter((n) => n.got !== undefined).length - before;
   claims.ok('check-stops', t.starts.length === 1 && t.starts[0]!.stop === 'turn-seen' && t.starts[0]!.settled && messages <= 1, `${t.findings.join('; ')}; ${messages} messages`);
-  claims.ok('check-removed', [...all, ...t.starts].every((x) => x.folder === 'removed') && fs.readdirSync(parent).length === 0, `${[...all, ...t.starts].map((x) => x.folder).join(', ')}`);
+
+  const sent = (): number => notes().filter((n) => n.got !== undefined).length;
+  const sentBefore = sent();
+  const u = await run({ only: 'default', first: [{ type: 'system', subtype: 'ui_invalidate', text: 'SENTINEL' }] });
+  const sentDrawing = sent() - sentBefore;
+  const v = await run({ only: 'default', first: [{ type: 'SENTINEL', text: 'SENTINEL' }] });
+  const sentUnknown = sent() - sentBefore - sentDrawing;
+  const shapes = [u, v].map((x) => x.starts.map((y) => y.said.shapes.map((z) => z.name ?? z.form).join() || '-').join(' '));
+  claims.ok('check-unusual', u.verdict === 'REVIEW' && v.verdict === 'REVIEW' && shapes.join('; ') === 'system/ui_invalidate - -; unknown-type - -' && u.starts.every((x) => x.reached === 'reloaded') && v.starts[0]!.stop === 'unknown-line' && sentDrawing === 6 && sentUnknown === 5 && ![u, v].some((x) => reportText(x, { fingerprint: '0'.repeat(16), at: 'now', simulated: true }).includes('SENTINEL')), `${shapes.join('; ')}; ${sentDrawing} and ${sentUnknown} messages`);
+  claims.ok('check-removed', [...all, ...t.starts, ...u.starts, ...v.starts].every((x) => x.folder === 'removed') && fs.readdirSync(parent).length === 0, `${[...all, ...t.starts, ...u.starts, ...v.starts].map((x) => x.folder).join(', ')}`);
   return null;
 };
 

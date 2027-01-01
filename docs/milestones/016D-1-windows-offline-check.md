@@ -1,6 +1,6 @@
 # 016D-1: Offline Windows check of investigations
 
-**Status: run once on 2026-12-30, passed, accepted (Review 081; [evidence](../reviews/016D-1-native-investigation-evidence-record.md)). The authorization is used; no run is needed for that version.** The next run, for the version of 016D-1E with the added case XI-06, follows the [procedure of 016D-1E](016D-1E-windows-procedure.md) and is not authorized. The text below is the procedure as it was before. Rehearsed in the cloud with simulated Windows parts (IN-90 to IN-93). A rehearsal is never Windows evidence.
+**Status: run once on 2026-12-30, passed, accepted (Review 081; [evidence](../reviews/016D-1-native-investigation-evidence-record.md)). The authorization is used; no run is needed for that version.** The version of 016D-1E (XI-01 to XI-06) also passed and is accepted ([evidence](../reviews/016D-1E-windows-runs-evidence-record.md)). Next: XI-06 alone ([016D-1F](016D-1F-windows-procedure.md)), not authorized. The text below is the procedure as it was before. Rehearsed in the cloud with simulated Windows parts (IN-90 to IN-93). A rehearsal is never Windows evidence.
 
 It answers one question before X1: do the Reader, the attempt folder, the launcher and the end of a run work together on Eric's PC? The real launcher starts a **simulated** program from this repository. No
 provider, sign-in, installation, launch from the budget or real Boardroom data. The only connection is on the PC itself (`127.0.0.1`).

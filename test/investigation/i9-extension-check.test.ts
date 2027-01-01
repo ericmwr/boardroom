@@ -152,14 +152,14 @@ test('IN-105 load errors never count as success: any number but 0 in any start n
     assert.equal(text.match(/\(the list may be incomplete\)/g)!.length, findings.length, what);
     assert.equal(/perhaps too few because of load errors/.test(text), findings.some((f) => f.startsWith('ordinary')), what);
   }
-  for (const errors of [-1, 1.5, '0', null]) assert.deepEqual((await runCheck(world({ answer: { error_count: errors } }).parts)).findings, ['default: answer-form'], 'an unusual number ends the start');
+  for (const errors of [-1, 1.5, '0', null]) assert.deepEqual((await runCheck(world({ answer: { error_count: errors }, only: 'default' }).parts)).findings, ['default: answer-form'], 'an unusual number ends the start');
   const clean = reportText(await runCheck(world().parts), { fingerprint: 'f'.repeat(16), at: 'x', simulated: false });
   assert.match(clean, /no start reported a load error[^]*loopback address was in use; it was not watched in between[^]*0 extensions listed; in this unsigned environment only/);
   assert.doesNotMatch(clean, /no network|incomplete|too few/);
 });
 
-test('IN-98 the first unexpected thing ends the start and the whole check, unanswered and without its text', { skip: SKIP }, async () => {
-  const cases: [string, Plan, StopWord | string, string][] = [
+test('IN-98 a danger ends the whole check; what was only not understood ends its start; both unanswered and without their text', { skip: SKIP }, async () => {
+  const cases: [string, Plan, StopWord | string, string, number?][] = [
     ['an account', { account: { email: 'SENTINEL@example.com' } }, 'account-seen', 'started'],
     ['a plan', { account: { tokenSource: 'claude.ai' } }, 'account-seen', 'started'],
     ['another backend', { account: { apiProvider: 'gateway' } }, 'account-seen', 'started'],
@@ -167,23 +167,23 @@ test('IN-98 the first unexpected thing ends the start and the whole check, unans
     ['a turn', { first: [{ type: 'system', subtype: 'init', plugins: [{ name: 'SENTINEL' }] }] }, 'turn-seen', 'started'],
     ['a result at the end', { last: { type: 'result', result: 'SENTINEL' } }, 'turn-seen', 'reloaded'],
     ['a request of the program', { first: [{ type: 'control_request', request_id: 'x', request: { subtype: 'can_use_tool' } }] }, 'program-asked', 'started'],
-    ['an unknown line', { first: [{ type: 'SENTINEL' }] }, 'unknown-line', 'started'],
-    ['no JSON', { first: ['SENTINEL'] }, 'not-json', 'started'],
+    ['an unknown line', { first: [{ type: 'SENTINEL' }] }, 'unknown-line', 'initialized', 3],
+    ['no JSON', { first: ['SENTINEL'] }, 'not-json', 'started', 3],
     ['a foreign answer', { otherId: 'initialize' }, 'foreign-answer', 'started'],
-    ['a refusal of the second message', { refuses: 'reload_plugins' }, 'request-refused', 'initialized'],
-    ['another form', { answer: { plugins: { a: 1 } } }, 'answer-form', 'initialized'],
-    ['a list that was held back', { answer: { held: true } }, 'answer-form', 'initialized'],
-    ['no answer', { silent: 'reload_plugins' }, 'no-answer-in-time', 'initialized'],
-    ['an early end', { quits: true }, 'ended-before-answer', 'started'],
+    ['a refusal of the second message', { refuses: 'reload_plugins' }, 'request-refused', 'initialized', 3],
+    ['another form', { answer: { plugins: { a: 1 } } }, 'answer-form', 'initialized', 3],
+    ['a list that was held back', { answer: { held: true } }, 'answer-form', 'initialized', 3],
+    ['no answer', { silent: 'reload_plugins' }, 'no-answer-in-time', 'initialized', 3],
+    ['an early end', { quits: true }, 'ended-before-answer', 'started', 3],
   ];
-  for (const [what, plan, stop, reached] of cases) {
+  for (const [what, plan, stop, reached, starts = 1] of cases) {
     const w = world(plan);
     if (plan.silent !== undefined) w.parts.time = { answerMs: 1_000, endMs: 1_000 };
     const r = await runCheck(w.parts);
-    assert.deepEqual([r.verdict, r.starts.length, r.starts[0]!.stop, r.starts[0]!.reached, r.starts[0]!.folder], ['REVIEW', 1, stop, reached, 'removed'], `${what}: ${JSON.stringify(r)}`);
+    assert.deepEqual([r.verdict, r.starts.length, r.starts[0]!.stop, r.starts[0]!.reached, r.starts[0]!.folder], ['REVIEW', starts, stop, reached, 'removed'], `${what}: ${JSON.stringify(r)}`);
     assert.ok(r.starts[0]!.settled, what);
-    const sent = w.notes().filter((n) => n.got !== undefined).length;
-    assert.ok(sent <= (reached === 'started' ? 1 : 2), `${what}: no further message after the stop`);
+    const sent = w.notes().filter((n) => n.got !== undefined && n.setup === 'default').length;
+    assert.ok(sent <= (reached === 'started' || stop === 'unknown-line' ? 1 : 2), `${what}: no further message after the stop`);
     assert.doesNotMatch(shared(r), /SENTINEL/, what);
     assert.deepEqual(fs.readdirSync(w.parent), [], what);
   }

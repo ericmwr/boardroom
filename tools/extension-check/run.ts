@@ -1,5 +1,5 @@
 /**
- * Question-free check of Claude Code's built-in extensions (Assignment 016D-1E):
+ * Question-free check of Claude Code's built-in extensions (Assignments 016D-1E, 016D-1F):
  *
  *   npm run extension:check -- --preview
  *   npm run extension:check -- --run --confirm=<fingerprint>:<program>
