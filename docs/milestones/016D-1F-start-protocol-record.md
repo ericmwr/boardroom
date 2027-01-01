@@ -1,6 +1,6 @@
 # 016D-1F: what Claude Code says before its first answer
 
-**State: built for Architect review. Tested with a simulated program only. Nothing was started, no Windows run, no launch used.** Assignment: Architect Review 105, given by Eric, 2027-01-01. Base `8444b7d`. Follows [016D-1E](016D-1E-extension-check-record.md); results of its Windows runs: [evidence](../reviews/016D-1E-windows-runs-evidence-record.md). Next session: [procedure](016D-1F-windows-procedure.md).
+**State: corrected after Review 106 (A-106-01; section 12), for Architect re-check. Tested with a simulated program only. Nothing was started, no Windows run, no launch used.** Assignment: Architect Review 105, given by Eric, 2027-01-01. Base `8444b7d`; `main` at `042ce32` (documents only) taken over. Follows [016D-1E](016D-1E-extension-check-record.md); results of its Windows runs: [evidence](../reviews/016D-1E-windows-runs-evidence-record.md). Next session: [procedure](016D-1F-windows-procedure.md).
 
 Marks: **[D]** public documentation or declarations, Agent SDK 0.3.358. **[S]** readable code of the official client in that package. **[P]** text in the official public program file, read as data: 2.1.335 (code readable) or 2.1.358 (only words readable; SHA-256 equal to the approved program). **[C]** Boardroom's code or a simulated test. **[H]** inference, not observed.
 
@@ -13,11 +13,11 @@ Marks: **[D]** public documentation or declarations, Agent SDK 0.3.358. **[S]** 
 | 3. Were Boardroom's assumptions right? | "The answer comes first": **wrong.** "Everything harmless has a declared name": **wrong.** "An unknown line must not pass as success": right, and kept |
 | 4. Diagnostics without content | Built: form, place, counts, and a name only from a fixed list (section 4) |
 | 5. Can an undeclared name be found safely? | Yes, with a method that gives a name only if it stands in the public program file (section 5). **Not built; proposed only if the next session needs it** |
-| 6. Tests | IN-106 to IN-111, XI-06 extended |
+| 6. Tests | IN-106 to IN-114, XI-06 extended |
 | 7. Protections | Kept, in five places stricter (section 6) |
 | 8. Next session | All three starts in one visit unless something dangerous appears (section 7) |
 | 9. Repeat the offline check in part? | **Yes: XI-06 alone is enough** (section 8) |
-| 10. Reviews 104, 105 | Recorded; the text of 104 is missing |
+| 10. Reviews 104, 105 | Recorded; the text of 104 has still not arrived |
 
 ## 2. The start of the program
 
@@ -42,7 +42,7 @@ Marks: **[D]** public documentation or declarations, Agent SDK 0.3.358. **[S]** 
 | First message sent | `initialize`, at once | The same | Right. All its fields are optional [D] |
 | Finds its answer by | Number of the request | The same, but everything before it was judged strictly | Strictness was the cause, not a wrong question |
 | Undeclared message | Passed on; several are named in its code | End of everything | Too coarse for a diagnosis |
-| Line that is no JSON, empty line | Skipped | End; empty skipped | Stays an end of that start |
+| Line that is no JSON, empty line | Skipped | End; empty skipped | An end, since Review 106 of the whole check |
 | Request of the program | Answered | Never answered, end | **Stays.** A difference on purpose |
 | Variables | Sets some that switch on further messages | Sets none | Fewer messages; stays |
 
@@ -94,11 +94,13 @@ It is **not built**. 62 listed names beyond the declared ones make an unlisted o
 | Sign of a turn, request of the program, sign-in, another version, an answer nobody asked for | Ended | **None** | `REVIEW` |
 | Processes, folder, network, places outside not as planned | Ended | **None** | `REVIEW` |
 | A line that is not understood, or a name that was only listed | No further message; an answer already asked for is still read; then ended | Made | `REVIEW` |
-| No JSON, too long, no answer in time, refused or strange answer, early end | Ended | Made | `REVIEW` |
+| **Output that cannot be read:** no JSON, an unfinished line, a line or output that is too long, or the end of the output was not seen (A-106-01) | Ended; nothing after it is looked at | **None** | `REVIEW` |
+| Refused or strange answer | No further message; **everything that follows is still read**; a danger in it ends everything | Made, if there is none | `REVIEW` |
+| No answer in time, early end | Ended; read to the end | Made | `REVIEW` |
 | Drawing message of an extension | Goes on | Made | `REVIEW` |
 | Load errors | Goes on | Made | `REVIEW` |
 
-**Changed on purpose, for the Architect to judge:** until now the first unexpected thing ended everything. Now a start that was only not understood no longer takes the other two away. Reason: each start is separate (own folder, own job, proven end), not signed in, disconnected, and asked no question; three descriptions side by side say more than one. A danger still ends everything, also if it comes after an unusual line (IN-109).
+**Changed on purpose, for the Architect to judge:** until now the first unexpected thing ended everything. Now a start that was only not understood no longer takes the other two away. Reason: each start is separate (own folder, own job, proven end), not signed in, disconnected, and asked no question; three descriptions side by side say more than one. A danger still ends everything, also if it comes after an unusual line (IN-109). **Condition since Review 106:** another start follows only if everything this one said was read to its end as whole lines.
 
 **Stricter than before:** a `status` that says a model is being asked; six declared turn events; internal turn events; `auth_status` counts as a sign-in; a danger wins over a smaller reason found earlier.
 
@@ -121,7 +123,7 @@ Only the disconnected part needs Eric's hands on the network; everything else is
 
 | Question | Answer |
 |---|---|
-| Which files that run on Windows changed? | `tools/extension-check/` (used by XI-06 only), the body and one claim of XI-06, the runner's way to start one case, the simulated program of XI-06 |
+| Which files that run on Windows changed against `8444b7d`? Looked at again after Review 106: the same | `tools/extension-check/` (used by XI-06 only), the body and one claim of XI-06, the runner's way to start one case, the simulated program of XI-06 |
 | Do XI-01 to XI-05 use any of it? | No. Their bodies, the production code in `src/`, the launcher, the helper and the session of the attempt suite are unchanged against `8444b7d` |
 | Do the cases depend on each other? | No. Each has its own folder and programs |
 | So | **XI-06 alone is enough; part A stays valid for XI-01 to XI-05** |
@@ -130,8 +132,8 @@ New: `--case=XI-06` with its own confirmation (`…:XI-06`), which does not open
 
 ## 9. Tests
 
-- New: `test/investigation/i10-start-protocol.test.ts`, IN-106 to IN-111: forms and lists; drawing messages before, between and after the answers; lines that are not understood at each place; seven kinds of danger, each after an unusual line; limits and strange answers; XI-06 alone. IN-98 adapted: dangers end everything, the rest only its start.
-- Results: type check clean; 2,346 tests, 2,336 passed, 10 skipped (Windows only), 0 failed, in one run after the last change of code. Fingerprint `b985c42e8630812d` (482 files).
+- New: `test/investigation/i10-start-protocol.test.ts`, IN-106 to IN-114: forms and lists; drawing messages before, between and after the answers; lines that are not understood at each place; seven kinds of danger, each after an unusual line; limits and strange answers; XI-06 alone; the cases of Review 106 (section 12). IN-98 adapted: dangers and unreadable output end everything, the rest only its start.
+- Results: type check clean; 2,349 tests, 2,339 passed, 10 skipped (Windows only), 0 failed. In the full run one new test (IN-112) failed because the simulated program could be ended between two of its writes; only that program was changed, it is used by the investigation suite alone, and that whole suite was run again and passed. Fingerprint `41177cf7ef045d6f` (482 files).
 - The simulated program only does what Boardroom expects Claude Code could do. It proves Boardroom's side.
 
 ## 10. Limits and open points
@@ -140,15 +142,41 @@ New: `--case=XI-06` with its own confirmation (`…:XI-06`), which does not open
 - The code of 2.1.358 is not readable; what 2.1.335 does is assumed to hold for it.
 - 46 internal names were only listed; their meaning was not studied. That is why they allow no further message.
 - A drawing message may carry text of an extension. It is dropped; only its name and number of fields stay.
-- Missing texts: Review 104, both reports and both authorizations.
+- Missing texts: Review 104, both reports and both authorizations. Eric and the Architect sent the package on 2027-01-01; no file reached the project.
 
-## 11. Decisions asked of the Architect
+## 11. Decisions of the Architect (Review 106, 2027-01-01)
 
-| | Recommendation |
+| | Decision |
 |---|---|
-| F-1 Other starts are made after a start that was only not understood (section 6) | Accept |
-| F-2 After a drawing message the second message is still sent | Accept; otherwise the session may again bring no list |
-| F-3 XI-06 alone instead of all six cases | Accept |
-| F-4 The method of section 5 | Keep as a proposal until needed |
+| F-1 Other starts are made after a start that was only not understood (section 6) | Approved on condition of A-106-01 |
+| F-2 After a drawing message the second message is still sent | Approved for the reviewed one-way drawing messages; each still means `REVIEW` |
+| F-3 XI-06 alone instead of all six cases | Approved, subject to the final look at the changed files (section 8) |
+| F-4 The method of section 5 | Stays a proposal; not to be built unless later evidence shows a need |
 
-Then, each its own decision: merge; XI-06 on Windows; the check; only after its review anything about a second X1 launch (Claude 5).
+Strategy, form of the report and smaller Windows check: accepted in principle. Then, each its own decision: re-check; merge; XI-06 on Windows; the check; only after its review anything about a second X1 launch (Claude 5).
+
+## 12. Correction after Review 106 (A-106-01)
+
+**The fault, confirmed.** The reader stopped at its first stop word. Three of these words, and "too much output", let the next start follow. So a sign-in, a turn or a request directly behind a broken line or a strange answer was never seen, and two more starts were made. The code that should have let a danger win could not work, because nothing looked for one any more.
+
+**The rule now:** another start follows only if everything the program said was read, to the end of its output, as whole lines.
+
+| Case | Now |
+|---|---|
+| Line that is no JSON, line over 4 MiB, output over 8 MiB, unfinished last line, end of the output not seen within the time limit | **The whole check ends.** The simple solution preferred by the Architect. The report says that what came after was not looked at |
+| Refused or strange answer: still a whole, readable line | Reading goes on until the output ends, with the same limits, without a further message and without keeping text. A danger replaces the smaller reason; broken output does too |
+| Unknown but readable line, drawing message | Unchanged: useful continuation, reading goes on |
+| Second answer to one question | A foreign answer; ends everything |
+| A danger while the program is given time to end by itself | The program is ended at once instead of after up to 15 seconds |
+
+**Tests** (each danger stands in the first start only, so a wrongly made second start would look clean):
+
+| Asked for | Test |
+|---|---|
+| Broken output, then a sign-in; then a turn; also a request | IN-112, IN-114 |
+| Invalid answer, then a request; also a sign-in and a turn | IN-113, IN-114 |
+| Line too long, too much output | IN-112 with a real process, IN-114 |
+| Same chunk and separate chunks | IN-112 (one write, several writes), IN-114 (pieces of 1, 13 and all bytes) |
+| No further start where required | IN-112 and IN-113 count starts and sent messages; IN-114 checks the rule for every stop word concerned |
+
+**What this costs:** if 2.1.358 prints an ordinary text line between its messages, the next session ends there, with only its place known. That is accepted for safety.

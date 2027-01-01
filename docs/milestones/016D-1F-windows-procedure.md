@@ -7,7 +7,7 @@
 | A. Offline check, XI-06 only | Only programs of this repository | may stay connected |
 | B. Extension check | Claude Code 2.1.358 up to three times, not signed in, no question | **disconnected once**, after everything else is ready |
 
-Fingerprint: `b985c42e8630812d`. Fixture helper: `d3feebed9e15dec8`. Program: `3aa9da6362ba934b`. Merged revision: `<merge commit>`.
+Fingerprint: `41177cf7ef045d6f`. Fixture helper: `d3feebed9e15dec8`. Program: `3aa9da6362ba934b`. Merged revision: `<merge commit>`.
 
 Rules: a normal Windows PowerShell window, **not** "as administrator". Boardroom and every Claude window (also the Claude app) are closed. At `STOP` or anything unexpected: change nothing, delete nothing, send the text.
 
@@ -28,7 +28,7 @@ Rules: a normal Windows PowerShell window, **not** "as administrator". Boardroom
 2. Only with the authorization for part A, once:
 
    ```
-   npm.cmd run --silent native:investigation -- --run --case=XI-06 --confirm=b985c42e8630812d:d3feebed9e15dec8:XI-06
+   npm.cmd run --silent native:investigation -- --run --case=XI-06 --confirm=41177cf7ef045d6f:d3feebed9e15dec8:XI-06
    ```
 
    If Windows Firewall asks about Node.js, choose **Cancel** and mention it.
@@ -53,7 +53,7 @@ Rules: a normal Windows PowerShell window, **not** "as administrator". Boardroom
 4. Only with the authorization for part B, once:
 
    ```
-   npm.cmd run --silent extension:check -- --run --confirm=b985c42e8630812d:3aa9da6362ba934b
+   npm.cmd run --silent extension:check -- --run --confirm=41177cf7ef045d6f:3aa9da6362ba934b
    ```
 
    It prints up to three lines `start: …` and then the report. Each start may take up to about two and a half minutes. Do not close the window.
@@ -64,7 +64,7 @@ Rules: a normal Windows PowerShell window, **not** "as administrator". Boardroom
 |---|---|
 | `SWITCHED_OFF`, `STILL_LISTED`, `NOT_REPRODUCED` | As in 016D-1E, and nothing unusual was said |
 | `REVIEW` | Something unusual came. **This is expected if the program behaves as last time.** The lines "Lines that need a look" and "Extensions listed" of each start are what the review needs |
-| Fewer than three starts | Something ended the whole check; the words under "To look at" say what |
+| Fewer than three starts | A danger, or output that could not be read, ended the whole check; the words under "To look at" say what |
 | `REFUSED` | Nothing was started. Send the line |
 
 **If a test folder stays** (`folder-…` or `process-end-not-proven`): it is `%LOCALAPPDATA%\BoardroomPrograms\extension-check-<random>`. Leave it. It holds no sign-in.
@@ -73,6 +73,6 @@ Rules: a normal Windows PowerShell window, **not** "as administrator". Boardroom
 
 ## Authorization texts (proposals)
 
-> Part A: I authorize one run of the offline investigation check, case XI-06 only, for fingerprint `b985c42e8630812d` and helper `d3feebed9e15dec8`, on invented material only.
+> Part A: I authorize one run of the offline investigation check, case XI-06 only, for fingerprint `41177cf7ef045d6f` and helper `d3feebed9e15dec8`, on invented material only.
 
-> Part B: I authorize one run of the extension check for fingerprint `b985c42e8630812d`: up to three starts of Claude Code 2.1.358 (SHA-256 `3aa9da63…5454`), not signed in, with the PC disconnected and without a question. No launch of a budget, no X1, no marker search.
+> Part B: I authorize one run of the extension check for fingerprint `41177cf7ef045d6f`: up to three starts of Claude Code 2.1.358 (SHA-256 `3aa9da63…5454`), not signed in, with the PC disconnected and without a question. No launch of a budget, no X1, no marker search.

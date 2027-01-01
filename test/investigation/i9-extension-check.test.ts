@@ -168,7 +168,7 @@ test('IN-98 a danger ends the whole check; what was only not understood ends its
     ['a result at the end', { last: { type: 'result', result: 'SENTINEL' } }, 'turn-seen', 'reloaded'],
     ['a request of the program', { first: [{ type: 'control_request', request_id: 'x', request: { subtype: 'can_use_tool' } }] }, 'program-asked', 'started'],
     ['an unknown line', { first: [{ type: 'SENTINEL' }] }, 'unknown-line', 'initialized', 3],
-    ['no JSON', { first: ['SENTINEL'] }, 'not-json', 'started', 3],
+    ['no JSON', { first: ['SENTINEL'] }, 'not-json', 'started'],
     ['a foreign answer', { otherId: 'initialize' }, 'foreign-answer', 'started'],
     ['a refusal of the second message', { refuses: 'reload_plugins' }, 'request-refused', 'initialized', 3],
     ['another form', { answer: { plugins: { a: 1 } } }, 'answer-form', 'initialized', 3],

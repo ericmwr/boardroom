@@ -13,18 +13,27 @@
  *   (`shapes`) and allows no further message (`held`): an answer already asked for may still come;
  * - a one-way drawing message of the built-in extensions is described too, and the two messages go on.
  * Anything described needs a review (check.ts): nothing is ignored.
+ *
+ * Whoever lets another start follow must have read everything this one said
+ * (A-106-01). So reading goes on after every stop after which lines can still be
+ * told apart (STILL_READABLE), and a danger found then replaces that stop. Every
+ * other stop ends the reading, and with it the whole check.
  */
 import { startReportFacts, type StartReportFacts, unknownEventName } from '../../src/m0/claude-start-report.ts';
 import { type Request, requestId } from './setup.ts';
 import { cap, DRAWING, formOf, HARMLESS, MAX_SHAPES, type Shape, TURN, type Where } from './shapes.ts';
 
 export const VERSION = '2.1.358';
-export type StopWord = 'turn-seen' | 'program-asked' | 'account-seen' | 'version-differs' | 'unknown-line' | 'not-json' | 'line-too-long' | 'foreign-answer' | 'request-refused' | 'answer-form';
+export type StopWord = 'turn-seen' | 'program-asked' | 'account-seen' | 'version-differs' | 'unknown-line' | 'not-json' | 'line-too-long' | 'too-much-output' | 'output-not-read-to-its-end' | 'foreign-answer' | 'request-refused' | 'answer-form';
 export type Account = 'none' | 'present' | 'unclear';
+
+/** A refused or strange answer is still a whole, readable line; so are the lines after it. */
+export const STILL_READABLE: readonly StopWord[] = ['request-refused', 'answer-form'];
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const MAX_LINE = 4 * 1024 * 1024;
+const MAX_OUTPUT = 8 * 1024 * 1024;
 const ACCOUNT_FIELDS = ['email', 'organization', 'subscriptionType', 'tokenSource', 'apiKeySource'] as const;
 
 /** Which of the fixed fields say something; never what. */
@@ -63,6 +72,7 @@ export class Answers {
   #buf: Buffer[] = [];
   #size = 0;
   #lines = 0;
+  #bytes = 0;
 
   expect(r: Request): void {
     this.#expected = r;
@@ -71,9 +81,16 @@ export class Answers {
     return this.#answered.has(r);
   }
 
+  /** False: what comes now is not looked at any more. */
+  get #reading(): boolean {
+    return this.said.stop === null || STILL_READABLE.includes(this.said.stop);
+  }
+
   push(chunk: Buffer): void {
+    this.#bytes += chunk.length;
+    if (this.#bytes > MAX_OUTPUT) return this.#stop('too-much-output');
     let rest = chunk;
-    while (this.said.stop === null) {
+    while (this.#reading) {
       const nl = rest.indexOf(0x0a);
       const part = nl < 0 ? rest : rest.subarray(0, nl);
       this.#size += part.length;
@@ -91,13 +108,15 @@ export class Answers {
     }
   }
 
-  /** The output has ended: an unfinished line counts as unreadable. */
-  end(): void {
-    if (this.said.stop === null && Buffer.concat(this.#buf).toString('utf8').trim() !== '') this.#stop('not-json');
+  /** No more output comes. An unfinished line counts as unreadable; `complete` false: the end of the output was not seen. */
+  end(complete = true): void {
+    if (!complete) this.#stop('output-not-read-to-its-end');
+    if (this.#reading && Buffer.concat(this.#buf).toString('utf8').trim() !== '') this.#stop('not-json');
   }
 
   #stop(w: StopWord, detail: string | null = null): void {
-    if (this.said.stop === null) Object.assign(this.said, { stop: w, detail });
+    if (this.#reading && (this.said.stop === null || !STILL_READABLE.includes(w))) Object.assign(this.said, { stop: w, detail });
+    this.#expected = null;
     this.#buf = [];
   }
 

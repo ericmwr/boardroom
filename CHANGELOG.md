@@ -13,8 +13,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Recorded: the offline Windows check of 016D-1E is accepted; the extension check ran once and ended with `REVIEW` (`unknown-line`); Reviews 103 and 105 (the text of 104 is missing).
 - The check described an unusual line with one word. It now reports its form, place, counts and, only from fixed lists, its name; never its content.
 - A start that was only not understood no longer ends the other two; turns, requests, sign-ins and anything about processes, folders or the network still end everything. Every unusual line leads to `REVIEW`.
+- Corrected after Review 106 (A-106-01): another start follows only if all output was read to its end as whole lines. Output that cannot be read ends the whole check; after a refused or strange answer reading goes on, and a danger there ends everything. IN-112 to IN-114.
 - Stricter: further signs of a turn, `auth_status`, a status that says a model is asked.
 - `native:investigation` can run XI-06 alone with its own confirmation. IN-106 to IN-111; IN-98 adapted. Nothing in the application changed.
+
+### Assignment 016G-0: Grok 5 and model strategy (PR #64, PR #65, documents only)
+
+- Research and plan accepted (Review 107), its record accepted without findings (Review 108), closed. Grok 4.7 is unchanged; nothing approved, built or started. Recommended for later: one registry of approved models for all providers.
 
 ### Assignment 016D-1E: extension check without a question (from `de40ad1`, nothing started)
 

@@ -1,5 +1,6 @@
 /** The report of the extension check in plain words (Assignments 016D-1E, 016D-1F): fixed text, counts and names of Boardroom's own lists only. */
 import type { CheckResult, Start, Verdict } from './check.ts';
+import { STILL_READABLE } from './answers.ts';
 import { SETUP_TEXT } from './setup.ts';
 
 const VERDICTS: Readonly<Record<Verdict, string>> = {
@@ -22,7 +23,7 @@ function startText(s: Start): string[] {
   return [
     `## ${s.setup}: ${SETUP_TEXT[s.setup]}`,
     '',
-    `- Reached: ${s.reached}; stopped early: ${s.stop ?? 'no'}${s.refusal === null ? '' : ` (${s.refusal})`}; end: ${s.ended ?? 'not started'}`,
+    `- Reached: ${s.reached}; stopped early: ${s.stop ?? 'no'}${s.refusal === null ? '' : ` (${s.refusal})`}${s.said.stop === null || STILL_READABLE.includes(s.said.stop) ? '' : ' (what came after it was not looked at)'}; end: ${s.ended ?? 'not started'}`,
     `- Account named: ${s.said.account ?? 'no answer'}; version named: ${s.said.version ?? 'no'}`,
     x === null ? '- Extensions: no answer' : `- Extensions listed: ${x.entries}; built in and known: ${x.builtIn.length}${x.builtIn.length > 0 ? ` (${x.builtIn.join(', ')})` : ''}; known name from elsewhere: ${x.knownNameElsewhere.length}; built in and unknown: ${x.builtInUnknown}; other: ${x.elsewhere}; load errors: ${x.errors ?? 'unclear'}${x.errors === 0 ? '' : ' (the list may be incomplete)'}`,
     `- Other documented messages: ${events === '' ? 'none' : events}; text on the error output: ${s.errorTextBytes} bytes (not kept)`,

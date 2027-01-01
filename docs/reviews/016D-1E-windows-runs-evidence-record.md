@@ -1,6 +1,6 @@
 # 016D-1E: both Windows runs, evidence and reviews
 
-**Source:** the summary in Architect Review 105, given by Eric on 2027-01-01. The two reports, the two authorizations and the text of Review 104 did not reach the project; everything below is quoted from Review 105 and was not checked against the originals. **Open: Eric is asked for these texts**, to be added here unchanged.
+**Source:** the summary in Architect Review 105, given by Eric on 2027-01-01. The two reports, the two authorizations and the text of Review 104 did not reach the project; everything below is quoted from Review 105 and was not checked against the originals. **Still open on 2027-01-01 after Review 106:** Eric and the Architect sent an evidence package with these texts, but no file reached the project. They are added here unchanged as soon as they arrive; nothing is reconstructed.
 
 | Event | Result |
 |---|---|

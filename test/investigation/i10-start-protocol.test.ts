@@ -1,11 +1,11 @@
-/** IN-106 to IN-111 (Assignment 016D-1F): what the program may say before, between and after the two answers. Simulated program; never evidence about Claude Code or Windows. */
+/** IN-106 to IN-114 (Assignment 016D-1F): what the program may say before, between and after the two answers. Simulated program; never evidence about Claude Code or Windows. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runSuite } from '../../tools/native-attempts/run.ts';
-import { Answers } from '../../tools/extension-check/answers.ts';
-import { type CheckResult, runCheck } from '../../tools/extension-check/check.ts';
+import { Answers, STILL_READABLE, type StopWord } from '../../tools/extension-check/answers.ts';
+import { type CheckResult, endsAll, runCheck } from '../../tools/extension-check/check.ts';
 import { reportText } from '../../tools/extension-check/report.ts';
 import { ALSO_DOCUMENTED, ASKED, DRAWING, formOf, HARMLESS, INTERNAL, MAX_SHAPES, TURN } from '../../tools/extension-check/shapes.ts';
 import { COMMAND, INVESTIGATION_SUITE, main, SCRIPT, scopeOf, SINGLE, singleSuite } from '../../tools/native-investigation/run.ts';
@@ -78,7 +78,7 @@ test('IN-108 a line that is not understood allows no further message and never c
   const silent = await check({ only: 'default', first: [{ type: 'SENTINEL' }], silent: 'initialize' }, 600);
   assert.deepEqual([silent.r.findings, silent.r.starts.length, shapes(silent.r)[0]], [['default: no-answer-in-time'], 3, ['unknown-type before-first-answer']]);
   const half = await check({ only: 'default', cut: '{"type":"SENT', quits: true });
-  assert.deepEqual([half.r.findings, half.r.starts.length], [['default: ended-before-answer'], 3]);
+  assert.deepEqual([half.r.findings, half.r.starts.length], [['default: not-json'], 1], 'half a line cannot be judged');
 });
 
 test('IN-109 a turn, a request or a sign-in ends everything at any place, also after an unusual line, and is named from the lists only', { skip: SKIP }, async () => {
@@ -143,4 +143,83 @@ test('IN-111 XI-06 can be repeated alone, with a confirmation that opens nothing
   assert.match(shared, /^# Offline Windows check of investigations, ONLY XI-06: PASS/);
   assert.match(singleSuite(INVESTIGATION_SUITE).text.native, /Partial session: only XI-06 was run\. It says nothing about the other cases/);
   assert.doesNotMatch(shared, /RDR-|SENTINEL/);
+});
+
+const DANGERS: [object, StopWord][] = [[{ type: 'auth_status', output: ['SENTINEL'] }, 'account-seen'], [{ type: 'assistant', message: 'SENTINEL' }, 'turn-seen'], [{ type: 'control_request', request: { subtype: 'can_use_tool' } }, 'program-asked']];
+const UNREADABLE: StopWord[] = ['not-json', 'line-too-long', 'too-much-output', 'output-not-read-to-its-end'];
+
+test('IN-112 output that cannot be read ends the whole check, whatever follows it, in one piece or in several (A-106-01)', { skip: SKIP }, async () => {
+  const one = async (plan: Record<string, unknown>, stop: StopWord, asked: number): Promise<void> => {
+    const { r, text, sent } = await check(plan);
+    assert.deepEqual([r.verdict, r.starts.length, r.findings], ['REVIEW', 1, [`default: ${stop}`]], JSON.stringify(plan).slice(0, 200));
+    assert.match(text, /what came after it was not looked at/);
+    assert.ok(sent('default').length <= asked && sent('proposed').length === 0 && sent('ordinary').length === 0);
+  };
+  // The danger stands only in the first start: if another start followed, nothing there would show it.
+  for (const [danger] of DANGERS) {
+    await one({ only: 'default', chunk: ['SENTINEL', danger] }, 'not-json', 1);
+    await one({ only: 'default', first: ['{"type":"SENTINEL', danger] }, 'not-json', 1);
+    await one({ only: 'default', after: { initialize: ['SENTINEL', danger] } }, 'not-json', 2);
+  }
+  await one({ only: 'default', last: 'SENTINEL' }, 'not-json', 2);
+  await one({ only: 'default', long: true }, 'line-too-long', 1);
+  await one({ only: 'default', flood: 9, first: [] }, 'too-much-output', 1);
+  await one({ only: 'default', first: [{ type: 'SENTINEL' }], after: { initialize: ['SENTINEL'] } }, 'not-json', 1);
+});
+
+test('IN-113 after a refused or strange answer reading goes on: a danger behind it ends the whole check, and without one the other starts are made (A-106-01)', { skip: SKIP }, async () => {
+  for (const [danger, stop] of DANGERS) {
+    for (const plan of [
+      { answer: { plugins: 'SENTINEL' }, after: { reload_plugins: [danger] } }, { refuses: 'initialize', after: { initialize: [danger] } }, { refuses: 'reload_plugins', after: { reload_plugins: [{ type: 'keep_alive' }, { type: 'SENTINEL' }, danger] } },
+    ]) {
+      const { r, sent } = await check({ only: 'default', ...plan });
+      assert.deepEqual([r.verdict, r.starts.length, r.findings, r.starts[0]!.said.detail], ['REVIEW', 1, [`default: ${stop}`], null], JSON.stringify(plan));
+      assert.equal(sent('proposed').length, 0);
+    }
+  }
+  for (const plan of [{ refuses: 'initialize' }, { answer: { plugins: 1 } }]) {
+    const { r, sent } = await check({ only: 'default', ...plan });
+    assert.deepEqual([r.verdict, r.starts.length, sent('proposed').length], ['REVIEW', 3, 2]);
+  }
+});
+
+test('IN-114 the reader in every split: what follows a readable stop is still judged, what follows an unreadable one never counts as read (A-106-01)', () => {
+  const say = (text: string, size: number, complete = true): Answers => {
+    const a = new Answers();
+    a.expect('initialize');
+    const bytes = Buffer.from(text);
+    for (let i = 0; i < bytes.length; i += size) a.push(bytes.subarray(i, i + size));
+    a.end(complete);
+    return a;
+  };
+  const refused = '{"type":"control_response","response":{"subtype":"error","request_id":"boardroom-check-initialize","error":"SENTINEL"}}';
+  const strange = '{"type":"control_response","response":{"subtype":"success","request_id":"boardroom-check-initialize","response":"SENTINEL"}}';
+  for (const size of [1, 13, 1_000_000]) {
+    for (const [danger, stop] of DANGERS) {
+      const d = JSON.stringify(danger);
+      for (const first of [refused, strange]) {
+        assert.equal(say(`${first}\n`, size).said.stop, first === refused ? 'request-refused' : 'answer-form');
+        assert.deepEqual([say(`${first}\n${d}\n`, size).said.stop, say(`${first}\n${d}\n`, size).said.detail], [stop, null]);
+        assert.equal(say(`${first}\n{"type":"x"}\n\n${d}\nSENTINEL\n`, size).said.stop, stop, 'the first danger stays');
+        assert.equal(say(`${first}\nSENTINEL\n${d}\n`, size).said.stop, 'not-json');
+        assert.equal(say(`${first}\n${d}`, size).said.stop, 'not-json', 'an unfinished line');
+        assert.equal(say(`${first}\n`, size, false).said.stop, 'output-not-read-to-its-end');
+        assert.equal(say(`${first}\n${first}\n`, size).said.stop, 'foreign-answer', 'a second answer to one question');
+      }
+      assert.equal(say(`SENTINEL\n${d}\n`, size).said.stop, 'not-json');
+    }
+    assert.doesNotMatch(JSON.stringify(say(`${strange}\n{"type":"SENTINEL"}\n`, size).said), /SENTINEL/);
+  }
+  const big = new Answers();
+  for (let i = 0; i < 9; i++) big.push(Buffer.from(`${JSON.stringify({ type: 'keep_alive', x: 'x'.repeat(1024 * 1024) })}\n`));
+  assert.equal(big.said.stop, 'too-much-output');
+  const long = say(`${refused}\n`, 1_000);
+  for (let i = 0; i < 5; i++) long.push(Buffer.alloc(1024 * 1024, 0x20));
+  assert.equal(long.said.stop, 'line-too-long', 'also behind a readable stop');
+
+  // Which stops let another start follow: none of the unreadable ones, and no danger.
+  const empty = { setup: 'default', reached: 'started', refusal: null, ended: 'by-boardroom', said: new Answers().said, settled: true, otherProcesses: 0, errorTextBytes: 0, tries: { anthropic: 0, downloads: 0, other: 0, unreadable: 0 }, made: null, folder: 'removed', outsideChanged: [], networkAfter: null } as const;
+  const all = (stop: StopWord): boolean => endsAll({ ...empty, stop, outsideChanged: [] });
+  for (const w of [...UNREADABLE, ...DANGERS.map(([, x]) => x), 'foreign-answer', 'version-differs'] as StopWord[]) assert.equal(all(w), true, w);
+  for (const w of [...STILL_READABLE, 'unknown-line'] as StopWord[]) assert.equal(all(w), false, w);
 });
