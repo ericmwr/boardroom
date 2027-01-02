@@ -1,6 +1,6 @@
 # 016D-1F: what Claude Code says before its first answer
 
-**State: corrected after Review 106 (A-106-01; section 12), for Architect re-check. Tested with a simulated program only. Nothing was started, no Windows run, no launch used.** Assignment: Architect Review 105, given by Eric, 2027-01-01. Base `8444b7d`; `main` at `042ce32` (documents only) taken over. Follows [016D-1E](016D-1E-extension-check-record.md); results of its Windows runs: [evidence](../reviews/016D-1E-windows-runs-evidence-record.md). Next session: [procedure](016D-1F-windows-procedure.md).
+**State: corrected after Review 106 (section 12); technically accepted in Review 109, A-106-01 closed. Before the merge: brief check of the documents, then Eric's confirmation. Tested with a simulated program only. Nothing was started, no Windows run, no launch used.** Assignment: Architect Review 105, given by Eric, 2027-01-01. Base `8444b7d`; `main` at `042ce32` (documents only) taken over. Follows [016D-1E](016D-1E-extension-check-record.md); results of its Windows runs: [evidence](../reviews/016D-1E-windows-runs-evidence-record.md). Next session: [procedure](016D-1F-windows-procedure.md).
 
 Marks: **[D]** public documentation or declarations, Agent SDK 0.3.358. **[S]** readable code of the official client in that package. **[P]** text in the official public program file, read as data: 2.1.335 (code readable) or 2.1.358 (only words readable; SHA-256 equal to the approved program). **[C]** Boardroom's code or a simulated test. **[H]** inference, not observed.
 
@@ -17,7 +17,7 @@ Marks: **[D]** public documentation or declarations, Agent SDK 0.3.358. **[S]** 
 | 7. Protections | Kept, in five places stricter (section 6) |
 | 8. Next session | All three starts in one visit unless something dangerous appears (section 7) |
 | 9. Repeat the offline check in part? | **Yes: XI-06 alone is enough** (section 8) |
-| 10. Reviews 104, 105 | Recorded; the text of 104 has still not arrived |
+| 10. Reviews 104, 105 | Recorded from the originals, which arrived with Review 109 ([evidence](../reviews/016D-1E-windows-runs-evidence-record.md)) |
 
 ## 2. The start of the program
 
@@ -142,18 +142,18 @@ New: `--case=XI-06` with its own confirmation (`…:XI-06`), which does not open
 - The code of 2.1.358 is not readable; what 2.1.335 does is assumed to hold for it.
 - 46 internal names were only listed; their meaning was not studied. That is why they allow no further message.
 - A drawing message may carry text of an extension. It is dropped; only its name and number of fields stay.
-- Missing texts: Review 104, both reports and both authorizations. Eric and the Architect sent the package on 2027-01-01; no file reached the project.
+- The evidence package with Review 104 arrived with Review 109. It changes no finding here: the program had made `.claude.json`, `backups` and `sessions` before it was ended, which says that its start was under way, not what the unknown line was.
 
 ## 11. Decisions of the Architect (Review 106, 2027-01-01)
 
 | | Decision |
 |---|---|
-| F-1 Other starts are made after a start that was only not understood (section 6) | Approved on condition of A-106-01 |
+| F-1 Other starts are made after a start that was only not understood (section 6) | Approved on condition of A-106-01, which Review 109 closed |
 | F-2 After a drawing message the second message is still sent | Approved for the reviewed one-way drawing messages; each still means `REVIEW` |
-| F-3 XI-06 alone instead of all six cases | Approved, subject to the final look at the changed files (section 8) |
+| F-3 XI-06 alone instead of all six cases | Approved; confirmed in Review 109 |
 | F-4 The method of section 5 | Stays a proposal; not to be built unless later evidence shows a need |
 
-Strategy, form of the report and smaller Windows check: accepted in principle. Then, each its own decision: re-check; merge; XI-06 on Windows; the check; only after its review anything about a second X1 launch (Claude 5).
+Strategy, form of the report and smaller Windows check: accepted in principle. Then, each its own decision: merge; XI-06 on Windows; the check; only after its review anything about a second X1 launch (Claude 5).
 
 ## 12. Correction after Review 106 (A-106-01)
 

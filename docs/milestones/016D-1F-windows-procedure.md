@@ -44,7 +44,7 @@ Rules: a normal Windows PowerShell window, **not** "as administrator". Boardroom
 
    Expected now: `ok` in four lines and `NO` only for `no network adapter in use`. Any other `NO`: **STOP**. Do not disconnect before the authorization for part B is there.
 2. Disconnect as last time: aeroplane mode on, network cable out, phone unplugged, VPN off. If you wrote down adapters last time, disable the same ones in `ncpa.cpl` (Windows + R, type `ncpa.cpl`, Enter; right-click, **Disable**) and write them down again.
-3. Look again with the same command. Expected: five lines with `ok`, then `READY`. If the network line still says `NO`:
+3. Look again with the same command, directly before step 4: the adapter of WSL was seen in use after the last session, so it can come back by itself. Expected: five lines with `ok`, then `READY`. If the network line still says `NO`:
 
    | Word | What to do |
    |---|---|
