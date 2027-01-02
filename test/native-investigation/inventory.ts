@@ -1,4 +1,4 @@
-/** Cases and claims of the offline Windows check of investigations (Assignments 016D-1, 016D-1E), before X1. Prepared, never run in the cloud. */
+/** Cases and claims of the offline Windows check of investigations (Assignments 016D-1, 016D-1E, 016D-1F), before X1. Prepared, never run in the cloud. */
 import type { CaseDef } from '../native-attempts/inventory.ts';
 
 export const AREAS: Readonly<Record<number, string>> = {
@@ -75,6 +75,7 @@ export const CASES: readonly CaseDef[] = [
       { id: 'check-answers', area: 6, text: 'both answers arrived, and the switch made the difference between the first and the second start' },
       { id: 'check-refuses', area: 6, text: 'a try to connect was refused and counted without its address' },
       { id: 'check-stops', area: 6, text: 'a sign of a turn ended the program, and no further message was sent', safety: true },
+      { id: 'check-unusual', area: 6, text: 'a message of an extension was described by its listed name and the check went on; after a line that was not understood no further message was sent, the other starts were made and its text appears nowhere' },
       { id: 'check-removed', area: 6, text: 'every test folder is gone' },
     ],
   },

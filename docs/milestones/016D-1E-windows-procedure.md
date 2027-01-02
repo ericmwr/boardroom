@@ -1,6 +1,6 @@
 # 016D-1E: Windows procedure, offline check and extension check
 
-**Not authorized, not run.** Two parts with **two separate authorizations**, one download. Neither contains a question; no launch is used. Background: [record](016D-1E-extension-check-record.md).
+**Used up, not to be repeated.** Both parts ran once with merged revision `8444b7d`: part A accepted, part B `REVIEW` ([evidence](../reviews/016D-1E-windows-runs-evidence-record.md)). The next session follows the [procedure of 016D-1F](016D-1F-windows-procedure.md). The text below is unchanged. Two parts with **two separate authorizations**, one download. Neither contains a question; no launch is used. Background: [record](016D-1E-extension-check-record.md).
 
 | Part | Starts | Network |
 |---|---|---|

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SIMULATED Claude Code for the question-free extension check (Assignment 016D-1E). TEST FIXTURE ONLY:
+// SIMULATED Claude Code for the question-free extension check (Assignments 016D-1E, 016D-1F). TEST FIXTURE ONLY:
 // it is not Claude Code, knows no sign-in and contacts nothing but the proxy on 127.0.0.1 it is given.
 // It answers the two documented control requests; the plan makes it misbehave.
 //
@@ -44,6 +44,10 @@ if (bad.tries) for (const l of ['CONNECT api.anthropic.com:443 HTTP/1.1\r\n\r\n'
 if (bad.child) spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
 if (bad.errorText) process.stderr.write('SENTINEL error text');
 if (bad.first !== undefined) for (const l of bad.first) say(l);
+if (bad.cut !== undefined) process.stdout.write(bad.cut);
+if (bad.chunk !== undefined) process.stdout.write(bad.chunk.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n'); // several lines in one write
+if (bad.flood !== undefined) for (let i = 0; i < bad.flood; i++) process.stdout.write(`${JSON.stringify({ type: 'keep_alive', x: 'x'.repeat(1024 * 1024) })}\n`);
+if (bad.long) process.stdout.write('x'.repeat(5 * 1024 * 1024));
 if (bad.quits) process.exit(1);
 
 const rl = readline.createInterface({ input: process.stdin });
@@ -51,11 +55,22 @@ rl.on('line', (line) => {
   const m = JSON.parse(line);
   note({ got: m });
   const q = m.request.subtype;
+  // The answer and the lines around it go out in one write: a program that is ended after the answer has then said all of them.
+  const lines = [];
+  const say = (o) => lines.push(typeof o === 'string' ? o : JSON.stringify(o));
+  const out = () => process.stdout.write(lines.map((l) => `${l}\n`).join(''));
   const answer = (response) => say({ type: 'control_response', response: { subtype: 'success', request_id: bad.otherId === q ? 'SENTINEL' : m.request_id, response } });
   if (bad.silent === q) return;
-  if (bad.refuses === q) return say({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'SENTINEL refused' } });
+  if (bad.refuses === q) {
+    say({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'SENTINEL refused' } });
+    for (const l of bad.after?.[q] ?? []) say(l);
+    return out();
+  }
+  for (const l of bad.before?.[q] ?? []) say(l);
   if (q === 'initialize') answer({ commands: [{ name: 'SENTINEL' }], agents: [], models: [], account: bad.account ?? { tokenSource: 'none', apiProvider: 'firstParty' }, claude_code_version: bad.version ?? '2.1.358' });
   else answer({ commands: [], agents: [], mcpServers: [], plugins: list(), error_count: plan.errorsIn?.[setup] ?? bad.errors ?? 0, ...(bad.answer ?? {}) });
+  for (const l of bad.after?.[q] ?? []) say(l);
+  out();
 });
 rl.on('close', () => {
   note({ closed: true });

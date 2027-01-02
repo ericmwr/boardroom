@@ -1,6 +1,6 @@
 # 016D-1E: a check of Claude Code's extensions without a question
 
-**State: built, corrected after Review 102 (A-102-01, A-102-02; section 10), for Architect re-check. Tested with a simulated program only. Claude Code was not started, no Windows run, no launch used, nothing on the PC touched.** Assignment, Reviews 101 and 102 from Eric, 2026-12-31. Base `de40ad1`. Follows [016D-1D](016D-1D-extension-loaded-record.md). Windows: [procedure](016D-1E-windows-procedure.md).
+**State: corrected after Review 102 (section 10), accepted in Review 103, merged (PR #62, `8444b7d`). On Windows part A passed and is accepted; part B ran once and ended with `REVIEW` (`unknown-line` before the first answer) ([evidence](../reviews/016D-1E-windows-runs-evidence-record.md)). Cause and next step: [016D-1F](016D-1F-start-protocol-record.md), which also changes the rule "the first unexpected thing is the last" of section 3. The text below describes the merged version and is otherwise unchanged.** Assignment, Reviews 101 and 102 from Eric, 2026-12-31. Base `de40ad1`. Follows [016D-1D](016D-1D-extension-loaded-record.md). Windows: [procedure](016D-1E-windows-procedure.md).
 
 Marks: **[D]** Anthropic's public documentation or type declarations (Agent SDK 0.3.358). **[P]** text read in the official public package 2.1.335 as data, never started. **[C]** Boardroom's code or a simulated test. **[H]** inference about 2.1.358, not observed.
 
